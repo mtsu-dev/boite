@@ -8,12 +8,20 @@ pub use again::Again;
 
 use latest::Latest;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::desk::record::Record;
 use crate::{
-    desk::{Desk, away::Away, far::Way, finder::Finder, record::Record},
+    desk::{
+        Desk,
+        away::Away,
+        far::{self, Way, is_back},
+    },
     facts::{Fact, Mark},
     kept_words,
     store::{Change, News},
+    tasks::{self, Goes, Instant, Tasks, sleep, sleep_until},
     terminal::Shells,
+    vault,
     words::Words,
 };
 use anyhow::Result;
@@ -24,19 +32,15 @@ use std::{
     collections::HashMap,
     mem::take,
     path::{Path, PathBuf},
+    pin::pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
-    thread,
     time::Duration,
 };
-use tokio::{
-    runtime::Handle,
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    time::{Instant, sleep, sleep_until},
-};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// How long to wait before looking for the core again: at first, and at most.
 const SOON: Duration = Duration::from_millis(250);
@@ -62,7 +66,7 @@ pub struct Link {
     /// What the shells print is read here, and the window looks at it when it draws.
     pub shells: Shells,
     told: Teller,
-    runtime: Handle,
+    tasks: Tasks,
     /// The language that the core's refusals are said in.
     french: Arc<AtomicBool>,
     /// Where the core of this computer passes on what is for another machine.
@@ -83,46 +87,49 @@ struct Ask {
 }
 
 impl Ask {
-    /// Sends it, and keeps what to do with the answer.
-    fn post(self, client: &Client, waiting: &mut HashMap<u64, Then>, news: &Teller) {
-        let told = (self.post)(client);
-        match (told, self.then) {
+    /// Sends it, and keeps what to do with the answer. The connection may have ended a moment ago, and nobody said so
+    /// yet: it did not leave, and is given back for the next one.
+    fn post(self, client: &Client, waiting: &mut HashMap<u64, Then>, news: &Teller) -> Option<Self> {
+        let sent = (self.post)(client);
+        self.sent(sent, waiting, news)
+    }
+
+    fn sent(self, sent: Result<u64, Problem>, waiting: &mut HashMap<u64, Then>, news: &Teller) -> Option<Self> {
+        match (sent, self.then) {
+            (Err(problem), then) if problem.code == code::UNAVAILABLE => return Some(Self { then, ..self }),
             (Ok(id), Some(then)) => drop(waiting.insert(id, then)),
-            // The connection may have ended a moment ago, and nobody said so yet.
-            (Err(problem), Some(then)) if problem.code == code::UNAVAILABLE => news.tell(then(Err(away()))),
             (Err(problem), Some(then)) => news.tell(then(Err(problem))),
             (_, None) => {}
         }
+        None
     }
 
     fn refuse(self, news: &Teller) {
         if let Some(then) = self.then {
-            news.tell(then(Err(away())));
+            news.tell(then(Err(unasked())));
         }
     }
 }
 
-type Post = Box<dyn FnOnce(&Client) -> Result<u64, Problem> + Send>;
+type Post = Box<dyn Fn(&Client) -> Result<u64, Problem> + Send>;
 type Then = Box<dyn FnOnce(Result<Told, Problem>) -> News + Send>;
 
 impl Link {
     /// `wake` is called after each piece of news.
     pub fn new(desk: &Desk, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
-        Self::by(Way::Here(Box::new(Finder::new(desk))), wake)
+        Self::by(Way::here(desk), wake)
     }
 
     /// The same by another way than to the core of this computer.
     pub fn by(way: Way, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let (asks, asked) = unbounded_channel();
         let (tell, news) = channel();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let told = Teller { tell, wake: Arc::new(wake) };
         let (tells, shells) = (told.clone(), Shells::default());
         let prints = shells.clone();
-        let (handle, leads) = (runtime.handle().clone(), way.leads());
-        let job = move || runtime.block_on(run(way, asked, tells, prints));
-        thread::Builder::new().name("link".into()).spawn(job)?;
-        Ok(Self { asks, news, shells, told, runtime: handle, french: Arc::default(), leads, latest: Latest::default() })
+        let leads = way.leads();
+        let tasks = Tasks::begin("link", move || run(way, asked, tells, prints))?;
+        Ok(Self { asks, news, shells, told, tasks, french: Arc::default(), leads, latest: Latest::default() })
     }
 
     pub fn speak(&self, words: &Words) {
@@ -191,7 +198,7 @@ impl Link {
             return;
         }
         let (asks, french) = (self.asks.clone(), self.french.clone());
-        self.runtime.spawn(async move {
+        self.tasks.spawn(async move {
             loop {
                 sleep(every).await;
                 let is_seen = look.seen.swap(false, Ordering::Relaxed);
@@ -237,13 +244,25 @@ impl Link {
     /// Does what takes a while away from the window. What it gives comes with the rest of the news.
     pub fn aside(&self, job: impl FnOnce() -> News + Send + 'static) {
         let told = self.told.clone();
-        thread::spawn(move || told.tell(job()));
+        tasks::aside(move || told.tell(job()));
+    }
+
+    /// Says something to the window, from wherever it is known.
+    pub fn tells(&self) -> impl Fn(News) + Send + use<> {
+        let told = self.told.clone();
+        move |news| told.tell(news)
     }
 
     /// The same for what has something to say on its way.
     pub fn along(&self, job: impl FnOnce(&dyn Fn(News)) + Send + 'static) {
         let told = self.told.clone();
-        thread::spawn(move || job(&|news| told.tell(news)));
+        tasks::aside(move || job(&|news| told.tell(news)));
+    }
+
+    /// The same for what waits for somebody or something else.
+    pub fn later<F: Future<Output = News>>(&self, job: impl FnOnce() -> F + Goes) {
+        let told = self.told.clone();
+        tasks::later(move || async move { told.tell(job().await) });
     }
 }
 
@@ -303,7 +322,7 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
             Ok((client, welcome, events)) => {
                 said.take();
                 news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
-                let asked = (take(&mut early), &mut asks);
+                let asked = (&mut early, &mut asks);
                 if talk(&client, events, asked, &news, &shells, &mut finder).await.is_none() {
                     return;
                 }
@@ -320,17 +339,22 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
                 }
                 let late = match away {
                     Away::Failed(_) | Away::Refused => FAILS_LATE,
-                    Away::Off => OFF_LATE,
+                    Away::Off if !finder.leads().is_empty() => OFF_LATE,
                     _ => LATE,
                 };
                 say(away);
                 let restarts = tokio::select! {
                     restarts = until_restart(&mut asks, &news) => Some(restarts),
                     () = sleep(wait) => None,
+                    () = is_back() => None,
                 };
                 match restarts {
                     Some(true) => {
-                        say(if matches!(finder, Way::Here(_)) { Away::Starting } else { Away::Looking });
+                        say(if finder.leads().is_empty() && vault::OWN.is_none() {
+                            Away::Starting
+                        } else {
+                            Away::Looking
+                        });
                         finder.kill().await;
                         wait = SOON;
                     }
@@ -362,18 +386,19 @@ async fn until_restart(asks: &mut UnboundedReceiver<Asked>, news: &Teller) -> bo
     }
 }
 
-/// Until the connection ends, or `None` when the window does.
+/// Until the connection ends, or `None` when the window does. What did not leave stays in `early`.
 async fn talk(
     client: &Client,
     mut events: Events,
-    (early, asks): (Vec<Ask>, &mut UnboundedReceiver<Asked>),
+    (early, asks): (&mut Vec<Ask>, &mut UnboundedReceiver<Asked>),
     news: &Teller,
     shells: &Shells,
     finder: &mut Way,
 ) -> Option<()> {
     let mut waiting: HashMap<u64, Then> = HashMap::new();
-    early.into_iter().for_each(|ask| ask.post(client, &mut waiting, news));
+    *early = take(early).into_iter().filter_map(|ask| ask.post(client, &mut waiting, news)).collect();
     let (mut looks, mut silent) = (Instant::now() + SILENT, false);
+    let mut cut = pin!(far::is_cut(client.clone()));
     loop {
         tokio::select! {
             () = sleep_until(looks), if !waiting.is_empty() => {
@@ -384,6 +409,7 @@ async fn talk(
                 }
                 looks = Instant::now() + SILENT;
             }
+            () = &mut cut => break,
             ask = asks.recv() => {
                 let ask = match ask? {
                     Asked::Core(ask) => ask,
@@ -395,7 +421,7 @@ async fn talk(
                 if waiting.is_empty() {
                     looks = Instant::now() + SILENT;
                 }
-                ask.post(client, &mut waiting, news);
+                early.extend(ask.post(client, &mut waiting, news));
             }
             told = events.next() => {
                 let Some(told) = told else { break };
@@ -426,23 +452,71 @@ async fn talk(
 
 /// What stands beside a refusal that is the end of the connection. Its words are in the language of the window.
 const CUT: &str = "cut";
+/// The same for what never left, as there was no connection.
+const UNASKED: &str = "unasked";
 
 pub fn away() -> Problem {
     let message = "The connection to Boite is closed.".into();
     Problem { code: code::UNAVAILABLE, message, data: Some(CUT.into()) }
 }
 
-/// Whether the answer was lost with the connection: the core may have done what it was asked.
+fn unasked() -> Problem {
+    Problem { data: Some(UNASKED.into()), ..away() }
+}
+
+/// Whether there is no answer for want of a connection: the core may have done what it was asked.
 pub fn is_cut(problem: &Problem) -> bool {
-    problem.data.as_ref().is_some_and(|data| data == CUT)
+    problem.data.as_ref().is_some_and(|data| data == CUT || data == UNASKED)
+}
+
+/// Whether the core was never asked.
+pub fn is_unasked(problem: &Problem) -> bool {
+    problem.data.as_ref().is_some_and(|data| data == UNASKED)
 }
 
 /// Where the core of this folder listens.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn address(folder: &Path) -> Result<String, Problem> {
     Record::read(folder).map(|record| record.address()).ok_or_else(away)
+}
+
+/// The one that served this page.
+#[cfg(target_arch = "wasm32")]
+pub fn address(_: &Path) -> Result<String, Problem> {
+    Some(crate::browser::host()).filter(|host| !host.is_empty()).ok_or_else(away)
+}
+
+/// The same as the beginning of an address: a page is served by its core over HTTPS too.
+pub fn origin(folder: &Path) -> Result<String, Problem> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return address(folder).map(|address| format!("http://{address}"));
+    #[cfg(target_arch = "wasm32")]
+    return address(folder).map(|_| crate::browser::origin());
 }
 
 /// The data folder of the core, as the command line finds it.
 pub fn folder() -> Result<PathBuf> {
     client::folder::data(None, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a person clicked as the connection ended was refused, though it had never left.
+    #[test]
+    fn what_never_left_waits_for_the_next_connection() {
+        let (tell, heard) = channel();
+        let news = Teller { tell, wake: Arc::new(|| {}) };
+        let mut waiting = HashMap::new();
+        let ask = Ask { post: Box::new(|_| Err(away())), then: Some(Box::new(|_| News::Done)) };
+        let ended = Problem { data: None, ..away() };
+        let ask = ask.sent(Err(ended), &mut waiting, &news).expect("it is given back");
+        assert!(waiting.is_empty() && heard.try_recv().is_err(), "nobody is told");
+        assert!(ask.sent(Ok(7), &mut waiting, &news).is_none() && waiting.contains_key(&7));
+        let strange = Ask { post: Box::new(|_| Err(away())), then: waiting.remove(&7) };
+        let problem = Problem { code: code::INTERNAL, ..away() };
+        assert!(strange.sent(Err(problem), &mut waiting, &news).is_none());
+        assert!(matches!(heard.try_recv(), Ok(News::Done)), "that one would fail again");
+    }
 }

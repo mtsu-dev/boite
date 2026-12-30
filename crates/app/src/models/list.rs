@@ -3,10 +3,10 @@
 use super::Picker;
 use crate::{
     app::{Order, View},
-    choices, logo,
+    choices, logo, phone,
     sheet::{Look, icon_button, press},
     texts::Text,
-    theme::{CONTROL_HEAD, Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{CONTROL_HEAD, Face, RADIUS_SM, TEXT_META, Theme, icon},
 };
 use api::{
     composer::Choice,
@@ -25,6 +25,12 @@ const NO_MODELS_AT_ALL: Text = Text(
 );
 const OLD_MODELS: Text = Text("Legacy models", "Anciens modèles");
 const LINE: f32 = 34.0;
+/// The same for a finger.
+const FINGER: f32 = 48.0;
+
+fn high(ui: &Ui) -> f32 {
+    if phone::is_on(ui.ctx()) { FINGER } else { LINE }
+}
 
 /// A model in a list, and what is said of it there.
 struct Entry<'a> {
@@ -112,9 +118,10 @@ impl Picker {
     /// A model with its star. One press takes it: how long it thinks is set beside it, once it is chosen.
     fn entry(&mut self, ui: &mut Ui, view: &View, choice: &Choice, entry: &Entry, orders: &mut Vec<Order>) {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let place = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
+        let place = ui.allocate_response(vec2(ui.available_width(), high(ui)), Sense::hover()).rect;
         if ui.is_rect_visible(place) {
-            let star = pos2(place.right() - 15.0, place.center().y);
+            let is_phone = phone::is_on(ui.ctx());
+            let star = pos2(place.right() - if is_phone { 22.0 } else { 15.0 }, place.center().y);
             let line = place.with_max_x(place.right() - CONTROL_HEAD);
             let id = ui.scope_id().with((&entry.agent.id, entry.id));
             let pressed = press(ui, id, line, entry.name, Look::Drawn, theme);
@@ -132,7 +139,8 @@ impl Picker {
             let is_there = entry.model.is_some() || !view.store.whole.contains(&entry.agent.id);
             let is_there = is_there && entry.agent.available;
             let ink = if is_there { theme.foreground } else { theme.subtle };
-            let name = set.line(entry.name, Theme::text(Face::Text, TEXT_BODY, ink), line.width() - 56.0);
+            let named = Theme::text(Face::Text, phone::grown(ui.ctx()).1, ink);
+            let name = set.line(entry.name, named, line.width() - 56.0);
             ui.painter().galley(pos2(place.left() + 30.0, sign.y - name.size().y / 2.0), name, ink);
             if entry.model.is_some_and(|model| model.effort.is_some()) {
                 let zap = set.icon(icon::ZAP, 12.0, theme.muted);
@@ -159,7 +167,7 @@ impl Picker {
 /// The line that opens and closes the older models.
 fn older(ui: &mut Ui, view: &View, open: bool) -> bool {
     let (set, theme, name) = (view.set, view.set.theme, view.set.words.say(OLD_MODELS));
-    let place = ui.allocate_response(vec2(ui.available_width(), LINE), Sense::hover()).rect;
+    let place = ui.allocate_response(vec2(ui.available_width(), high(ui)), Sense::hover()).rect;
     let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
     let said = set.line(name, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
     ui.painter().galley(pos2(place.left() + 30.0, place.center().y - said.size().y / 2.0), said, theme.muted);

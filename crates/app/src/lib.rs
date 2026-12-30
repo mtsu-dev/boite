@@ -1,5 +1,8 @@
 //! Boite as a native window: a client of a core that runs, drawn by egui. The look is that of `packages/ui`.
 
+// A page has less to do than a program, whose build is the one that says what nothing needs.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
+
 mod activity;
 mod agents;
 mod app;
@@ -8,6 +11,8 @@ mod ask;
 mod asks;
 mod back;
 mod backdrop;
+#[cfg(target_arch = "wasm32")]
+mod browser;
 mod captured;
 mod card;
 mod chip;
@@ -21,7 +26,11 @@ mod crew;
 mod cut;
 mod decision;
 pub mod desk;
+#[cfg_attr(target_arch = "wasm32", path = "browser/dialogs.rs")]
+mod dialogs;
 mod diff;
+#[cfg_attr(target_arch = "wasm32", path = "browser/disk.rs")]
+mod disk;
 mod docked;
 mod drafts;
 mod edge;
@@ -62,13 +71,17 @@ pub mod notices;
 mod numbered;
 mod ongoing;
 mod order;
+#[cfg_attr(target_arch = "wasm32", path = "browser/outside.rs")]
 mod outside;
+#[cfg_attr(target_arch = "wasm32", path = "browser/over.rs")]
+mod over;
 mod pages;
 mod palette;
 mod pan;
 mod panel;
 mod paths;
 mod people;
+mod phone;
 mod phrases;
 mod pictures;
 mod pinned;
@@ -98,6 +111,8 @@ mod store;
 mod strip;
 mod suggest;
 mod tabs;
+#[cfg_attr(target_arch = "wasm32", path = "browser/tasks.rs")]
+mod tasks;
 mod team;
 mod tech;
 mod terminal;
@@ -112,6 +127,8 @@ mod toasts;
 mod tool;
 mod undo;
 mod updates;
+#[cfg_attr(target_arch = "wasm32", path = "browser/vault.rs")]
+mod vault;
 mod voice;
 mod waiting;
 mod wave;

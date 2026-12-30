@@ -2,6 +2,7 @@
 //! window itself speaks to nobody else, and what leaves this computer leaves it as that core has it.
 
 use super::{
+    Desk,
     away::Away,
     finder::{Finder, Found},
     record::Record,
@@ -16,6 +17,7 @@ use client::Client;
 use serde::Serialize;
 use std::{
     fs,
+    future::pending,
     io::{self, Write},
     path::{Path, PathBuf},
     time::Duration,
@@ -64,7 +66,22 @@ pub fn forget(home: &Path, core: &str) {
     }
 }
 
+/// Until the other side answers no more, for whom the system does not tell. It does here.
+pub async fn is_cut(_: Client) {
+    pending().await
+}
+
+/// Until it is worth looking for the core at once.
+pub async fn is_back() {
+    pending().await
+}
+
 impl Way {
+    /// To the core of this computer.
+    pub fn here(desk: &Desk) -> Self {
+        Self::Here(Box::new(Finder::new(desk)))
+    }
+
     pub fn leads(&self) -> String {
         match self {
             Self::Here(_) => String::new(),

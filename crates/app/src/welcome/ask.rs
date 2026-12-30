@@ -6,6 +6,7 @@ use crate::{
     ask::Ask,
     facts::Fact,
     pages::policy,
+    phone,
     sheet::{Look, icon_button, part, press},
     store::News,
     texts::{NOT_NOW, Text},
@@ -55,6 +56,8 @@ const ANSWERS: [(Mode, Text, Option<Text>); 3] = [
 /// How long the conversation in front rests before the question comes, in seconds.
 const CALM: f64 = 6.0;
 const WIDE: f32 = 380.0;
+/// How tall it is taken for until it was drawn.
+const TALL: f32 = 210.0;
 
 #[derive(Default)]
 pub struct Census {
@@ -99,6 +102,12 @@ impl Census {
         let waits = matches!(state, Some(Ok(state)) if state.undecided && state.configured);
         self.sent &= refused.is_none();
         if waits || (refused.is_some() && ui.data(|data| data.get_temp::<f32>(tall())).is_some()) {
+            // A phone on its side has no room for it over the box: it waits until it is held upright.
+            let height = ui.data(|data| data.get_temp(tall())).unwrap_or(TALL);
+            let top = ui.ctx().content_rect().top() + phone::HEAD;
+            if phone::is_on(ui.ctx()) && corner.y - height < top {
+                return false;
+            }
             return self.card(ui, view, corner, refused, orders);
         }
         false
@@ -106,11 +115,14 @@ impl Census {
 
     fn card(&mut self, ui: &Ui, view: &View, corner: Pos2, refused: Option<&str>, orders: &mut Vec<Order>) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let height = ui.data(|data| data.get_temp(tall())).unwrap_or(210.0);
-        let from = corner - vec2(WIDE, height);
+        let height = ui.data(|data| data.get_temp(tall())).unwrap_or(TALL);
+        // On a phone it takes what the window has, over the box.
+        let side = if phone::is_on(ui.ctx()) { (ui.ctx().content_rect().width() - 24.0).min(WIDE) } else { WIDE };
+        let corner = if side < WIDE { pos2(ui.ctx().content_rect().right() - 12.0, corner.y) } else { corner };
+        let from = corner - vec2(side, height);
         let mut later = false;
         Area::new(Id::unique("counted")).order(Layer::Middle).fixed_pos(from).show(ui.ctx(), |ui| {
-            let place = Rect::from_min_size(from, vec2(WIDE, height));
+            let place = Rect::from_min_size(from, vec2(side, height));
             let held = ui.allocate_rect(place, Sense::hover());
             held.widget_info(|| WidgetInfo::labeled(Role::Region, true, words.say(LABEL)));
             ui.painter().add(theme.shadow().as_shape(place, RADIUS_LG));
@@ -121,7 +133,7 @@ impl Census {
                 Theme::hairline(theme.card.blend(theme.border)),
                 StrokeKind::Inside,
             );
-            let (left, wide) = (place.left() + 16.0, WIDE - 32.0);
+            let (left, wide) = (place.left() + 16.0, side - 32.0);
             let read = |id: &str, top: f32, text: &str, (face, size, ink), wide: f32| {
                 let said = set.text(text, Theme::text(face, size, ink), wide);
                 let at = Rect::from_min_size(pos2(left, top), said.size());

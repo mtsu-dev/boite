@@ -1,90 +1,23 @@
 //! A file of a conversation on its way to this machine: the core gives its address, and it is fetched there into the
-//! downloads of the person, or into memory to be heard.
+//! downloads of the person, or into memory to be heard. `browser/saved.rs` does the same for a page.
 
-use crate::link::Link;
-use api::MessageId;
+use super::{HEAVIEST, Piece, Source, Step, Want, cut, held::split};
+use crate::{link::Link, store::News};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, Write},
     net::TcpStream,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
+use tokio::sync::mpsc::UnboundedReceiver;
+use web_time::{Duration, Instant};
 
-/// A part of a message.
-pub type Which = (MessageId, usize);
-
-/// Where it stands.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Held {
-    /// So many bytes of it came.
-    Coming(u64),
-    There(PathBuf),
-    /// What was wanted of it, and why it did not come.
-    Failed(Want, String),
-}
-
-/// What a person wants of a file.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Want {
-    /// In the program that the system has for it.
-    Open,
-    Save,
-    /// In its folder, once it is saved.
-    Show,
-    /// In the folder of its conversation.
-    Keep,
-    /// To hear it here, or a pause.
-    Play,
-    /// To hear it from this second on.
-    From(f64),
-    /// To play it here: its own place says what became of it.
-    Film,
-}
-
-impl Want {
-    /// Where a sound begins.
-    pub const fn second(self) -> f64 {
-        if let Self::From(second) = self { second } else { 0.0 }
-    }
-
-    pub const fn heard(self) -> bool {
-        matches!(self, Self::Play | Self::From(_))
-    }
-}
-
-/// What the core gives to have a file: its address there, or all of it in base64.
-pub enum Source {
-    Address(String),
-    Whole(String),
-}
-
-impl Source {
-    /// The same as the core of this computer has it, which passes on what is for another machine.
-    pub fn by(self, link: &Link) -> Self {
-        match self {
-            Self::Address(path) => Self::Address(link.path(&path)),
-            Self::Whole(data) => Self::Whole(data),
-        }
-    }
-}
-
-/// How far it is.
-pub enum Step {
-    Given(Source),
-    There(PathBuf),
-    /// The names that are taken in the folder of the conversation.
-    Taken(Vec<String>),
-    /// All of a sound, in memory.
-    Sound(Vec<u8>),
-}
-
-/// The most a sound may weigh to be heard here.
-const HEAVIEST: usize = 256 << 20;
+/// The browser of the system opens a page from the disk, once it is here.
+pub const VIEWS: bool = false;
 
 /// Has a file here, as what is wanted of it needs it.
-pub fn fetched(core: &str, source: &Source, name: &str, want: Want, told: &dyn Fn(u64)) -> io::Result<Step> {
+pub async fn fetched(core: &str, source: &Source, name: &str, want: Want, told: &dyn Fn(u64)) -> io::Result<Step> {
     let fill = |to: &mut dyn Write| fill(core, source, to, told);
     if want.heard() {
         let mut memory = Memory(Vec::new(), HEAVIEST);
@@ -97,7 +30,7 @@ pub fn fetched(core: &str, source: &Source, name: &str, want: Want, told: &dyn F
 /// Writes all of it there, and says how much of it came.
 pub fn fill(core: &str, source: &Source, to: &mut dyn Write, told: &dyn Fn(u64)) -> io::Result<()> {
     match source {
-        Source::Address(address) => fetch(core, address, to, told),
+        Source::Address(address) | Source::Page(address) => fetch(core, address, to, told),
         Source::Whole(data) => {
             let data = data.rsplit(',').next().unwrap_or_default();
             to.write_all(&BASE64_STANDARD.decode(data).map_err(io::Error::other)?)
@@ -106,8 +39,8 @@ pub fn fill(core: &str, source: &Source, to: &mut dyn Write, told: &dyn Fn(u64))
 }
 
 /// All of what the core gives at this address, in memory.
-pub fn brought(core: &str, source: &Source) -> io::Result<Vec<u8>> {
-    match fetched(core, source, "", Want::Play, &|_| {})? {
+pub async fn brought(core: &str, source: &Source) -> io::Result<Vec<u8>> {
+    match fetched(core, source, "", Want::Play, &|_| {}).await? {
         Step::Sound(bytes) => Ok(bytes),
         _ => Err(io::ErrorKind::InvalidData.into()),
     }
@@ -165,9 +98,30 @@ pub fn put(name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     save(name, |file| file.write_all(bytes))
 }
 
+/// Puts there what comes in pieces, `whole` bytes in all, and tells where it is.
+pub fn gather(
+    link: &Link,
+    (name, whole): (String, u64),
+    mut pieces: UnboundedReceiver<Piece>,
+    then: impl FnOnce(io::Result<PathBuf>) -> News + Send + 'static,
+) {
+    link.aside(move || {
+        then(save(&name, |file| {
+            let mut left = whole;
+            while left > 0 {
+                // Nobody gives any more once the core is away.
+                let piece = pieces.blocking_recv().ok_or(io::ErrorKind::UnexpectedEof)?.map_err(io::Error::other)?;
+                file.write_all(&piece)?;
+                left = left.saturating_sub(piece.len() as u64);
+            }
+            Ok(())
+        }))
+    });
+}
+
 /// Puts a file among the downloads under its name, or under one like it when that is taken. Until all of it is there it
 /// has another name: what is cut short is never taken for the file.
-pub fn save(name: &str, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<PathBuf> {
+fn save(name: &str, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<PathBuf> {
     let folder = downloads().ok_or(io::ErrorKind::NotFound)?;
     fs::create_dir_all(&folder)?;
     save_in(&folder, &named(name), fill)
@@ -198,7 +152,7 @@ fn came(path: &Path) {
 
 #[cfg(target_os = "macos")]
 fn came(path: &Path) {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let since = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap_or_default();
     let mark = format!("0081;{:x};Boite;", since.as_secs());
     let mut marks = std::process::Command::new("/usr/bin/xattr");
     let _ = marks.args(["-w", "com.apple.quarantine", &mark]).arg(path).output();
@@ -227,20 +181,6 @@ fn named(name: &str) -> String {
     let is_port = port.is_some_and(|port| matches!(port, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"));
     let name = if is_port || RESERVED.contains(&&*stem) { format!("_{name}") } else { name.into() };
     cut(&name, LONGEST)
-}
-
-/// A name of no more bytes than this, with its ending.
-pub fn cut(name: &str, most: usize) -> String {
-    let (stem, ending) = split(name);
-    let ending = if ending.len() < most / 2 { ending } else { "" };
-    let stem = if ending.is_empty() { name } else { stem };
-    let end = stem.floor_char_boundary(most - ending.len());
-    if end == stem.len() { name.into() } else { format!("{}{ending}", stem[..end].trim_end()) }
-}
-
-/// A name without its ending, and the ending with its dot.
-fn split(name: &str) -> (&str, &str) {
-    name.split_at(name.rfind('.').filter(|at| *at > 0).unwrap_or(name.len()))
 }
 
 fn free(folder: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {

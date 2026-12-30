@@ -269,7 +269,7 @@ impl App {
                 ctx.request_repaint();
             }
             Order::Begin(shown, prompt, asked) => self.begin_anew(shown, *prompt, *asked),
-            Order::Send(shown, prompt, _) if shown.draft().is_some() => self.begin(shown, *prompt),
+            Order::Send(shown, prompt, _) if shown.draft().is_some() => self.begin(ctx, shown, *prompt),
             Order::Send(shown, prompt, now) => {
                 let prompt = self.keep_early(shown, prompt, now)?;
                 self.timeline.go_to_end();

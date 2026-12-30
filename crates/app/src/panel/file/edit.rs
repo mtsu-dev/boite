@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
+    dialogs::{self, Place},
     folders,
     panel::files::split,
     sheet::{Look, Setter},
@@ -22,9 +23,7 @@ use egui::{
     Color32, Context, Event, Id, Key, Modifiers, Rect, Role, ScrollArea, Sense, Shape, TextBuffer, TextEdit,
     TextWrapMode, Ui, WidgetInfo, pos2, vec2,
 };
-use rfd::AsyncFileDialog;
 use std::{fs, io, path::Path};
-use tokio::runtime::Runtime;
 
 /// Also the name of the wish that `keys` sends.
 pub const SAVE: &str = "save";
@@ -108,14 +107,14 @@ impl File {
     /// Has the person say where, in the window their system has for it.
     fn take(&self, asks: &Asks, edit: Option<Shared>) {
         // It is made here, since some systems only show one from the thread of the window.
-        let place = AsyncFileDialog::new().set_file_name(split(&self.path).0).save_file();
+        let place = dialogs::place(split(&self.path).0.into());
         // The file itself is the truest copy of it, for as long as nothing was typed here.
         // A text of another machine is whole here already.
         let is_told = |edit: &Edit| edit.is_dirty() || asks.store.afar;
         let typed = edit.and_then(|edit| Some(edit.lock()).filter(|edit| is_told(edit)).map(|edit| edit.written()));
         let from = self.origin(asks);
-        asks.aside::<Self, _>(
-            move || copy(typed, from, Runtime::new().ok()?.block_on(place)?.path()).err(),
+        asks.later::<Self, _, _>(
+            move || async move { copied(typed, from, place.await?).await.err() },
             |pane, problem, _| pane.problem = problem.map(|problem| (REFUSED, problem.to_string())),
         );
     }
@@ -247,15 +246,19 @@ fn strip(ui: &mut Ui, set: &Setter, text: &str, ink: Color32, ways: &[(Text, &'s
 }
 
 /// The text as it is typed, or the file itself.
-#[expect(clippy::disallowed_methods, reason = "both are written the same way, and nobody reads them")]
-fn copy(typed: Option<String>, from: Option<Origin>, to: &Path) -> io::Result<()> {
-    if let Some(typed) = typed {
-        return fs::write(to, typed);
-    }
-    let from = match from.ok_or(io::ErrorKind::NotFound)? {
-        Origin::Disk(path) => path,
-        from @ Origin::Core(..) => return fs::write(to, from.read()?),
+async fn copied(typed: Option<String>, from: Option<Origin>, to: Place) -> io::Result<()> {
+    let bytes = match (typed, from) {
+        (Some(typed), _) => typed.into_bytes(),
+        #[cfg(not(target_arch = "wasm32"))]
+        (None, Some(Origin::Disk(from))) => return copy(&from, to.path()),
+        (None, from) => from.ok_or(io::ErrorKind::NotFound)?.read().await?,
     };
+    to.write(&bytes).await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[expect(clippy::disallowed_methods, reason = "both are written the same way, and nobody reads them")]
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
     // A copy begins by emptying the place it goes to.
     if to.exists() && from.canonicalize()? == to.canonicalize()? {
         return Ok(());
@@ -274,9 +277,8 @@ mod tests {
         let (from, to) = (folder.join("from.txt"), folder.join("to.txt"));
         let bytes = b"\xef\xbb\xbfcaf\xe9\r\n";
         fs::write(&from, bytes).unwrap();
-        let there = || Some(Origin::Disk(from.clone()));
-        copy(None, there(), &to).unwrap();
-        copy(None, there(), &folder.join(".").join("from.txt")).unwrap();
+        copy(&from, &to).unwrap();
+        copy(&from, &folder.join(".").join("from.txt")).unwrap();
         let read = [fs::read(&from).unwrap(), fs::read(&to).unwrap()];
         fs::remove_dir_all(&folder).unwrap();
         assert_eq!(read, [bytes, bytes]);

@@ -131,10 +131,15 @@ impl Road {
 impl Window<'_> {
     /// Goes up a page at a time until that is so.
     fn climb(&mut self, what: &str, done: impl Fn(&Window) -> bool) {
+        self.pages_until(Key::PageUp, what, done);
+    }
+
+    /// Goes a page at a time, up or down by that key, until that is so.
+    pub(super) fn pages_until(&mut self, key: Key, what: &str, done: impl Fn(&Window) -> bool) {
         let start = Instant::now();
         while !done(self) {
             assert!(start.elapsed() < STUCK, "never seen: {what}, in {:#?}", self.harness.root());
-            self.key(Modifiers::NONE, Key::PageUp);
+            self.key(Modifiers::NONE, key);
             let _ = self.woken.recv_timeout(Duration::from_millis(50));
             self.harness.step();
         }

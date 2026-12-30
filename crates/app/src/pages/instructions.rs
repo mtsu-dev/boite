@@ -127,11 +127,8 @@ pub fn show(form: &mut Form) {
     match store.facts.of::<settings::Set>().filter(|_| mine.sent.is_some()) {
         Some(Err(reason)) => (mine.sent, mine.refused) = (None, Some(reason.into())),
         // The settings have them by now.
-        Some(Ok(_)) => {
-            if mine.sent.take() == Some(true) {
-                mine.open = None;
-            }
-        }
+        Some(Ok(_)) if mine.sent.take() == Some(true) => mine.open = None,
+        Some(Ok(_)) => {}
         None => {}
     }
     head(form, &mut mine, edits);

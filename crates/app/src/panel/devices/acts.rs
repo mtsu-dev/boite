@@ -1,11 +1,11 @@
 //! What a person does on a device, one after the other. What only its live stream carries waits for that to play.
 
 use super::{Devices, Why};
-use crate::{panel::Asks, texts::Text};
+use crate::{panel::Asks, tasks::sleep, texts::Text};
 use api::mobiles::{
     Act, Clipboard, ClipboardParams, Copy, Film, Input, InputParams, MobileId, Playing, Stream, StreamParams,
 };
-use std::{thread, time::Duration};
+use std::time::Duration;
 
 const NOTHING: Text = Text("Nothing is selected on the device", "Rien n'est sélectionné sur l'appareil");
 const UNPLAYED: Text = Text(
@@ -104,8 +104,8 @@ impl Devices {
             }
             match film {
                 Ok((Playing::Live, _)) => pane.send(todo, device_id, asks),
-                Ok((Playing::Starting, _)) if tries > 0 => asks.aside::<Self, _>(
-                    || thread::sleep(STARTS),
+                Ok((Playing::Starting, _)) if tries > 0 => asks.later::<Self, _, _>(
+                    || sleep(STARTS),
                     move |pane, (), asks| {
                         if pane.device_run() == run {
                             pane.plays(todo, device_id, tries - 1, asks);

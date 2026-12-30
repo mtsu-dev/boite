@@ -1,6 +1,6 @@
 //! The ways to have a conversation out of the list, from the lightest, and the moment that one put off comes back at.
 
-use super::{aside, grave, item, line, told};
+use super::{aside, further, grave, item, line, told};
 use crate::{
     app::{Order, View},
     folders::end,
@@ -19,9 +19,7 @@ use api::{
     threads::{Archive, Pin, PinParams, Snooze, SnoozeParams, Thread},
 };
 use chrono::{DateTime, Datelike, Days, Local, NaiveDateTime, NaiveTime, Weekday};
-use egui::{
-    Frame, Id, Key, Margin, Modal, Rect, Response, Sense, StrokeKind, TextEdit, Ui, containers::menu::SubMenu, vec2,
-};
+use egui::{Frame, Id, Key, Margin, Modal, Rect, Response, Sense, StrokeKind, TextEdit, Ui, vec2};
 
 const DELETE_NAMED: Text = Text("Delete \"{}\"", "Supprimer « {} »");
 pub const SNOOZE: Text = Text("Hide until later", "Masquer jusqu'à plus tard");
@@ -110,7 +108,7 @@ pub(super) fn put_away(ui: &mut Ui, view: &View, (thread, right): (&Thread, bool
 /// The line that opens the moments a conversation can come back at.
 fn put_off(ui: &mut Ui, set: &Setter, thread: ThreadId, orders: &mut Vec<Order>) {
     let later = line(ui, set, Some(icon::ALARM), set.words.say(SNOOZE), Some(icon::CHEVRON_RIGHT));
-    SubMenu::new().show(ui, &later, |ui| moments(ui, set, thread, orders));
+    further(ui, set, &later, |ui| moments(ui, set, thread, orders));
 }
 
 /// The same under the button of a row.
@@ -139,7 +137,7 @@ pub(super) fn delete(ui: &mut Ui, view: &View, (thread, right): (&Thread, bool),
     let purged = words.after(days(view.store, "threadDeletionRetentionDays", 30), PURGED, PURGED_DAY);
     let purged = purged.map(|purged| format!("{} · {purged}", words.say(DELETED)));
     let delete = grave(ui, set, words.say(DELETE), (purged.as_deref(), right));
-    SubMenu::new().show(ui, &delete, |ui| {
+    further(ui, set, &delete, |ui| {
         if item(ui, set, icon::TRASH, &words.fill(DELETE_NAMED, &thread.title)) {
             orders.push(undo::delete(view, thread));
         }

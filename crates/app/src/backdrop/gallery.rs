@@ -2,14 +2,11 @@
 //! let go with the page.
 
 use super::{Page, Scenery, drawer};
-use crate::theme::Theme;
+use crate::{tasks, theme::Theme};
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions};
-use std::{
-    sync::{
-        Arc, Mutex,
-        mpsc::{Receiver, channel},
-    },
-    thread,
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{Receiver, channel},
 };
 
 /// Twice as many pixels as points.
@@ -27,14 +24,19 @@ type Held = Option<Arc<Mutex<Tiles>>>;
 impl Tiles {
     fn new(ctx: &Context, page: Page) -> Self {
         let ((gives, drawn), ctx) = (channel(), ctx.clone());
-        thread::spawn(move || {
-            for scene in Scenery::ALL {
-                if gives.send(drawer::small(scene, &page, SIZE)).is_err() {
-                    return;
+        let draws = tasks::Hand::new("scenes", move || {
+            move |scene| {
+                if gives.send(drawer::small(scene, &page, SIZE)).is_ok() {
+                    ctx.request_repaint();
                 }
-                ctx.request_repaint();
             }
         });
+        // It ends with the last of them.
+        if let Ok(hand) = &draws {
+            Scenery::ALL.into_iter().for_each(|scene| {
+                hand.give(scene);
+            });
+        }
         Self { page, there: Vec::new(), drawn }
     }
 }

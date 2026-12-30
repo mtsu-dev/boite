@@ -1,6 +1,8 @@
 //! What becomes of a box when the core answers, and of what waits there.
 
+mod again;
 mod devices;
+mod disk;
 
 use super::{written::item, *};
 use crate::{
@@ -91,9 +93,9 @@ fn what_is_sent_leaves_the_box_and_comes_back_when_nobody_took_it() {
 }
 
 #[test]
-fn what_is_sent_while_the_core_is_away_goes_once_it_is_back() {
+fn all_that_is_sent_while_the_core_is_away_goes_in_its_order() {
     let (folder, shown) = (Folder::new(), Shown::Thread(ThreadId::new()));
-    let mut drafts = Drafts::new(&folder.0);
+    let mut drafts = folder.next();
     let key = drafts.missing(shown).unwrap();
     drafts.hear(record(&key, 1, ""));
     for text in ["First", "Not that", "Say it better", "Last"] {
@@ -120,21 +122,21 @@ fn what_is_sent_while_the_core_is_away_goes_once_it_is_back() {
     goes(&mut drafts);
 
     // The window goes before the answer, and the next one has the same to send: the core takes each of them once.
-    drafts.leave();
-    drop(drafts);
-    let mut drafts = Drafts::new(&folder.0);
+    folder.leaves(&mut drafts);
+    let mut drafts = folder.next();
     assert_eq!(drafts.of(shown).text, "");
     let value = goes(&mut drafts);
     let kept = Record { value, ..record(&key, 2, "") };
     hears(&mut drafts, shown, Ok(PutAnswer { accepted: true, record: kept }));
     assert_eq!(waits(&mut drafts, shown), ["First", "Last"]);
+    folder.keeps(&mut drafts, 9.0);
     assert!(!folder.has_some());
 }
 
 #[test]
 fn what_was_taken_back_does_not_go_once_the_window_opens_again() {
     let (folder, shown) = (Folder::new(), Shown::Thread(ThreadId::new()));
-    let mut drafts = Drafts::new(&folder.0);
+    let mut drafts = folder.next();
     let key = drafts.missing(shown).unwrap();
     drafts.hear(record(&key, 1, ""));
     drafts.of(shown).send(item("Not that".into(), Vec::new()), false);
@@ -143,10 +145,9 @@ fn what_was_taken_back_does_not_go_once_the_window_opens_again() {
     hears(&mut drafts, shown, Err(link::away()));
     let id = drafts.of(shown).leaving[0].id.clone();
     drafts.of(shown).grant(Wish::Drop(id));
-    drafts.leave();
-    drop(drafts);
+    folder.leaves(&mut drafts);
 
-    let mut drafts = Drafts::new(&folder.0);
+    let mut drafts = folder.next();
     drafts.hear(answer(&key, 2, taken, true).unwrap().record);
     assert!(waits(&mut drafts, shown).is_empty());
     assert!(drafts.due(1.0).0.remove(0).1.value.is_none(), "the core hears of it");
@@ -367,6 +368,11 @@ fn the_first_draft_of_a_project_begins_where_another_device_wants() {
     assert_eq!((now.draft(), &*drafts.of(now).text), (Some(there), "Some words"));
     let next = drafts.vacant(here);
     assert!(next != first && next.draft() == Some(here), "what the core has under that name is the other one");
+
+    // What left before that was known is answered by the name it had.
+    drafts.of(now).sent = Some(Sent { number: 9, link: 0, revision: 2, input: Input::default(), now: None });
+    drafts.kept((first, 9), answer(&key, 2, None, true));
+    assert!(!drafts.waits() && drafts.is_vacant(first), "it stays in one place, and the next one can leave");
     drafts.hear(answer(&key, 3, None, true).unwrap().record);
     assert!(drafts.entries().is_empty(), "it was sent from there");
 }
@@ -402,6 +408,224 @@ fn what_leaves_for_a_core_that_is_slow_to_answer_waits_on_the_screen() {
     let written = drafts.get(shown).unwrap();
     assert_eq!([written.going(Some(&again)).count(), written.waits(Some(&again), None).len()], [0, 0]);
     assert_eq!(written.waits(Some(&again), Some(&[])).len(), 0, "it began, and the line was cut before the answer");
+}
+
+/// A message sent once the core was away, after it heard of its words as they were written.
+fn cut(drafts: &mut Drafts, shown: Shown) -> (Key, Problem) {
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 1, "Look here"));
+    let item = drafts.of(shown).leave();
+    drafts.of(shown).send(item, false);
+    let away = link::away();
+    assert_eq!(drafts.due(0.0).0.len(), 1);
+    assert!(hears(drafts, shown, Err(away.clone())).is_none(), "the window says itself that the machine is away");
+    (key, away)
+}
+
+fn left(drafts: &Drafts, shown: Shown) -> Vec<&str> {
+    drafts.get(shown).unwrap().waits(None, Some(&[])).iter().map(|item| &*item.text).collect()
+}
+
+/// What waits, and what is in the box.
+fn stands(drafts: &mut Drafts, shown: Shown) -> (String, String) {
+    (left(drafts, shown).join("|"), drafts.of(shown).text.clone())
+}
+
+#[test]
+fn what_is_sent_while_the_core_is_away_goes_once_it_is_back() {
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    let (key, _) = cut(&mut drafts, shown);
+    assert_eq!(stands(&mut drafts, shown), ("Look here".into(), "".into()), "it does not come back");
+
+    // The person is elsewhere when the core comes back.
+    drafts.again();
+    let (puts, _) = drafts.due(0.0);
+    assert_eq!(puts.len(), 1, "it goes, though it is not on screen");
+    let value = puts[0].1.value.clone();
+    let input = &value.as_ref().unwrap().input;
+    assert_eq!((&*input.text, &*input.queued[0].text, puts[0].1.expected_revision), ("", "Look here", 1));
+
+    // It heard, and went away before it could say so.
+    hears(&mut drafts, shown, Err(link::away()));
+    drafts.again();
+    drafts.missing(shown);
+    drafts.hear(answer(&key, 2, value, true).unwrap().record);
+    assert_eq!(left(&drafts, shown), ["Look here"], "once, and not twice");
+}
+
+/// What was sent came back in the box: the core had its words from before, as this window had written them down.
+#[test]
+fn words_that_the_core_got_as_it_went_away_do_not_come_back() {
+    let away = || link::away();
+    let writes = || {
+        let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+        let key = drafts.missing(shown).unwrap();
+        drafts.hear(Record { value: None, ..record(&key, 0, "") });
+        drafts.of(shown).text = "Look".into();
+        drafts.of(shown).typed(0.0);
+        assert_eq!(drafts.due(1.0).0.len(), 1);
+        (drafts, shown, key)
+    };
+    let sends = |drafts: &mut Drafts, shown| {
+        let item = drafts.of(shown).leave();
+        drafts.of(shown).send(item, false);
+        drafts.of(shown).text = "Then that".into();
+    };
+    let is_right = |drafts: &mut Drafts, shown| {
+        assert_eq!(stands(drafts, shown), ("Look".into(), "Then that".into()));
+        let input = drafts.due(0.0).0.remove(0).1.value.unwrap().input;
+        assert_eq!((&*input.text, input.queued.len()), ("Then that", 1));
+    };
+
+    // It got them, and nobody heard that it did.
+    let (mut drafts, shown, key) = writes();
+    hears(&mut drafts, shown, Err(away()));
+    sends(&mut drafts, shown);
+    drafts.again();
+    drafts.missing(shown);
+    drafts.hear(record(&key, 1, "Look"));
+    is_right(&mut drafts, shown);
+
+    // They were on their way as it went, and get there once it is back.
+    let (mut drafts, shown, key) = writes();
+    sends(&mut drafts, shown);
+    drafts.again();
+    let first = drafts.of(shown).unheard[0].number;
+    let next = drafts.due(0.0).0.remove(0).0;
+    drafts.kept((shown, first), Ok(PutAnswer { accepted: true, record: record(&key, 1, "Look") }));
+    drafts.kept(next, Ok(PutAnswer { accepted: false, record: record(&key, 1, "Look") }));
+    is_right(&mut drafts, shown);
+}
+
+/// The core had made a conversation of the first by then: the second began another one.
+#[test]
+fn what_is_sent_while_a_draft_becomes_a_conversation_goes_there() {
+    let (mut drafts, draft) = (Drafts::default(), Shown::draft_of(Some(ProjectId::new())));
+    let sends = |drafts: &mut Drafts, text: &str| {
+        let written = drafts.of(draft);
+        (written.text, written.asked) = (text.into(), true);
+        let item = written.leave();
+        written.send(item, false);
+        drafts.due(0.0).0.remove(0).1
+    };
+    let first = sends(&mut drafts, "First");
+    let key = first.key.clone();
+    hears(&mut drafts, draft, answer(&key, 1, first.value.clone(), true));
+    let second = sends(&mut drafts, "Second");
+    assert_eq!(second.expected_revision, 1);
+
+    let thread = ThreadId::new();
+    let mut made = record(&Key { section: Section::Inputs, id: thread.to_string() }, 1, "");
+    made.value.as_mut().unwrap().input.queued = first.value.unwrap().input.queued;
+    drafts.hear(made);
+    drafts.hear(Record { value: None, ..record(&key, 2, "") });
+    let gone = Record { value: None, ..record(&key, 2, "") };
+    hears(&mut drafts, draft, Ok(PutAnswer { accepted: false, record: gone }));
+    assert!(drafts.is_vacant(draft), "no other conversation begins");
+    assert_eq!(left(&drafts, Shown::Thread(thread)), ["First", "Second"]);
+    assert_eq!(drafts.due(0.0).0.len(), 1, "the core is to hear of it there");
+}
+
+/// The core made the conversation just before it heard that the second one was deleted: that one went after the first.
+#[test]
+fn what_is_deleted_as_its_draft_becomes_a_conversation_stays_away() {
+    let (mut drafts, draft) = (Drafts::default(), Shown::draft_of(Some(ProjectId::new())));
+    let key = drafts.missing(draft).unwrap();
+    for text in ["First", "Second"] {
+        drafts.of(draft).send(item(text.into(), Vec::new()), false);
+    }
+    let value = drafts.due(0.0).0.remove(0).1.value;
+    hears(&mut drafts, draft, answer(&key, 1, value.clone(), true));
+    let second = drafts.of(draft).queued[1].id.clone();
+    drafts.of(draft).grant(Wish::Drop(second));
+    let thread = ThreadId::new();
+    let mut made = record(&Key { section: Section::Inputs, id: thread.to_string() }, 1, "");
+    made.value.as_mut().unwrap().input.queued = value.unwrap().input.queued;
+    drafts.hear(made);
+    let queued = &drafts.of(Shown::Thread(thread)).queued;
+    assert_eq!(queued.iter().map(|item| &*item.text).collect::<Vec<_>>(), ["First"]);
+}
+
+#[test]
+fn each_draft_that_becomes_a_conversation_is_told() {
+    let (mut drafts, mut all) = (Drafts::default(), Vec::new());
+    for text in ["One", "Other"] {
+        let draft = Shown::draft_of(Some(ProjectId::new()));
+        let written = drafts.of(draft);
+        (written.text, written.asked) = (text.into(), true);
+        let item = written.leave();
+        written.send(item, false);
+        let value = drafts.due(0.0).0.remove(0).1.value;
+        drafts.of(draft).text = format!("{text} more");
+        all.push((draft, ThreadId::new(), value.unwrap().input.queued));
+    }
+    for (_, thread, queued) in &all {
+        let mut made = record(&Key { section: Section::Inputs, id: thread.to_string() }, 1, "");
+        made.value.as_mut().unwrap().input.queued = queued.clone();
+        drafts.hear(made);
+    }
+    let (first, last) = (all[0].1, all[1].1);
+    assert_eq!(drafts.begun(|id| id == last), Some((all[1].0, last)), "the other is not known yet");
+    assert_eq!(drafts.begun(|_| true), Some((all[0].0, first)));
+    assert_eq!(drafts.begun(|_| true), None);
+    drafts.goes_on(all[0].0, Shown::Thread(first));
+    assert_eq!(stands(&mut drafts, Shown::Thread(first)), ("One".into(), "One more".into()));
+    assert_eq!(drafts.due(1.0).0.len(), 1, "the core is to hear of it, on screen or not");
+}
+
+#[test]
+fn what_waits_for_a_core_that_is_away_can_be_changed_or_dropped() {
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    cut(&mut drafts, shown);
+    let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).due = Some(0.0);
+    assert_eq!(drafts.stays(0.0), Some(written::ALONE), "nothing leaves, and the disk has it soon");
+    assert!(drafts.stays(written::ALONE).is_none() && !drafts.waits(), "it is asked once");
+    drafts.of(shown).grant(Wish::Change(id));
+    assert!(left(&drafts, shown).is_empty() && drafts.of(shown).text == "Look here");
+    drafts.of(shown).let_go();
+    assert_eq!(drafts.of(shown).leaving[0].text, "Look here");
+
+    let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).grant(Wish::Drop(id));
+    assert!(left(&drafts, shown).is_empty());
+
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    cut(&mut drafts, shown);
+    let id = drafts.of(shown).leaving[0].id.clone();
+    drafts.of(shown).grant(Wish::Drop(id));
+    assert!(left(&drafts, shown).is_empty());
+}
+
+#[test]
+fn what_is_sent_while_the_core_is_away_is_there_in_the_next_window() {
+    let (mut drafts, shown) = (Drafts::default(), Shown::Thread(ThreadId::new()));
+    let (key, _) = cut(&mut drafts, shown);
+    drafts.of(shown).text = "And there".into();
+    drafts.of(shown).typed(0.0);
+    assert!(drafts.holds(1.0, true).is_err_and(|due| due.is_some()), "not at each letter");
+    let held = drafts.holds(2.0, true).unwrap();
+    assert!(drafts.holds(9.0, true).is_err_and(|due| due.is_none()), "nothing changed since");
+    let held: Vec<Held> = serde_json::from_str(&serde_json::to_string(&held.held).unwrap()).unwrap();
+
+    let mut next = Drafts::default();
+    next.held(held);
+    assert_eq!(stands(&mut next, shown), ("Look here".into(), "And there".into()));
+    next.hear(record(&key, 1, "Look here"));
+    assert_eq!(next.of(shown).text, "And there", "what was sent is in the box no more");
+    let value = next.due(0.0).0.remove(0).1.value;
+    assert_eq!(value.as_ref().unwrap().input.queued.len(), 1);
+    hears(&mut next, shown, answer(&key, 2, value, true));
+    assert!(next.holds(3.0, false).unwrap().held.is_empty(), "the core has all of it, which is written down at once");
+}
+
+#[test]
+fn what_leaves_no_trace_is_not_kept_for_the_next_window() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Unsent(Unsent::private()));
+    (written.text, written.private) = ("Between us".into(), true);
+    written.typed(0.0);
+    assert!(drafts.holds(9.0, true).is_err_and(|due| due.is_none()));
 }
 
 fn picture(id: &str) -> Named {
@@ -458,6 +682,20 @@ fn what_cannot_leave_yet_is_written_down_with_its_own_pictures() {
     assert_eq!(written.whole(), "[Image 1] one\n[Image 2] two");
 }
 
+/// The line was cut before the core said where its conversation goes, and another was sent meanwhile: it went after that
+/// one, and was in the box as well.
+#[test]
+fn what_was_to_have_its_conversation_first_waits_once_and_before_what_was_sent_since() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Thread(ThreadId::new()));
+    let first = item("one".into(), Vec::new());
+    written.hold(&first);
+    written.send_held(item("two".into(), Vec::new()));
+    written.send_held(first);
+    assert_eq!(written.leaving.iter().map(|item| &*item.text).collect::<Vec<_>>(), ["one", "two"]);
+    assert_eq!(written.whole(), "");
+}
+
 #[test]
 fn a_prompt_that_was_erased_in_the_box_waits_again_when_another_comes_back() {
     let mut drafts = Drafts::default();
@@ -491,6 +729,20 @@ fn a_file_that_is_a_picture_after_all_moves_the_caret_with_the_names() {
     assert_eq!((&*written.text, caret), ("[Image 10] \u{e9} [Image 1] ", written.text.len()));
 }
 
+#[test]
+fn a_prompt_whose_place_is_gone_is_one_like_any_other() {
+    let mut drafts = Drafts::default();
+    let written = drafts.of(Shown::Thread(ThreadId::new()));
+    let message = MessageId::new();
+    for (place, stays) in [(Some(message), true), (None, false)] {
+        written.text = "Said better".into();
+        let item = written.replace(message);
+        written.not_replaced(place, item);
+        assert_eq!((written.text.as_str(), written.instead.is_some()), ("Said better", stays));
+        written.clear();
+        written.instead = None;
+    }
+}
 /// A folder of the window, which goes with this.
 struct Folder(PathBuf);
 
@@ -499,9 +751,16 @@ impl Folder {
         Self(std::env::temp_dir().join(format!("boite-drafts-{}", ThreadId::new())))
     }
 
+    /// One where nothing can be written: a folder is where the vault first writes the whole.
+    fn full(&self) -> PathBuf {
+        let folder = self.0.join("full");
+        fs::create_dir_all(folder.join("unsent.new.json/in")).unwrap();
+        folder.join("unsent.json")
+    }
+
     /// Whether something waits there for the next window.
     fn has_some(&self) -> bool {
-        self.0.join("window-unsaved.json").exists()
+        self.unsent().exists()
     }
 }
 
@@ -524,12 +783,12 @@ fn what_the_core_does_not_take_is_there_for_the_next_window_until_it_does() {
     written.send(item("One that was to wait".into(), Vec::new()), false);
     written.typed(0.0);
     drafts.due(1.0);
-    assert!(!folder.has_some(), "the core may still take it");
     hears(&mut drafts, shown, Err(refusal("too much")));
+    folder.keeps(&mut drafts, 1.0);
 
     // This window is gone without a word, and so is the next one, before the core is there.
-    drop(Drafts::new(&folder.0));
-    let mut drafts = Drafts::new(&folder.0);
+    drop(folder.next());
+    let mut drafts = folder.next();
     let written = drafts.of(shown);
     let whole = "One that was to wait\n[Image 1] Begun, then a long [Image 2] thought";
     assert_eq!((&*written.text, assets(written)), (whole, vec!["a".into(), "b".into()]));
@@ -546,12 +805,14 @@ fn what_the_core_does_not_take_is_there_for_the_next_window_until_it_does() {
     );
     let both = format!("[Image 1] Elsewhere\n{whole}");
     assert_eq!(drafts.of(shown).text, both);
+    folder.keeps(&mut drafts, 1.0);
     assert!(folder.has_some());
     let (mut puts, _) = drafts.due(1.0);
     let record = Record { value: puts.remove(0).1.value, ..record(&key, 6, "") };
     hears(&mut drafts, shown, Ok(PutAnswer { accepted: true, record }));
+    folder.keeps(&mut drafts, 3.0);
     assert!(!folder.has_some());
-    assert!(Drafts::new(&folder.0).unsent().is_empty());
+    assert!(folder.next().unsent().is_empty());
 }
 
 #[test]
@@ -563,22 +824,24 @@ fn a_window_that_goes_leaves_no_trace_of_what_is_private_or_deleted() {
     for shown in [private, deleted] {
         drafts.missing(shown);
         drafts.of(shown).text = "Between us".into();
-        drafts.leave();
+        folder.leaves(&mut drafts);
         assert_eq!(folder.has_some(), shown == deleted);
         drafts.due(0.0);
         let data = (shown == deleted).then(|| json!({ "reason": "thread-deleted" }));
         hears(&mut drafts, shown, Err(Problem { data, ..refusal("no") }));
+        folder.keeps(&mut drafts, 1.0);
         assert!(!folder.has_some());
     }
     drafts.of(own).text = "Up to the last letter".into();
-    drafts.leave();
+    folder.leaves(&mut drafts);
     let project = ProjectId::new();
     drafts.missing(Shown::Draft(project));
     drafts.of(Shown::Draft(project)).text = "A conversation to come".into();
     drafts.of(Shown::Draft(project)).typed(0.0);
     drafts.due(1.0);
     hears(&mut drafts, Shown::Draft(project), Err(refusal("no")));
-    let mut next = Drafts::new(&folder.0);
+    folder.keeps(&mut drafts, 3.0);
+    let mut next = folder.next();
     assert_eq!(next.of(own).text, "Up to the last letter");
     assert_eq!(next.of(Shown::Draft(project)).text, "A conversation to come");
     assert!(next.of(private).is_blank());
@@ -604,27 +867,34 @@ fn what_a_core_takes_too_long_to_answer_for_is_on_the_disk() {
     assert_eq!(drafts.due(1.0).0.len(), 1);
     let next = drafts.due(2.0).1.unwrap();
     assert!((0.1..5.0).contains(&next), "nobody would look before {next}");
+    folder.keeps(&mut drafts, 2.0);
     assert!(!folder.has_some(), "it has yet to answer");
     drafts.due(2.0 + next);
-    assert_eq!(Drafts::new(&folder.0).of(shown).text, "Begun, then a long thought");
+    folder.keeps(&mut drafts, 2.0 + next);
+    assert_eq!(folder.next().of(shown).text, "Begun, then a long thought");
     // The person goes on, and the core still says nothing.
     drafts.of(shown).text.push_str(" and its end");
     drafts.of(shown).typed(10.0);
     drafts.due(20.0);
-    let mut next = Drafts::new(&folder.0);
+    folder.keeps(&mut drafts, 20.0);
+    let mut next = folder.next();
     assert_eq!(next.of(shown).text, "Begun, then a long thought and its end");
     assert_eq!(next.of(shown).began(), Some(Time(5)), "no question that came since is what it answers");
 
     // What is erased does not come back, be it all of it.
     drafts.of(shown).clear();
     drafts.due(30.0);
-    assert_eq!(Drafts::new(&folder.0).of(shown).text, "");
+    folder.keeps(&mut drafts, 30.0);
+    assert_eq!(folder.next().of(shown).text, "");
     drafts.of(shown).text = "Begun again".into();
     hears(&mut drafts, shown, Err(refusal("too much")));
+    folder.keeps(&mut drafts, 35.0);
     assert!(folder.has_some());
     drafts.of(shown).text = "Begun".into();
     drafts.of(shown).typed(40.0);
-    assert!(drafts.due(41.0).0.is_empty() && !folder.has_some(), "the core has that already");
+    assert!(drafts.due(41.0).0.is_empty());
+    folder.keeps(&mut drafts, 41.0);
+    assert!(!folder.has_some(), "the core has that already");
 }
 
 #[test]
@@ -638,7 +908,8 @@ fn what_is_written_before_an_answer_waits_for_the_disk_from_then_on() {
     drafts.kept(letter, Ok(PutAnswer { accepted: true, record }));
     drafts.due(3.5);
     drafts.due(4.5);
-    assert_eq!(Drafts::new(&folder.0).of(shown).text, "A long thought and its end");
+    folder.keeps(&mut drafts, 4.5);
+    assert_eq!(folder.next().of(shown).text, "A long thought and its end");
 }
 
 #[test]
@@ -674,11 +945,11 @@ fn an_answer_to_a_question_is_kept_until_it_is_taken() {
     let given = drafts.of(shown).answer();
     assert!(drafts.of(shown).is_empty());
     // The window is gone before the core says that it has it.
-    drafts.leave();
-    assert_eq!(Drafts::new(&folder.0).of(shown).text, "A long answer");
+    folder.leaves(&mut drafts);
+    assert_eq!(folder.next().of(shown).text, "A long answer");
     drafts.of(shown).freed(&given.id);
-    drafts.leave();
-    assert_eq!(Drafts::new(&folder.0).of(shown).text, "", "it was taken");
+    folder.leaves(&mut drafts);
+    assert_eq!(folder.next().of(shown).text, "", "it was taken");
 }
 
 #[test]
@@ -686,53 +957,82 @@ fn what_cannot_be_read_is_set_apart_and_the_rest_comes_back() {
     let folder = Folder::new();
     let words = Words::of("fr");
     let (mut drafts, shown) = alone(&folder, "Up to the last letter");
-    drafts.leave();
+    folder.leaves(&mut drafts);
     assert!(drafts.trouble(words).is_empty());
-    let file = folder.0.join("window-unsaved.json");
-    let mut all: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let mut all: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(folder.unsent()).unwrap()).unwrap();
     all.push(json!({ "key": "of a later version" }));
     let whole = serde_json::to_vec(&all).unwrap();
     for (at, bytes) in [(1, &*whole), (2, b"[{")] {
-        fs::write(&file, bytes).unwrap();
-        let mut next = Drafts::new(&folder.0);
-        let place = folder.0.join(format!("window-unsaved.unread-{at}.json"));
+        fs::write(folder.unsent(), bytes).unwrap();
+        let mut next = folder.next();
+        let place = folder.0.join(format!("unsent.unread-{at}.json"));
         assert_eq!(fs::read(&place).unwrap(), bytes);
         let said = next.trouble(words);
         assert!(said.len() == 1 && said[0].contains(&place.display().to_string()), "{said:?}");
+        assert!(folder.next().trouble(words).is_empty(), "it was said");
         assert_eq!(next.of(shown).text, if at == 1 { "Up to the last letter" } else { "" });
-        assert_eq!(folder.has_some(), at == 1);
-    }
-    // One that takes nothing says so once.
-    fs::create_dir_all(folder.0.join("window-unsaved.new.json/full")).unwrap();
-    let (mut drafts, _) = alone(&folder, "Nowhere to go");
-    for told in [1, 0] {
-        drafts.leave();
-        assert_eq!(drafts.trouble(words).len(), told);
     }
 }
 
 #[test]
-fn a_disk_that_fails_in_the_end_is_told_of_and_asked_again() {
+fn a_disk_that_fails_is_told_of_once_and_asked_again() {
     let (folder, words) = (Folder::new(), Words::of("fr"));
     let (mut drafts, shown) = alone(&folder, "Up to the last letter");
     drafts.due(1.0);
-    // Nothing takes the place of this one.
-    let file = folder.0.join("window-unsaved.json");
-    fs::create_dir_all(file.join("full")).unwrap();
     hears(&mut drafts, shown, Err(refusal("no")));
-    assert!(drafts.trouble(words).is_empty(), "it is on its way");
-    let looks = drafts.due(2.0).1.unwrap();
-    drafts.due(2.0 + looks);
-    assert_eq!(drafts.trouble(words).len(), 1);
-    drafts.due(20.0);
-    drafts.due(30.0);
-    assert!(drafts.trouble(words).is_empty(), "it was said");
-    fs::remove_dir_all(&file).unwrap();
-    drafts.due(40.0);
-    assert!(file.is_file());
-    drafts.due(50.0);
-    assert_eq!(drafts.due(60.0).1, None);
-    assert_eq!(Drafts::new(&folder.0).of(shown).text, "Up to the last letter");
+    // Nothing takes the place of this one.
+    let new = folder.0.join("unsent.new.json");
+    fs::create_dir_all(new.join("full")).unwrap();
+    let mut told = Vec::new();
+    for at in 1..30 {
+        if let Ok(keep) = drafts.holds(f64::from(at), false) {
+            assert!(!disk::wait(keep.write(&folder.unsent())));
+        }
+        told.extend(drafts.trouble(words));
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
+    fs::remove_dir_all(&new).unwrap();
+    folder.keeps(&mut drafts, 40.0);
+    assert_eq!(drafts.holds(60.0, false).err(), Some(None), "nothing is left to write");
+    assert_eq!(folder.next().of(shown).text, "Up to the last letter");
+}
+
+/// The app of before had a file of its own for words that the core did not take.
+#[test]
+fn what_the_app_of_before_left_comes_back_once() {
+    let folder = Folder::new();
+    let words = Words::of("fr");
+    let [shown, emptied] = [(); 2].map(|()| Shown::Thread(ThreadId::new()));
+    let waits = |text| serde_json::to_value(item(text, Vec::new())).unwrap();
+    let (known, sent) = (waits("Waits there".into()), waits("Sent".into()));
+    let mut base = serde_json::to_value(record(&key(shown).unwrap(), 4, "Begun")).unwrap();
+    base["value"]["input"]["queued"] = json!([known]);
+    let mut value = base["value"].clone();
+    value["input"]["text"] = json!("Begun, then a long thought");
+    value["input"]["queued"] = json!([known, sent]);
+    let went = json!([[4, base["value"]["input"]]]);
+    let all = json!([
+        { "key": key(shown), "base": base, "value": value, "went": went },
+        { "key": key(emptied), "base": record(&key(emptied).unwrap(), 2, "Erased since"), "value": null },
+        { "key": "of a later version" },
+    ]);
+    fs::create_dir_all(&folder.0).unwrap();
+    fs::write(folder.old(), all.to_string()).unwrap();
+    for is_first in [true, false] {
+        let mut next = folder.next();
+        assert!(!folder.old().exists());
+        assert_eq!(next.trouble(words).len(), usize::from(is_first));
+        let written = next.of(shown);
+        assert_eq!(written.text, "Begun, then a long thought");
+        assert_eq!((&*written.queued[0].text, &*written.leaving[0].text), ("Waits there", "Sent"));
+        assert_eq!((written.queued.len(), written.leaving.len()), (1, 1));
+        assert!(next.of(emptied).is_blank() && next.of(emptied).changed(), "the core has yet to hear of it");
+    }
+    assert_eq!(fs::read_to_string(folder.0.join("window-unsaved.unread.json")).unwrap(), all.to_string());
+    // One that cannot be read stays, and is told.
+    fs::create_dir(folder.old()).unwrap();
+    let said = folder.next().trouble(words);
+    assert!(said.len() == 1 && said[0].contains("window-unsaved.json"), "{said:?}");
 }
 
 fn put(drafts: &mut Drafts, revision: u64, key: &Key) -> Record {
@@ -764,6 +1064,22 @@ fn files_given_on_two_devices_are_all_there() {
     written.take_out(numbers[0], 0);
     drafts.hear(pictured(&key, 3, "[Image 1] [Image 2] too ", &["a", "b"]));
     assert_eq!(assets(drafts.of(shown)), ["b", "c"]);
+}
+
+/// It was sent there and taken back while this window waited for an answer: it was taken for one that the person took out
+/// here.
+#[test]
+fn a_file_that_leaves_and_comes_back_is_there() {
+    let shown = Shown::Thread(ThreadId::new());
+    let mut drafts = Drafts::default();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(pictured(&key, 1, "", &["a"]));
+    drafts.of(shown).text = "Here".into();
+    drafts.of(shown).typed(0.0);
+    put(&mut drafts, 2, &key);
+    drafts.hear(record(&key, 2, ""));
+    drafts.hear(pictured(&key, 3, "", &["a"]));
+    assert_eq!(assets(drafts.of(shown)), ["a"]);
 }
 
 #[test]
@@ -812,8 +1128,8 @@ fn a_draft_that_was_emptied_is_no_text_that_cannot_be_read() {
     drafts.of(shown).typed(0.0);
     let kept = put(&mut drafts, 1, &key);
     drafts.of(shown).clear();
-    drafts.leave();
-    let mut next = Drafts::new(&folder.0);
+    folder.leaves(&mut drafts);
+    let mut next = folder.next();
     assert!(next.trouble(Words::of("fr")).is_empty());
     // The core has it after all.
     next.hear(kept);
@@ -936,8 +1252,7 @@ fn pictures_that_came_from_elsewhere_are_weighed_first() {
     assert!(matches!(written.next(), Next::Give(files) if files.is_empty()));
 
     // The core keeps no box of what leaves no trace: nothing is waited for.
-    let mut written = Written::default();
-    written.private = true;
+    let mut written = Written { private: true, ..Written::default() };
     read_in(&mut written, 1);
     written.bring(vec![File::known(picture("one"))]);
     assert!(matches!(written.next(), Next::Weigh(files) if files.len() == 1));

@@ -113,7 +113,7 @@ impl Window<'_> {
     }
 
     /// What a copy takes now.
-    fn takes_away(&mut self) -> String {
+    pub(super) fn takes_away(&mut self) -> String {
         self.harness.event(Event::Copy);
         self.copied()
     }

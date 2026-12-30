@@ -5,18 +5,15 @@ use crate::{
     panel::{Asks, Heard, Surface},
     pictures,
     store::News,
+    tasks::{self, sleep},
 };
-use api::{ThreadId, browser::Page};
+use api::{ThreadId, browser::Page, core::Endpoint};
 use client::pictures::{Pictures, Said};
 use egui::ColorImage;
 use std::time::Duration;
-use tokio::{
-    runtime::Builder,
-    sync::{
-        oneshot::{self, Receiver, Sender},
-        watch,
-    },
-    time::sleep,
+use tokio::sync::{
+    oneshot::{self, Receiver, Sender},
+    watch,
 };
 
 /// How long a page may wait for its picture, before it is known to be the last one with another title.
@@ -68,25 +65,33 @@ pub(super) fn follow(path: String, (run, wide): (u64, u32), asks: &Asks) -> Opti
     let viewer = Viewer { thread: asks.thread, of: asks.of.clone(), run };
     let (held, gone) = oneshot::channel();
     let (wide, mut wider) = watch::channel(wide);
-    asks.link.along(move |tell| {
-        let Ok(runtime) = Builder::new_current_thread().enable_all().build() else { return };
-        runtime.block_on(async {
-            let read = async {
-                if let Ok(stream) = Pictures::open(&end.host, end.port, &path).await {
-                    read(stream, &viewer, tell, &mut wider).await?;
-                }
-                Some(())
-            };
-            let over = tokio::select! {
-                over = read => over,
-                _ = gone => None,
-            };
-            if over.is_some() {
-                tell(viewer.hears(None, oneshot::channel().0));
+    let tell = asks.link.newsman();
+    tasks::later(move || async move {
+        let read = async {
+            if let Ok(stream) = open(&end, &path).await {
+                read(stream, &viewer, &tell, &mut wider).await?;
             }
-        });
+            Some(())
+        };
+        let over = tokio::select! {
+            over = read => over,
+            _ = gone => None,
+        };
+        if over.is_some() {
+            tell(viewer.hears(None, oneshot::channel().0));
+        }
     });
     Some(Held { _held: held, wide })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn open(end: &Endpoint, path: &str) -> anyhow::Result<Pictures> {
+    Pictures::open(&end.host, end.port, path).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn open(_: &Endpoint, path: &str) -> anyhow::Result<Pictures> {
+    Pictures::open(&crate::browser::origin(), path).await
 }
 
 /// Until the core ends it, or `None` when nobody looks any more.

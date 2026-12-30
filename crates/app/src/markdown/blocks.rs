@@ -4,7 +4,8 @@ use super::{ITEM_GAP, Reader, is_inline, plain};
 use crate::{
     app::Order,
     lit::Ends,
-    sheet::{Act, Setter, Sheet},
+    phone,
+    sheet::{Act, Setter, Sheet, meta},
     texts::COPY,
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     tint::{Marked, language},
@@ -98,13 +99,22 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         let mut format = Theme::text(Face::Mono, TEXT_META, set.theme.code_ink);
         format.line_height = Some(22.6);
         let named = named.split([' ', ',', '{']).next().filter(|named| !named.is_empty());
+        // The button of a phone is always there. A first line that would go under it begins below.
+        let (mut down, mut alone) = (0.0, 0.0);
+        if phone::is_on(set.ctx) {
+            let first = set.text(code.lines().next().unwrap_or_default(), format.clone(), f32::INFINITY).size().x;
+            alone = 15.0 + first + meta(set, set.words.say(COPY), set.theme.muted).size().x + 26.0;
+            if alone > width {
+                (down, alone) = (24.0, 0.0);
+            }
+        }
         let mut said = Sheet::default();
-        let place = pos2(15.0, 13.0);
+        let place = pos2(15.0, 13.0 + down);
         let size =
             said.code(set, place, (code.clone(), Marked::default()), language("", named), (format, width - 30.0));
-        let width = self.filled(size.x + 30.0, width);
+        let width = self.filled((size.x + 30.0).max(alone), width);
         let mut sheet = Sheet::default();
-        let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, size.y + 26.0));
+        let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, size.y + 26.0 + down));
         sheet.fill(ground, RADIUS_MD, set.theme.code, set.theme.border);
         sheet.place(&said, Vec2::ZERO);
         worded(set, &mut sheet, 21.0, [(set.words.say(COPY), Act::Does(Order::Copy(code)))]);
@@ -188,5 +198,5 @@ pub(super) fn worded(
     for (name, act) in tools {
         right = aside.word(set, (right, middle), None, (name, name), act) - 4.0;
     }
-    sheet.aside(Rect::from_min_size(Pos2::ZERO, sheet.size), aside);
+    sheet.tools(set, Rect::from_min_size(Pos2::ZERO, sheet.size), aside);
 }

@@ -42,8 +42,12 @@ impl Window<'_> {
     fn rises(&mut self, text: &str) {
         let first = self.strength(text).unwrap_or_else(|| panic!("{text} never came"));
         assert_eq!(first < 1.0, !self.is_still(), "{text} is there with {first} of its strength");
-        self.harness.run_steps(5);
-        assert_eq!(self.strength(text), Some(1.0), "{text} is still on its way");
+        // The answer may say it too, and rises a little after the question.
+        let is_there = (0..30).any(|_| {
+            self.harness.step();
+            self.strength(text) == Some(1.0)
+        });
+        assert!(is_there, "{text} is still on its way");
     }
 
     #[track_caller]

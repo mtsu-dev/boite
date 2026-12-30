@@ -602,22 +602,24 @@ core behind it; both are skipped. A registration that fails is one
 
 ## What is cached, and what never is
 
-Each build uses `boite-ui-v8-<build id>`, where the build ID hashes the asset
+Each build uses `boite-ui-v9-<build id>`, where the build ID hashes the asset
 filenames. Vite stamps it into `dist/sw.js` before compression. Activation
 removes the older `boite-ui-` caches with their hashed assets, but for the last
 one: a phone whose core takes more than 100 ms to answer opens on the shell it
 has, so after an update that page still asks for files that the core no longer
-has. Other applications' caches are left alone. Development uses unstamped `boite-ui-v8`.
+has. Other applications' caches are left alone. Development uses unstamped `boite-ui-v9`.
 
 | Request | Rule |
 |---|---|
-| a navigation | network first, the precached shell after 100 ms |
+| a navigation | network first, the precached shell after 100 ms; `/window.html`, the [window as a page](rust.md#the-window-as-a-page), falls back to its own copy |
 | `/assets/` | cache first, then the cache of the build before, stored on its first whole 200 |
 | `/fonts/`, `/icons/` | cache first |
 | `/rpc` | never cached |
 | anything carrying an `upgrade: websocket` header | never cached |
 | `/sw.js` | never cached |
 | `/manifest.webmanifest` | never cached |
+
+`/window.html` is never precached: the page writes its own copy into the cache of the build once it runs.
 
 Live conversation state stays on the socket. The worker and manifest must be
 revalidated so a new build can replace cached assets.
@@ -677,7 +679,8 @@ its agents still work, a mochi's quiet wake
 requests and questions notify whichever thread asks. A desktop toast follows
 the same rule, from `notifiesOnFinish` in the contracts. A click opens the
 conversation, preserving an existing page and its drafts. With no page open,
-the worker opens `/?thread=<id>`: the page's own core opens that thread as it
+the worker opens `/?thread=<id>`, or `/window.html?thread=<id>` when it was the window
+that had the pushes turned on, which leaves `/home` in the cache `boite-notify` to say so: the page's own core opens that thread as it
 boots, in place of the new-thread draft, and does not wait for other
 remembered machines to connect. The worker only opens
 URLs on its own origin. Enable notifications from the machine's own page, not

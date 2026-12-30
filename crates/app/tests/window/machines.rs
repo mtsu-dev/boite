@@ -1,6 +1,12 @@
 //! A window that speaks to two machines or more, each with a real core.
 
-use super::{Core, Window, opens_at, program, run, told::Desk};
+use super::{
+    Core, Window,
+    composer::{give, send_with},
+    opens_at, program, run,
+    told::Desk,
+    unlost::types,
+};
 use api::{Empty, devices, group};
 use app::notices::Heard;
 use client::Client;
@@ -245,6 +251,12 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.write("Sent from the tunnel");
     window.see("Waiting for Attic");
     assert_eq!(window.text(), "");
+    // A file waits as the words do.
+    fs::write(core.folder.join("site/notes.md"), "# Notes").unwrap();
+    give(&mut window, &core, "notes.md");
+    types(&mut window, "Read them");
+    send_with(&mut window, "notes.md");
+    window.see("Read them");
     // What was said stays, and the first one goes on.
     window.see("Hello from there");
     window.click("Here");
@@ -280,6 +292,9 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.until("the new one", |_| other.threads().iter().any(|thread| thread.title.contains("A new one")));
     window.click("There");
     window.until("what was sent, and its answer", |window| window.query_all(said("Sent from the tunnel")).count() == 2);
+    window.until("the file with its words", |window| {
+        ["Read them", "notes.md"].iter().all(|said| window.query_all_by_label_contains(said).next().is_some())
+    });
     window.gone("Stop");
     window.ask("Back again");
     assert!(window.harness.query_by_label_contains("Not this one").is_none());

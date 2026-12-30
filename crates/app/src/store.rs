@@ -19,7 +19,7 @@ use crate::{
     facts::Facts,
     habits::{Control, Hidden},
     incidents::Register,
-    kept::{Reading, copy::Copied},
+    kept::{Reading, copy::Copied, talks::Talked},
     mochis::{Mochi, moves::Moves},
     order::spoken,
     panel::{Asides, Typed},
@@ -83,7 +83,7 @@ pub struct Store {
     /// What the core is on, by its name.
     pub machine: String,
     pub os: String,
-    /// It is not this computer: its paths are read there, and never here.
+    /// It is not this computer, or this is a page: its paths are read there, and never here.
     pub afar: bool,
     /// What that core has and another may not, as it said when the window came to it.
     pub features: Map<String, Value>,
@@ -191,6 +191,7 @@ pub struct Store {
     pub targets: Option<(ThreadId, Option<Targets>)>,
     /// What the window keeps of these lists, for when the machine is away.
     pub copied: Copied,
+    pub talked: Talked,
     /// The conversation on screen.
     pub open: Option<Conversation>,
     /// What was spent today, once it was asked for. It stays until the core says it again.

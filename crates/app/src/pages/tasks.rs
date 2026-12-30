@@ -138,12 +138,16 @@ fn overview(form: &mut Form, seat: Seat) {
     let said = set.line(words.say(said), Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
     form.card("", |form| {
         let small = |text: &str| set.line(text, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
-        let place = form.room(80.0);
+        let mut place = form.room(80.0);
         let mut left = place.left();
         for (name, value, under) in totals {
             let value = set.line(value, Theme::text(Face::Title, TOTAL, theme.foreground), f32::INFINITY);
             let (name, under) = (small(name), small(&under));
             let wide = name.size().x.max(value.size().x).max(under.size().x);
+            if left > place.left() && left + wide > place.right() {
+                place = form.more(60.0);
+                left = place.left();
+            }
             let mut at = pos2(left, place.top() + 4.0);
             for (galley, ink) in [(name, theme.muted), (value, theme.foreground), (under, theme.muted)] {
                 let below = galley.size().y + 4.0;

@@ -1,15 +1,14 @@
 //! Reads the dictionaries of the system, beside the window: they take a moment to open, and to say what is meant.
 
 #[cfg_attr(any(windows, target_os = "macos"), path = "system.rs")]
-#[cfg_attr(not(any(windows, target_os = "macos")), path = "files.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "../browser/book.rs")]
+#[cfg_attr(not(any(windows, target_os = "macos", target_arch = "wasm32")), path = "files.rs")]
 mod book;
 
+use crate::tasks;
 use book::Book;
 use egui::Context;
-use std::{
-    sync::mpsc::{Receiver, Sender, channel},
-    thread,
-};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// How many words are offered in the place of a wrong one, and how many languages a person writes in.
 const IDEAS: usize = 5;
@@ -63,7 +62,7 @@ impl Reader {
             }
         };
         // Without it nothing is underlined, which harms nobody.
-        let _ = thread::Builder::new().name("spelling".into()).spawn(read);
+        let _ = tasks::apart("spelling", read);
         Self { french, ask, said }
     }
 

@@ -6,6 +6,7 @@ use crate::{
     app::{Order, View},
     menu,
     pages::Page,
+    phone,
     sheet::{Look, Setter, press, spinner},
     texts::{self, Text},
     theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
@@ -75,7 +76,8 @@ pub fn button(
     }
     // One that was said in another box is still being written there: the core listens to one at a time.
     let voice = voice.filter(|voice| voice.of == view.shown || voice.is_busy());
-    let place = Rect::from_min_size(right - vec2(BESIDE + SIDE, SIDE / 2.0), Vec2::splat(SIDE));
+    let (side, beside) = if phone::is_on(ui.ctx()) { (44.0, 2.0) } else { (SIDE, BESIDE) };
+    let place = Rect::from_min_size(right - vec2(beside + side, side / 2.0), Vec2::splat(side));
     let speaks = voice.is_some_and(|voice| voice.stage == Stage::Speaking);
     if let Some(voice) = voice.filter(|voice| voice.is_busy() && !speaks) {
         let waits = ui.interact(place, dictate(), Sense::hover());

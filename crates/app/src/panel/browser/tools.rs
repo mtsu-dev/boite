@@ -3,14 +3,14 @@
 use super::{Browser, Deed, report::REPORT, takes::Step};
 use crate::{
     app::{Order, View},
-    menu,
+    dialogs, menu,
     panel::cover::note,
     sheet::{spinner, taken},
     texts::{MORE, OPEN_OUTSIDE, SAVED_IN, Text},
     theme::icon,
 };
 use api::browser::{Codec, Ending, RECORDING_MAX};
-use egui::{Id, Pos2, Rect, Ui, Vec2, containers::menu::SubMenu};
+use egui::{Id, Pos2, Rect, Ui, Vec2};
 
 const FILM: Text = Text("Record this browser tab", "Enregistrer cet onglet");
 const END: Text = Text("Stop recording", "Arrêter la vidéo");
@@ -63,7 +63,7 @@ impl Browser {
                 self.does(Deed::Report { clear: false }, orders);
             }
             let line = menu::more(ui, set, icon::FILM, words.say(VIDEO));
-            SubMenu::new().show(ui, &line, |ui| {
+            menu::further(ui, set, &line, |ui| {
                 for rate in [30, 60] {
                     if menu::choice(ui, set, rate == self.film.rate, &words.fill(RATE, rate.to_string()), None) {
                         orders.push(Order::Set("window.panel.film.rate", rate.into()));
@@ -96,7 +96,8 @@ impl Browser {
                     Ending::Size => format!("\n{}", words.fill(BY_SIZE, (RECORDING_MAX >> 20).to_string())),
                     Ending::Error => format!("\n{}", words.say(BY_ERROR)),
                 };
-                (words.fill(SAVED_IN, path.display()) + &why, Some(path))
+                // A browser keeps where it puts them to itself.
+                (words.fill(SAVED_IN, path.display()) + &why, dialogs::FOLDERS.then_some(path))
             }
             Step::Failed(why) => (why, None),
             _ => (words.say(LOST).into(), None),

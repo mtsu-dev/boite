@@ -8,7 +8,7 @@ mod walk;
 mod whole;
 
 pub use field::{Writes, field, field_id, filter, line, pill};
-pub use row::dropped;
+pub use row::{dropped, kept, step};
 pub use whole::nothing;
 
 use crate::{

@@ -206,6 +206,8 @@ fn folder(form: &mut Form, mine: &mut Hand, status: &Status) {
     }
     let (wide, ends) = (324.0, button_wide(set, browse) + 20.0);
     let rect = form.line(name, "", wide + 8.0 + ends);
+    // On a phone it has what its button leaves.
+    let wide = wide.min(rect.width() - 8.0 - ends);
     let place = Rect::from_min_size(pos2(rect.left(), rect.center().y - CONTROL / 2.0), vec2(wide, CONTROL));
     let look = Field { hint: words.say(FOLDER_HINT), stays: true, ..Field::default() };
     let before = form.held(name).map(str::to_string);

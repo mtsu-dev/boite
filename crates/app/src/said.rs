@@ -27,7 +27,7 @@ mod words;
 use crate::{
     agents,
     app::Order,
-    asks, captured, mail, markdown, plan,
+    asks, captured, mail, markdown, phone, plan,
     runs::{self, Fold, Piece},
     secret,
     sheet::{Act, Setter, Sheet, extent, meta},
@@ -65,6 +65,8 @@ const COMPACTED: Text =
 pub const TOP: f32 = 20.0;
 /// Under a prompt, where its tools are, and under an answer, where its own are: those of the last one end the page.
 const AFTER_PROMPT: f32 = 21.0;
+/// How much further they go for a finger, each way.
+const FINGER: f32 = 12.0;
 /// Between two parts of an answer, and around the card of a team.
 const GAP: f32 = 12.0;
 const APART: f32 = 24.0;
@@ -263,7 +265,8 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     let (mut sheet, bubble) = bubble(theme, &within, width);
 
     let mut tools = Sheet::default();
-    let middle = bubble.bottom() + 14.0;
+    let finger = if phone::is_on(set.ctx) { FINGER } else { 0.0 };
+    let middle = bubble.bottom() + 14.0 + finger;
     let time = meta(set, set.words.moment(message.head.created_at), theme.muted);
     let left = width - time.size().x - 6.0;
     tools.mark(Align2::LEFT_CENTER, pos2(left, middle), time);
@@ -272,13 +275,23 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     // What a turn at work was asked cannot be taken back.
     let running = open.running().is_some_and(|turn| turn.id == message.head.turn_id);
     for (nth, (mark, name, order)) in [edit, copy].into_iter().skip(usize::from(running)).enumerate() {
-        tools.tool(set, pos2(left - 21.0 - nth as f32 * 32.0, middle), mark, name, Act::Does(order));
+        tools.tool(set, pos2(left - 21.0 - nth as f32 * step(set), middle), mark, name, Act::Does(order));
     }
     // Where no name comes under it, its room stays. Its tools may reach further.
-    let size = vec2(width, bubble.bottom() + AFTER_PROMPT + if wave { NAME } else { 0.0 });
-    sheet.aside(Rect::from_min_size(Pos2::ZERO, size), tools);
+    let size = vec2(width, bubble.bottom() + AFTER_PROMPT + 3.0 * finger + if wave { NAME } else { 0.0 });
+    beside(set, &mut sheet, size, tools);
     sheet.size = size;
     sheet
+}
+
+/// Puts beside what is this large what a pointer over it shows.
+fn beside(set: &Setter, sheet: &mut Sheet, size: Vec2, tools: Sheet) {
+    sheet.tools(set, Rect::from_min_size(Pos2::ZERO, size), tools);
+}
+
+/// From one tool of a message to the next.
+fn step(set: &Setter) -> f32 {
+    if phone::is_on(set.ctx) { 44.0 } else { 32.0 }
 }
 
 /// How wide a prompt is at most, in a conversation this wide: words are read in shorter lines than the rest.
@@ -343,8 +356,8 @@ fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
     let mut whole = Sheet::default();
     whole.place(&sheet, vec2(0.0, NAME));
     let name = name(scene, message);
-    // A mochi signs what it says. Which model answers is only of interest to who looks.
-    if scene.store.mochis.iter().any(|mochi| mochi.thread == Some(open.thread)) {
+    // A mochi signs what it says. Which model answers is only of interest to who looks, but a finger points at nothing.
+    if phone::is_on(scene.set.ctx) || scene.store.mochis.iter().any(|mochi| mochi.thread == Some(open.thread)) {
         whole.place(&name, Vec2::ZERO);
     } else {
         whole.aside(Rect::from_min_size(Pos2::ZERO, whole.size), name);

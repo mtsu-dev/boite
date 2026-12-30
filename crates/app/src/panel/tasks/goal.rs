@@ -6,7 +6,7 @@ use crate::{
     ongoing::{self, BLOCKED, GOAL, LOOP},
     panel::{
         Wish,
-        page::{END, INSET, Rows},
+        page::{END, INSET, Rows, step},
     },
     sheet::{Look, Sheet, meta},
     store::Conversation,
@@ -99,15 +99,16 @@ fn one(
     let chip = Rect::from_min_size(pos2(LEFT, middle - 11.0), vec2(stands.size().x + 12.0, 22.0));
     sheet.fill(chip, RADIUS_SM, ground, Color32::TRANSPARENT);
     sheet.text(pos2(chip.left() + 6.0, middle - stands.size().y / 2.0), stands);
-    let room = rows.wide - chip.right() - 16.0 - 30.0 * controls(words, open, kind).len() as f32;
+    let apart = step(set);
+    let room = rows.wide - chip.right() - 16.0 - apart * controls(words, open, kind).len() as f32;
     let count = next.unwrap_or_else(|| words.iterations(course.iterations));
     let count = set.line(count, Theme::text(Face::Text, TEXT_META, theme.muted), room);
     sheet.note(pos2(chip.right() + 6.0, middle - count.size().y / 2.0), count);
     sheet.size.y = middle + 24.0;
     let mut tools = Sheet::default();
     for (nth, (mark, name, act)) in controls(words, open, kind).into_iter().rev().enumerate() {
-        tools.tool(set, pos2(rows.wide - END - 11.0 - nth as f32 * 30.0, middle), mark, name, act);
+        tools.tool(set, pos2(rows.wide - END - 11.0 - nth as f32 * apart, middle), mark, name, act);
     }
-    sheet.aside(Rect::from_min_size(Pos2::ZERO, vec2(rows.wide, sheet.size.y)), tools);
+    sheet.tools(set, Rect::from_min_size(Pos2::ZERO, vec2(rows.wide, sheet.size.y)), tools);
     rows.named(key, sheet);
 }

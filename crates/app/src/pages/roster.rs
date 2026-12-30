@@ -131,7 +131,10 @@ fn row(form: &mut Form, one: &Machine, is_own: bool) -> bool {
         keep(form, &one.core_id, &nickname);
     }
     let left = at.right() + 12.0;
-    let field = Rect::from_min_size(pos2(left, place.top() + 10.0), vec2(300.0, CONTROL));
+    let field = Rect::from_min_size(
+        pos2(left, place.top() + 10.0),
+        vec2(300.0_f32.min(place.right() - left - if is_own { 60.0 } else { 0.0 }), CONTROL),
+    );
     let label = format!("{}: {}", form.view.set.words.say(NAME), one.name);
     let look = Field { hint: &one.name, ..Field::default() };
     if let Some(typed) = form.write(field, &label, &name, look) {

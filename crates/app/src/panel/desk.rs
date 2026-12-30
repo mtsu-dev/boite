@@ -11,6 +11,7 @@ use super::{
 use crate::{
     app::{Order, View},
     mochis::Here,
+    phone,
     sheet::{Look, Setter, Sheet, meta},
     theme::{Face, TEXT_META, Theme},
 };
@@ -124,7 +125,8 @@ pub(super) fn offers(rows: &mut Rows, view: &View, says: &str, (mark, does): (Op
     }
     let name = set.line(does, Theme::text(Face::Text, TEXT_META, theme.foreground), right - SIDE);
     let after = if mark.is_some() { 13.0 + GAP } else { 0.0 };
-    let size = vec2((name.size().x + after + 20.0).max(136.0), 26.0);
+    let tall = if phone::is_on(set.ctx) { phone::BUTTON } else { 26.0 };
+    let size = vec2((name.size().x + after + 20.0).max(136.0), tall);
     let beside = SIDE + 2.0 + said.size().x + 8.0 + size.x <= right;
     let at = if beside { pos2(right - size.x, 2.0) } else { pos2(SIDE + 2.0, 2.0 + said.size().y + 8.0) };
     let place = Rect::from_min_size(at, size);

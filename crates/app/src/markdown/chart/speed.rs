@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::{theme::Theme, words::Words};
-use std::{fmt::Write as _, time::Instant};
+use std::fmt::Write as _;
+use web_time::Instant;
 
 /// A line of steps, and the first one that leads to each of the others too.
 pub fn fan(steps: usize, link: &str) -> String {

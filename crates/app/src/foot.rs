@@ -14,6 +14,7 @@ use crate::{
     texts::{ACTIVITY, SETTINGS, Text},
     theme::{Face, Ground, RADIUS_MD, TEXT_META, Theme, icon},
     updates, whip,
+    words::Words,
 };
 use api::mochis::Get;
 use egui::{Color32, Galley, Id, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
@@ -31,16 +32,67 @@ const CLEAR: Text = Text(
     "clic molette pour ranger dans Terminés ce que leur agent a fini et effacer les échecs",
 );
 
+/// What there is to count, on all the machines.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tally {
+    /// What waits for the person, what contacts ask with it.
+    pub needs: usize,
+    /// The conversations and the mochis at work, and their subagents.
+    pub works: usize,
+    pub agents: usize,
+    pub mochis: usize,
+    pub mochis_wait: bool,
+    pub has_mochis: bool,
+    pub has_news: bool,
+}
+
+impl Tally {
+    pub fn of<'a>(view: &View, rows: impl Iterator<Item = &'a Row>) -> Self {
+        let mut tally = rows.fold(Self::default(), |mut tally, row| {
+            tally.needs += usize::from(row.needs());
+            tally.works += usize::from(row.state.is_busy());
+            tally.agents += row.crew;
+            tally
+        });
+        for (_, store) in view.machines.stores() {
+            let busy = store.mochis.iter().filter(|mochi| mochi.state.is_busy()).count();
+            let waits = store.mochis.iter().filter(|mochi| mochi.state == State::Waits).count();
+            tally.mochis += busy + waits;
+            tally.works += busy;
+            tally.needs += waits;
+            tally.mochis_wait |= waits > 0;
+            tally.has_mochis |= store.facts.known::<Get>().is_some();
+        }
+        tally.needs += crate::people::waits(view.machines);
+        tally.has_news = activity::news::unread(view.store) > 0;
+        tally
+    }
+
+    /// What it says of what works.
+    pub fn at_work(&self, words: &Words) -> Option<String> {
+        let what = match (self.has_mochis, self.works) {
+            (true, 1) => MOCHI,
+            (true, _) => MOCHIS,
+            (false, 1) => WORKS,
+            (false, _) => WORK,
+        };
+        let names = [
+            (self.works > 0).then(|| words.fill(what, self.works)),
+            (self.agents > 0).then(|| words.subagents(self.agents)),
+        ];
+        let names: Vec<_> = names.into_iter().flatten().collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+
+    pub fn waits(&self, words: &Words) -> Option<String> {
+        (self.needs > 0).then(|| words.fill(if self.needs == 1 { NEEDS } else { NEED }, self.needs))
+    }
+}
+
 /// Draws them. The count of those that wait goes to the page that lists them, what works tells what was spent today.
 pub fn show(ui: &Ui, view: &View, (place, sidebar): (Rect, &mut Sidebar), rows: &[Row], orders: &mut Vec<Order>) {
-    let (needs, works, agents) = rows.iter().fold((0, 0, 0), |(needs, works, agents), row| {
-        let of = |is| usize::from(is);
-        (needs + of(row.needs()), works + of(row.state.is_busy()), agents + row.crew)
-    });
-    let mochis = || view.machines.stores().flat_map(|(_, store)| &store.mochis);
-    let works = works + mochis().filter(|mochi| mochi.state.is_busy()).count();
-    let needs = needs + mochis().filter(|mochi| mochi.state == State::Waits).count();
-    let pressed = waiting(ui, view, place, needs + crate::people::waits(view.machines));
+    let tally = Tally::of(view, rows.iter());
+    let pressed = waiting(ui, view, place, tally.needs);
     if pressed.clicked() {
         orders.push(to_activity(view));
     }
@@ -52,7 +104,7 @@ pub fn show(ui: &Ui, view: &View, (place, sidebar): (Rect, &mut Sidebar), rows: 
     let right = ways(ui, view, place, orders);
     let right = sidebar.pick(ui, view, pos2(right, place.center().y), orders);
     let room = Rect::from_min_max(pos2(left, place.top()), pos2(right, place.bottom()));
-    at_work(ui, view, room, (works, agents), orders);
+    at_work(ui, view, room, &tally, orders);
 }
 
 /// How many conversations wait for the person. While none does, a dot says that there is news of Boite.
@@ -62,7 +114,7 @@ fn waiting(ui: &Ui, view: &View, place: Rect, needs: usize) -> Response {
     let told = match (needs, news) {
         (0, 0) => None,
         (0, _) => Some(words.unread(news)),
-        _ => Some(words.fill(if needs == 1 { NEEDS } else { NEED }, needs)),
+        _ => Tally { needs, ..Tally::default() }.waits(words),
     };
     let own = (words.say(ACTIVITY), told.as_deref(), Some(words.say(CLEAR)));
     let on = view.shown == Shown::Activity;
@@ -94,7 +146,7 @@ pub fn counted(
     (name, told, does): (&str, Option<&str>, Option<&str>),
 ) -> Response {
     let theme = set.theme;
-    let said = (count > 0).then(|| set.line(tally(count), Theme::text(Face::Title, TEXT_META, ink), 60.0));
+    let said = (count > 0).then(|| set.line(few(count), Theme::text(Face::Title, TEXT_META, ink), 60.0));
     let wide = said.as_ref().map_or(TALL, |said| said.size().x + 35.0);
     let button = Rect::from_min_size(at, vec2(wide, TALL));
     if on {
@@ -114,16 +166,17 @@ pub fn counted(
     pressed.on_hover_text(tip)
 }
 
-fn tally(count: usize) -> String {
+pub fn few(count: usize) -> String {
     if count > 99 { "99+".into() } else { count.to_string() }
 }
 
 /// How many conversations and mochis, and how many subagents, work. The subagents give way first in a narrow list.
-fn at_work(ui: &Ui, view: &View, room: Rect, (works, agents): (usize, usize), orders: &mut Vec<Order>) {
+fn at_work(ui: &Ui, view: &View, room: Rect, tally: &Tally, orders: &mut Vec<Order>) {
+    let (works, agents) = (tally.works, tally.agents);
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let inks = [theme.accent_text, theme.accent_text.lerp_to_gamma(theme.foreground, 0.4)];
     let count =
-        |of: usize, ink| (of > 0).then(|| (set.line(tally(of), Theme::text(Face::Title, TEXT_META, ink), 60.0), ink));
+        |of: usize, ink| (of > 0).then(|| (set.line(few(of), Theme::text(Face::Title, TEXT_META, ink), 60.0), ink));
     let mut parts = [count(works, inks[0]), count(agents, inks[1])];
     let wide = |parts: &[Option<(Arc<Galley>, Color32)>]| {
         let each = parts.iter().flatten().map(|(said, _)| said.size().x + 18.5);
@@ -136,15 +189,7 @@ fn at_work(ui: &Ui, view: &View, room: Rect, (works, agents): (usize, usize), or
     if wide == 0.0 || wide > room.width() {
         return;
     }
-    let has_mochis = view.machines.stores().any(|(_, store)| store.facts.known::<Get>().is_some());
-    let what = match (has_mochis, works) {
-        (true, 1) => MOCHI,
-        (true, _) => MOCHIS,
-        (false, 1) => WORKS,
-        (false, _) => WORK,
-    };
-    let names = [(works > 0).then(|| words.fill(what, works)), (agents > 0).then(|| words.subagents(agents))];
-    let name = names.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let Some(name) = tally.at_work(words) else { return };
     let button = Rect::from_min_size(room.min, vec2(wide, TALL));
     let pressed = press(ui, Id::unique("foot work"), button, &name, Look::Bare, theme).on_hover_text(name);
     let mut left = button.left() + 5.0;

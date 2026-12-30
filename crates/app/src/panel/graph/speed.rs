@@ -16,7 +16,7 @@ use api::{
 };
 use egui::{Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, Rect, TouchPhase, pos2, vec2};
 use serde_json::json;
-use std::time::Instant;
+use web_time::Instant;
 
 /// Four steps in each of its phases, and one phase in ten done again.
 fn long(steps: usize) -> Run {

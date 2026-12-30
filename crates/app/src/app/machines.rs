@@ -111,6 +111,12 @@ impl<'a> Machines<'a> {
         self.kept(seat, "name").or_else(|| self.store(seat).map(own)).unwrap_or_default()
     }
 
+    /// The same for a sentence, which has to name something before it is known.
+    pub fn called(self, seat: Seat) -> &'a str {
+        let name = self.name(seat);
+        if name.is_empty() { "Boite" } else { name }
+    }
+
     /// What the person made of it in this window, if anything.
     pub fn kept(self, seat: Seat, what: &str) -> Option<&'a str> {
         let all = self.store.settings.get("window")?.get("machines")?;

@@ -11,6 +11,7 @@ use crate::{
     },
     order::Row as Standing,
     panel::page::Rows,
+    phone,
     sheet::{Act, Look, Setter, Sheet, Sign, meta},
     texts::{DONE_ONES, FAILED, NEEDS_YOU, OPEN_IT, OPEN_LIST, Text, WORKS},
     theme::{Face, Ground, TEXT_META, Theme, icon},
@@ -172,6 +173,9 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let (done, wide) = (is_done(watch), rows.wide);
     let right = wide - SIDE;
+    // What takes it off the desk shows under the pointer, over the time. A finger has it beside that.
+    let is_apart = phone::is_on(set.ctx) && !view.store.guest;
+    let ends = if is_apart { right - 34.0 } else { right };
     // One of another machine is opened there, when this window reaches it.
     let is_own = watch.core_id.is_none();
     let seat = watch.core_id.as_deref().map_or(Some(view.seat), |core| view.machines.seat(core));
@@ -189,17 +193,17 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     // A clock has the room of the longest time it says in its first hour.
     let room = match since {
         Some(since) => {
-            said.clock(set, Align2::RIGHT_CENTER, pos2(right, middle), since, false);
+            said.clock(set, Align2::RIGHT_CENTER, pos2(ends, middle), since, false);
             meta(set, words.lasted(3538.0), theme.subtle).size().x
         }
         None => {
             let ago = meta(set, words.ago(watch.last_activity_at), theme.subtle);
             let room = ago.size().x;
-            said.mark(Align2::RIGHT_CENTER, pos2(right, middle), ago);
+            said.mark(Align2::RIGHT_CENTER, pos2(ends, middle), ago);
             room
         }
     };
-    let mut end = right - room - GAP;
+    let mut end = ends - room - GAP;
     if silent.is_none() && !matches!(watch.state, WatchState::Idle | WatchState::Done | WatchState::Archived) {
         stands(&mut said, set, watch, pos2(end - 4.5, middle));
         end -= 9.0 + GAP;
@@ -272,19 +276,24 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
         let who = Who { agent_id: Some(here.profile.id), thread_id: None };
         let machine = watch.machine.clone();
         let drop = WatchParams { who, watch_thread_id: watch.thread_id, watched: false, machine };
-        let mut tools = Sheet::default();
-        // Over the time, which it hides.
-        let center = pos2(right - 8.0, middle);
-        let over = theme.seen(set.ctx, Ground::Page, center).blend(theme.hover);
-        tools.fill(
-            Rect::from_min_max(pos2(right - room, OVER), pos2(right + 2.0, OVER + LINE)),
-            4,
-            over,
-            Color32::TRANSPARENT,
-        );
         let name = words.fill(DROP, &watch.title);
-        tools.tool(set, center, icon::CLOSE, name, Act::Does(Order::tell::<PutOnDesk>(drop)));
-        sheet.aside(place, tools);
+        let center = pos2(right - 8.0, middle);
+        let does = Act::Does(Order::tell::<PutOnDesk>(drop));
+        if is_apart {
+            sheet.tool(set, center, icon::CLOSE, name, does);
+        } else {
+            let mut tools = Sheet::default();
+            // Over the time, which it hides.
+            let over = theme.seen(set.ctx, Ground::Page, center).blend(theme.hover);
+            tools.fill(
+                Rect::from_min_max(pos2(right - room, OVER), pos2(right + 2.0, OVER + LINE)),
+                4,
+                over,
+                Color32::TRANSPARENT,
+            );
+            tools.tool(set, center, icon::CLOSE, name, does);
+            sheet.aside(place, tools);
+        }
     }
     sheet.size = vec2(wide, place.bottom());
     if is_opened { rows.pressed(&watch.title, sheet) } else { rows.named(&watch.title, sheet) }

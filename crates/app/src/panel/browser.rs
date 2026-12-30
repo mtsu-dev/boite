@@ -26,6 +26,7 @@ use super::{
 use crate::{
     app::{Order, View},
     pictures,
+    tasks::sleep,
 };
 use api::{
     ThreadId,
@@ -39,11 +40,8 @@ use client::Told;
 use deeds::{Deed, command};
 use egui::{ColorImage, Id, TextureHandle, Ui, Vec2};
 use over::Choice;
-use std::{
-    rc::Rc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::rc::Rc;
+use web_time::{Duration, Instant};
 
 /// No picture is drawn from more points than this on its longest side.
 const LARGEST: u32 = 2048;
@@ -225,8 +223,8 @@ impl Browser {
 
     fn later(&self, wait: Duration, asks: &Asks, does: fn(&mut Self, &Asks)) {
         let run = self.run;
-        asks.aside::<Self, _>(
-            move || thread::sleep(wait),
+        asks.later::<Self, _, _>(
+            move || sleep(wait),
             move |pane, (), asks| {
                 if pane.run == run {
                     does(pane, asks);

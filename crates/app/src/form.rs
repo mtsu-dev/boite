@@ -22,7 +22,7 @@ pub use tile::Tile;
 use crate::{
     app::{Order, Seat, View},
     lit::{self, Ends},
-    logo,
+    logo, phone,
     sheet::{Look, press, spinner},
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
@@ -42,6 +42,8 @@ const AIR: f32 = 4.0;
 /// Between the name of a line and what is under it: on a page, then in a small card.
 const UNDER: [f32; 2] = [4.75, 2.0];
 pub const CONTROL: f32 = 36.0;
+/// The words of a line have this much room on a phone, or its control is under them.
+const LEAST: f32 = 150.0;
 /// Around the word that says which builds have something.
 const STAGE: f32 = 9.0;
 /// The size of what names a line.
@@ -113,12 +115,13 @@ pub fn page_from(
         ui.set_clip_rect(place);
         stay::scroll(ui, id, |ui| {
             // What fills its place stands as near its edge as the title over it.
-            let width = wide.min(place.width() - 2.0 * if wide.is_finite() { GUTTER } else { PAD });
+            let gutter = if phone::is_on(ui.ctx()) { phone::AIR } else { GUTTER };
+            let width = wide.min(place.width() - 2.0 * if wide.is_finite() { gutter } else { PAD });
             let mut column = ui.available_rect_before_wrap();
             column.min.x = place.left() + most.min((place.width() - width) / 2.0);
             column.max.x = column.min.x + width;
             ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
-                ui.add_space(GUTTER);
+                ui.add_space(gutter);
                 let own = lit::Page { id: Id::unique("page"), shown: place, item: None };
                 let ctx = ui.ctx().clone();
                 lit::page(&ctx, own, || inside(&mut Form::new(ui, view, (written, orders), true)));
@@ -221,6 +224,16 @@ impl<'a> Form<'a> {
         pressed
     }
 
+    /// The title is over the page, and not on it.
+    pub fn begins(&mut self) {
+        self.titled = true;
+    }
+
+    /// Whether it is for a finger, on a window with room for this page alone.
+    fn is_phone(&self) -> bool {
+        phone::is_on(self.ui.ctx())
+    }
+
     /// Puts a text on the page, that far from its edge. A person can select it.
     fn words(&mut self, galley: std::sync::Arc<egui::Galley>, inset: f32) -> Rect {
         let rect = self.ui.allocate_exact_size(vec2(self.ui.available_width(), galley.size().y), Sense::hover()).0;
@@ -302,7 +315,14 @@ impl<'a> Form<'a> {
         let format = Theme::text(Face::Medium, TEXT_META, theme.muted);
         let stage = self.stage.take().map(|stage| set.line(stage, format, f32::INFINITY));
         let staged = stage.as_ref().map_or(0.0, |stage| stage.size().x + 2.0 * STAGE + 8.0);
-        let room = self.ui.available_width() - 2.0 * PAD - wide - gap - self.tips() - staged - inset;
+        let beside = self.wide() - self.tips() - staged - inset;
+        // Where the words would have no room beside the control, it is under them.
+        let short = || {
+            let name = set.line(name, Theme::text(face, size, theme.foreground), f32::INFINITY);
+            about.is_empty() && under.is_empty() && name.size().x <= beside - wide - gap
+        };
+        let is_under = self.is_phone() && wide > 100.0 && beside - wide - gap < LEAST && !short();
+        let room = if is_under { beside } else { beside - wide - gap };
         let title = set.text(name, Theme::text(face, size, theme.foreground), room);
         let about = [about, under].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
         let under =
@@ -332,9 +352,13 @@ impl<'a> Form<'a> {
             lit::text(self.ui, id, at, (galley, Ends::Line), at.x + room);
             at.y += below;
         }
+        let under = is_under.then(|| self.more(CONTROL + 14.0));
         // The lock says why under the pointer, and what it holds can only be read. Its words are as clear as any.
         if locked {
             self.ui.disable();
+        }
+        if let Some(place) = under {
+            return Rect::from_min_size(place.min, vec2(wide.min(place.width()), CONTROL));
         }
         Rect::from_min_max(pos2(rect.right() - wide, rect.top()), rect.max)
     }
@@ -400,12 +424,14 @@ impl<'a> Form<'a> {
     /// A line that opens what is known of something, with the logo of its agent. Says whether it is open.
     pub fn fold(&mut self, provider: &str, name: &str, under: &str) -> bool {
         let (set, theme) = (self.view.set, self.view.set.theme);
-        let rect = self.room(LINE);
+        let wide = self.ui.available_width() - 80.0;
+        let small = Theme::text(Face::Text, TEXT_META, theme.subtle);
+        // A phone has too little room for all of it in one line.
+        let under = if self.is_phone() { set.text(under, small, wide) } else { set.line(under, small, wide) };
+        let rect = self.room(LINE.max(under.size().y + 34.0));
         let open = self.opens(("fold", provider, name), rect, name);
         logo::show(self.ui, set, provider, name, rect.left_center() + vec2(12.0, 0.0), 24.0);
-        let wide = rect.width() - 80.0;
         let name = set.line(name, Theme::text(Face::Medium, TEXT_HEAD, theme.foreground), wide);
-        let under = set.line(under, Theme::text(Face::Text, TEXT_META, theme.subtle), wide);
         let at = rect.left_center() + vec2(40.0, -(name.size().y + under.size().y) / 2.0);
         self.ui.painter().galley(at + vec2(0.0, name.size().y), under, theme.subtle);
         self.ui.painter().galley(at, name, theme.foreground);

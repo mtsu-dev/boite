@@ -1,5 +1,6 @@
 //! The page before a conversation: the sentence that says where it will begin, and the box under it.
 
+mod phone;
 mod sentence;
 
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
     palette::Line,
     sheet::{Look, meta, press},
     texts::Text,
-    theme::{Ground, RADIUS_MD, TITLEBAR, Theme, icon},
+    theme::{Ground, RADIUS_MD, Theme, icon},
     welcome::first,
     words::Words,
 };
@@ -55,6 +56,9 @@ pub fn show(
         return first::show(ui, view, page, orders);
     }
     let project = view.project().and_then(|id| view.store.project(id)).filter(|project| project.kind.is_none());
+    if crate::phone::is_on(ui.ctx()) {
+        return phone::show(ui, view, (page, project), (composer, backdrop), orders);
+    }
     let isolated = composer.drafts.get(view.shown).is_some_and(|written| written.worktree == Some(true));
     let width = (page.width() - 2.0 * SIDE).min(Theme::column(ui.ctx()));
     let under = ui.painter().add(Shape::Noop);
@@ -89,7 +93,7 @@ fn apart(ui: &Ui, view: &View, center: Pos2, orders: &mut Vec<Order>) {
 }
 
 /// The switch at the end of the title bar, for a conversation of no project that is not sent yet.
-pub fn incognito(ui: &Ui, view: &View, right: f32, orders: &mut Vec<Order>) {
+pub fn incognito(ui: &Ui, view: &View, right: Pos2, orders: &mut Vec<Order>) {
     if !view.is_apart() {
         return;
     }
@@ -98,7 +102,7 @@ pub fn incognito(ui: &Ui, view: &View, right: f32, orders: &mut Vec<Order>) {
     let ink = if on { theme.accent_text } else { theme.muted };
     let said = meta(set, name, ink);
     let size = vec2(said.size().x + 38.0, 30.0);
-    let place = Rect::from_min_size(pos2(right - size.x, TITLEBAR / 2.0 - 15.0), size);
+    let place = Rect::from_min_size(right - vec2(size.x, 15.0), size);
     let pressed = press(ui, Id::unique("incognito"), place, name, Look::Drawn, theme);
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_toggled(on.into()));
     // A material shows through the frame, and no patch of a plain colour is laid on it.
@@ -114,14 +118,14 @@ pub fn incognito(ui: &Ui, view: &View, right: f32, orders: &mut Vec<Order>) {
 }
 
 /// The sign of an incognito conversation, in the title bar. Says where the room before it ends.
-pub fn private(ui: &Ui, view: &View, right: f32) -> f32 {
+pub fn private(ui: &Ui, view: &View, right: Pos2) -> f32 {
     if !view.is_private() {
-        return right;
+        return right.x;
     }
     let (set, theme) = (view.set, view.set.theme);
     let said = meta(set, set.words.say(INCOGNITO), theme.muted);
     let size = vec2(said.size().x + 32.0, 24.0);
-    let place = Rect::from_min_size(pos2(right - size.x, TITLEBAR / 2.0 - 12.0), size);
+    let place = Rect::from_min_size(right - vec2(size.x, 12.0), size);
     ui.painter().rect(
         place,
         RADIUS_MD,

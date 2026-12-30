@@ -34,7 +34,10 @@ impl Composer {
         let written = self.drafts.of(shown);
         let which = asked.map(Request::which);
         let entered = entered || before.is_some_and(|before| before.asked == which && before.holds(written));
-        let waits = written.is_coming() || asked.and_then(Request::question).is_some() && !written.is_kept();
+        // A machine that is away is given its files later.
+        let can_wait = !view.store.connected && !shown.is_private() && written.can_wait();
+        let waits =
+            written.is_coming() && !can_wait || asked.and_then(Request::question).is_some() && !written.is_kept();
         if !entered || !waits || written.is_empty() || written.is_going() {
             return entered;
         }

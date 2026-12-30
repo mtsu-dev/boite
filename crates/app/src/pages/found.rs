@@ -7,6 +7,7 @@ use super::{
 use crate::{
     app::{Order, View},
     form::{Form, PAD},
+    phone,
     sheet::{Look, press},
     spelling::{has, plain},
     texts::{CONNECT, MEMORY, PROJECTS, STATUS, Text},
@@ -136,12 +137,13 @@ fn line(form: &mut Form, one: &Found, (nth, last): (usize, usize), at: &mut usiz
 }
 
 fn find(view: &View, sought: &str) -> Vec<Found> {
-    let words = view.set.words;
+    let (words, is_phone) = (view.set.words, phone::is_on(view.set.ctx));
     let mut all: Vec<(bool, Found)> = Vec::new();
     let mut seen = HashSet::new();
     let mut look = |page: Page, name: Text, others: &[Option<Text>], card: Option<Text>, goal| {
+        let page = page.at(is_phone);
         let name = words.say(name);
-        let family = FAMILIES.iter().find(|(_, pages)| pages.contains(&page)).and_then(|(family, _)| *family);
+        let family = FAMILIES.iter().find(|(_, pages)| pages.contains(&page.at(false))).and_then(|(family, _)| *family);
         let own = plain(name);
         let is_named = has(&own, sought);
         let mut text = own;
@@ -160,13 +162,15 @@ fn find(view: &View, sought: &str) -> Vec<Found> {
         look(*page, page.name(), &[], None, None);
     }
     for card in CARDS {
-        let mut lines = card.lines.iter().filter(|line| line.is_there(view.store)).peekable();
+        let mut lines = card.lines.iter().filter(|line| line.is_there(view)).peekable();
         if let (Some(title), Some(first)) = (card.title, lines.peek()) {
             look(card.page, title, &[], None, Some(first.key));
         }
         lines.for_each(|line| look(card.page, line.name, &[line.about], card.title, Some(line.key)));
     }
     for (page, name, card) in PLACES {
+        // A phone has it beside the archive.
+        let page = if is_phone && card.0 == transcripts::TITLE.0 { Page::Archived } else { page };
         look(page, name, &[], Some(card), Some(card.0));
     }
     all.sort_by_key(|(is_other, _)| *is_other);

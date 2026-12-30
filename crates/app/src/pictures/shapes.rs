@@ -26,15 +26,15 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
 };
+use web_time::{Duration, Instant};
 
 /// Its bytes, as they are written.
 pub type Shapes = Arc<[u8]>;
 
 const KIND: &str = "image/svg+xml";
-/// The heaviest that is read.
-const HEAVIEST: usize = 16 << 20;
+/// The heaviest that is read. A page waits while one is drawn.
+const HEAVIEST: usize = if cfg!(target_arch = "wasm32") { 4 << 20 } else { 16 << 20 };
 /// So many elements within one another. What draws them goes in each from the one before.
 const DEEPEST: u32 = 200;
 /// How long one is waited for.
@@ -85,6 +85,18 @@ pub fn is(bytes: &[u8]) -> bool {
 pub fn draw(shapes: &Shapes, size: Size) -> Option<ColorImage> {
     /// One at a time: a conversation can have a hundred.
     static TURN: Mutex<()> = Mutex::new(());
+    if shapes.len() > HEAVIEST {
+        return None;
+    }
+    // The first look at the fonts of a computer is long, and no fault of the picture.
+    letters::ready(shapes);
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    apart(shapes, size, Instant::now() + PATIENCE)
+}
+
+/// On a thread that is left behind when it takes too long.
+#[cfg(not(target_arch = "wasm32"))]
+fn apart(shapes: &Shapes, size: Size, until: Instant) -> Option<ColorImage> {
     static RUNNING: AtomicUsize = AtomicUsize::new(0);
     struct Running;
     impl Drop for Running {
@@ -92,17 +104,11 @@ pub fn draw(shapes: &Shapes, size: Size) -> Option<ColorImage> {
             RUNNING.fetch_sub(1, Relaxed);
         }
     }
-    if shapes.len() > HEAVIEST {
-        return None;
-    }
-    // The first look at the fonts of a computer is long, and no fault of the picture.
-    letters::ready(shapes);
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     if RUNNING.load(Relaxed) >= LEFT {
         return None;
     }
     let (tell, told) = mpsc::sync_channel(1);
-    let (shapes, until) = (shapes.clone(), Instant::now() + PATIENCE);
+    let shapes = shapes.clone();
     RUNNING.fetch_add(1, Relaxed);
     let running = Running;
     let job = move || {
@@ -113,6 +119,12 @@ pub fn draw(shapes: &Shapes, size: Size) -> Option<ColorImage> {
     thread::Builder::new().name("shapes".into()).stack_size(STACK).spawn(job).ok()?;
     // One that breaks what draws it says nothing either.
     told.recv_timeout(PATIENCE).ok()?
+}
+
+/// A page has no other thread. Reading one looks at the time by itself.
+#[cfg(target_arch = "wasm32")]
+fn apart(shapes: &Shapes, size: Size, until: Instant) -> Option<ColorImage> {
+    drawn(shapes, size, until)
 }
 
 fn drawn(shapes: &[u8], size: Size, until: Instant) -> Option<ColorImage> {

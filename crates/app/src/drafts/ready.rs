@@ -15,13 +15,11 @@ use api::{
     threads::{CreateParams, First, NewWorktree},
 };
 use serde_json::Value;
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
-    time::{Duration, Instant},
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering::Relaxed},
 };
+use web_time::{Duration, Instant};
 
 /// How long the core keeps one.
 const LIFETIME: Duration = Duration::from_secs(600);

@@ -13,7 +13,8 @@ mod landing;
 mod line;
 pub mod machines;
 mod made;
-mod mochis;
+pub mod mochis;
+mod narrow;
 mod numbers;
 mod parts;
 mod pieces;
@@ -32,6 +33,7 @@ use crate::{
     menu::{Later, Leaving},
     naming::Naming,
     order::{Card, Listing, Part, Row},
+    phone::{self, Place},
     phrases::Counted,
     pinned,
     popover::list_ends,
@@ -103,6 +105,7 @@ pub struct Sidebar {
     /// The projects where all is at work, when those are a part of the list.
     busy: HashSet<ProjectId>,
     made: Option<Made>,
+    narrow: Option<narrow::Narrow>,
     stays: Stays,
 }
 
@@ -184,13 +187,21 @@ impl Sidebar {
         let parts = std::mem::take(&mut self.listing.parts);
         let known = std::mem::take(&mut self.known);
         list_ends(ui, area.right());
-        foot::show(ui, view, (area.with_min_y(area.bottom() - foot::TALL), self), &known, orders);
+        // A phone has its own foot, under every list, and its mochis are one of those.
+        let place = self.place();
+        let (lists, crowds) = (place != Some(Place::Mochis), place.is_none_or(|place| place == Place::Mochis));
+        let mut area = area;
+        if place.is_none() {
+            foot::show(ui, view, (area.with_min_y(area.bottom() - foot::TALL), self), &known, orders);
+            area.max.y -= foot::TALL + OVER_FOOT;
+        }
         self.known = known;
-        let mut area = area.with_max_y(area.bottom() - foot::TALL - OVER_FOOT);
-        if view.store.pinned {
+        if view.store.pinned && lists {
             area = pinned::show(ui, view, area, orders);
         }
-        area = self.chips(ui, view, area);
+        if lists {
+            area = self.chips(ui, view, area);
+        }
         self.place = Some(area);
         let layout = self.layout(&cards, &idle);
         ui.scope_builder(UiBuilder::new().max_rect(area).id_salt("list"), |ui| {
@@ -202,22 +213,32 @@ impl Sidebar {
                 .animated(false);
             let seen = scroll.show(ui, |ui| {
                 self.scrolls(ui, area);
+                if place.is_some() {
+                    ui.add_space(10.0);
+                }
                 self.slide.begin(ui.ctx(), (layout, ui.min_rect().top()));
                 let machines: Vec<_> = self.machines(view).into_iter().map(|(seat, _)| seat).collect();
-                for seat in &machines {
+                for seat in machines.iter().filter(|_| lists) {
                     view.on(*seat, orders, |view, orders| {
                         unlisted(ui, view, self.kept.display.done, orders);
                         drafts::loose(ui, view, orders);
                     });
                 }
-                self.mochis(ui, view, &machines, orders);
+                if crowds {
+                    self.mochis(ui, view, &machines, orders);
+                }
+                if !lists {
+                    return;
+                }
                 incidents::entry(ui, view, orders);
                 if self.display().categories {
                     self.groups(ui, view, &cards, orders);
                 } else {
                     self.cards(ui, view, (&cards, !idle.is_empty()), orders);
                 }
-                at_foot(ui, area, |ui| {
+                // A phone has the projects at rest right under the others.
+                let foot = if phone::is_on(ui.ctx()) && !self.display().recent { Rect::NOTHING } else { area };
+                at_foot(ui, foot, |ui| {
                     self.parts(ui, view, (&idle, &parts), orders);
                     ui.add_space(UNDER);
                 });

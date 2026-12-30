@@ -3,13 +3,16 @@
 
 mod line;
 pub mod loud;
+#[cfg_attr(target_arch = "wasm32", path = "../browser/player.rs")]
+mod player;
 #[cfg(test)]
 mod tests;
 
 pub use line::{clock, show, slide};
 pub use loud::{Loud, wear};
+pub use player::Player;
 
-use super::saved::Which;
+use super::Which;
 use crate::texts::Text;
 use cpal::{
     Data, ErrorKind, FromSample, SampleFormat, SizedSample, Stream,
@@ -18,17 +21,12 @@ use cpal::{
 use egui::{Context, Id, mutex::Mutex};
 use std::{
     collections::VecDeque,
-    env, fs,
+    env,
     io::Cursor,
-    panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    thread,
-    time::{Duration, Instant},
 };
 use symphonia::core::{
     codecs::audio::AudioDecoder,
@@ -37,6 +35,7 @@ use symphonia::core::{
     io::{MediaSource, MediaSourceStream},
     units::Time,
 };
+use web_time::Instant;
 
 pub const HEAR: Text = Text("Play", "Écouter");
 pub(super) const PLACE: Text = Text("Position in {}", "Position dans {}");
@@ -50,11 +49,6 @@ const SILENT: Text = Text(
 );
 /// Where a test hears a sound: nowhere, at the pace of time.
 const NOWHERE: &str = "BOITE_SPEAKER";
-/// How far ahead the speakers are kept, in seconds.
-const AHEAD: f64 = 0.4;
-const PACE: Duration = Duration::from_millis(60);
-/// A way out that goes sooner than this did not work at all.
-const BRIEF: Duration = Duration::from_secs(1);
 /// How much the loudness of one sample may differ from that of the one before.
 const STEP: f32 = 0.002;
 /// The rates of a sound, in samples a second. A file can say any other, down to none.
@@ -76,21 +70,16 @@ struct At {
 
 type Shared = Arc<Mutex<At>>;
 
-/// The one sound of the window. It is over when this goes.
-pub struct Player {
-    pub of: Which,
-    number: u64,
-    asks: Sender<Ask>,
-    at: Shared,
-}
-
-enum Ask {
-    Turn,
-    To(f64),
-}
-
 fn shared(ctx: &Context) -> Shared {
     ctx.data_mut(|data| data.get_temp_mut_or_default::<Shared>(Id::unique("the sound that is heard")).clone())
+}
+
+/// Another one is heard from now on, from this second. Gives its number, and where it says how far it is.
+fn begins(ctx: &Context, of: Which, second: f64) -> (u64, Shared) {
+    static NUMBER: AtomicU64 = AtomicU64::new(1);
+    let (number, at) = (NUMBER.fetch_add(1, Ordering::Relaxed), shared(ctx));
+    *at.lock() = At { of: Some(of), number, second, is_on: true, ..At::default() };
+    (number, at)
 }
 
 /// Where the sound of a film is.
@@ -102,74 +91,6 @@ pub enum Heard {
     Over { is_none: bool },
     /// Something else is heard now.
     Other,
-}
-
-impl Player {
-    /// Has it heard from this second on.
-    pub fn new(ctx: &Context, of: Which, bytes: Vec<u8>, from: f64) -> Self {
-        Self::begin(ctx, of, move || Some(Box::new(Cursor::new(bytes))), from)
-    }
-
-    /// The same for the sound of a film.
-    pub fn film(ctx: &Context, of: Which, path: PathBuf, from: f64) -> Self {
-        Self::begin(ctx, of, move || Some(Box::new(fs::File::open(path).ok()?)), from)
-    }
-
-    fn begin(
-        ctx: &Context,
-        of: Which,
-        source: impl FnOnce() -> Option<Box<dyn MediaSource>> + Send + 'static,
-        from: f64,
-    ) -> Self {
-        static NUMBER: AtomicU64 = AtomicU64::new(1);
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        let (asks, asked) = channel();
-        let (at, volume, ctx) = (shared(ctx), loud::volume(ctx), ctx.clone());
-        let here = at.clone();
-        *at.lock() = At { of: Some(of), number, second: from, is_on: true, ..At::default() };
-        thread::spawn(move || {
-            let mut open = || Out::open().inspect(|out| out.ahead.lock().volume = volume.clone());
-            let told = whole(|| hear(source().ok_or(UNREAD)?, from, &asked, (&at, number), &mut open));
-            let mut now = at.lock();
-            // Another one may have begun.
-            if now.number == number {
-                (now.is_on, now.trouble) = (false, told.err());
-            }
-            drop(now);
-            ctx.request_repaint();
-        });
-        Self { of, number, asks, at: here }
-    }
-
-    /// Whether it still listens: it does not once its sound could not be read, or another one began.
-    pub fn turn(&self) -> bool {
-        self.asks(Ask::Turn)
-    }
-
-    pub fn to(&self, second: f64) -> bool {
-        self.asks(Ask::To(second))
-    }
-
-    fn asks(&self, ask: Ask) -> bool {
-        self.at.lock().number == self.number && self.asks.send(ask).is_ok()
-    }
-
-    /// Where it is now. The speakers say so some times a second, and time goes on between two.
-    pub fn heard(&self) -> Heard {
-        let now = *self.at.lock();
-        if now.number != self.number {
-            Heard::Other
-        } else if now.is_on {
-            Heard::Here(now.told.map(|told| now.second + told.elapsed().min(PACE * 2).as_secs_f64()))
-        } else {
-            Heard::Over { is_none: now.trouble.is_some_and(|trouble| trouble.0 == UNREAD.0) }
-        }
-    }
-}
-
-/// What reads a sound may fail on one that is made wrong: the button says so, and does not stay on.
-fn whole(hears: impl FnOnce() -> Result<(), Text>) -> Result<(), Text> {
-    catch_unwind(AssertUnwindSafe(hears)).unwrap_or(Err(UNREAD))
 }
 
 /// What is read of a sound, in two channels.
@@ -353,87 +274,6 @@ fn write<T: SizedSample + FromSample<f32>>(data: &mut Data, channels: usize, ahe
                 _ => 0.0,
             };
             *sample = T::from_sample_(value);
-        }
-    }
-}
-
-/// Plays it until its player goes or is no longer the one that is heard, or says why it does not.
-fn hear(
-    source: Box<dyn MediaSource>,
-    from: f64,
-    asked: &Receiver<Ask>,
-    (at, number): (&Shared, u64),
-    open: &mut dyn FnMut() -> Option<Out>,
-) -> Result<(), Text> {
-    let mut reading = Reading::from(source).ok_or(UNREAD)?;
-    if from > 0.0 {
-        reading.to(from);
-    }
-    let mut out = Some(open().ok_or(SILENT)?);
-    // Another one may begin at any time, and says from then on where it is itself.
-    let own = || Some(at.lock()).filter(|now| now.number == number);
-    if let Some(mut now) = own() {
-        now.lasts = reading.lasts;
-    }
-    // Where the sound was when the speakers had taken nothing yet.
-    let (mut start, mut over, mut step) = (from, false, 0.0);
-    loop {
-        // One is heard at a time.
-        if own().is_none() {
-            return Ok(());
-        }
-        if let Some(out) = &mut out {
-            out.pass();
-            let mut ahead = out.ahead.lock();
-            while !over && ahead.samples.len() < (AHEAD * out.rate) as usize {
-                match reading.next() {
-                    Some((rate, piece)) => stretch(&piece, f64::from(rate) / out.rate, &mut step, &mut ahead.samples),
-                    None => over = true,
-                }
-            }
-            let Some(mut now) = own() else { return Ok(()) };
-            now.second = start + ahead.taken as f64 / out.rate;
-            now.told = (ahead.taken > 0).then(Instant::now);
-            now.lasts = now.lasts.max(now.second);
-            if over && ahead.samples.is_empty() {
-                (now.is_on, now.second) = (false, 0.0);
-            }
-        }
-        if let Some(gone) = out.take_if(|out| out.is_lost()) {
-            // The person took their headset off: it goes on where it was, on the device that is there now.
-            if gone.opened.elapsed() < BRIEF {
-                return Err(SILENT);
-            }
-            (start, over) = (at.lock().second, false);
-            reading.to(start);
-            out = Some(open().ok_or(SILENT)?);
-        }
-        let ended = !at.lock().is_on;
-        if ended && out.take().is_some() {
-            (start, over) = (0.0, false);
-            reading.to(0.0);
-        }
-        let wait = if out.is_some() { PACE } else { Duration::from_secs(3600) };
-        match asked.recv_timeout(wait) {
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
-            Ok(Ask::Turn) if out.is_some() => {
-                // What was read ahead is read again.
-                start = at.lock().second;
-                out = None;
-                over = false;
-                reading.to(start);
-                own().into_iter().for_each(|mut now| now.is_on = false);
-            }
-            Ok(ask) => {
-                if let Ask::To(second) = ask {
-                    (start, over) = (second, false);
-                    reading.to(second);
-                }
-                out = Some(open().ok_or(SILENT)?);
-                let Some(mut now) = own() else { return Ok(()) };
-                (now.is_on, now.second) = (true, start);
-            }
         }
     }
 }

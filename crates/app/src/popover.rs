@@ -5,6 +5,7 @@ use crate::{
     edge::{Pull, pull},
     menu,
     motion::takes,
+    phone,
     sheet::{Look, Setter, press, turning},
     texts::Text,
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_META, Theme, icon},
@@ -133,6 +134,15 @@ impl Popover<'_> {
         orders: &mut Vec<Order>,
         inside: impl FnOnce(&mut Ui, &mut Vec<Order>),
     ) {
+        if phone::is_on(&button.ctx) {
+            let menu = Popup::menu(button).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+            let most = (button.ctx.content_rect().height() * 0.7 - HEAD - FOOT).max(SHORTEST);
+            menu::shows(menu, |ui| {
+                let wide = ui.available_width();
+                Self { wide, ..self }.fill(ui, set, most, orders, inside);
+            });
+            return;
+        }
         let beside = matches!(self.pulled, Some((Pulled::Limits, _)));
         hang(button, self.wide, beside, |ui, above| {
             let foot = if self.foot.is_some() { FOOT } else { 0.0 };

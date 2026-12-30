@@ -2,32 +2,35 @@
 //! has for films, and heard as a sound is.
 
 mod clock;
+#[cfg(not(target_arch = "wasm32"))]
 mod laid;
-mod plays;
-#[cfg(test)]
+#[cfg_attr(target_arch = "wasm32", path = "../browser/film.rs")]
+pub(super) mod plays;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod reads;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod reel;
+#[cfg_attr(target_arch = "wasm32", path = "../browser/shelf.rs")]
 mod shelf;
 mod show;
 
 pub use show::{inline, large};
 
 use super::{
-    Which,
+    Source, Which,
     sound::{Heard, Player, loud},
 };
-use crate::{app::Order, pictures, texts::Text};
+use crate::{app::Order, pictures, tasks, texts::Text};
 use clock::Clock;
 use egui::{Context, Id, TextureHandle, TextureOptions, Vec2, mutex::Mutex, vec2};
 use plays::Plays;
-use reel::Head;
 use std::{
     collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
 };
+use web_time::{Duration, Instant};
 
 pub const UNREAD: Text = Text(
     "This computer cannot play this video here. Open it in another app.",
@@ -43,6 +46,14 @@ const SIDES: [u32; 5] = [640, 1280, 1920, 2560, 3840];
 const LATE: f64 = 1.0;
 /// It does so once in this time at the most: each time it reads from a whole picture on.
 const AGAIN: Duration = Duration::from_secs(2);
+
+/// A film as it says itself, once it is opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Head {
+    /// As it is seen: turned, and with square points.
+    pub size: [u32; 2],
+    pub seconds: f64,
+}
 
 /// What is wanted of one, besides what its own buttons do.
 #[derive(Clone, Debug)]
@@ -93,6 +104,8 @@ struct Film {
     /// There is no sound in it that can be read.
     is_silent: bool,
     side: u32,
+    /// Where it was when its bytes went away.
+    lost: Option<f64>,
     /// When it left something out last.
     skipped: Option<Instant>,
     /// When it was last drawn, and last drawn over all of the window.
@@ -130,13 +143,14 @@ pub fn there(data: &Path, of: Which, kind: &str) -> Option<PathBuf> {
     shelf::there(&shelf::folder(data), of, kind)
 }
 
-/// Puts one in these files.
-pub fn put(
+/// Has one of the core where it is read from.
+pub async fn brought(
     data: &Path,
     of: (Which, &str),
-    fill: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+    (core, source): (&str, &Source),
+    told: &dyn Fn(u64),
 ) -> io::Result<PathBuf> {
-    shelf::put(&shelf::folder(data), of, |file| fill(file))
+    shelf::brought(&shelf::folder(data), of, (core, source), told).await
 }
 
 /// Has one be on its way, as when it is seen.
@@ -223,6 +237,7 @@ pub fn leave(ctx: &Context, private: Option<&Path>) {
     let films = shared(ctx);
     let mut films = films.lock();
     let left = std::mem::take(&mut films.films);
+    shelf::leave();
     let Some(folder) = private.map(shelf::folder) else { return };
     let mut paths = Vec::new();
     for (of, film) in left {
@@ -240,7 +255,7 @@ fn lets_go(mut paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
-    std::thread::spawn(move || {
+    let _ = tasks::apart("films", move || {
         for _ in 0..20 {
             paths.retain(|path| std::fs::remove_file(path).is_err() && path.exists());
             if paths.is_empty() {
@@ -296,6 +311,12 @@ impl Film {
                 none.insert(Plays::new(ctx, path.clone(), side, second))
             }
         };
+        if self.lost != Some(second) && plays.is_lost() {
+            // Its address was good for a while. It is asked for again, and goes on from there.
+            self.stop(now);
+            (self.plays, self.stands, self.lost) = (None, Stands::Away, Some(second));
+            return None;
+        }
         if let Some(why) = plays.why() {
             known.insert(of, Err(why));
             self.stop(now);

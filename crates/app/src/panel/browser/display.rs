@@ -14,7 +14,7 @@ use crate::{
     theme::{Face, TEXT_META, Theme, icon},
 };
 use api::browser::{Action, ColorScheme, Gesture, Orientation, Preset, Sizing};
-use egui::{Id, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, Ui, containers::menu::SubMenu, vec2};
+use egui::{Id, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, Ui, vec2};
 use std::ops::RangeInclusive;
 
 const DISPLAY: Text = Text("Size and look of the page", "Taille et aspect de la page");
@@ -144,7 +144,7 @@ impl Browser {
         let (set, words) = (view.set, view.set.words);
         let shows = |zoom: Option<f32>| zoom.map_or_else(|| words.say(FIT).into(), |zoom| percent(words, zoom));
         let line = menu::more(ui, set, icon::ZOOM_IN, &words.fill(ZOOM, shows(self.zoom)));
-        SubMenu::new().show(ui, &line, |ui| {
+        menu::further(ui, set, &line, |ui| {
             for scale in [None].into_iter().chain(ZOOMS.map(Some)) {
                 if menu::choice(ui, set, scale == self.zoom, &shows(scale), None) {
                     ui.close();
@@ -159,7 +159,7 @@ impl Browser {
         let Some(tab) = self.watched().map(|tab| tab.tab_id.clone()) else { return };
         let line = menu::more(ui, set, icon::MOON, words.say(COLOURS));
         let now = self.scheme.as_ref().filter(|(of, _)| *of == tab).map(|(_, scheme)| *scheme).unwrap_or_default();
-        SubMenu::new().show(ui, &line, |ui| {
+        menu::further(ui, set, &line, |ui| {
             for (color_scheme, name) in SCHEMES {
                 if menu::choice(ui, set, color_scheme == now, words.say(name), None) {
                     ui.close();

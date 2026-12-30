@@ -15,7 +15,7 @@ import { oneByteScripts } from './one-byte-scripts.ts';
 import { releaseVersion } from './release-version.ts';
 import { featureDefines } from '../contracts/src/experiments.ts';
 
-const COMPRESSIBLE = /\.(?:html|js|css|svg|json|webmanifest)$/;
+const COMPRESSIBLE = /\.(?:html|js|css|svg|json|webmanifest|wasm)$/;
 const CONVERSATION_VIEWS = ['Sidebar', 'ChatView', 'AgentsLayout'];
 /** Names what the worker keeps for an offline phone (`public/sw.js`), and what a phone's launch preloads. */
 const OFFLINE_VIEWS = 'boite-offline-conversations';

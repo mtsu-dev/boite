@@ -8,12 +8,17 @@
 
 pub mod folder;
 pub mod pictures;
+#[cfg(target_arch = "wasm32")]
+mod socket;
 
-use anyhow::{Context, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
+use anyhow::Result;
 use api::{
     Event, Incoming, Method, PROTOCOL, Problem, Request, code,
     core::{Greet, Hello, Named, Welcome},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde::{
@@ -31,14 +36,17 @@ use std::{
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
+use tokio::sync::{mpsc, oneshot};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
-    sync::{mpsc, oneshot},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use yawc::{Frame, OpCode, Options, WebSocket};
 
 /// The largest message the core may send: a conversation with everything in it.
+#[cfg(not(target_arch = "wasm32"))]
 const LARGEST: usize = 64 << 20;
 
 /// A connection. Its clones share it, and it closes when the last one is gone.
@@ -54,6 +62,12 @@ struct Waiting {
     asked: AtomicU64,
     /// Who waits for which answer, `None` once the connection is over.
     calls: Mutex<Option<HashMap<u64, Asker>>>,
+}
+
+/// What a connection does with each thing the core says. Its end is that of the connection: nobody waits any more.
+struct Hears {
+    waiting: Arc<Waiting>,
+    tell: mpsc::UnboundedSender<Told>,
 }
 
 /// Where an answer goes.
@@ -96,6 +110,7 @@ impl Client {
     }
 
     /// The same for whoever has something else to show than a token. A core that says no answers with a [`Problem`].
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn open(url: &str, hello: &Hello) -> Result<(Self, Welcome, Events)> {
         let host = url
             .trim_end_matches('/')
@@ -106,8 +121,33 @@ impl Client {
         Self::over(stream, url, hello).await
     }
 
+    /// The same in a page, whose browser opens the way, encrypted or not. A core that passes on what a client says takes
+    /// more than a [`Hello`].
+    #[cfg(target_arch = "wasm32")]
+    pub async fn open(url: &str, hello: &impl Serialize) -> Result<(Self, Welcome, Events)> {
+        let mut socket = socket::Socket::open(&format!("{}/rpc", url.trim_end_matches('/'))).await?;
+        let (client, mut sent, hears, events) = Self::new();
+        wasm_bindgen_futures::spawn_local(async move {
+            loop {
+                tokio::select! {
+                    frame = sent.recv() => match frame.flatten() {
+                        Some(frame) if socket.say(&frame).is_ok() => {}
+                        _ => return,
+                    },
+                    said = socket.next() => match said {
+                        Some(socket::Said::Text(text)) => hears.hear(text.as_bytes()),
+                        Some(socket::Said::Bytes(_)) => {}
+                        None => return,
+                    },
+                }
+            }
+        });
+        client.greet(hello, events).await
+    }
+
     /// The same on a way that is already open, such as an encrypted one. A core that passes on what a client says takes
     /// more than a [`Hello`].
+    #[cfg(not(target_arch = "wasm32"))]
     #[expect(clippy::disallowed_methods, reason = "it knows nothing of the host, and starts two")]
     pub async fn over<S>(stream: S, url: &str, hello: &impl Serialize) -> Result<(Self, Welcome, Events)>
     where
@@ -118,9 +158,7 @@ impl Client {
         let socket = WebSocket::handshake(format!("ws://{host}/rpc").parse()?, stream, options).await?;
 
         let (mut to, mut from) = socket.split();
-        let (frames, mut sent) = mpsc::unbounded_channel();
-        let (tell, told) = mpsc::unbounded_channel();
-        let waiting = Arc::new(Waiting { calls: Mutex::new(Some(HashMap::new())), ..Waiting::default() });
+        let (client, mut sent, hears, events) = Self::new();
         tokio::spawn(async move {
             while let Some(Some(frame)) = sent.recv().await {
                 if to.send(Frame::text(frame)).await.is_err() {
@@ -129,21 +167,27 @@ impl Client {
             }
             let _ = to.close().await;
         });
-        let answers = waiting.clone();
         tokio::spawn(async move {
             while let Some(frame) = from.next().await {
-                if frame.opcode() == OpCode::Text
-                    && let Ok(frame) = api::json::read(frame.payload())
-                {
-                    answers.receive(frame, &tell);
+                if frame.opcode() == OpCode::Text {
+                    hears.hear(frame.payload());
                 }
             }
-            answers.calls.lock().take();
         });
+        client.greet(hello, events).await
+    }
 
-        let client = Self { frames, waiting };
-        let welcome = read::<Greet>(client.answer(Greet::NAME, to_raw_value(hello)).await)?;
-        Ok((client, welcome, Events(told)))
+    /// One whose way is open: what it has to say, and who is to hear what the core does.
+    fn new() -> (Self, mpsc::UnboundedReceiver<Option<String>>, Hears, Events) {
+        let (frames, sent) = mpsc::unbounded_channel();
+        let (tell, told) = mpsc::unbounded_channel();
+        let waiting = Arc::new(Waiting { calls: Mutex::new(Some(HashMap::new())), ..Waiting::default() });
+        (Self { frames, waiting: waiting.clone() }, sent, Hears { waiting, tell }, Events(told))
+    }
+
+    async fn greet(self, hello: &impl Serialize, events: Events) -> Result<(Self, Welcome, Events)> {
+        let welcome = read::<Greet>(self.answer(Greet::NAME, to_raw_value(hello)).await)?;
+        Ok((self, welcome, events))
     }
 
     /// Asks the core for something. The connection may close first: that is a [`Problem`] of its own.
@@ -169,6 +213,11 @@ impl Client {
     /// not. A client that keeps a copy of a conversation needs that order.
     pub fn post<M: Method>(&self, params: &M::Params) -> Result<u64, Problem> {
         self.send(M::NAME, to_raw_value(params), Asker::Post)
+    }
+
+    /// Whether something was asked that is not answered yet.
+    pub fn awaits(&self) -> bool {
+        self.waiting.calls.lock().as_ref().is_some_and(|calls| !calls.is_empty())
     }
 
     /// Says goodbye, for a program about to end: a core takes a connection that only stops for one that broke.
@@ -202,21 +251,28 @@ fn read<M: Method>(answer: Result<Box<RawValue>, Problem>) -> Result<M::Answer, 
     serde_json::from_str(answer?.get()).map_err(|error| strange(M::NAME, &error))
 }
 
-impl Waiting {
-    fn receive(&self, frame: Incoming, tell: &mpsc::UnboundedSender<Told>) {
+impl Hears {
+    fn hear(&self, frame: &[u8]) {
+        let Ok(frame) = api::json::read::<Incoming>(frame) else { return };
         if let Some(name) = frame.method {
-            let _ = tell.send(Told { name, answers: None, payload: Ok(frame.params.unwrap_or_default()) });
+            let _ = self.tell.send(Told { name, answers: None, payload: Ok(frame.params.unwrap_or_default()) });
         } else if let Some(id) = frame.id.as_ref().and_then(Value::as_u64)
-            && let Some(asker) = self.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
+            && let Some(asker) = self.waiting.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
         {
             match asker {
                 Asker::Call(answer) => drop(answer.send(frame)),
                 Asker::Post => {
                     let payload = frame.error.map_or(Ok(frame.result.unwrap_or_default()), Err);
-                    let _ = tell.send(Told { name: String::new(), answers: Some(id), payload });
+                    let _ = self.tell.send(Told { name: String::new(), answers: Some(id), payload });
                 }
             }
         }
+    }
+}
+
+impl Drop for Hears {
+    fn drop(&mut self) {
+        self.waiting.calls.lock().take();
     }
 }
 

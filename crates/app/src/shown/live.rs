@@ -173,11 +173,10 @@ pub fn large(ui: &Ui, view: &View, of: Which, orders: &mut Vec<Order>) -> bool {
 
 /// The page of ours around the one that the core serves there.
 pub fn host(core: &str, address: &str, title: &str) -> Arc<str> {
-    let from = format!("http://{core}");
-    let given = json!({ "url": format!("{from}{address}"), "title": title }).to_string();
+    let given = json!({ "url": format!("{core}{address}"), "title": title }).to_string();
     // A title ends no script.
     let given = given.replace('<', "\\u003c");
-    include_str!("live.html").replace("{from}", &from).replace("{given}", &given).into()
+    include_str!("live.html").replace("{from}", core).replace("{given}", &given).into()
 }
 
 /// What it is told: how the window looks, what its buttons are called, and whether it has all of the window.
@@ -281,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_title_ends_no_script() {
-        let host = host("127.0.0.1:1", "/view/a", "</script><script>alert(1)</script>");
+        let host = host("http://127.0.0.1:1", "/view/a", "</script><script>alert(1)</script>");
         assert!(!host.contains("<script>alert"), "{host}");
     }
 }

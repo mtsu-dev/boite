@@ -52,7 +52,7 @@ use std::{
 };
 
 pub const CONTACTS: Text = Text("Contacts", "Contacts");
-const UNREAD: Text = Text("{} unread", "{} non lus");
+pub const UNREAD: Text = Text("{} unread", "{} non lus");
 const WAITING: Text = Text("{} waiting", "{} en attente");
 
 /// The page is as wide as this to have the people beside the one that is open.
@@ -135,15 +135,20 @@ fn mail<'a>(store: &'a Store, core: Option<&'a str>) -> impl Iterator<Item = &'a
     all.filter(move |letter| core.is_none_or(|core| letter.core_id == core))
 }
 
+/// How many messages of theirs nobody read, on the machine in front and on those that answer.
+pub fn unread(view: &View) -> u32 {
+    let all = view.machines;
+    let there =
+        rows::lines(all).into_iter().filter(|line| line.seat == all.front || all.reached(line.seat) == Reached::Ready);
+    there.filter_map(|line| Some(line.contact.latest.as_ref()?.unread)).sum()
+}
+
 /// The way in at the foot of the list, with how many messages nobody read. Gives where what follows begins.
 pub fn entry(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) -> f32 {
     if !is_on(view.store) {
         return at.x;
     }
-    let (set, here, all) = (view.set, view.shown == Shown::People, view.machines);
-    let there =
-        rows::lines(all).into_iter().filter(|line| line.seat == all.front || all.reached(line.seat) == Reached::Ready);
-    let unread: u32 = there.filter_map(|line| Some(line.contact.latest.as_ref()?.unread)).sum();
+    let (set, here, unread) = (view.set, view.shown == Shown::People, unread(view));
     let told = (unread > 0).then(|| set.words.fill(UNREAD, unread));
     let (id, own) = (Id::unique("people entry"), (set.words.say(CONTACTS), told.as_deref(), None));
     let pressed = foot::counted(ui, set, (id, here), at, (icon::CREW, unread as usize, set.theme.muted), own);

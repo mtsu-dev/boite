@@ -1,9 +1,11 @@
 //! The material of Windows 11 behind the window: the desktop blurred, a tint of the wallpaper, or nothing. The compositor
 //! draws it from one attribute, and it shows wherever the window paints no opaque ground.
 
+#[cfg(not(target_arch = "wasm32"))]
 use eframe::Renderer;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use winit::window::Window;
 
 /// What a person has behind the window.
@@ -77,7 +79,7 @@ impl Glass {
         system::glass(window, drawn).unwrap_or_default()
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     pub fn of(_: &Window, _: Renderer) -> Self {
         Self::default()
     }
@@ -137,7 +139,7 @@ impl Glass {
 pub use system::opens;
 
 /// Only the compositor of Windows puts something behind a window.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 pub fn opens(options: eframe::NativeOptions) -> eframe::NativeOptions {
     options
 }

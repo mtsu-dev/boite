@@ -1,6 +1,7 @@
 //! Why a core is not there, that of this computer or of another machine, and what the window says of it.
 
 use crate::{texts::Text, words::Words};
+use api::Time;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Away {
@@ -47,12 +48,19 @@ const MISSING: Text = Text(
 );
 pub const REACHING: Text = Text("Connecting to {}", "Connexion à {}");
 pub const OFF: Text = Text("{} is offline", "{} est hors ligne");
-pub const COPY: Text = Text("{} is offline: copy as of {time}", "{} est hors ligne : copie de {time}");
+const COPY: Text = Text("{} is offline: copy as of {time}", "{} est hors ligne : copie de {time}");
 pub const REFUSED: Text = Text("{} no longer lets this computer in", "{} ne laisse plus entrer cet ordinateur");
 pub const APART: Text = Text(
     "The versions of Boite on {} and here are too far apart. Update the older one.",
     "Les versions de Boite sur {} et ici sont trop éloignées. Mettez à jour la plus ancienne.",
 );
+
+impl Words {
+    /// That the machine of this name is offline, and when it said what is shown of it.
+    pub fn copied(&self, machine: &str, at: Time) -> String {
+        self.fill(COPY, machine).replace("{time}", &self.moment(at))
+    }
+}
 
 impl Away {
     /// What to say of the machine that has this name.

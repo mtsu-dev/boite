@@ -1,6 +1,7 @@
 //! What makes the window a program of its computer: the core it starts and finds again, the one window of a folder, and
 //! what is left of one that broke.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod area;
 pub mod away;
 pub mod bar;
@@ -11,17 +12,23 @@ pub mod card;
 pub mod diary;
 pub mod dropping;
 pub mod failure;
+#[cfg_attr(target_arch = "wasm32", path = "browser/far.rs")]
 pub mod far;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod finder;
 pub mod hold;
+#[cfg(not(target_arch = "wasm32"))]
 mod http;
 pub mod instance;
 #[cfg(target_os = "linux")]
 pub mod keyboard;
 pub mod login;
 pub mod material;
+#[cfg_attr(target_arch = "wasm32", path = "browser/opening.rs")]
 pub mod opening;
+#[cfg(not(target_arch = "wasm32"))]
 mod parts;
+#[cfg(not(target_arch = "wasm32"))]
 mod program;
 pub mod record;
 #[cfg(windows)]
@@ -32,6 +39,7 @@ pub mod setting;
 #[cfg(target_os = "linux")]
 pub mod shade;
 pub mod sure;
+#[cfg_attr(target_arch = "wasm32", path = "browser/tray.rs")]
 pub mod tray;
 pub mod update;
 
@@ -41,6 +49,11 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+
+/// The release this window came with.
+pub(crate) fn release() -> &'static str {
+    option_env!("BOITE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
 
 /// What a person asks of the window itself, or of the core behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,11 +136,12 @@ impl Desk {
     }
 
     /// The one window of its folder, or nothing when another has it, which shows itself.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(folder: PathBuf, alone: bool) -> Option<Self> {
         failure::watch(&folder);
         let instance = instance::Instance::claim(&folder, !alone)?;
         let broke = failure::last(&folder);
-        let version = finder::release();
+        let version = release();
         let (system, processor) = (env::consts::OS, env::consts::ARCH);
         diary::note(
             &folder,

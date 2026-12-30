@@ -1,10 +1,8 @@
 //! Milliseconds since 1970, the only clock that crosses the wire or reaches the journal.
 
 use serde::{Deserialize, Serialize};
-use std::{
-    ops::{Add, Sub},
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::ops::{Add, Sub};
+use web_time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

@@ -6,7 +6,7 @@ use crate::{
     card::head::Room,
     drafts,
     order::{Card, Part, Row, State},
-    people,
+    people, phone,
     phrases::Counted,
     row,
     theme::FRAME_GAP,
@@ -46,8 +46,8 @@ impl Line<'_> {
             Self::Away => 32.0,
             Self::Day(_) => 36.0,
             Self::Part(..) => 35.0,
-            Self::More(..) => LINE,
-            Self::Unsent(_) => drafts::LINE,
+            Self::More(..) => LINE + if phone::is_on(view.set.ctx) { 16.0 } else { 0.0 },
+            Self::Unsent(_) => drafts::tall(view),
             Self::Shared(_) => people::TALL,
         }
     }
@@ -67,7 +67,7 @@ impl Sidebar {
             return lines;
         };
         let (open, counts) = (self.open(card), self.counts(project, card));
-        let (room, bare) = (Room(self.kept.side() - FRAME_GAP), card.part == Some(Part::Bare));
+        let (room, bare) = (Room(self.side() - FRAME_GAP), card.part == Some(Part::Bare));
         if !bare {
             let reached = view.machines.reached(card.seat);
             let is_away = view.machines.is_several() && !matches!(reached, Reached::Ready | Reached::Connecting);

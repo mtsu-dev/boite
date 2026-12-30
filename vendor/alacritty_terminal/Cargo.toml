@@ -1,0 +1,73 @@
+# alacritty_terminal 0.26.0 as it is on crates.io, without the shell that it starts itself (src/tty, src/event_loop.rs,
+# src/thread.rs) and what only that one needs: Boite reads what the core's terminals print, and a page of a browser
+# has no such thing to compile. The root Cargo.toml puts it in the place of that one.
+
+[package]
+edition = "2024"
+rust-version = "1.85.0"
+name = "alacritty_terminal"
+version = "0.26.0"
+publish = false
+authors = [
+    "Christian Duerr <contact@christianduerr.com>",
+    "Joe Wilm <joe@jwilm.com>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Library for writing terminal emulators"
+homepage = "https://alacritty.org"
+readme = "README.md"
+license = "Apache-2.0"
+repository = "https://github.com/alacritty/alacritty"
+resolver = "2"
+
+[features]
+default = ["serde"]
+serde = [
+    "dep:serde",
+    "bitflags/serde",
+    "vte/serde",
+]
+
+[lib]
+name = "alacritty_terminal"
+path = "src/lib.rs"
+
+[dependencies.base64]
+version = "0.22.0"
+
+[dependencies.bitflags]
+version = "2.4.1"
+
+[dependencies.log]
+version = "0.4"
+
+[dependencies.parking_lot]
+version = "0.12.0"
+
+[dependencies.regex-automata]
+version = "0.4.3"
+
+[dependencies.serde]
+version = "1"
+features = [
+    "derive",
+    "rc",
+]
+optional = true
+
+[dependencies.unicode-width]
+version = "0.2.0"
+
+[dependencies.vte]
+version = "0.15.0"
+features = [
+    "std",
+    "ansi",
+]
+default-features = false
+

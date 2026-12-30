@@ -3,7 +3,7 @@
 //!
 //! A machine is known by its seat: a project or a conversation can have the same id on two of them.
 
-use super::{App, Machines, Order, Shown};
+use super::{App, Machines, Order, Shown, standing};
 use crate::{
     ask::Ask,
     composer::Composer,
@@ -14,13 +14,13 @@ use crate::{
     drafts::{Drafts, Wish},
     home,
     incidents::Register,
-    kept::{Past, copy::Copy},
+    kept::Past,
     link::Link,
     mochis::Sheet,
     notices::{Known, Looks},
     pages::Pages,
     panel::Panel,
-    store::{Change, News, Store},
+    store::{News, Store},
     terminal::Drawer,
     words::Words,
 };
@@ -31,7 +31,8 @@ use api::{
     threads::CreateParams,
 };
 use egui::{Context, Event, PointerButton};
-use std::{collections::HashSet, iter::once, mem, path::Path, time::Instant};
+use std::{collections::HashSet, iter::once, mem, path::Path};
+use web_time::Instant;
 
 /// Which machine. No number is given twice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -88,6 +89,9 @@ pub(super) struct Hub {
     pub(super) categories: Vec<String>,
     /// Since when it goes back to where the last window was, until it is there or the person does something.
     pub(super) opens: Option<Instant>,
+    /// Where a notification that was pressed leads, on one of the machines here or on the one that the group calls so,
+    /// and since when that is not known here.
+    pub(super) pressed: Option<(Result<Seat, String>, Shown, Instant)>,
 }
 
 impl Hub {
@@ -119,19 +123,21 @@ impl Side {
         self.store.drafts = self.composer.drafts.entries();
     }
 
-    /// What was written there goes to its core.
-    pub(super) fn keep(&mut self, ctx: &Context) {
-        self.composer.keep(ctx, &self.link, self.store.connected, Shown::Nothing);
+    /// What was written there goes to its core, and to the disk until it did.
+    pub(super) fn keep(&mut self, ctx: &Context, home: &Path) {
+        self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
+        let now = self.composer.now(ctx);
+        let file = standing::unsent(home, (self.seat, &self.store.core));
+        self.composer.hold(ctx, now, (&self.link, !self.store.connected), file);
     }
 
     /// After it, what is written there and not kept yet goes on.
     fn tend(&mut self, ctx: &Context, home: &Path) {
-        if self.seat != HOME {
-            let core = self.store.core.clone();
-            self.store.copies(ctx, &self.link, || far::folder(home, &core));
+        if let Some(folder) = standing::folder(home, (self.seat, &self.store.core)) {
+            self.store.copies(ctx, &self.link, || Some(folder.clone()));
         }
         self.store.shells.sweep();
-        self.keep(ctx);
+        self.keep(ctx, home);
         self.composer.drafts.prepare(&self.link, &self.store, Shown::Nothing);
         self.composer.tend(ctx, &self.link, Shown::Nothing);
     }
@@ -269,10 +275,7 @@ impl App {
             side.tend(ctx, &self.folder);
             side.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         }
-        if self.hub.seat != HOME {
-            let core = self.store.core.clone();
-            self.store.copies(ctx, &self.link, || far::folder(&self.folder, &core));
-        }
+        self.keep_front(ctx);
     }
 
     /// Nobody has anything of theirs in front.
@@ -312,6 +315,8 @@ impl App {
         for mut side in self.hub.sides.extract_if(.., |side| gone(side.store())) {
             // It has yet to take some of what was written there, and may come back.
             side.composer.drafts.leave();
+            let file = standing::unsent(&self.folder, (side.seat, &side.store.core));
+            side.composer.hold_last(&side.link, file);
             far::forget(&self.folder, &side.store.core);
         }
         for machine in others {
@@ -341,10 +346,7 @@ impl App {
         let mut composer = Composer::default();
         let own = far::folder(&self.folder, &machine.core_id);
         composer.drafts = own.as_deref().map_or_else(Drafts::default, Drafts::new);
-        link.aside(move || match own.and_then(|folder| Copy::read(&folder)) {
-            Some(copy) => Change::Copy(copy.into()).into(),
-            None => News::Done,
-        });
+        standing::recall(&link, &self.folder, (Seat(self.hub.last), &machine.core_id), &composer.drafts);
         let store = Store {
             core: machine.core_id.clone(),
             machine: machine.name.clone(),
@@ -394,7 +396,7 @@ impl App {
             self.hub.wanted = Some((seat, to));
             return;
         }
-        self.hub.opens = None;
+        (self.hub.opens, self.hub.pressed) = (None, None);
         let from = (self.hub.seat, self.shown);
         if from == (seat, to) || !self.hub.sides.iter().any(|side| side.seat == seat) && from.0 != seat {
             return;
