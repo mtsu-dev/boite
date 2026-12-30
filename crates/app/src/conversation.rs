@@ -2,6 +2,7 @@
 //! time or guessed.
 
 mod bar;
+mod finger;
 mod marks;
 mod opening;
 mod place;
@@ -14,6 +15,7 @@ use crate::{
     edits, lit,
     mochis::Here,
     motion::{Arrival, arrive, entered},
+    phone,
     rail::{Rail, WIDE},
     runs::Fold,
     said::{self, How, Reads, Scene, Shapes},
@@ -26,7 +28,8 @@ use crate::{
     tool,
 };
 use api::{MessageId, ThreadId, TurnId, threads::Phase};
-use egui::{Context, EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Context, Event, EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
+use finger::Finger;
 use marks::{Marks, Spots};
 use place::{Place, arrange};
 use shown::{Shown, scored};
@@ -44,6 +47,7 @@ const STEP: f32 = 40.0;
 const NEAR: usize = 8;
 
 pub use marks::Reading;
+pub use opening::NotOpened;
 
 /// What has the keyboard when it comes to what was said.
 pub fn landing() -> Id {
@@ -57,7 +61,9 @@ fn own(thread: ThreadId) -> Id {
 
 /// How wide what is said is, in a view.
 fn wide(ui: &Ui, view: Rect) -> f32 {
-    (view.width() - 2.0 * WIDE - 8.0).min(Theme::column(ui.ctx()))
+    // A phone has no rail.
+    let beside = if phone::is_on(ui.ctx()) { 27.0 } else { WIDE + 4.0 };
+    (view.width() - 2.0 * beside).min(Theme::column(ui.ctx()))
 }
 
 /// Since when what the person just sent is on its way, if something is.
@@ -93,12 +99,15 @@ pub struct Timeline {
     pub crew: bool,
     /// How far a page in an answer was scrolled past its end: the pointer over it is not ours.
     pushed: f32,
+    finger: Finger,
     /// How many older messages came since it was drawn.
     older: usize,
     /// The words that a person looks for in it.
     marks: Marks,
     /// The conversation that was not there the last time, and since when.
     waits: Option<(ThreadId, f64)>,
+    /// The conversation that could not be read, and why.
+    pub refused: Option<(ThreadId, NotOpened)>,
     unread: Unread,
     /// The last message of the frame before, and those that came since a moment ago, which rise into their place.
     last: Option<MessageId>,
@@ -327,13 +336,23 @@ impl Timeline {
         self.forget(open, &seen);
         self.bar(ui, view, open, &seen);
         self.jump(ui, set, view, open);
-        if left - view.left() > WIDE
-            && let Some(prompt) = self.rail.show(ui, set, view, open, self.reads(open), orders)
-        {
-            self.place = Place::At(prompt, 0.0);
-        }
         if moved != 0.0 {
             self.retry();
+            // Whoever goes elsewhere meanwhile is not taken there. The end of an earlier turn of the wheel is no such move.
+            let is_hand =
+                |event: &Event| matches!(event, Event::MouseWheel { .. } | Event::Key { .. } | Event::Touch { .. });
+            if ui.input(|input| input.events.iter().any(is_hand)) {
+                self.goal = None;
+            }
+        }
+        let given = store.thread(open.thread).is_some_and(|thread| thread.parent_thread_id.is_some());
+        // A finger pulls that edge of a phone to go back.
+        if left - view.left() > WIDE
+            && !phone::is_on(ui.ctx())
+            && let Some(prompt) = self.rail.show(ui, set, view, open, (self.reads(open, &seen), self.goal, given))
+        {
+            self.goal = Some(prompt);
+            ui.ctx().request_repaint();
         }
         if seen.first().is_some_and(|(first, _)| self.shapes.1.is_near(*first, NEAR)) || self.lacks(open) {
             self.further(open, orders);
@@ -483,8 +502,8 @@ impl Timeline {
     }
 
     /// The item a person reads: the one at the top, or the last one at the end.
-    fn reads(&self, open: &Conversation) -> usize {
-        if self.place == Place::End { open.messages.len() } else { self.first.0 }
+    fn reads(&self, open: &Conversation, seen: &[(usize, f32)]) -> usize {
+        if self.place == Place::End { open.messages.len() } else { place::top(seen) }
     }
 
     /// Whether the head of each card of those at work is in view: what is over the box does not say it again.
@@ -507,13 +526,15 @@ impl Timeline {
         let (page, pushed) = (view.height() - 60.0, std::mem::take(&mut self.pushed) + pulled);
         let held = if ui.memory(|memory| memory.has_focus(landing())) { STEP } else { 0.0 };
         if held > 0.0 && ui.input(|input| input.key_pressed(Key::Home)) {
-            self.place = Place::At(0, 0.0);
+            (self.place, self.goal) = (Place::At(0, 0.0), None);
         }
         if held > 0.0 && ui.input(|input| input.key_pressed(Key::End)) {
             self.go_to_end();
         }
+        let taken = self.thread.map_or(0.0, |thread| self.finger.takes(ui, view, own(thread)));
+        let pushed = pushed + taken;
         let keyed = crate::wheel::keyed(ui.ctx());
-        let mut goes = false;
+        let mut goes = taken != 0.0;
         let moved = ui.input(|input| {
             let keys = input.num_presses(Key::PageUp) as f32 - input.num_presses(Key::PageDown) as f32;
             let lines = input.num_presses(Key::ArrowUp) as f32 - input.num_presses(Key::ArrowDown) as f32;
@@ -521,7 +542,7 @@ impl Timeline {
             let taken = over.is_some_and(|at| self.strips.values_mut().any(|strip| strip.scroll(at, by)));
             // The wheel took them where the pointer is over a page.
             let own = if over.is_some() && keyed { 0.0 } else { keys * page + lines * held };
-            goes = over.is_some() && !taken && by != 0.0;
+            goes |= over.is_some() && !taken && by != 0.0;
             pushed + own + if over.is_some() && !taken { by } else { 0.0 }
         });
         if goes {

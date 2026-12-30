@@ -58,7 +58,7 @@ impl App {
         let mut frame = open.frames.get(&which)?.clone();
         let Part::Artifact(file) = open.part(which.0, which.1)? else { return None };
         let title = file.view.as_ref().map_or(&*file.name, |view| &view.title);
-        match served.ok().zip(link::address(&self.folder).ok()) {
+        match served.ok().zip(link::origin(&self.folder).ok()) {
             Some((address, core)) => frame.html = Some(live::host(&core, &address, title)),
             None => frame.failed = true,
         }

@@ -1,6 +1,6 @@
 //! What this build goes by, in its title and beside the clock, and what it is drawn with there.
 
-use super::finder::release;
+use super::release;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Brand {

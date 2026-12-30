@@ -2,12 +2,12 @@
 //! under the name the app had for it and as the app stored it.
 
 use super::Old;
-use crate::kept::Nickname;
+use crate::{disk, kept::Nickname};
 use api::{ProjectId, core::CoreInfo};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -120,7 +120,7 @@ pub struct Carried {
 
 impl Carried {
     pub fn read(folder: &Path) -> Self {
-        let rest = fs::read(folder.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let rest = disk::read(folder.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let mut new = Self { folder: folder.into(), rest: rest.unwrap_or_default(), ..Self::default() };
         new.written = new.len();
         new.rest.remove(FOLDS);
@@ -202,10 +202,10 @@ impl Carried {
         self.written = self.len();
         let file = self.folder.join(FILE);
         if self.rest.is_empty() {
-            return fs::remove_file(file);
+            return disk::remove_file(file);
         }
         let new = self.folder.join(NEW);
-        fs::write(&new, serde_json::to_vec(&self.rest)?)?;
-        fs::rename(new, file)
+        disk::write(&new, serde_json::to_vec(&self.rest)?)?;
+        disk::rename(new, file)
     }
 }

@@ -2,6 +2,7 @@
 
 use super::{
     LINE, Sidebar,
+    anchor::Spot,
     drag::{What, dashes},
     fold::Fold,
     prompt::Prompt,
@@ -28,7 +29,7 @@ use api::{
         SetCategoryParams,
     },
 };
-use egui::{Color32, Galley, Id, Pos2, Rect, Role, Sense, Ui, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
+use egui::{Color32, Galley, Id, Pos2, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use std::{cell::Cell, sync::Arc};
 
 const CATEGORY: Text = Text("Category", "Catégorie");
@@ -158,6 +159,7 @@ impl Sidebar {
         });
         let whole = empty.as_ref().map_or(place, |(under, _)| place.union(*under));
         self.over_category(ui, view, (group.own.first().map(|(_, category)| *category), open), whole);
+        self.anchor.meets(&Spot::line(what.slides(), place.y_range()));
         let slid = vec2(0.0, self.slide.at(what.slides(), place.top()));
         if let Some((under, said)) = empty {
             ui.painter().galley(under.min + slid + vec2(10.0, 4.0), said, set.theme.muted);
@@ -208,7 +210,7 @@ fn head(ui: &mut Ui, view: &View, group: &Group, (place, open): (Rect, bool), or
             let name = set.words.fill(ACTIONS, group.name);
             let at = pos2(place.right() - 18.0, place.center().y);
             let more = menu::slight(ui, set, id.with("more"), at, (icon::MORE, 15.0), &name);
-            menu::under(&more, |ui| actions(ui, view, group, orders));
+            menu::about(&more, group.name, |ui| actions(ui, view, group, orders));
         }
     }
     pressed.clicked()
@@ -300,7 +302,7 @@ fn actions(ui: &mut Ui, view: &View, group: &Group, orders: &mut Vec<Order>) {
         }
     }
     let delete = menu::grave(ui, set, words.say(DELETE), (Some(words.say(STAY)), false));
-    SubMenu::new().show(ui, &delete, |ui| {
+    menu::further(ui, set, &delete, |ui| {
         if menu::item(ui, set, icon::TRASH, &words.fill(DELETE_IT, group.name)) {
             orders.extend(group.own.iter().map(|(seat, one)| {
                 Order::tell::<RemoveCategory>(CategoryParams { category_id: one.id.clone() }).on(*seat)
@@ -336,7 +338,7 @@ pub(super) fn placed(store: &Store, project_id: ProjectId, category: Option<&Cat
 pub fn choose(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Order>) {
     let (set, words) = (view.set, view.set.words);
     let line = menu::more(ui, set, icon::FOLDER, words.say(CATEGORY));
-    SubMenu::new().show(ui, &line, |ui| {
+    menu::further(ui, set, &line, |ui| {
         let machines = view.machines.all();
         let all = categories(machines.iter().map(|(_, store)| *store), view.machines.categories);
         let own = view.store.categories.iter().find(|own| Some(&own.id) == project.category.as_ref());

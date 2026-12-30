@@ -35,7 +35,7 @@ const EXAMPLE: Text = Text(
     "Par exemple\u{a0}: chaque matin, lis les nouveaux tickets et résume-les en cinq lignes.",
 );
 pub const NEW: Text = Text("New mochi", "Nouveau mochi");
-const WELCOME: Text = Text(
+pub const WELCOME: Text = Text(
     "A mochi is a conversation that keeps its name, its memory and its routines. It works on its own and tells you what matters.",
     "Un mochi est une discussion qui garde son nom, sa mémoire et ses routines. Il travaille seul et vous dit ce qui compte.",
 );

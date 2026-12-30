@@ -16,7 +16,7 @@ use api::{
     composer::{Key, ListPage, PageParams},
     installs, keybindings,
     mcp::{Server, Standing},
-    messages::{self, Light, Part},
+    messages::{self, Light, Part, Prompts},
     mochis, permissions, policy,
     projects::{self, Project},
     providers, pulls, questions,
@@ -83,6 +83,9 @@ impl App {
     pub(super) fn ask_page(&self) {
         if let Shown::Settings(page) = self.shown {
             page.asks().iter().for_each(|ask| ask.run(&self.link));
+            // The list of the pages, which a phone goes back to from any of them, says whether dictation is ready.
+            #[cfg(target_arch = "wasm32")]
+            Ask::learn::<api::speech::Read>(Empty {}).run(&self.link);
             self.ask_sights(&self.store.projects);
         }
         if self.shown == Shown::Incidents {
@@ -168,7 +171,8 @@ impl App {
         });
     }
 
-    pub(super) fn open(&self, thread_id: ThreadId, previous: Option<ThreadId>) {
+    pub(super) fn open(&mut self, thread_id: ThreadId, previous: Option<ThreadId>) {
+        self.timeline.refused = None;
         let previous = previous.map(|thread| SomeId(thread.to_string()));
         let params = threads::GetParams {
             limit: Some(PAGE),
@@ -180,8 +184,10 @@ impl App {
         self.link.try_ask::<threads::Get>(params, move |answer| match answer {
             // The person did not ask for it: the window goes elsewhere.
             Err(problem) if returns && problem.code == code::NOT_FOUND => News::ThreadGone(thread_id, false),
-            answer => News::unless_cut(answer, |answer| {
-                News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot))))
+            answer => News::unless_cut(answer, |answer| match answer.map(|snapshot| snapshot.read()) {
+                Ok(Ok(snapshot)) => News::Opened(Box::new(Conversation::from(snapshot))),
+                Ok(Err(unread)) => News::NotOpened(thread_id, unread.to_string().into()),
+                Err(problem) => News::NotOpened(thread_id, problem.into()),
             }),
         });
         self.requests();
@@ -194,10 +200,12 @@ impl App {
         });
     }
 
-    /// Asks who works for a conversation.
+    /// Asks who works for a conversation. One that is not there is told where it would show.
     pub(super) fn team(&self, thread_id: ThreadId) {
-        self.link
-            .show::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+        self.link.try_ask::<team::Get>(threads::ThreadParams { thread_id }, move |team| match team {
+            Err(problem) if problem.code == code::NOT_FOUND => News::Done,
+            team => News::unless_cut(team, |team| News::or_refused(team, |team| News::Team(thread_id, Box::new(team)))),
+        });
     }
 
     /// Asks which workflows a conversation started. Those that are known stay when it cannot be read.
@@ -226,8 +234,17 @@ impl App {
         });
     }
 
+    /// Asks what a person said before what is known of a conversation. An older core has no way to say it.
+    pub(super) fn prompts(&self, thread_id: ThreadId) {
+        self.link.try_ask::<Prompts>(threads::ThreadParams { thread_id }, move |answer| {
+            News::Said(thread_id, Said::Prompts(answer.ok().map(|answer| answer.prompts)))
+        });
+    }
+
     pub(super) fn older(&self, thread_id: ThreadId, before: MessageId) {
-        let (limit, max_bytes, light) = (Some(PAGE), Some(PAGE_BYTES), Light::PAGE);
+        // Whoever goes to a message goes past all that is between, and waits for it.
+        let times = if self.timeline.goal.is_some() { 5 } else { 1 };
+        let (limit, max_bytes, light) = (Some(times * PAGE), Some(times * PAGE_BYTES), Light::PAGE);
         let params =
             messages::ListParams { thread_id, before: Some(before), after: None, from: None, limit, max_bytes, light };
         self.link.try_ask::<messages::List>(params, move |older| {

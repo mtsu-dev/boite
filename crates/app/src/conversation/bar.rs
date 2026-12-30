@@ -65,7 +65,8 @@ impl Timeline {
                     to < 0.0
                 })
                 .unwrap_or(heights.len() - 1);
-            self.place = Place::At(item, -(to + heights[item]));
+            // Whoever goes elsewhere is not taken to what they waited for.
+            (self.place, self.goal) = (Place::At(item, -(to + heights[item])), None);
             ui.ctx().request_repaint();
         }
     }

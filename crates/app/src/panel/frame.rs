@@ -12,17 +12,18 @@ use crate::{
     link::Link,
     lit, menu,
     motion::{Arrival, arrive, glide},
+    phone,
     sheet::{Look, press},
     store::Store,
     terminal,
     texts::Text,
-    theme::{FRAME_GAP, Face, Ground, RADIUS_LG, TEXT_META, Theme, icon},
+    theme::{FRAME_GAP, Face, Ground, RADIUS_LG, RADIUS_MD, TEXT_META, Theme, icon},
     words::Words,
 };
 use api::ThreadId;
 use egui::{
-    Align, Area, Context, Id, Key, Modifiers, Rect, Response, ScrollArea, Sense, StrokeKind, Ui, UiBuilder, Vec2, lerp,
-    pos2,
+    Align, Area, Context, Id, Key, Modifiers, Rect, Response, Role, ScrollArea, Sense, Shape, StrokeKind, Ui,
+    UiBuilder, Vec2, lerp, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -81,6 +82,40 @@ impl Place {
     }
 }
 
+/// The sides of a mochi over the one in front, which a phone has no doors to. Says how tall they are.
+fn sides(ui: &Ui, view: &View, place: Rect, front: &Surface, orders: &mut Vec<Order>) -> f32 {
+    let (set, theme) = (view.set, view.set.theme);
+    let all = [Surface::Desk, Surface::Browser, Surface::Card];
+    if !all.contains(front) {
+        return 0.0;
+    }
+    let mut left = pos2(place.left() + 16.0, place.top() + 8.0);
+    for (nth, surface) in all.into_iter().enumerate() {
+        let on = surface == *front;
+        let (mark, name) = surface.door(set.words);
+        let ink = if on { theme.foreground } else { theme.muted };
+        let (mark, word) =
+            (set.icon(mark, 14.0, ink), set.line(&*name, Theme::text(Face::Text, TEXT_META, ink), 120.0));
+        let tab = Rect::from_min_size(left, vec2(word.size().x + 40.0, phone::BUTTON));
+        if on {
+            ui.painter().rect_filled(tab, RADIUS_MD, theme.active);
+        }
+        let pressed = press(ui, Id::unique(("side", nth)), tab, &name, Look::Bare, theme);
+        ui.ctx().accesskit_node_builder(pressed.id, |node| {
+            node.set_role(Role::Tab);
+            node.set_selected(on);
+        });
+        ui.painter().galley(tab.left_center() + vec2(10.0, -mark.size().y / 2.0), mark, ink);
+        ui.painter().galley(tab.left_center() + vec2(30.0, -word.size().y / 2.0), word, ink);
+        if pressed.clicked() && !on {
+            orders.push(Order::Panel(Wish::Show(surface)));
+        }
+        left.x = tab.right() + 2.0;
+    }
+    ui.painter().hline(place.x_range(), place.top() + phone::HEAD - 0.5, Theme::hairline(theme.border));
+    phone::HEAD
+}
+
 impl Layout {
     /// What takes the keyboard in the panel: the tab in front, else the first of what it can open.
     pub fn landing(&self, thread: ThreadId, words: &Words, store: &Store) -> Id {
@@ -121,6 +156,7 @@ impl Panel {
         let window = ctx.content_rect().width();
         let over = window <= NARROW || page.width() < LEAST + FRAME_GAP + BESIDE;
         self.over = over;
+        let is_phone = phone::is_on(ctx);
         let most = if over { page.width() } else { widest(page.width(), window) };
         if !over {
             layout.weigh(page.width());
@@ -131,7 +167,7 @@ impl Panel {
         let wide = thread
             .map_or(layout.wide, |thread| layout.wide(thread))
             .min(self.hold.filter(|_| !over).unwrap_or(f32::INFINITY));
-        let wide = wide.max(least).min(most);
+        let wide = if is_phone { most } else { wide.max(least).min(most) };
         let left = |wide: f32| lerp(page.right() + FRAME_GAP..=page.right() - wide, share);
         let width = lerp(wide..=page.width(), grown);
         let ground = Rect::from_min_size(pos2(left(width), page.top()), vec2(width, page.height()));
@@ -179,30 +215,40 @@ impl Panel {
         let mut inside = |ui: &mut Ui| {
             let theme = view.set.theme;
             ui.set_opacity(place.floats.unwrap_or(1.0));
-            if place.over {
+            // On a phone it is a page of its own, under the head of the conversation.
+            let is_phone = phone::is_on(ui.ctx());
+            let round = if is_phone { 0 } else { RADIUS_LG };
+            if place.over && !is_phone {
                 ui.painter().add(theme.shadow().as_shape(ground, RADIUS_LG));
             }
             // One that is over a conversation hides it.
-            let shape = if place.over || place.floats.is_some() {
-                theme.cover(ui.ctx(), Ground::Page, ground, RADIUS_LG)
+            let shape = if is_phone {
+                Shape::rect_filled(ground, 0, theme.card)
+            } else if place.over || place.floats.is_some() {
+                theme.cover(ui.ctx(), Ground::Page, ground, round)
             } else {
-                theme.ground(ui.ctx(), Ground::Page, ground, RADIUS_LG)
+                theme.ground(ui.ctx(), Ground::Page, ground, round)
             };
             ui.painter().add(shape);
-            ui.painter().rect_stroke(ground, RADIUS_LG, Theme::hairline(theme.frame_edge), StrokeKind::Inside);
+            if !is_phone {
+                ui.painter().rect_stroke(ground, RADIUS_LG, Theme::hairline(theme.frame_edge), StrokeKind::Inside);
+            }
             let called = std::mem::take(&mut self.called);
             let title = ground.with_max_y(ground.top() + STRIP);
             let moves = place.floats.is_some() && !self.grown;
             if moves {
                 self.float.title(ui, view, ground, title);
-            } else if !self.grown && handle(ui, view, ground, (layout, thread), place) {
+            } else if !self.grown && !is_phone && handle(ui, view, ground, (layout, thread), place) {
                 self.hold = None;
             }
             let aim = layout.aim(thread);
             let none = Tabs::default();
             let tabs = layout.tabs(thread).unwrap_or(&none);
-            let still = Rect::from_min_size(ground.min, vec2(wide, ground.height()));
+            let mut still = Rect::from_min_size(ground.min, vec2(wide, ground.height()));
             let front = tabs.front();
+            if let Some(front) = front.filter(|_| is_phone && view.mochi().is_some()) {
+                still.min.y += sides(ui, view, still, front, orders);
+            }
             match front {
                 Some(front) => self.enter(view, link, (thread, front, aim, layout)),
                 None => self.leave(),
@@ -339,16 +385,19 @@ fn launcher(ui: &mut Ui, view: &View, (called, more, switcher): (bool, Id, &mut 
         let from = ui.max_rect().min + vec2(16.0, 16.0);
         let title = set.line(set.words.say(LAUNCHER), Theme::text(Face::Title, TEXT_META, theme.muted), f32::INFINITY);
         let held = ui.interact(Rect::from_min_size(from, title.size()), id, Sense::focusable_noninteractive());
-        held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, set.words.say(LAUNCHER)));
+        held.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, set.words.say(LAUNCHER)));
         if called {
             held.request_focus();
         }
         ui.painter().galley(from, title, theme.muted);
-        let across = ((ui.available_width() - 24.0) / (TILE.x + 8.0)).floor().max(1.0) as usize;
+        let is_phone = phone::is_on(ui.ctx());
+        // Those of a phone share all of its width.
+        let size = if is_phone { vec2((ui.available_width() - 48.0) / 3.0, TILE.y) } else { TILE };
+        let across = ((ui.available_width() - 23.0) / (size.x + 8.0)).floor().max(1.0) as usize;
         let top = from.y + 32.3;
         let place = |nth: usize| {
-            let at = vec2((nth % across) as f32 * (TILE.x + 8.0), (nth / across) as f32 * (TILE.y + 8.0));
-            Rect::from_min_size(pos2(from.x, top) + at, TILE)
+            let at = vec2((nth % across) as f32 * (size.x + 8.0), (nth / across) as f32 * (size.y + 8.0));
+            Rect::from_min_size(pos2(from.x, top) + at, size)
         };
         let mut count = 0;
         for (nth, surface) in Surface::shown(view.store).enumerate() {
@@ -379,7 +428,7 @@ fn launcher(ui: &mut Ui, view: &View, (called, more, switcher): (bool, Id, &mut 
             let head = set.line(name, Theme::text(Face::Title, TEXT_META, theme.muted), f32::INFINITY);
             let read = Rect::from_min_size(pos2(from.x, end + 8.0), head.size());
             let read = ui.interact(read, id.with("apps"), Sense::hover());
-            read.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, name));
+            read.widget_info(|| egui::WidgetInfo::labeled(Role::Heading, true, name));
             ui.painter().galley(pos2(from.x, end + 8.0), head, theme.muted);
             end += 34.0;
         }
@@ -394,7 +443,7 @@ fn launcher(ui: &mut Ui, view: &View, (called, more, switcher): (bool, Id, &mut 
                 let at = Rect::from_min_size(pos2(place.right() - 24.0, place.top() + 6.0), vec2(18.0, 18.0));
                 ui.painter().galley(at.center() - pin.size() / 2.0, pin, theme.muted);
                 let held = ui.interact(at, Id::unique("tile pinned").with(app.id), Sense::hover());
-                held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, set.words.say(PINNED)));
+                held.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, set.words.say(PINNED)));
                 held.on_hover_text(set.words.say(PINNED));
             }
         }
@@ -412,6 +461,8 @@ fn tile(
     about: Option<&str>,
 ) -> (Response, bool) {
     let (set, theme) = (view.set, view.set.theme);
+    // A phone has no keys to press.
+    let key = key.filter(|_| !phone::is_on(ui.ctx()));
     let letter = key.map(Key::name);
     let pressed = press(
         ui,

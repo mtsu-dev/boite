@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::Order,
-    form::{Form, LINE, button, button_wide},
+    form::{CONTROL, Form, LINE, button, button_wide},
     popover::meter,
     sheet::Look,
     texts::{CANCEL, COMES, MEGA, RETRY, Text},
@@ -160,7 +160,10 @@ fn line(form: &mut Form, State { text, under, dot, does }: State, status: &Statu
     let brings = does.as_ref().is_some_and(|(name, ..)| *name == SET_UP);
     let sign = if brings { 20.0 } else { 0.0 };
     let end = does.as_ref().map_or(0.0, |(name, ..)| button_wide(set, words.say(*name)) + sign + 16.0);
-    let wide = form.ui.available_width() - 60.0 - end;
+    // Where the words would have no room beside the button, it is under them.
+    let whole = form.ui.available_width() - 60.0;
+    let is_under = end > 0.0 && whole - end < 180.0;
+    let wide = if is_under { whole } else { whole - end };
     let text = set.text(text, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide);
     let under = set.text(under, Theme::text(Face::Text, TEXT_META, theme.muted), wide);
     let below = if under.text().is_empty() { 0.0 } else { under.size().y + 2.0 };
@@ -189,7 +192,12 @@ fn line(form: &mut Form, State { text, under, dot, does }: State, status: &Statu
     form.ui.painter().galley(at + vec2(0.0, text.size().y + 2.0), under, theme.muted);
     form.ui.painter().galley(at, text, theme.foreground);
     let Some((name, look, does)) = does else { return false };
-    let place = line.with_min_x(line.right() - end + 16.0);
+    let place = if is_under {
+        let place = form.more(CONTROL + 14.0);
+        Rect::from_min_size(place.min + vec2(20.0, 0.0), vec2(end - 16.0, CONTROL))
+    } else {
+        line.with_min_x(line.right() - end + 16.0)
+    };
     let pressed = if brings {
         let what = (Some(icon::DOWNLOAD), words.say(name));
         form.end(&mut place.right(), place.center().y, what, look).clicked()

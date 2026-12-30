@@ -28,7 +28,7 @@ use std::{
     thread,
     time::Duration,
 };
-use winit::raw_window_handle::HasWindowHandle;
+pub use winit::raw_window_handle::HasWindowHandle;
 
 /// What we draw goes over a page, which hides from none of it.
 pub const UNDER: bool = true;

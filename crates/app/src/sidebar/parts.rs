@@ -3,6 +3,7 @@
 
 use super::{
     LINE, SMALL, Sidebar,
+    anchor::Spot,
     fold::Fold,
     pieces::{GROUP_WORKING, NO_ACTIVE, nothing},
     shelf, toggle,
@@ -114,7 +115,9 @@ impl Sidebar {
         if !shelf.is_empty() && self.part(ui, view, Part::Shelf, (SHELF, shelf.len())) {
             let mut shown = shelf.clone();
             shown.sort_by_cached_key(|one| shelf::by_name(view, *one));
-            shown.into_iter().for_each(|one| shelf::archived(ui, view, one, orders));
+            for one in shown {
+                self.anchor.around(ui, ("shelved", one), |ui| shelf::archived(ui, view, one, orders));
+            }
         }
         self.listing.shelf = shelf;
     }
@@ -141,6 +144,7 @@ impl Sidebar {
     fn part(&mut self, ui: &mut Ui, view: &View, part: Part, ((name, sign, tip), count): (Line, usize)) -> bool {
         let (set, name) = (view.set, view.set.words.say(name));
         let place = ui.allocate_response(vec2(ui.available_width(), LINE + 1.0), Sense::hover()).rect;
+        self.anchor.meets(&Spot::line(id(part), place.y_range()));
         if part != Part::Busy {
             ui.painter().hline(place.x_range(), place.top() + 0.5, Theme::hairline(set.theme.border));
         }

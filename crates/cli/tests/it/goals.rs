@@ -11,7 +11,7 @@ use api::{
     activity::{Activity, ActivityChanged, ControlActivity, SetActivity},
     asides::{AsideAnswered, AsideParams, AskAside, AskAsideParams, CancelAside, ForkAside},
     branches, code,
-    messages::Role,
+    messages::{Prompts, Role},
     questions,
     search::Search,
     threads::{Archive, Create, Removed, Stats, ThreadParams},
@@ -260,6 +260,7 @@ async fn a_loop_runs_its_number_of_times_and_a_rewind_takes_them_back() {
     assert!(runs.iter().all(|run| run["status"] == "done" && run["summary"].as_str().unwrap().ends_with("tick")));
     assert_eq!((runs.len(), &done["iterations"]), (3, &json!(3)));
     assert_eq!(core.call::<Stats>(ThreadParams { thread_id: id }).await.prompts, 1, "a person wrote it once");
+    assert_eq!(core.call::<Prompts>(ThreadParams { thread_id: id }).await.prompts.len(), 1);
 
     let said = core.messages(id).await;
     let second = said.iter().filter(|message| message.head.role == Role::User).nth(1).unwrap();

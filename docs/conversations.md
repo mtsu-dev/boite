@@ -200,11 +200,15 @@ A project keeps its place when you mark one of its conversations done or
 archive it. On a desktop, the projects and conversations stay where they are
 while the mouse is over the list or one of its menus, so a click never moves
 what you are about to click; once the mouse leaves, they slide to their new
-places. In the desktop app, opening a conversation moves nothing in the list,
-before or after the mouse leaves: a project you opened under Inactive stays
-there, one of the main list stays in it once you have read it, and a
-conversation you left at work keeps its line. The list is put in order when you
-change what it shows, or once you have not used the window for five minutes.
+places. In the desktop window of a Nightly, opening a conversation moves nothing
+in the list, before or after the mouse leaves: a project you opened under
+Inactive stays there, one of the main list stays in it once you have read it,
+and a conversation you left at work keeps its line. The list is put in order
+when you change what it shows, or once you have not used the window for five
+minutes. What happens by itself moves nothing under the mouse there either: a
+conversation keeps its place when its turn begins or ends, or when its agent
+puts it in Done, and what comes above it goes out of sight over the top of the
+list. Scrolled down, the list holds the same way without the mouse.
 
 A conversation with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the conversation is listed, and Boite

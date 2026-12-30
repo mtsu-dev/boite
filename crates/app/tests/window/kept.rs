@@ -131,10 +131,15 @@ impl Road {
 impl Window<'_> {
     /// Goes up a page at a time until that is so.
     fn climb(&mut self, what: &str, done: impl Fn(&Window) -> bool) {
+        self.pages_until(Key::PageUp, what, done);
+    }
+
+    /// Goes a page at a time, up or down by that key, until that is so.
+    pub(super) fn pages_until(&mut self, key: Key, what: &str, done: impl Fn(&Window) -> bool) {
         let start = Instant::now();
         while !done(self) {
             assert!(start.elapsed() < STUCK, "never seen: {what}, in {:#?}", self.harness.root());
-            self.key(Modifiers::NONE, Key::PageUp);
+            self.key(Modifiers::NONE, key);
             let _ = self.woken.recv_timeout(Duration::from_millis(50));
             self.harness.step();
         }
@@ -147,9 +152,8 @@ impl Window<'_> {
     }
 }
 
-#[test]
-fn older_messages_come_after_the_core_was_away() {
-    let Some(core) = Core::paced("earlier", 0) else { return };
+/// A conversation of thirty prompts, the first ones on another page than the last ones.
+fn long(core: &Core) {
     let thread = core.conversation("A long one", "Station 100 of all");
     for at in 101..130 {
         core.rests(thread);
@@ -161,6 +165,29 @@ fn older_messages_come_after_the_core_was_away() {
     // It opens at its end only once it is read.
     let read = serde_json::from_value(json!({ "threadId": thread })).unwrap();
     core.runtime.block_on(core.client.call::<threads::MarkRead>(&read)).unwrap();
+}
+
+#[test]
+fn every_prompt_of_a_long_conversation_is_a_press_away() {
+    let Some(core) = Core::paced("bars", 0) else { return };
+    long(&core);
+    let mut window = core.window();
+    window.click("A long one");
+    // The page it opens on has the last twenty. The bars open under the pointer, and all of them are there.
+    window.hover("Go to message 30: Station 129 of all");
+    for prompt in 1..=30 {
+        window.see(&format!("Go to message {prompt}: Station {} of all", prompt + 99));
+    }
+    assert!(!window.says("Station 100 of all"));
+    window.press("Go to message 1: Station 100 of all");
+    let first = || kittest::By::new().role(Role::Label).label_contains("Station 100 of all");
+    window.until("the first prompt", |window| window.query_all(first()).next().is_some());
+}
+
+#[test]
+fn older_messages_come_after_the_core_was_away() {
+    let Some(core) = Core::paced("earlier", 0) else { return };
+    long(&core);
     let road = Road::of(&core);
     let mut window = core.window();
     window.click("A long one");

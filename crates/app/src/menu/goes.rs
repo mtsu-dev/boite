@@ -1,7 +1,7 @@
 //! Where a conversation can go: to another project, to a project made of its own folder, to another machine, or in the
 //! hands of a mochi.
 
-use super::{LINE, To, item, lines, more, opens, rule, tall, told};
+use super::{LINE, To, further, item, lines, more, opens, rule, tall, told};
 use crate::{
     app::{Order, View},
     texts::{CANCEL_MOVE, Text},
@@ -16,7 +16,7 @@ use api::{
     threads::{Thread, ThreadParams},
 };
 use chrono::NaiveDate;
-use egui::{Ui, containers::menu::SubMenu};
+use egui::Ui;
 use std::{borrow::Cow, path::Path};
 
 const MOVE: Text = Text("Move to a project", "Déplacer vers un projet");
@@ -82,13 +82,13 @@ pub(super) fn elsewhere(
         (false, false) => FOLDER,
     };
     let to = more(ui, set, if projects || mochis { icon::MOVE } else { icon::FOLDER }, set.words.say(name));
-    SubMenu::new().show(ui, &to, |ui| {
+    further(ui, set, &to, |ui| {
         if let Some(project) = own {
             to_mochi(ui, view, (thread, projects), orders);
             // By itself it needs no line of its own.
             if projects && mochis {
                 let to = more(ui, set, icon::MOVE, set.words.say(MOVE));
-                SubMenu::new().show(ui, &to, |ui| to_project(ui, view, thread, orders));
+                further(ui, set, &to, |ui| to_project(ui, view, thread, orders));
             } else if projects {
                 to_project(ui, view, thread, orders);
             }
@@ -188,7 +188,7 @@ fn to_machine(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>
     }
     if can_go(view, thread) {
         let to = more(ui, view.set, icon::LAPTOP, view.set.words.say(AWAY));
-        SubMenu::new().show(ui, &to, |ui| targets(ui, view, thread, orders));
+        further(ui, view.set, &to, |ui| targets(ui, view, thread, orders));
     }
 }
 
@@ -219,7 +219,7 @@ pub fn targets(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order
                 let machine = (&target.core_id, &target.project_id);
                 let name = format!("{} · {}", target.machine, target.project);
                 let to = ui.push_id(machine, |ui| more(ui, set, icon::LAPTOP, &name)).inner;
-                SubMenu::new().show(ui, &to, |ui| {
+                further(ui, set, &to, |ui| {
                     if told(ui, set, icon::MOVE, words.say(SEND), words.say(CARRIED)) {
                         let (core_id, project_id) = (target.core_id.clone(), target.project_id.clone());
                         let params = ToMachineParams { thread_id: thread.id, core_id, project_id };
@@ -261,7 +261,7 @@ fn to_mochi(ui: &mut Ui, view: &View, (thread, apart): (&Thread, bool), orders: 
     };
     if apart {
         let to = more(ui, set, icon::HANDSHAKE, words.say(ENTRUST));
-        SubMenu::new().show(ui, &to, each);
+        further(ui, set, &to, each);
     } else {
         each(ui);
     }

@@ -17,7 +17,9 @@ mod question;
 mod recall;
 
 pub use deck::is_plain;
-pub use field::{field, put_caret};
+#[cfg(target_arch = "wasm32")]
+pub use field::both;
+pub use field::{caret, field, put_caret};
 pub use mention::{DROP, offer, takes};
 
 use crate::{
@@ -30,9 +32,9 @@ use crate::{
     drafts::{Drafts, Instead, Written},
     files::{self},
     models::Picker,
-    motion, ongoing,
+    motion, ongoing, over,
     panel::dropped,
-    secret,
+    phone, secret,
     sending::Late,
     sheet::{Look, press},
     spell::Spell,
@@ -46,18 +48,15 @@ use crate::{
 };
 use api::{ThreadId, TurnId, questions::Question};
 use asked::{Asked, Hand};
-use buttons::{DISC, given, more, round, send_wide};
+use buttons::{disc, given, more, round, send_wide};
 use cold::Cold;
 use egui::{Color32, Context, Event, ImeEvent, Key, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
-use field::{caret, hint, lit, reading, write};
+use field::{hint, lit, reading, write};
 use pictured::Clip;
 use pressed::Pressed;
 use recall::Walk;
-use std::{
-    collections::HashSet,
-    mem,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, mem};
+use web_time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct Composer {
@@ -135,9 +134,10 @@ pub struct Composer {
     over: f32,
 }
 
-/// The box of a new conversation has more air around it, and grows down, until its first prompt is sent.
+/// The box of a new conversation has more air around it, and grows down, until its first prompt is sent. On a phone it
+/// stays at the foot.
 fn tall(view: &View) -> bool {
-    !matches!(view.shown, Shown::Thread(_)) && view.store.going.is_empty()
+    !matches!(view.shown, Shown::Thread(_)) && view.store.going.is_empty() && !phone::is_on(view.set.ctx)
 }
 
 /// Where the parts of the box are.
@@ -147,10 +147,16 @@ struct Places {
     text: Rect,
     /// Where what a person says is read.
     heard: Pos2,
-    /// The middle of the row under the text, and its two ends.
+    /// The middle of the row under the text, and where it begins.
     middle: f32,
     left: f32,
-    right: f32,
+    /// Where the button that sends ends.
+    end: Pos2,
+    /// The middle of the line that says how much context is left, when it has one of its own.
+    ring: Option<f32>,
+    finger: bool,
+    /// It has the text alone, over a keyboard that takes a part of the screen.
+    writes: bool,
 }
 
 impl Composer {
@@ -272,8 +278,13 @@ impl Composer {
         // The box of a new conversation makes room for what waits over it.
         let down = if tall(view) { self.over } else { 0.0 };
         let area = area.translate(vec2(0.0, down));
+        let chip = self.suggested(view, asked).filter(|_| ghost::has_line(ui.ctx()));
+        let intent = intent + chip.as_ref().map_or(0.0, |_| ghost::TALL);
         let head = deck.size.y + under + intent;
-        let places = self.places(view, area, head, heard.as_ref().map_or(0.0, |heard| heard.tall));
+        let busy = self.spoken(shown).is_some_and(Dictation::is_busy);
+        let send = if busy { disc(ui.ctx()) } else { send_wide(view, asked, self.drafts.get(shown)) };
+        let heard_tall = heard.as_ref().map_or(0.0, |heard| heard.tall);
+        let places = self.places(view, area, (head, heard_tall), send);
         let rect = places.rect;
         let above = self.above(ui, view, rect, orders);
         self.over = above;
@@ -325,16 +336,21 @@ impl Composer {
                 self.drafts.of(shown).let_go();
             }
         }
+        if let Some(chip) = chip {
+            self.chip(ui, view, chip, rect.with_min_y(rect.top() + deck_tall + under));
+        }
         let Written { files, unfolded, .. } = self.drafts.of(shown);
         orders.extend(files::show(ui, view, (files, unfolded), places.files, self.lit));
         pins::show(ui, view, &self.drafts.of(shown).points, places.files, orders);
         let entered = self.text(ui, view, asked, &places, orders);
         self.viewed = Some(shown);
         heard.into_iter().for_each(|heard| heard.draw(ui, places.heard));
-        let (end, busy) = (pos2(places.right, places.middle), self.spoken(shown).is_some_and(Dictation::is_busy));
-        let send = if busy { DISC } else { send_wide(view, asked, self.drafts.get(shown)) };
+        let end = places.end;
         let speak = voice::button(ui, view, (self.voice.as_ref(), &self.ear), end - vec2(send, 0.0), orders);
-        self.row(ui, view, &places, speak - 8.0, orders);
+        let end_of_row = if places.finger { rect.right() - 8.0 } else { speak - 8.0 };
+        if !places.writes {
+            self.row(ui, view, &places, end_of_row, orders);
+        }
         if busy {
             round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), false);
         } else {
@@ -347,8 +363,11 @@ impl Composer {
     }
 
     /// Lays the box out. A new conversation has more air around it, and its box grows down.
-    fn places(&mut self, view: &View, area: Rect, deck: f32, heard: f32) -> Places {
-        let tall = tall(view);
+    fn places(&mut self, view: &View, area: Rect, (deck, heard): (f32, f32), send: f32) -> Places {
+        let (tall, finger) = (tall(view), phone::is_on(view.set.ctx));
+        if finger {
+            return self.under_a_finger(view, area, (deck, heard), send);
+        }
         let (pad, least, foot) = if tall { (vec2(21.0, 19.0), 2, 31.7) } else { (vec2(15.0, 13.0), 1, 24.0) };
         let width = area.width() - pad.x * 2.0;
         let written = self.drafts.of(view.shown);
@@ -367,7 +386,45 @@ impl Composer {
             heard: pos2(rect.left() + 15.0, files.bottom() + field + 2.6),
             middle: rect.bottom() - foot,
             left: rect.left() + pad.x - 3.0,
-            right: rect.right() - if tall { 16.0 } else { 9.0 },
+            end: pos2(rect.right() - if tall { 16.0 } else { 9.0 }, rect.bottom() - foot),
+            ring: None,
+            finger,
+            writes: false,
+        }
+    }
+
+    /// The same on a phone: what sends stands at the end of the text, on its last line, and the row has the whole width
+    /// for its words. How much context is left goes under it.
+    fn under_a_finger(&mut self, view: &View, area: Rect, (deck, heard): (f32, f32), send: f32) -> Places {
+        let (pad, tools) = (vec2(15.0, 13.0), send + 48.0);
+        let width = area.width() - pad.x * 2.0;
+        let written = self.drafts.of(view.shown);
+        let files = files::height(&written.files, width, written.unfolded) + pins::height(view, &written.points, width);
+        let words = view.set.text(written.text.clone(), reading(view.set.theme.foreground), width - tools);
+        let least = if matches!(view.shown, Shown::Thread(_)) || over::is_typed() { 1 } else { 2 };
+        let lines = words.rows.len().max(least) as f32;
+        let field = (lines * LEADING_READING).min(view.set.ctx.content_rect().height() * 0.4);
+        let is_told = view.thread().is_some_and(|thread| context::is_shown(view, thread));
+        // While a person writes, the keyboard leaves room for the words alone.
+        let writes = over::is_typed() && view.set.ctx.memory(|memory| memory.has_focus(field::field()));
+        let is_told = is_told && !writes;
+        let under = if writes { 14.0 } else { 69.0 };
+        let height = deck + pad.y + files + field + heard + under + if is_told { 52.0 } else { 0.0 };
+        let rect = Rect::from_min_size(pos2(area.left(), area.bottom() - height), vec2(area.width(), height));
+        let files = Rect::from_min_size(rect.min + vec2(pad.x, deck + pad.y), vec2(width, files));
+        let text = Rect::from_min_size(files.left_bottom(), vec2(width - tools, field));
+        let middle = text.bottom() + heard + 39.0;
+        Places {
+            rect,
+            files,
+            text,
+            heard: pos2(rect.left() + 15.0, text.bottom() + 10.0),
+            middle,
+            left: rect.left() + 16.0,
+            end: pos2(rect.right() - 6.0, text.bottom() - LEADING_READING / 2.0 + 4.0),
+            ring: is_told.then_some(middle + 50.0),
+            finger: true,
+            writes,
         }
     }
 
@@ -415,7 +472,8 @@ impl Composer {
         let written = self.drafts.of(view.shown);
         let points = lit(view, &written.choice, &written.points).with(written.pictures());
         let typed = (caret(ui.ctx()), written.text.clone());
-        let (entered, drawn) = write(ui, view.set, at.text, (&mut written.text, points, hint, tab));
+        let (entered, drawn) =
+            write(ui, view.set, at.text, (((view.seat, view.shown), &mut written.text), points, hint, tab));
         self.wholes(ui.ctx(), view.shown, typed);
         orders.extend(self.points(ui, view.set.theme, view.shown, &drawn));
         let written = self.drafts.of(view.shown);
@@ -423,7 +481,7 @@ impl Composer {
         if let Some(caret) = self.spell.show(ui, view, &drawn, &mut written.text, orders) {
             put_caret(ui.ctx(), caret);
         }
-        if let Some(text) = ghost.filter(|_| written.text.is_empty()) {
+        if let Some(text) = ghost.filter(|_| written.text.is_empty() && !ghost::has_line(ui.ctx())) {
             ghost::show(ui, view.set, &text, at.text);
         }
         if written.text != before {
@@ -470,9 +528,14 @@ impl Composer {
         let thread = view.thread();
         if let Some(thread) = thread {
             let whole = at.rect.width();
-            let room = end - at.left - 47.0 - chip::least(whole);
-            let place = (pos2(end - 4.0, at.middle), (room - 4.0, whole));
-            end = context::show(ui, view, thread, place, &mut self.seen, orders);
+            if let Some(under) = at.ring {
+                let place = (pos2(at.rect.right() - 12.0, under), (whole - 24.0, whole));
+                context::show(ui, view, thread, place, &mut self.seen, orders);
+            } else if !at.finger {
+                let room = end - at.left - 47.0 - chip::least(whole);
+                let place = (pos2(end - 4.0, at.middle), (room - 4.0, whole));
+                end = context::show(ui, view, thread, place, &mut self.seen, orders);
+            }
         }
         let choice = match thread {
             Some(thread) => Some(choices::of(thread)),

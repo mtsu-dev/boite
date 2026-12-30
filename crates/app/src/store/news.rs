@@ -7,7 +7,9 @@ use crate::{
     app::{Order, Shown, Step},
     back::Prompt,
     composer::cold,
+    conversation::NotOpened,
     desk::away::Away,
+    drafts,
     export::Export,
     facts::{Fact, Mark},
     imports,
@@ -32,7 +34,7 @@ use api::{
     keybindings::Keybindings,
     logs::Line,
     mcp::SignIn,
-    messages::{self, Attachment, Part},
+    messages::{self, Attachment, Part, Prompt as Start},
     mochis::Snapshot,
     moves::Target,
     panel_apps::Summary,
@@ -134,6 +136,10 @@ pub enum News {
     /// The core took what was chosen for a conversation, or says why not.
     Chosen(ThreadId, Option<String>),
     Opened(Box<Conversation>),
+    /// The same as it was when the machine last said it, until that says it again.
+    Stood(Box<Conversation>),
+    /// What the window before this one had in its boxes, and the core has yet to hear of.
+    Held(Vec<drafts::Held>),
     /// What was said before this message, and before which there is more. Or why it did not come.
     Older(ThreadId, MessageId, Result<Older, Option<String>>),
     Turn(Box<Turn>),
@@ -144,12 +150,16 @@ pub enum News {
     /// The same, for a prompt that is sent again as it was.
     Again(Box<Conversation>, Prompt, Vec<Attachment>),
     /// A prompt was taken out for this one, which goes in its place, or was not.
-    Replaced(ThreadId, MessageId, Box<Queued>, Result<Box<Conversation>, String>),
+    Replaced(ThreadId, MessageId, Box<Queued>, Result<Box<Conversation>, (bool, String)>),
     /// The team of a conversation changed, and who is in it.
     Stirred(ThreadId),
     Team(ThreadId, Box<Team>),
     /// A conversation is gone, and whether that is for good.
     ThreadGone(ThreadId, bool),
+    /// A conversation could not be read, and why.
+    NotOpened(ThreadId, NotOpened),
+    /// A machine beside the one in front has it.
+    Elsewhere(ThreadId),
     /// A conversation that is read to be exported, and the message before which it goes on, until there is none.
     Exported(Box<Export>, Option<MessageId>),
     /// What is written and not sent in some conversations, and the last of them when there are others.
@@ -271,6 +281,8 @@ pub enum Change {
 pub enum Said {
     /// The page before the first one, and where the one before that ends.
     Older(Older),
+    /// The start of each prompt of all of it, when the core said it.
+    Prompts(Option<Vec<Start>>),
     Message(Box<messages::Message>),
     Delta(messages::Delta),
     Part(MessageId, usize, Box<Part>),

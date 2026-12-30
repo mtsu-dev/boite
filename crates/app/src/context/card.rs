@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
-    menu,
+    menu, phone,
     sheet::{Look, Setter, press},
     texts::{INPUT, OUTPUT, TOKENS, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
@@ -103,7 +103,7 @@ pub(super) fn show(
 ) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     ask(ui, thread, orders);
-    ui.set_width(WIDE);
+    ui.set_width(menu::wide(ui, WIDE));
     ui.spacing_mut().item_spacing.y = 0.0;
     let read = measured(thread);
     let ends = read.and_then(|read| limit(view, thread, read));
@@ -159,7 +159,7 @@ fn numbers(ui: &mut Ui, view: &View, read: &Context, ends: Option<u64>) {
     let of = ends.map(|ends| format!(" / {}", words.grouped(ends))).unwrap_or_default();
     line(ui, set, &format!("{}{of} {}", words.grouped(read.tokens), words.say(TOKENS)), theme.foreground);
     ui.add_space(8.0);
-    let bar = ui.allocate_response(vec2(WIDE, 7.0), Sense::hover()).rect;
+    let bar = ui.allocate_response(vec2(ui.available_width(), 7.0), Sense::hover()).rect;
     ui.painter().rect_filled(bar, 3, theme.active);
     let whole = ends.unwrap_or(read.tokens).max(1) as f32;
     // The first part and what ends the bar are round as the bar is.
@@ -285,7 +285,12 @@ fn remembered(ui: &mut Ui, view: &View, cache: Cache) {
 fn button(ui: &mut Ui, set: &Setter, (mark, name): (char, &str), on: bool) -> bool {
     let theme = set.theme;
     let shown = ui.add_enabled_ui(on, |ui| {
-        let place = ui.allocate_response(vec2(WIDE, 32.0), Sense::hover()).rect;
+        let place = ui
+            .allocate_response(
+                vec2(ui.available_width(), if phone::is_on(ui.ctx()) { 44.0 } else { 32.0 }),
+                Sense::hover(),
+            )
+            .rect;
         let pressed = press(ui, Id::unique(("context", name)), place, name, Look::Outline, theme);
         let ink = if on { theme.foreground } else { theme.faint };
         let name = set.line(name, Theme::text(Face::Text, TEXT_META, ink), WIDE);

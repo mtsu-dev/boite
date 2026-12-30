@@ -4,7 +4,7 @@
 use crate::{
     app::Order,
     crew::{self, Tone},
-    panel::page::{Own, Rows},
+    panel::page::{Own, Rows, kept},
     sheet::{Look, Setter, Sheet, Sign, meta},
     theme::{Face, Ground, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
 };
@@ -50,6 +50,8 @@ pub struct Looks<'a> {
     pub outcome: Option<(&'static str, bool)>,
     pub time: Option<Span>,
     pub tokens: Option<String>,
+    /// How many tools the row has.
+    pub tools: usize,
 }
 
 /// A row as it is made, from its top to its end.
@@ -77,7 +79,7 @@ impl<'a> Drawn<'a> {
             crew::tone(theme, &mut sheet, corner, tone);
         }
 
-        let (right, mut lines, mut beside) = (wide - SIDE, 0, 0.0_f32);
+        let (right, mut lines, mut beside) = (wide - SIDE - kept(set, looks.tools), 0, 0.0_f32);
         let at = |line: usize| FIRST + line as f32 * LINE;
         let mut put = |sheet: &mut Sheet, line: usize, said: Arc<Galley>| {
             beside = beside.max(said.size().x);

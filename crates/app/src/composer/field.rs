@@ -1,9 +1,10 @@
 //! The box where a message is written.
 
 use crate::{
-    app::{Reached, View},
+    app::{Reached, Seat, Shown, View},
     choices,
     drafts::STARTS_LATER,
+    over,
     sheet::Setter,
     store::{Conversation, Request},
     texts::Text,
@@ -69,7 +70,7 @@ pub(super) fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>
     }
     if view.machines.reached(view.seat) == Reached::Offline {
         let later = if thread.is_some() { SENDS_LATER } else { STARTS_LATER };
-        return words.fill(later, view.machines.name(view.seat));
+        return words.fill(later, view.machines.called(view.seat));
     }
     match asked {
         Some(Request::Question(asked)) if asked.options.is_empty() => words.say(TYPE_ANSWER).into(),
@@ -96,7 +97,7 @@ pub(super) fn lit(view: &View, chosen: &Option<Choice>, points: &Points) -> Poin
 }
 
 /// How many letters are before the caret.
-pub(super) fn caret(ctx: &Context) -> usize {
+pub fn caret(ctx: &Context) -> usize {
     let state = TextEditState::load(ctx, field());
     state.and_then(|state| state.cursor.char_range()).map_or(0, |range| range.primary.index.0)
 }
@@ -150,27 +151,48 @@ fn enters(input: &mut InputState) -> bool {
     entered
 }
 
+/// What a box has once what was written over it since is there too: all of that, or no more than what was added when the
+/// window changed the text meanwhile, as it does with one that is sent.
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn both(had: &str, here: &str, written: &str) -> String {
+    if here == had {
+        return written.into();
+    }
+    let same = |(one, other): &(char, char)| one == other;
+    let long = |letter: (char, char)| letter.0.len_utf8();
+    let start: usize = had.chars().zip(written.chars()).take_while(same).map(long).sum();
+    let (rest, added) = (&had[start..], &written[start..]);
+    let end: usize = rest.chars().rev().zip(added.chars().rev()).take_while(same).map(long).sum();
+    format!("{here}{}", &added[..added.len() - end])
+}
+
 /// The text itself, which can have the Tab key for what is offered over it. Says whether Enter was pressed; with Shift it
 /// starts a line. Then what was drawn.
 pub(super) fn write(
     ui: &mut Ui,
     set: &Setter,
     place: Rect,
-    (text, mut points, hint, tab): (&mut String, Points, String, bool),
+    ((of, text), mut points, hint, tab): (((Seat, Shown), &mut String), Points, String, bool),
 ) -> (bool, TextEditOutput) {
     let id = field();
-    let entered = ui.memory(|memory| memory.has_focus(id)) && ui.input_mut(enters);
-    let ink = set.theme.foreground;
-    let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
-        let (set, text) = (Setter { ctx: ui.ctx(), ..*set }, text.as_str());
+    let paint = |text: &str, points: &mut Points, ink, width| {
         points.follow(text);
-        set.job(points::paint(text, &points, &reading(ink), set.theme.accent_text, width))
+        points::paint(text, points, &reading(ink), set.theme.accent_text, width)
+    };
+    let ink = set.theme.foreground;
+    let over = over::lay(ui, place, (of, text), (ink, tab), |text| paint(text, &mut points, ink, f32::INFINITY));
+    let entered = ui.memory(|memory| memory.has_focus(id)) && ui.input_mut(enters);
+    // What is written with something of the system is drawn by it.
+    let ink = if over.is_some() { Color32::TRANSPARENT } else { ink };
+    let mut layouter = |ui: &Ui, text: &dyn TextBuffer, width: f32| {
+        Setter { ctx: ui.ctx(), ..*set }.job(paint(text.as_str(), &mut points, ink, width))
     };
     let shown = ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("field"), |ui| {
         let area = ScrollArea::vertical().max_height(place.height());
         area.show(ui, |ui| {
             TextEdit::multiline(text)
                 .id(id)
+                .interactive(over.is_none())
                 .lock_focus(tab)
                 .hint_text(
                     RichText::new(hint)
@@ -189,8 +211,29 @@ pub(super) fn write(
                 .show(ui)
         })
     });
-    if ui.memory(|memory| memory.focused().is_none()) {
+    if over.is_some() {
+        // The keyboard is for that one, and not for this.
+        ui.output_mut(|output| output.ime = None);
+    }
+    if over.is_none() && ui.memory(|memory| memory.focused().is_none()) {
         ui.memory_mut(|memory| memory.request_focus(id));
     }
-    (entered, shown.inner.inner)
+    (over.unwrap_or(entered), shown.inner.inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::both;
+
+    #[test]
+    fn what_is_written_since_goes_where_the_text_is_now() {
+        assert_eq!(both("hel", "hel", "hello"), "hello", "nothing else changed it");
+        // One that is sent came back whole with the first letter of the next.
+        assert_eq!(both("hello", "", "hello y"), " y");
+        assert_eq!(both("hello", "", "hello"), "", "nothing was written");
+        assert_eq!(both("hello", "", "hell"), "", "one that is gone takes nothing with it");
+        assert_eq!(both("a b", "/a b", "a xb"), "/a bx");
+        assert_eq!(both("\u{e9}t\u{e9}", "", "\u{e9}t\u{e9}s \u{e9}"), "s \u{e9}");
+        assert_eq!(both("aa", "", "aaa"), "a", "the same letter counts once");
+    }
 }

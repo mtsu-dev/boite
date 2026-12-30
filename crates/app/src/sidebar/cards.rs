@@ -1,6 +1,6 @@
 //! A card of the list: the head of a project, which stays in view while its conversations pass under it, and its lines.
 
-use super::{HEAD, Sidebar, fold, line::Line, machines, pieces, shelf, toggle};
+use super::{HEAD, Sidebar, anchor::Spot, fold, line::Line, machines, pieces, shelf, toggle};
 use crate::{
     app::{Order, View},
     card::{self, Pressed, signs},
@@ -15,7 +15,7 @@ use crate::{
     theme::{FRAME_GAP, RADIUS_LG},
 };
 use api::{ThreadId, projects::Project};
-use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Id, Rangef, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::drag::What;
 
@@ -68,7 +68,7 @@ impl Sidebar {
         let size = vec2(ui.available_width(), before + tall + FRAME_GAP + after);
         let whole = ui.allocate_response(size, Sense::hover()).rect;
         let place = Rect::from_min_size(whole.min + vec2(0.0, before), vec2(whole.width(), tall));
-        self.reveal(ui, view, (card, place), lines.iter().zip(&places));
+        let mut away = self.reveal(ui, view, (card, place), lines.iter().zip(&places));
         let room = what.and_then(|what| {
             let under = whole.with_min_y(place.bottom() + FRAME_GAP).with_max_y(whole.bottom() - FRAME_GAP);
             let over = self.room(ui, view, (what, false), whole.with_max_y(place.top() - FRAME_GAP));
@@ -76,10 +76,17 @@ impl Sidebar {
         });
         let still = place;
         let slides = what.map_or_else(|| Id::unique(salt), What::slides);
+        let spots = lines
+            .iter()
+            .zip(&places)
+            .map(|(line, top)| (line.id(), Rangef::new(still.top() + top, still.top() + top + line.height(view))));
+        let spot = Spot { id: slides.with(card.seat), range: still.y_range(), lines: spots.collect() };
         let off = self.slide.off(slides, still.top());
         let place = still.translate(vec2(0.0, off));
         if !ui.is_rect_visible(place.union(whole)) {
+            self.stands_in(ui, away);
             drop(lines);
+            self.anchor.meets(&spot);
             self.slide.drew(slides, still.top(), off);
             return self.lands(room);
         }
@@ -115,6 +122,7 @@ impl Sidebar {
             if !ui.is_rect_visible(place) {
                 continue;
             }
+            away = away.filter(|_| !matches!(line, Line::Row(row) if self.goal == Some(row::id(row.thread))));
             if let Line::Row(row) = line
                 && self.lifts(ui, view, (What::Thread(row.thread), row.seat), place)
             {
@@ -130,7 +138,10 @@ impl Sidebar {
             }
             left = left.or_else(|| self.leaves(ui, view, line, place));
         }
+        // The head is there with whatever is of the card.
+        self.stands_in(ui, away.filter(|_| project.is_none_or(|project| self.goal != Some(card::id(project.id)))));
         drop(lines);
+        self.anchor.meets(&spot);
         self.slide.drew(slides, still.top(), off);
         self.lands(room);
         left.into_iter().for_each(|(what, at)| self.lies(what, at));

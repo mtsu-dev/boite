@@ -6,7 +6,7 @@ use crate::{
     toasts::files::Moved,
 };
 use api::{
-    MessageId, ThreadId,
+    MessageId, Problem, ThreadId,
     branches::{PointParams, Rewind, RewindParams, Rewound, Unrewind},
     composer::Queued,
     messages::{Attachment, Kind},
@@ -42,13 +42,23 @@ pub fn take(link: &Link, thread_id: ThreadId, message_id: MessageId, edit: bool)
     });
 }
 
+/// The conversation has this prompt no more: another device took it out, or an answer was lost on its way.
+fn is_gone(problem: &Problem) -> bool {
+    problem.data.as_ref().is_some_and(|data| data["field"] == "messageId" && data.get("says").is_none())
+}
+
 /// Takes a prompt out for this one, which goes in its place once that is done.
 pub fn replace(link: &Link, thread_id: ThreadId, message_id: MessageId, prompt: Queued) {
     let images = prompt.attachments.iter().any(|file| file.kind == Kind::Image);
     let params = RewindParams { point: PointParams { thread_id, message_id }, keep: true, images };
     link.try_ask::<Rewind>(params, move |answer| {
-        let taken = answer.map_err(|problem| problem.message);
-        News::Replaced(thread_id, message_id, prompt.into(), taken.and_then(|mut taken| left(&mut taken)))
+        let taken = answer.map_err(|problem| (is_gone(&problem), problem.message));
+        News::Replaced(
+            thread_id,
+            message_id,
+            prompt.into(),
+            taken.and_then(|mut taken| left(&mut taken).map_err(|why| (false, why))),
+        )
     });
 }
 

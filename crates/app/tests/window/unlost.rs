@@ -225,7 +225,7 @@ fn what_the_core_never_had_is_there_when_the_window_opens_again() {
     kept(&core, &mut window, "Begun");
     road.part();
     types(&mut window, " and a long thought");
-    let file = core.folder.join("data/window-unsaved.json");
+    let file = core.folder.join("data/machines/home/unsent.json");
     window.until("the text on the disk", |_| file.exists());
     // Nothing tells this one that it goes.
     drop(window);
@@ -254,7 +254,7 @@ fn what_is_written_as_the_window_hides_is_kept() {
     window.wait();
     road.part();
     types(&mut window, " and a long thought");
-    let file = core.folder.join("data/window-unsaved.json");
+    let file = core.folder.join("data/machines/home/unsent.json");
     window.hides_until("the text on the disk", || file.exists());
 }
 
@@ -271,7 +271,7 @@ fn what_a_core_that_stands_still_was_given_is_there_when_the_window_opens_again(
     kept(&core, &mut window, "Begun");
     super::voice::holds(&core, "-STOP");
     types(&mut window, " and a long thought");
-    let file = core.folder.join("data/window-unsaved.json");
+    let file = core.folder.join("data/machines/home/unsent.json");
     window.until("the text on the disk", |_| file.exists());
     drop(window);
     super::voice::holds(&core, "-CONT");

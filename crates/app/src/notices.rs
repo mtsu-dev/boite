@@ -2,12 +2,13 @@
 //! decided here. How it shows is the affair of a [`Desk`]: that of the system, or the one a test puts in its place.
 
 mod looks;
+#[cfg_attr(target_arch = "wasm32", path = "browser/notices.rs")]
 pub mod system;
 
 pub use looks::Looks;
 
 use crate::{
-    app::{Seat, Shown},
+    app::{HOME, Seat, Shown},
     kept,
     link::Link,
     order::calls,
@@ -63,10 +64,15 @@ pub struct Notice {
     /// What a press on it does, in a few words, and where it leads.
     pub press: String,
     pub to: (Seat, Shown),
+    /// What the group calls the machine it is of, when that is another one.
+    pub machine: Option<String>,
 }
 
 pub enum Heard {
     Pressed((Seat, Shown)),
+    /// The same for one that another page showed, on the machine that the group calls so.
+    #[cfg(target_arch = "wasm32")]
+    PressedOn(String, Shown),
     /// Nothing on this machine shows them.
     Unable,
     /// A turn ended with these words, if it had any.
@@ -94,6 +100,11 @@ pub struct On<'a> {
 }
 
 impl On<'_> {
+    /// What the group calls this one, unless it is that of the window.
+    fn machine(&self) -> Option<String> {
+        (self.seat != HOME).then(|| self.store.core.clone())
+    }
+
     fn wants(&self, kind: Kind, thread: ThreadId) -> bool {
         let kind = kind.wide();
         // An open conversation does not prove that its person saw what it asks.
@@ -216,6 +227,7 @@ impl Notices {
                 body: on.words.fill(text, left),
                 press: on.words.say(crate::texts::OPEN).into(),
                 to: (on.seat, Shown::Settings(Page::Limits)),
+                machine: on.machine(),
             }));
         }
     }
@@ -238,7 +250,8 @@ impl Notices {
         let title = on.store.thread(thread).map_or_else(|| "Boite".into(), |thread| thread.title.clone());
         // What a subagent asks is answered in the conversation it works for.
         let to = (on.seat, Shown::Thread(on.store.root(thread)));
-        self.send(Errand::Show(Notice { id, title, body, press: on.words.say(OPEN_CONVERSATION).into(), to }));
+        let press = on.words.say(OPEN_CONVERSATION).into();
+        self.send(Errand::Show(Notice { id, title, body, press, to, machine: on.machine() }));
     }
 }
 

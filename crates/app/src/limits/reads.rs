@@ -10,8 +10,8 @@ use egui::{Context, Id};
 use std::{
     collections::HashSet,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
-    time::{Duration, Instant},
 };
+use web_time::{Duration, Instant};
 
 /// How old what is on the screen gets before it is read again.
 const EVERY: Duration = Duration::from_secs(60);

@@ -6,6 +6,7 @@ use crate::{
     diff::CODE,
     markdown,
     panel::Wish,
+    phone,
     sheet::{Look, Sheet, meta},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
@@ -79,7 +80,13 @@ impl Rows<'_> {
         let tall = match (&row.own, row.banner) {
             (Some(own), _) => own.sheet.size.y,
             (None, true) => BANNER,
-            (None, false) if row.under.is_empty() => LOW,
+            (None, false) if row.under.is_empty() => {
+                if phone::is_on(self.set.ctx) {
+                    phone::BUTTON
+                } else {
+                    LOW
+                }
+            }
             (None, false) => TALL,
         };
         let name = if row.key.is_empty() { row.title.clone() } else { row.key.clone() };

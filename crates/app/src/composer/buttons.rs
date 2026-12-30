@@ -2,17 +2,17 @@
 
 use crate::{
     app::{Order, View},
-    chip,
+    chip, dialogs,
     drafts::Written,
     files::Given,
     habits::Control,
-    menu, motion,
+    menu, motion, phone,
     sheet::{Look, Setter, meta, press},
     store::Request,
     texts::{ANSWER, COMMANDS, MENTION, Text},
     theme::{Theme, icon},
 };
-use egui::{Event, Galley, Id, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Context, Event, Galley, Id, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use std::path::PathBuf;
 
 pub(super) const DECLINE_SEND: Text = Text("Decline and send", "Refuser et envoyer");
@@ -26,7 +26,9 @@ const WORKTREE_ON: Text =
     Text("Starts in a git worktree on its own branch", "Démarre dans un worktree git sur sa propre branche");
 
 /// How wide the button at the end of the box is while it is a disc.
-pub(super) const DISC: f32 = 32.0;
+pub(super) fn disc(ctx: &Context) -> f32 {
+    if phone::is_on(ctx) { 40.0 } else { 32.0 }
+}
 
 /// What can be added to the message. Gives the sign a mention or a command begins with.
 pub(super) fn more(
@@ -37,17 +39,17 @@ pub(super) fn more(
     orders: &mut Vec<Order>,
 ) -> Option<&'static str> {
     let (set, words) = (view.set, view.set.words);
-    let place = Rect::from_center_size(center, Vec2::splat(30.0));
+    let place = Rect::from_center_size(center, Vec2::splat(if phone::is_on(ui.ctx()) { 44.0 } else { 30.0 }));
     let button = press(ui, Id::unique("add"), place, words.say(ADD_TO_MESSAGE), Look::Bare, set.theme);
     let mark = set.icon(icon::PLUS, 16.0, set.theme.muted);
     ui.painter().galley(center - mark.size() / 2.0, mark, set.theme.muted);
     let mut sign = None;
-    chip::card(ui, &button, 6, |ui| {
+    chip::card(ui, &button, words.say(ADD_TO_MESSAGE), 6, |ui| {
         let key = view.store.chords.label("composer-attach", words.french).unwrap_or_default();
         if menu::keyed(ui, set, icon::PAPERCLIP, words.say(ATTACH), &key) {
             orders.push(Order::Files { folder: false });
         }
-        if menu::item(ui, set, icon::FOLDER_UP, words.say(ATTACH_FOLDER)) {
+        if dialogs::FOLDERS && menu::item(ui, set, icon::FOLDER_UP, words.say(ATTACH_FOLDER)) {
             orders.push(Order::Files { folder: true });
         }
         for (mark, name, key) in [(icon::AT, words.say(MENTION), "@"), (icon::SLASH, words.say(COMMANDS), "/")] {
@@ -80,7 +82,7 @@ pub(super) fn given(ui: &Ui, orders: &mut Vec<Order>) {
             Event::PasteImage(picture) => Some(Given::Picture(picture.clone())),
             _ => None,
         });
-        dropped.chain(pasted).collect()
+        dropped.chain(pasted).chain(dialogs::lent()).collect()
     });
     if !given.is_empty() {
         orders.push(Order::Attach(given));
@@ -92,7 +94,7 @@ pub(super) fn send_wide(view: &View, asked: Option<&Request>, written: Option<&W
     let name = match asked {
         Some(Request::Question(_)) => ANSWER,
         Some(Request::Permission(_)) if written.is_some_and(Written::is_ready) => DECLINE_SEND,
-        _ => return DISC,
+        _ => return disc(view.set.ctx),
     };
     worded_wide(&meta(view.set, view.set.words.say(name), view.set.theme.foreground))
 }
@@ -104,7 +106,8 @@ fn worded_wide(said: &Galley) -> f32 {
 /// The button at the end of the box, a disc. `strong` when it sends.
 pub(super) fn round(ui: &Ui, set: &Setter, right: Pos2, icon: char, name: &str, strong: bool) -> bool {
     let theme = set.theme;
-    let rect = Rect::from_min_size(pos2(right.x - DISC, right.y - 16.0), Vec2::splat(DISC));
+    let disc = disc(ui.ctx());
+    let rect = Rect::from_min_size(pos2(right.x - disc, right.y - disc / 2.0), Vec2::splat(disc));
     let pressed = press(ui, ui.scope_id().with(name), rect, name, Look::Drawn, theme).on_hover_text(name);
     let (ground, ink) = match (strong, icon) {
         (true, _) => (theme.accent, theme.accent_ink),
@@ -117,7 +120,7 @@ pub(super) fn round(ui: &Ui, set: &Setter, right: Pos2, icon: char, name: &str, 
     // It gives a little under the finger, unless there is nothing to do yet.
     let gives = (strong || icon == icon::SQUARE) && pressed.is_pointer_button_down_on();
     let size = 1.0 - 0.06 * motion::light(ui.ctx(), id, gives);
-    ui.painter().circle_filled(rect.center(), 16.0 * size, ground);
+    ui.painter().circle_filled(rect.center(), disc / 2.0 * size, ground);
     // These two are drawn with a wider line than the others.
     let at = |x: f32, y: f32| rect.center() + vec2(x, y) * (16.0 / 24.0 * size);
     let line = |wide: f32| Stroke::new(wide * 16.0 / 24.0 * size, ink);
@@ -147,10 +150,10 @@ pub(super) fn worded(ui: &Ui, set: &Setter, right: Pos2, name: &str, look: Optio
         None => (theme.surface_2, theme.suggestion),
     };
     let said = meta(set, name, ink);
-    let size = vec2(worded_wide(&said), DISC);
-    let rect = Rect::from_min_size(pos2(right.x - size.x, right.y - 16.0), size);
+    let size = vec2(worded_wide(&said), disc(ui.ctx()));
+    let rect = Rect::from_min_size(pos2(right.x - size.x, right.y - size.y / 2.0), size);
     let pressed = press(ui, ui.scope_id().with("answer"), rect, name, Look::Drawn, theme);
-    ui.painter().rect(rect, 16, ground, Theme::hairline(ground.blend(theme.border)), StrokeKind::Inside);
+    ui.painter().rect(rect, size.y / 2.0, ground, Theme::hairline(ground.blend(theme.border)), StrokeKind::Inside);
     ui.painter().galley(rect.center() - said.size() / 2.0, said, ink);
     pressed.clicked()
 }

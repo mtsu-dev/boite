@@ -178,11 +178,12 @@ pub fn acts(words: &Words, known: &Snapshot, routine: &Routine) -> Vec<(char, &'
     acts
 }
 
-pub fn show(form: &mut Form, here: &Here, plan: &mut Option<Plan>) {
+pub fn show(form: &mut Form, here: &Here, on: Option<RoutineId>, plan: &mut Option<Plan>) {
     let words = form.view.set.words;
     form.card(words.say(ROUTINES), |form| {
         form.note(words.say(HINT), form.view.set.theme.muted);
-        let own = |one: &&Routine| one.agent_id == here.profile.id && one.builtin.is_none();
+        // What Boite made is set with the rest of when it writes, or here once a person came for it.
+        let own = |one: &&Routine| one.agent_id == here.profile.id && (one.builtin.is_none() || Some(one.id) == on);
         let mut all: Vec<_> = here.known.routines.iter().filter(own).collect();
         all.sort_by_key(|routine| routine.next_at.map_or(i64::MAX, |at| at.0));
         for routine in all {

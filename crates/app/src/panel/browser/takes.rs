@@ -2,7 +2,14 @@
 //! when they look at something else.
 
 use super::deeds::command;
-use crate::{app::Order, ask::Ask, link::Link, panel::Asks, shown, store::News};
+use crate::{
+    app::Order,
+    ask::Ask,
+    link::Link,
+    panel::Asks,
+    shown::{self, Piece},
+    store::News,
+};
 use api::{
     Problem, ThreadId,
     browser::{Action, Codec, Command, Ending, RECORDING_CHUNK, Recording, Reply},
@@ -11,13 +18,10 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use egui::{Context, Id};
 use serde::{Deserialize, Serialize};
 use std::{
-    io::{self, Write},
     path::PathBuf,
-    sync::{
-        Arc, Mutex, PoisonError,
-        mpsc::{Sender, channel},
-    },
+    sync::{Arc, Mutex, PoisonError},
 };
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 /// How a person has their videos made.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -173,30 +177,19 @@ impl One {
 
     /// Writes it down as it comes. The core has it until all of it is there.
     fn fetch(self, link: &Link, video: Recording) {
-        let (give, got) = channel::<Result<Vec<u8>, String>>();
+        let (give, got) = unbounded_channel();
         let ending = if video.mime.contains("webm") { "webm" } else { "mp4" };
         let read = Read { one: self.clone(), id: video.id.clone(), give };
         read.from(link, 0);
-        link.aside(move || {
-            let saved = shown::save(&format!("{}.{ending}", self.name), |file| {
-                let mut left = video.bytes;
-                while left > 0 {
-                    // Nobody gives any more once the core is away.
-                    let piece = got.recv().map_err(|_| io::ErrorKind::UnexpectedEof)?.map_err(io::Error::other)?;
-                    file.write_all(&piece)?;
-                    left = left.saturating_sub(piece.len() as u64);
-                }
-                Ok(())
-            });
-            match saved {
-                Ok(path) => {
-                    self.put(Step::There(path, video.reason));
-                    then("video", move |link| self.leave(link, video.id.clone()))
-                }
-                Err(why) => {
-                    self.put(Step::Failed(why.to_string()));
-                    News::Done
-                }
+        let name = format!("{}.{ending}", self.name);
+        shown::gather(link, (name, video.bytes), got, move |saved| match saved {
+            Ok(path) => {
+                self.put(Step::There(path, video.reason));
+                then("video", move |link| self.leave(link, video.id.clone()))
+            }
+            Err(why) => {
+                self.put(Step::Failed(why.to_string()));
+                News::Done
             }
         });
     }
@@ -220,7 +213,7 @@ impl One {
 struct Read {
     one: One,
     id: String,
-    give: Sender<Result<Vec<u8>, String>>,
+    give: UnboundedSender<Piece>,
 }
 
 impl Read {

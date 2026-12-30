@@ -202,6 +202,7 @@ impl Sidebar {
             // The other orders place the projects themselves.
             What::Project(_) | What::Category(_) => self.kept.display.own_order && !self.kept.display.recent,
         };
+        let can = can && !ui.input(egui::InputState::any_touches);
         can && ui.interact(place, id, Sense::DRAG).drag_started_by(PointerButton::Primary)
     }
 

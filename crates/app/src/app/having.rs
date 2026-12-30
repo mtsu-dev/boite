@@ -6,13 +6,15 @@ use crate::{
     link, outside,
     pictures::picture_name,
     plan,
-    shown::{Held, Player, Source, Step, Want, Which, fetched, fill, film},
+    shown::{Held, Player, Source, Step, VIEWS, Want, Which, fetched, film},
     store::{News, Said},
 };
 use api::{ThreadId, artifacts, attachments, files, messages::Part, messages::PartParams};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::{ColorImage, Context};
 use std::path::PathBuf;
+
+const PAGE: &str = "text/html";
 
 impl App {
     /// Does what a person wants of a file of the conversation in view.
@@ -30,6 +32,7 @@ impl App {
         let open = self.store.open.as_ref()?;
         let (thread, held) = (open.thread, open.files.get(&which));
         let (part, message) = (open.part(which.0, which.1)?, which.0);
+        let view = VIEWS && matches!(part, Part::Artifact(file) if want == Want::Open && file.mime_type == PAGE);
         if want == Want::Film
             && let Some(path) = film::there(&self.folder, which, kind(part).unwrap_or_default())
         {
@@ -39,12 +42,13 @@ impl App {
         match held {
             // A film that is being saved is fetched for itself.
             Some(Held::Coming(_)) if want != Want::Film => return None,
-            Some(Held::There(path)) if want != Want::Keep && path.exists() => {
+            Some(Held::There(path)) if want != Want::Keep && !view && path.exists() => {
                 let path = path.clone();
                 return self.had(ctx, thread, which, want, Step::There(path));
             }
             _ => {}
         }
+        let stays = view && matches!(held, Some(Held::There(_)));
         let then = move |answer: Result<Source, api::Problem>| {
             News::Fetched(thread, which, want, answer.map(Step::Given).map_err(|problem| problem.message))
         };
@@ -65,16 +69,10 @@ impl App {
         match part {
             Part::Artifact(file) => {
                 let (thread_id, artifact_id) = (thread, file.id.clone());
-                let asked = artifacts::ReadParams {
-                    thread_id,
-                    message_id: message,
-                    artifact_id,
-                    view: false,
-                    renew: None,
-                    copy,
-                };
+                let asked =
+                    artifacts::ReadParams { thread_id, message_id: message, artifact_id, view, renew: None, copy };
                 self.link.try_ask::<artifacts::Read>(asked, move |answer| {
-                    then(answer.map(|file| Source::Address(file.url)))
+                    then(answer.map(|file| if view { Source::Page(file.url) } else { Source::Address(file.url) }))
                 });
             }
             Part::File(_) | Part::Image(_) => {
@@ -86,7 +84,7 @@ impl App {
             }
             _ => return None,
         }
-        if want != Want::Film {
+        if !stays && want != Want::Film {
             self.store.said(thread, Said::File(which, Some(Held::Coming(0))));
         }
         Some(())
@@ -100,16 +98,23 @@ impl App {
         }
         let saved = open.and_then(|open| open.files.get(&which)).filter(|held| matches!(held, Held::There(_))).cloned();
         let held = match step {
+            Step::Given(Source::Page(address)) => {
+                self.browse(ctx, &address);
+                saved
+            }
             Step::Given(source) => {
                 let source = source.by(&self.link);
                 let (folder, name) = (self.folder.clone(), name(self.store.open.as_ref()?.part(which.0, which.1)?));
-                self.link.along(move |tell| {
+                let tell = self.link.tells();
+                self.link.later(move || async move {
                     let told = |came| tell(News::Said(thread, Said::File(which, Some(Held::Coming(came)))));
-                    let core = link::address(&folder).map_err(|problem| problem.message);
-                    let step = core.and_then(|core| {
-                        fetched(&core, &source, &name, want, &told).map_err(|error| error.to_string())
-                    });
-                    tell(News::Fetched(thread, which, want, step));
+                    let step = match link::address(&folder) {
+                        Ok(core) => {
+                            fetched(&core, &source, &name, want, &told).await.map_err(|error| error.to_string())
+                        }
+                        Err(problem) => Err(problem.message),
+                    };
+                    News::Fetched(thread, which, want, step)
                 });
                 return Some(());
             }
@@ -154,12 +159,15 @@ impl App {
                 let source = source.by(&self.link);
                 let (folder, kind, ctx) =
                     (self.folder.clone(), kind(part).unwrap_or_default().to_string(), ctx.clone());
-                self.link.aside(move || {
+                self.link.later(move || async move {
                     let told = |came| film::comes(&ctx, which, came);
-                    let came = link::address(&folder).map_err(|problem| problem.message).and_then(|core| {
-                        let came = film::put(&folder, (which, &kind), |to| fill(&core, &source, to, &told));
-                        came.map_err(|error| error.to_string())
-                    });
+                    let came = match link::address(&folder) {
+                        Ok(core) => {
+                            let came = film::brought(&folder, (which, &kind), (&core, &source), &told).await;
+                            came.map_err(|error| error.to_string())
+                        }
+                        Err(problem) => Err(problem.message),
+                    };
                     News::Fetched(thread, which, Want::Film, came.map(Step::There))
                 });
             }
@@ -175,8 +183,8 @@ impl App {
 
     /// Opens a page of the core in the browser of the person.
     pub(super) fn browse(&mut self, ctx: &Context, address: &str) {
-        match link::address(&self.folder) {
-            Ok(core) => ctx.open_url(egui::OpenUrl::new_tab(format!("http://{core}{}", self.link.path(address)))),
+        match link::origin(&self.folder) {
+            Ok(core) => ctx.open_url(egui::OpenUrl::new_tab(format!("{core}{}", self.link.path(address)))),
             Err(problem) => self.store.problems.say(problem.message),
         }
     }
@@ -254,13 +262,15 @@ mod tests {
     fn a_film_that_comes_after_its_private_conversation_was_left_leaves_no_file() {
         let folder = std::env::temp_dir().join(format!("boite-late-film-{}", std::process::id()));
         let (ctx, thread) = (Context::default(), ThreadId::new());
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let source = Source::Whole("V2hhdCBpdCBzaG93cw==".into());
         // No core answers there, and no conversation is open.
         let mut app = App::new(&ctx, folder.clone(), Words::of("en")).unwrap();
         for private in [true, false] {
             let which = (MessageId::new(), 0);
             film::asked(&ctx, which);
             film::leave(&ctx, private.then_some(&*folder));
-            let path = film::put(&folder, (which, "video/mp4"), |to| to.write_all(b"What it shows")).unwrap();
+            let path = runtime.block_on(film::brought(&folder, (which, "video/mp4"), ("", &source), &|_| {})).unwrap();
             app.hear(&ctx, News::Fetched(thread, which, Want::Film, Ok(Step::There(path.clone()))));
             let goes = (0..200).any(|_| {
                 std::thread::sleep(Duration::from_millis(if private { 25 } else { 1 }));

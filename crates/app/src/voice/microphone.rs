@@ -1,8 +1,11 @@
 //! The microphones of this machine. Nothing else knows how sound is read from them, and nothing here runs before a
 //! person speaks or opens the page where they choose one.
 
-use super::sound::Clip;
-use crate::texts::Text;
+use super::{
+    heard::{Piece, Trouble},
+    sound::Clip,
+};
+use crate::tasks;
 use cpal::{
     Data, ErrorKind, FromSample, SampleFormat, SizedSample, Stream,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -14,9 +17,8 @@ use std::{
         Arc, Mutex, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    thread,
-    time::{Duration, Instant},
 };
+use web_time::{Duration, Instant};
 
 /// A WAV file that a test has heard in the place of a microphone, at the pace of time.
 const PLAYED: &str = "BOITE_MICROPHONE";
@@ -24,55 +26,6 @@ const PACE: Duration = Duration::from_millis(20);
 
 /// One microphone is open at a time: the next waits until the last one let go of its device.
 static OPEN: Mutex<()> = Mutex::new(());
-
-/// Sound of one voice, at the rate of its microphone.
-pub struct Piece {
-    pub rate: u32,
-    pub samples: Vec<f32>,
-}
-
-/// Why there is no sound, or no more of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trouble {
-    /// This machine has none.
-    Missing,
-    /// The one that was chosen is not there.
-    Away,
-    /// Another program has it.
-    Held,
-    Denied,
-    /// It went away while it was heard.
-    Unplugged,
-    Failed,
-}
-
-impl Trouble {
-    pub const fn text(self) -> Text {
-        match self {
-            Self::Missing => Text(
-                "No microphone was found. Connect one and try again.",
-                "Aucun micro trouvé. Branchez-en un et réessayez.",
-            ),
-            Self::Away => Text(
-                "The selected microphone is unavailable. Choose another input.",
-                "Le micro choisi est indisponible. Choisissez un autre micro.",
-            ),
-            Self::Held => Text(
-                "The microphone is unavailable. Check whether another app is using it.",
-                "Le micro est indisponible. Vérifiez qu'une autre application ne l'utilise pas.",
-            ),
-            Self::Denied => Text(
-                "Microphone permission was denied. Allow it in your system settings, then try again.",
-                "L'accès au micro a été refusé. Autorisez-le dans les réglages du système, puis réessayez.",
-            ),
-            Self::Unplugged => Text(
-                "The microphone was disconnected. Choose another input and try again.",
-                "Le micro a été débranché. Choisissez un autre micro et réessayez.",
-            ),
-            Self::Failed => Text("Could not record audio. Try again.", "Enregistrement impossible. Réessayez."),
-        }
-    }
-}
 
 /// One that is open. Its device closes when this goes.
 pub struct Microphone(Sender<()>);
@@ -90,13 +43,17 @@ impl Microphone {
                 let _ = enough.send(());
             }
         });
-        thread::spawn(move || {
+        let deaf = tell.clone();
+        let hears = move || {
             let _alone = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
             // It may be over before the last one let go.
             if closed.try_recv().is_err() {
                 listen(&name, &closed, &tell);
             }
-        });
+        };
+        if tasks::apart("microphone", hears).is_err() {
+            deaf(Err(Trouble::Missing));
+        }
         Self(close)
     }
 }

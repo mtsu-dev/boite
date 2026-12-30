@@ -1,5 +1,7 @@
 //! Where a person is in a conversation, and which items are then in view.
 
+use crate::theme::FRAME_GAP;
+
 /// Where a person is in the conversation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum Place {
@@ -8,6 +10,12 @@ pub(super) enum Place {
     End,
     /// This item has its top there, from the top of the view.
     At(usize, f32),
+}
+
+/// The item at the top of those in view. Whoever went to one has a little of what is before it over it.
+pub(super) fn top(seen: &[(usize, f32)]) -> usize {
+    let above = seen.iter().take_while(|(_, top)| *top < FRAME_GAP + 1.0).last();
+    above.or(seen.first()).map_or(0, |(item, _)| *item)
 }
 
 /// Which items are in view, and where their tops are. `place` moves by `moved` and stays within what there is.
@@ -44,7 +52,8 @@ pub(super) fn arrange(
             bottom += size;
             next += 1;
         }
-        let short = view - bottom;
+        // Less than what anybody sees is a sum that did not come out even.
+        let short = if (view - bottom).abs() < 0.01 { 0.0 } else { view - bottom };
         if next == count && short >= 0.0 && !(item == 0 && top >= 0.0) {
             if short > 0.0 && !is_from_end {
                 (item, top, is_from_end) = (last, view - height(last), true);
@@ -89,6 +98,15 @@ mod tests {
     }
 
     #[test]
+    fn who_went_to_a_message_reads_that_one() {
+        for item in 0..4 {
+            let all = seen(&mut Place::At(item, FRAME_GAP), 0.0, &[60.0, 60.0, 60.0, 60.0, 900.0]);
+            assert_eq!(top(&all), item, "{all:?}");
+        }
+        assert_eq!(top(&seen(&mut Place::At(1, 30.0), 0.0, &[60.0, 60.0, 900.0])), 0);
+    }
+
+    #[test]
     fn it_stops_at_both_ends_and_comes_back_to_the_last() {
         let mut place = Place::End;
         assert_eq!(seen(&mut place, 500.0, &[80.0, 90.0])[0], (0, 0.0));
@@ -115,6 +133,14 @@ mod tests {
                 assert!(moved > 0.0 || last == 3 && short.abs() < 0.001, "it is {short} from the end");
             }
         }
+    }
+
+    #[test]
+    fn a_sum_that_is_a_hair_too_long_is_still_the_end() {
+        let heights = [332.449, 24.203_186, 198.653_46, 95.411, 88.974_525, 47.387_833, 30.0];
+        let mut place = Place::End;
+        arrange(&mut place, 0.0, heights.len(), 520.0, |item| heights[item]);
+        assert_eq!(place, Place::End);
     }
 
     #[test]

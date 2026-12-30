@@ -21,7 +21,7 @@ use api::{
 use egui::Context;
 use said::{Counts, Work};
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// Turns that end together are asked about once.
 const SETTLES: Duration = Duration::from_millis(1500);

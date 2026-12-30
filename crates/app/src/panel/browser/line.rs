@@ -3,10 +3,8 @@
 
 use super::{Asks, Browser, over::Choice};
 use api::browser::{Gesture, Input, InputParams, Point, PointerAction, Selection, SelectionParams};
-use std::{
-    collections::VecDeque,
-    time::{Duration, Instant},
-};
+use std::collections::VecDeque;
+use web_time::{Duration, Instant};
 
 /// The most keys that go at once.
 const KEYS: usize = 64;

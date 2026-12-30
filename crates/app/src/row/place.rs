@@ -8,6 +8,7 @@ use crate::{
     mochis::hand,
     order::{Row, State, asleep_until},
     pages::roster,
+    phone,
     sheet::{Look, press},
     theme::{Face, Theme, icon},
 };
@@ -99,6 +100,16 @@ impl Line<'_> {
         let (ink, name) = (if reached == Reached::Ready { theme.subtle } else { theme.danger }, all.name(seat));
         let at = Pos2::new(self.left, self.middle);
         self.sign(roster::sign_of(all, seat), ink);
+        // A finger has no tooltip: the name is written, then its state when it is out of reach.
+        if phone::is_on(self.ui.ctx()) {
+            let name = self.text(name, theme.subtle);
+            self.word(name, 0.4);
+            if reached != Reached::Ready {
+                let state = self.text(self.view.set.words.say(reached.word()), theme.muted);
+                self.word(state, 0.5);
+            }
+            return;
+        }
         let said = match reached {
             Reached::Ready => name.into(),
             _ => format!("{name} · {}", self.view.set.words.say(reached.word())),

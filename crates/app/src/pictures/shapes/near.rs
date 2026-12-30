@@ -2,11 +2,12 @@
 //! that is in view is drawn again for the pixels it has there, over the whole one.
 
 use super::{Part, Shapes, Size, draw};
+use crate::tasks;
 use egui::{
     Color32, ColorImage, CornerRadius, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2, epaint::RectShape,
     mutex::Mutex, pos2,
 };
-use std::{sync::Arc, thread};
+use std::sync::Arc;
 
 /// What was drawn away from the window, for what: nothing when it was given up.
 type Came = Arc<Mutex<Option<(Part, Option<ColorImage>)>>>;
@@ -78,7 +79,7 @@ impl Near {
         } else if !self.is_asked {
             self.is_asked = true;
             let (shapes, came, ctx) = (self.shapes.clone(), self.came.clone(), ctx.clone());
-            thread::spawn(move || {
+            tasks::aside(move || {
                 let image = draw(&shapes, Size::Part(wanted));
                 *came.lock() = Some((wanted, image));
                 ctx.request_repaint();

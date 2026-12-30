@@ -8,7 +8,7 @@ use crate::{
 
 impl Sidebar {
     pub fn is_away(&self, machines: Machines) -> bool {
-        self.kept.hidden || self.is_bare(machines)
+        self.listed_alone().map_or_else(|| self.kept.hidden || self.is_bare(machines), |listed| !listed)
     }
 
     /// Before the first project the list has nothing to show, unless a person asked for it.
@@ -21,6 +21,9 @@ impl Sidebar {
     }
 
     pub fn turn(&mut self, machines: Machines) {
+        if let Some(listed) = self.listed_alone() {
+            return self.lists(!listed);
+        }
         (self.kept.hidden, self.wanted) = (!self.is_away(machines), true);
     }
 }

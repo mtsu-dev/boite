@@ -3,8 +3,12 @@
 //!
 //! The labels of egui begin one only on a word, and forget it once an end of it is no longer drawn. Here an end is a
 //! place in the page: which of its items, how far down that item, and which letter.
+//!
+//! A finger scrolls, and lights the word that it rests on: it goes on from there, and the menu comes as it leaves. What
+//! it lit has a grip under each of its ends.
 
 mod edge;
+mod grips;
 mod paint;
 mod units;
 
@@ -16,7 +20,7 @@ use crate::{
 };
 use egui::{
     Color32, Context, CursorIcon, Event, Galley, Id, ImeEvent, Key, LayerId, Modifiers, OutputCommand, Plugin,
-    PointerButton, Popup, Pos2, Rect, Response, Role, Sense, SetOpenCommand, Shape, Ui, WidgetInfo,
+    PointerButton, Popup, Pos2, Rect, RectAlign, Response, Role, Sense, SetOpenCommand, Shape, Ui, WidgetInfo,
     epaint::TextShape,
     layers::ShapeIdx,
     pos2,
@@ -170,9 +174,19 @@ struct Held {
     /// Where the lines of a page without items were, and how far it moved since the press.
     seen: Vec<(Id, Pos2)>,
     drift: egui::Vec2,
+    /// A finger lit it, which can move its ends.
+    touched: bool,
+    /// From that finger to the letters it means, while it holds a grip.
+    off: egui::Vec2,
 }
 
 impl Held {
+    /// What a press there takes.
+    fn new((page, layer): (Id, LayerId), spots: [Spot; 2], unit: Unit, pressed: Option<Pos2>) -> Self {
+        let (seen, drift, off) = (Vec::new(), egui::Vec2::ZERO, egui::Vec2::ZERO);
+        Self { page, layer, from: spots, to: spots, unit, pressed, moved: false, seen, drift, touched: false, off }
+    }
+
     fn range(&self) -> [Spot; 2] {
         let all = [self.from[0], self.from[1], self.to[0], self.to[1]];
         let first = all.iter().copied().min_by(Spot::compare).unwrap_or(all[0]);
@@ -212,6 +226,10 @@ pub struct Lit {
     /// The second button went down on words that are lit, and came up again: its menu opens.
     armed: bool,
     asked: bool,
+    /// A finger lights them: when it came down.
+    finger: Option<f64>,
+    /// Where the words are that it lit: the menu comes beside them, as no pointer is left to say it.
+    left: Option<Rect>,
     edge: edge::Edge,
 }
 
@@ -333,7 +351,7 @@ fn add(ui: &Ui, id: Id, at: Pos2, (galley, ends): (Arc<Galley>, Ends), right: f3
 
 /// What the second button opens on words that are lit.
 pub fn menu(ui: &Ui, set: &Setter) {
-    let asked = with(ui.ctx(), |lit| std::mem::take(&mut lit.asked)).unwrap_or_default();
+    let (asked, left) = with(ui.ctx(), |lit| (std::mem::take(&mut lit.asked), lit.left)).unwrap_or_default();
     let id = Id::unique("lit");
     let popup = id.with("menu");
     if !asked && !Popup::is_id_open(ui.ctx(), popup) {
@@ -341,6 +359,11 @@ pub fn menu(ui: &Ui, set: &Setter) {
     }
     let from = ui.interact(Rect::NOTHING, id, Sense::hover());
     let shows = Popup::context_menu(&from).id(popup).open_memory(asked.then_some(SetOpenCommand::Bool(true)));
+    let shows = if let Some(at) = left {
+        shows.anchor(at).align(RectAlign::TOP_START).align_alternatives(&[RectAlign::BOTTOM_START]).gap(8.0)
+    } else {
+        shows
+    };
     shows.frame(crate::theme::raised(ui.style())).show(|ui| {
         if menu::item(ui, set, icon::COPY, set.words.say(COPY)) {
             with(ui.ctx(), |lit| lit.wants = true);
@@ -447,7 +470,7 @@ impl Lit {
     fn press(&mut self, ctx: &Context) {
         let let_go = ctx.input(|input| input.pointer.button_released(PointerButton::Secondary));
         if let_go && std::mem::take(&mut self.armed) {
-            self.asked = true;
+            (self.asked, self.left) = (true, None);
             ctx.request_repaint();
         }
         let (pressed, second, at, now, shift, touched) = ctx.input(|input| {
@@ -456,7 +479,11 @@ impl Lit {
                 [PointerButton::Primary, PointerButton::Secondary].map(|button| pointer.button_pressed(button));
             (first, second, pointer.interact_pos(), input.time, input.modifiers.shift, input.any_touches())
         });
-        let Some(at) = at.filter(|_| (pressed || second) && !touched) else { return };
+        if touched {
+            self.touch(ctx, pressed);
+            return;
+        }
+        let Some(at) = at.filter(|_| pressed || second) else { return };
         let layer = ctx.layer_id_at(at).unwrap_or(LayerId::background());
         let is_free = !ctx.egui_is_using_pointer();
         if second {
@@ -481,14 +508,45 @@ impl Lit {
         match self.held.as_mut().filter(|held| shift && held.page == page) {
             Some(held) => (held.to, held.unit, held.pressed, held.moved) = (spots, unit, Some(at), false),
             None => {
-                let (seen, drift) = (Vec::new(), egui::Vec2::ZERO);
-                let pressed = Some(at);
-                self.held =
-                    Some(Held { page, layer, from: spots, to: spots, unit, pressed, moved: false, seen, drift });
+                self.held = Some(Held::new((page, layer), spots, unit, Some(at)));
                 // From here on, where the lines are now is where they are in the page.
                 self.keep();
             }
         }
+        ctx.request_repaint();
+    }
+
+    /// What a finger does: it puts out what is lit as it comes down, and lights a word once it rested on it.
+    fn touch(&mut self, ctx: &Context, pressed: bool) {
+        let rests = ctx.options(|options| options.input_options.max_click_duration);
+        let (from, since, far, now) = ctx.input(|input| {
+            let pointer = &input.pointer;
+            (pointer.press_origin(), pointer.press_start_time(), pointer.total_drag_delta(), input.time)
+        });
+        let Some((at, since)) = from.zip(since) else { return };
+        let layer = ctx.layer_id_at(at).unwrap_or(LayerId::background());
+        if pressed && self.held.as_ref().is_some_and(|held| held.layer == layer) {
+            if self.grip(at) {
+                self.finger = Some(since);
+                ctx.stop_dragging();
+                ctx.request_repaint();
+                return;
+            }
+            self.held = None;
+            ctx.request_repaint();
+        }
+        let is_still = far.is_some_and(|far| far.length() < 8.0);
+        if self.finger == Some(since) || now - since <= rests || !is_still {
+            return;
+        }
+        let line = self.under(layer, at).and_then(|page| self.nearest(page, layer, at));
+        let Some(line) = line.filter(|line| line.rect().expand(6.0).contains(at)) else { return };
+        let (spots, page) = (line.around(Unit::Word, at), line.page);
+        self.finger = Some(since);
+        self.held = Some(Held { touched: true, ..Held::new((page, layer), spots, Unit::Word, Some(at)) });
+        self.keep();
+        // The page stays under it from here on.
+        ctx.stop_dragging();
         ctx.request_repaint();
     }
 
@@ -502,10 +560,10 @@ impl Lit {
         if held.moved {
             // What was pulled was no click: the next press is the first of its own.
             self.last = None;
-            let (page, layer, unit) = (held.page, held.layer, held.unit);
-            let spots = self.nearest(page, layer, at).map(|line| {
+            let (page, layer, unit, meant) = (held.page, held.layer, held.unit, at + held.off);
+            let spots = self.nearest(page, layer, meant).map(|line| {
                 (
-                    line.around(unit, at),
+                    line.around(unit, meant),
                     line.shown,
                     if line.items { line.shown } else { line.clip },
                     (line.id, line.at.y),
@@ -520,8 +578,13 @@ impl Lit {
             }
         }
         if !down && let Some(held) = &mut self.held {
+            let is_lit = self.finger.take().is_some() && !held.is_empty();
             held.pressed = None;
             self.edge = edge::Edge::default();
+            if is_lit {
+                (self.asked, self.left) = (true, Some(self.around(at)));
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -551,17 +614,8 @@ impl Lit {
         let Some((page, layer)) = page else { return };
         let [first, last] = Spot::ENDS;
         let (seen, drift) = self.held.take().map(|held| (held.seen, held.drift)).unwrap_or_default();
-        self.held = Some(Held {
-            page,
-            layer,
-            from: [first; 2],
-            to: [last; 2],
-            unit: Unit::Letter,
-            pressed: None,
-            moved: false,
-            seen,
-            drift,
-        });
+        let all = Held::new((page, layer), [first; 2], Unit::Letter, None);
+        self.held = Some(Held { to: [last; 2], seen, drift, ..all });
     }
 
     /// The shape of the pointer: that of a text over the words and in the rest of their lines.
@@ -613,6 +667,7 @@ impl Lit {
                 });
             });
         }
+        self.grips(ctx);
         for line in self.lines.iter().filter(|line| line.shape.is_some()) {
             let range = lit.iter().find(|(other, ..)| other.id == line.id);
             let range = range.map(|(_, first, last)| CCursorRange::two(CCursor::new(*first), CCursor::new(*last)));

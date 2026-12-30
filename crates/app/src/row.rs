@@ -4,6 +4,7 @@
 mod end;
 mod place;
 mod quick;
+mod swipe;
 
 pub use end::is_out;
 
@@ -12,18 +13,20 @@ use crate::{
     cut, logo, menu,
     naming::{Named, Naming},
     order::{Row, State},
+    phone,
     sheet::{Look, press},
     state,
     store::Store,
     tabs,
     texts::{DONE, MARK_DONE, Text},
-    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
     titlebar::follow,
     undo,
 };
 use api::{ThreadId, threads::Thread};
 use egui::{
-    FontId, Id, Key, Modifiers, PointerButton, PointerState, Pos2, Rect, RectAlign, Response, Tooltip, Ui, pos2, vec2,
+    FontId, Id, Key, Modifiers, PointerButton, PointerState, Pos2, Rect, RectAlign, Response, Tooltip, Ui, UiBuilder,
+    pos2, vec2,
 };
 
 const ACTIONS: Text = Text("Conversation actions", "Actions de la conversation");
@@ -37,7 +40,7 @@ const STILL: f32 = 6.0;
 
 /// How high the row of a conversation is.
 pub fn height(row: &Row, view: &View) -> f32 {
-    if row.is_tall(view) { TALL } else { LOW }
+    (if row.is_tall(view) { TALL } else { LOW }) + phone::grown(view.set.ctx).0
 }
 
 /// What has the keyboard when it is on this row.
@@ -60,16 +63,44 @@ pub fn show(
     naming: &mut Option<Naming>,
     orders: &mut Vec<Order>,
 ) -> bool {
-    let (set, theme) = (view.set, view.set.theme);
     let Some(thread) = view.store.thread(row.thread) else {
         return false;
     };
+    let can = phone::is_on(ui.ctx()) && !thread.archived && !thread.incognito;
+    let by = if can { swipe::by(ui, row, rect) } else { 0.0 };
+    if by == 0.0 {
+        return drawn(ui, view, (thread, row, open), rect, naming, orders);
+    }
+    swipe::under(ui, view, thread, (row, rect, by), orders);
+    let (seen, mut own) = (rect.with_max_x(rect.right() - by), Vec::new());
+    let mut within = ui.new_child(UiBuilder::new().max_rect(rect));
+    within.shrink_clip_rect(seen);
+    let asked = drawn(&mut within, view, (thread, row, open), rect.translate(vec2(-by, 0.0)), naming, &mut own);
+    // A tap on one that is open closes it, and does nothing else.
+    if ui.input(|input| input.pointer.any_click()) && ui.rect_contains_pointer(seen) {
+        swipe::close(ui);
+        return false;
+    }
+    orders.append(&mut own);
+    asked
+}
+
+fn drawn(
+    ui: &mut Ui,
+    view: &View,
+    (thread, row, open): (&Thread, &Row, bool),
+    rect: Rect,
+    naming: &mut Option<Naming>,
+    orders: &mut Vec<Order>,
+) -> bool {
+    let (set, theme) = (view.set, view.set.theme);
     let tall = row.is_tall(view);
-    let middle = rect.top() + if tall { 22.0 } else { 19.0 };
+    let (more, size) = phone::grown(view.set.ctx);
+    let middle = rect.top() + if tall { 22.0 } else { 19.0 } + more / 2.0;
     let left = rect.left() + INSET;
     if let Some(name) = naming.as_mut().filter(|name| name.what == Named::Row(thread.id)) {
         let place = Rect::from_min_max(pos2(left, middle - 11.0), pos2(rect.right() - 8.0, middle + 11.0));
-        if name.field(ui, set, place, FontId::proportional(TEXT_BODY), orders) {
+        if name.field(ui, set, place, FontId::proportional(size), orders) {
             *naming = None;
         }
         return false;
@@ -124,7 +155,7 @@ pub fn show(
         left
     };
     let ink = if is_out(view) { theme.muted } else { theme.foreground };
-    let title = Theme::text(if tall { Face::Title } else { Face::Text }, TEXT_BODY, ink);
+    let title = Theme::text(if tall { Face::Title } else { Face::Text }, size, ink);
     let title = set.line(&thread.title, title, f32::INFINITY);
     // A title stands a little over the middle of its mark.
     let place = Rect::from_min_max(pos2(left, middle - 15.0), pos2(end - 6.0, middle + 13.0));
@@ -178,7 +209,7 @@ fn has_menu(ui: &Ui, id: Id) -> bool {
 fn actions(ui: &Ui, view: &View, thread: &Thread, row: &Row, at: Pos2, orders: &mut Vec<Order>) -> f32 {
     let (set, words, id) = (view.set, view.set.words, id_of(row));
     let more = menu::slight(ui, set, id.with("more"), at, (icon::MORE, 15.0), words.say(ACTIONS));
-    menu::under(&more, |ui| menu::conversation(ui, view, thread, Named::Row(thread.id), orders));
+    menu::about(&more, &thread.title, |ui| menu::conversation(ui, view, thread, Named::Row(thread.id), orders));
     let next = at - vec2(32.0, 0.0);
     if thread.archived || row.state.is_busy() || row.state == State::Waits {
         let follows = follow::of_row(ui, view, thread, row, (id.with("work"), next), orders);

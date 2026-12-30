@@ -1,19 +1,19 @@
 //! Which conversation a person has in front of them, for the core: it holds back for a while what a phone would say of
-//! it, and leaves its agent warm. It believes it for some seconds only, so it is said again from a thread of its own,
+//! it, and leaves its agent warm. It believes it for some seconds only, so it is said again beside the window,
 //! which wakes nothing here.
 
-use crate::link::Link;
+use crate::{
+    link::Link,
+    tasks::{Tasks, sleep},
+};
 use api::{
     ThreadId,
     devices::{Focus, FocusParams},
 };
 use egui::Context;
-use std::{
-    collections::HashSet,
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    thread,
-    time::{Duration, Instant},
-};
+use std::collections::HashSet;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use web_time::{Duration, Instant};
 
 const AGAIN: Duration = Duration::from_secs(10);
 /// A person who did nothing for this long may have left.
@@ -25,7 +25,7 @@ const MOST: usize = 256;
 
 #[derive(Default)]
 pub struct Looks {
-    tell: Option<Sender<Look>>,
+    tell: Option<UnboundedSender<Look>>,
     last: Look,
 }
 
@@ -59,10 +59,10 @@ impl Looks {
         let used = if used { Some(Instant::now()) } else { self.last.used };
         self.last = Look { thread, there, unsent: unsent.clone(), used };
         let tell = self.tell.get_or_insert_with(|| {
-            let (tell, looks) = channel();
+            let (tell, looks) = unbounded_channel();
             let say = link.teller::<Focus>();
             // Without it the core only knows less.
-            let _ = thread::Builder::new().name("looks".into()).spawn(move || run(&looks, say));
+            let _ = Tasks::begin("looks", move || run(looks, say));
             tell
         });
         let _ = tell.send(self.last.clone());
@@ -77,19 +77,17 @@ impl Looks {
 }
 
 /// Until the window goes.
-fn run(looks: &Receiver<Look>, say: impl Fn(FocusParams)) {
+async fn run(mut looks: UnboundedReceiver<Look>, say: impl Fn(FocusParams)) {
     let mut now: Option<Look> = None;
     loop {
         let is_here = |look: &Look| look.there && look.used.is_none_or(|used| used.elapsed() < GONE);
-        let next = if now.as_ref().is_some_and(is_here) {
-            looks.recv_timeout(AGAIN)
-        } else {
-            looks.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
-        match next {
-            Ok(look) => now = Some(look),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+        let is_again = now.as_ref().is_some_and(is_here);
+        tokio::select! {
+            look = looks.recv() => match look {
+                Some(look) => now = Some(look),
+                None => return,
+            },
+            () = sleep(AGAIN), if is_again => {}
         }
         now.iter().for_each(|look| say(params(look)));
     }

@@ -23,7 +23,7 @@ use api::{
     mochis::{Get, MochiParams, Profile, Standing, State},
     moves::{CancelMochi, Leaving, MochiMoveParams, MoveMochi, Preview, PreviewMochi, PreviewParams, QueueMochi},
 };
-use egui::{Ui, containers::menu::SubMenu};
+use egui::Ui;
 use std::collections::{HashMap, HashSet};
 
 const HINT: Text = Text(
@@ -279,7 +279,7 @@ pub fn items(ui: &mut Ui, view: &View, profile: &Profile, orders: &mut Vec<Order
     let Some(group) = group(view).filter(|_| profile.own.status != Standing::Archived) else { return };
     ui.add_enabled_ui(!view.store.moves.now.contains(&profile.id), |ui| {
         let to = menu::more(ui, set, icon::MOVE, words.say(ITEM));
-        SubMenu::new().show(ui, &to, |ui| {
+        menu::further(ui, set, &to, |ui| {
             for (id, name) in machines(view, group).into_iter().filter(|(id, _)| *id != group.own) {
                 if menu::item(ui, set, icon::LAPTOP, &name) {
                     orders.extend(trip(view, profile, group, id).map(|wish| Order::Goes(Box::new(wish))));

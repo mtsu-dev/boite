@@ -1,7 +1,13 @@
 //! A window that speaks to two machines or more, each with a real core.
 
-use super::{Core, Window, opens_at, program, run, told::Desk};
-use api::{Empty, devices, group};
+use super::{
+    Core, Window,
+    composer::{give, send_with},
+    opens_at, program, run,
+    told::Desk,
+    unlost::types,
+};
+use api::{Empty, ThreadId, devices, group, threads::Archive};
 use app::notices::Heard;
 use client::Client;
 use egui::{Key, Modifiers, accesskit::Role};
@@ -162,6 +168,49 @@ fn a_person_goes_to_a_conversation_of_another_machine_and_back() {
     assert!(!desk.shown().is_empty() && !format!("{:?}", desk.shown()).contains(&fs::read_to_string(key).unwrap()));
 }
 
+/// What names a conversation says nothing of the machine it is on: a card that a turn failed, a link in an answer.
+#[test]
+fn a_conversation_opens_on_the_machine_that_has_it() {
+    let Some(core) = Core::paced("whose", 0) else { return };
+    let Some(other) = Core::paced("whose-other", 0) else { return };
+    core.joins(&other);
+    let there = other.conversation("Garden", "The roses of the other machine");
+    other.rests(there);
+    let (away, gone) = (other.conversation("Attic", "What was put away there"), ThreadId::new());
+    other.rests(away);
+    other.does::<Archive>(json!({ "threadId": away, "archived": true }));
+    core.rests(
+        core.conversation("Here", &format!("[Over there]({there}), [in the attic]({away}) or [nowhere]({gone})")),
+    );
+    let mut window = core.window();
+    window.click("Here");
+    window.see("Over there");
+    window.see("Garden");
+    other.conversation("Breaks", "/fail The oven is cold");
+    window.click("Open conversation");
+    window.gone("Open conversation");
+    window.see("The oven is cold");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.follow("Over there");
+    window.see("The roses of the other machine");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    // The list has none of what was put away: that machine is asked.
+    window.follow("in the attic");
+    window.see("What was put away there");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+
+    // One that no machine has says so, and does not look as if it was still to come.
+    window.follow("nowhere");
+    for _ in 0..2 {
+        window.see("This conversation did not open");
+        window.see("It is no longer on this machine.");
+        assert!(window.harness.query_by_label_contains("unknown thread").is_none(), "it is said once, in words");
+        window.click("Retry");
+    }
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.see("Over there");
+}
+
 #[test]
 fn a_machine_that_is_off_holds_nothing_up() {
     let Some(core) = Core::paced("off", 0) else { return };
@@ -245,6 +294,12 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.write("Sent from the tunnel");
     window.see("Waiting for Attic");
     assert_eq!(window.text(), "");
+    // A file waits as the words do.
+    fs::write(core.folder.join("site/notes.md"), "# Notes").unwrap();
+    give(&mut window, &core, "notes.md");
+    types(&mut window, "Read them");
+    send_with(&mut window, "notes.md");
+    window.see("Read them");
     // What was said stays, and the first one goes on.
     window.see("Hello from there");
     window.click("Here");
@@ -280,6 +335,9 @@ fn a_machine_that_goes_away_says_so_and_comes_back() {
     window.until("the new one", |_| other.threads().iter().any(|thread| thread.title.contains("A new one")));
     window.click("There");
     window.until("what was sent, and its answer", |window| window.query_all(said("Sent from the tunnel")).count() == 2);
+    window.until("the file with its words", |window| {
+        ["Read them", "notes.md"].iter().all(|said| window.query_all_by_label_contains(said).next().is_some())
+    });
     window.gone("Stop");
     window.ask("Back again");
     assert!(window.harness.query_by_label_contains("Not this one").is_none());

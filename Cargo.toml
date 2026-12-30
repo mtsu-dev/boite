@@ -34,6 +34,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # A small server or a container has no time zones of its own.
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+js-sys = "0.3"
 parking_lot = "0.12"
 percent-encoding = "2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
@@ -52,6 +53,12 @@ unicode-normalization = "0.1"
 unicode-segmentation = "1"
 x25519-dalek = { version = "2", default-features = false }
 url = "2.5"
+# What the window asks of the browser that it is a page of.
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = "0.3"
+# The time of the system, and in a page that of the browser. egui has it already.
+web-time = "1"
 webp = { version = "0.3", default-features = false }
 webpki-roots = "1"
 yawc = { version = "0.5", default-features = false, features = ["zlib"] }
@@ -61,6 +68,8 @@ zstd = { version = "0.14", default-features = false, features = ["arrays"] }
 
 # What the window draws its text with, so that on Windows the letters are those of the system (vendor/epaint/Cargo.toml).
 [patch.crates-io]
+# Without the shell of its own, which a page of a browser cannot compile (vendor/alacritty_terminal/Cargo.toml).
+alacritty_terminal = { path = "vendor/alacritty_terminal" }
 epaint = { path = "vendor/epaint" }
 
 [workspace.lints.rust]

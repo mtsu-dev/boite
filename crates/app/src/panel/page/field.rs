@@ -1,9 +1,9 @@
 //! The fields of a surface: one that is sent, and one that narrows a list as it is typed.
 
 use crate::{
-    naming,
+    naming, phone,
     sheet::Setter,
-    theme::{RADIUS_MD, TEXT_BODY, Theme},
+    theme::{RADIUS_MD, Theme},
 };
 use egui::{
     Align2, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense, StrokeKind, TextEdit, Ui, pos2, vec2,
@@ -114,8 +114,8 @@ fn typed(ui: &mut Ui, set: &Setter, id: Id, place: Rect, hint: &str, text: &mut 
     let theme = set.theme;
     let inside = Rect::from_min_max(place.min + vec2(8.0, 3.0), place.max - vec2(8.0, 3.0));
     let edit = TextEdit::singleline(text).id(id).frame(Frame::NONE).margin(Margin::ZERO);
-    let edit = edit.font(FontId::proportional(TEXT_BODY)).text_color(theme.foreground);
-    let hint = RichText::new(hint).color(theme.suggestion);
+    let edit = edit.font(FontId::proportional(phone::grown(ui.ctx()).1)).text_color(theme.foreground);
+    let hint = RichText::new(hint).size(phone::grown(ui.ctx()).1).color(theme.suggestion);
     let field = ui.place(inside, edit.hint_text(hint).desired_width(inside.width()).align(Align2::LEFT_CENTER));
     field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) && !text.trim().is_empty()
 }

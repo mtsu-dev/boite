@@ -3,9 +3,10 @@
 
 use super::{App, HOME, Order, Shown, keeping, regions::Region, telling};
 use crate::{
-    desk::update::Updater,
+    desk::{away::Away, update::Updater},
     export::{self, Export, To},
     facts::Fact,
+    kept::talks,
     limits::reads::{self, Heard},
     logo,
     mochis::{self, Here, Sheet, merge::Merging},
@@ -14,7 +15,7 @@ use crate::{
     pictures, portraits, secret,
     shown::{Held, Step, Want, film},
     store::{Change, News, Said},
-    updates, whip,
+    updates, vault, whip,
 };
 use api::{
     ThreadId,
@@ -40,6 +41,11 @@ impl App {
                 let asks = self.store.asks_anew(&change);
                 let waits = telling::waits(&change);
                 let keeps = keeping::is_on(&self.store);
+                // The core that turned this device away led to all the others.
+                let ends = vault::OWN.is_some() && self.hub.seat == HOME && self.hub.grouped;
+                if ends && matches!(change, Change::Away(Away::Refused)) {
+                    self.grouped(&None);
+                }
                 self.store.apply(change);
                 if keeping::is_on(&self.store) != keeps {
                     self.ask_apps();
@@ -56,7 +62,7 @@ impl App {
                 pictures::again(ctx);
                 self.connected(*core);
                 self.store.guest = principal == Principal::Session;
-                self.ask_again();
+                self.ask_again(ctx);
             }
             News::Refused(reason) => {
                 self.store.problems.say(reason);
@@ -160,7 +166,7 @@ impl App {
             News::Created(thread, prompt) => self.created(*thread, prompt),
             News::Apart(project, shown, prompt) => {
                 self.store.apply(Change::Project(project));
-                self.begin(shown, prompt);
+                self.begin(ctx, shown, prompt);
             }
             News::Cold(thread, said) => drop(self.weighed(ctx, thread, said)),
             News::Cut(shown, prompt, asked) => self.cut.push((shown, prompt, asked)),
@@ -172,7 +178,7 @@ impl App {
                 self.composer.not_answered(asked, given);
                 self.store.problems.say(reason);
             }
-            News::Answered(shown, id) => self.composer.drafts.of(shown).freed(&id),
+            News::Answered(shown, id) => drop(self.composer.drafts.of(shown).freed(&id)),
             News::NotSentAgain(thread, prompt, files, reason) => {
                 self.give_back(ctx, Shown::Thread(thread), prompt, files);
                 self.store.problems.say(reason);
@@ -184,12 +190,22 @@ impl App {
                     self.store.typed.forget(thread);
                 }
                 self.store.apply(Change::ThreadGone(thread));
+                if let Some(folder) = self.front().filter(|_| vault::TALKS) {
+                    talks::forget(&folder, thread);
+                }
                 if self.shown == Shown::Thread(thread) {
                     self.shown = Shown::Nothing;
                 }
             }
 
             News::Opened(open) => drop(self.opened(ctx, open)),
+            News::NotOpened(thread, why) => self.not_opened(thread, why),
+            News::Elsewhere(thread) => self.found_here(thread),
+            News::Stood(open) => self.stood_open(ctx, open),
+            News::Held(held) => {
+                self.composer.held(&self.link, held);
+                self.shown = self.composer.drafts.named(self.shown);
+            }
             News::Older(thread, asked, older) => self.prepend(thread, asked, older),
             News::Turn(turn) => {
                 self.tell_ended(ctx, &turn);
@@ -211,7 +227,7 @@ impl App {
             }
 
             News::Box(heard) => {
-                let problem = self.composer.hear(ctx, &self.link, *heard);
+                let problem = self.composer.hear(ctx, (&self.link, self.store.connected), *heard);
                 problem.into_iter().for_each(|why| self.store.problems.say(why));
                 self.shown = self.composer.drafts.named(self.shown);
                 self.hand_on();
@@ -295,6 +311,7 @@ impl App {
             }
         }
         if !self.is_beside() {
+            self.goes_on(ctx);
             self.land();
         }
     }
@@ -306,6 +323,26 @@ impl App {
         let problem = saving.hear(&self.link, &self.store, self.words);
         problem.filter(|_| !seen).into_iter().for_each(|why| self.store.problems.say(why));
         self.panel.again();
+    }
+
+    /// A draft that waited for its machine is a conversation by now: what the person wrote there since goes along, and
+    /// the page too if it shows it.
+    fn goes_on(&mut self, ctx: &Context) {
+        while let Some((from, thread)) = self.composer.drafts.begun(|id| self.store.thread(id).is_some()) {
+            let to = Shown::Thread(thread);
+            let is_shown = self.shown == from;
+            if is_shown {
+                // Up to the last letter.
+                #[cfg(target_arch = "wasm32")]
+                self.adds(ctx, crate::over::taken());
+                self.composer.follow(from, to);
+            }
+            self.composer.drafts.goes_on(from, to);
+            if is_shown {
+                self.visit(to);
+                ctx.request_repaint();
+            }
+        }
     }
 
     /// The window shows something as soon as it is known where it opens.

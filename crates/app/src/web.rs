@@ -6,11 +6,12 @@
 //! is a page, and again at each of its own moves. It never reaches an order of ours nor the key of the core: all it can
 //! say is whether it has the keyboard, and that it lets go of it. A new window it wants is a tab.
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
 mod linux;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", path = "browser/web.rs")]
 mod native;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
 use linux as native;
 
 mod cover;

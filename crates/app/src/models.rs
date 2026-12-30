@@ -9,6 +9,7 @@ use crate::{
     app::{Order, Shown, View},
     chip, logo,
     pages::Page,
+    phone,
     sheet::{Look, press},
     texts::{CANCEL, CONNECT_PROVIDER, Text},
     theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
@@ -37,8 +38,13 @@ const SEARCH_MODELS: Text = Text("Search models", "Rechercher un modèle");
 const REFRESH_MODELS: Text = Text("Refresh models", "Actualiser les modèles");
 pub const SWITCH: Text = Text("Switch", "Changer d'agent");
 const SIZE: Vec2 = vec2(438.0, 358.0);
+/// How tall it is on a phone, and how much of the page at most.
+const SHEET: (f32, f32) = (496.0, 0.64);
+/// The place of the agents, and that of each. On a phone they are a strip over the models.
 const RAIL: f32 = 56.0;
+const STRIP: f32 = 50.0;
 const TILE: f32 = 36.0;
+const FINGER: f32 = 44.0;
 const HEAD: f32 = 47.0;
 #[derive(Clone, Default)]
 pub struct Picker {
@@ -60,7 +66,7 @@ pub struct Picker {
 impl Picker {
     /// The card of the control, while it is open. It forgets what was looked for when it closes.
     pub fn under(&mut self, ui: &Ui, view: &View, button: &Response, choice: &Choice, orders: &mut Vec<Order>) {
-        if !chip::card(ui, button, 0, |ui| self.show(ui, view, choice, orders)) {
+        if !chip::card(ui, button, "", 0, |ui| self.show(ui, view, choice, orders)) {
             *self = Self::default();
         }
     }
@@ -70,7 +76,13 @@ impl Picker {
     }
 
     fn show(&mut self, ui: &mut Ui, view: &View, choice: &Choice, orders: &mut Vec<Order>) {
-        let card = ui.allocate_response(SIZE, Sense::hover()).rect;
+        let is_phone = phone::is_on(ui.ctx());
+        let size = if is_phone {
+            vec2(ui.available_width(), SHEET.0.min(ui.ctx().content_rect().height() * SHEET.1))
+        } else {
+            SIZE
+        };
+        let card = ui.allocate_response(size, Sense::hover()).rect;
         let store = view.store;
         // The last star that goes leaves the person where they are.
         self.starred.get_or_insert(!store.favorites.is_empty());
@@ -78,14 +90,22 @@ impl Picker {
         let Some(agent) = store.provider(agent).or_else(|| store.providers.first()) else {
             return;
         };
-        let rail = card.with_max_x(card.left() + RAIL);
-        self.rail(ui, view, rail, agent, orders);
-        let column = card.with_min_x(rail.right() + 1.0);
-        ui.painter().vline(rail.right(), card.y_range(), Theme::hairline(view.set.theme.border));
+        let line = Theme::hairline(view.set.theme.border);
+        let column = if is_phone {
+            let strip = card.with_max_y(card.top() + STRIP);
+            self.rail(ui, view, strip, agent, orders);
+            ui.painter().hline(card.x_range(), strip.bottom(), line);
+            card.with_min_y(strip.bottom() + 1.0)
+        } else {
+            let rail = card.with_max_x(card.left() + RAIL);
+            self.rail(ui, view, rail, agent, orders);
+            ui.painter().vline(rail.right(), card.y_range(), line);
+            card.with_min_x(rail.right() + 1.0)
+        };
         if let Some(asked) = self.asks.clone() {
             return self.confirm(ui, view, column, &asked, orders);
         }
-        let head = column.with_max_y(column.top() + HEAD);
+        let head = column.with_max_y(column.top() + if is_phone { HEAD + 13.0 } else { HEAD });
         ui.painter().hline(column.x_range(), head.bottom(), Theme::hairline(view.set.theme.border));
         let chosen = self.head(ui, view, head, (agent, choice));
         let list = column.with_min_y(head.bottom() + 1.0);
@@ -99,16 +119,32 @@ impl Picker {
     /// The agents, with the way to read their models again at the foot.
     fn rail(&mut self, ui: &mut Ui, view: &View, rail: Rect, agent: &Provider, orders: &mut Vec<Order>) {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let corners = CornerRadius { nw: RADIUS_LG, sw: RADIUS_LG, ..CornerRadius::ZERO };
-        ui.painter().rect_filled(rail, corners, theme.card);
-        let tiles = rail.with_max_y(rail.bottom() - 2.0 * TILE - 12.0).shrink2(vec2(0.0, 4.0));
+        let is_phone = phone::is_on(ui.ctx());
+        let (side, foot) = if is_phone { (FINGER, 2.0 * FINGER + 4.0) } else { (TILE, 2.0 * TILE + 12.0) };
+        let tiles = if is_phone {
+            rail.with_max_x(rail.right() - foot).shrink2(vec2(4.0, 0.0))
+        } else {
+            let corners = CornerRadius { nw: RADIUS_LG, sw: RADIUS_LG, ..CornerRadius::ZERO };
+            ui.painter().rect_filled(rail, corners, theme.card);
+            rail.with_max_y(rail.bottom() - foot).shrink2(vec2(0.0, 4.0))
+        };
         ui.scope_builder(UiBuilder::new().max_rect(tiles).id_salt("agents"), |ui| {
-            ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
-                ui,
-                |ui| {
+            let area = if is_phone { ScrollArea::horizontal() } else { ScrollArea::vertical() };
+            area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                // One after the other: the area itself says which way.
+                let way = if is_phone { egui::Direction::LeftToRight } else { egui::Direction::TopDown };
+                ui.with_layout(egui::Layout::from_main_dir_and_cross_align(way, egui::Align::Min), |ui| {
+                    if is_phone {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                    }
                     let tile = |ui: &mut Ui, name: &str, on: bool| {
-                        let place = ui.allocate_response(vec2(RAIL, TILE + 2.0), Sense::hover()).rect;
-                        let place = Rect::from_center_size(place.center(), Vec2::splat(TILE));
+                        let place = ui
+                            .allocate_response(
+                                if is_phone { vec2(side + 2.0, STRIP - 6.0) } else { vec2(RAIL, side + 2.0) },
+                                Sense::hover(),
+                            )
+                            .rect;
+                        let place = Rect::from_center_size(place.center(), Vec2::splat(side));
                         if on {
                             ui.painter().rect_filled(place, RADIUS_MD, theme.active);
                         }
@@ -134,8 +170,8 @@ impl Picker {
                             orders.push(Order::Models(one.id.clone(), false));
                         }
                     }
-                },
-            );
+                });
+            });
         });
         let accounts = Order::Setting(Page::Accounts, None);
         // To take the list again is framed as a button, to add an agent is one more tile.
@@ -143,9 +179,13 @@ impl Picker {
             (0.0, (icon::REFRESH, 14.0, theme.muted), words.say(REFRESH_MODELS), Order::Models(agent.id.clone(), true)),
             (1.0, (icon::PLUS, 20.0, theme.subtle), words.say(CONNECT_PROVIDER), accounts),
         ] {
-            let middle = rail.bottom() - 4.0 - TILE / 2.0 - nth * (TILE + 4.0);
-            let foot = Rect::from_center_size(pos2(rail.center().x, middle), Vec2::splat(TILE));
-            if nth == 0.0 {
+            let center = if is_phone {
+                pos2(rail.right() - 4.0 - side / 2.0 - nth * side, rail.top() + (STRIP - 6.0) / 2.0)
+            } else {
+                pos2(rail.center().x, rail.bottom() - 4.0 - side / 2.0 - nth * (side + 4.0))
+            };
+            let foot = Rect::from_center_size(center, Vec2::splat(side));
+            if nth == 0.0 && !is_phone {
                 ui.painter().rect_stroke(foot, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
             }
             if press(ui, Id::unique(("rail", mark)), foot, name, Look::Bare, theme).on_hover_text(name).clicked() {
@@ -189,7 +229,8 @@ impl Picker {
             .margin(Margin::ZERO)
             .font(FontId::proportional(TEXT_META))
             .text_color(theme.foreground);
-        let inside = Rect::from_min_max(pos2(field.left() + 28.0, field.top() + 4.0), field.max - vec2(8.0, 4.0));
+        let line = field.center().y;
+        let inside = Rect::from_min_max(pos2(field.left() + 28.0, line - 9.0), pos2(field.right() - 8.0, line + 9.0));
         let entered = ui.memory(|memory| memory.has_focus(id))
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         ui.place(inside, edit.desired_width(inside.width()));
@@ -259,7 +300,9 @@ impl Picker {
 
 /// The keyboard goes there from the box behind the card, or from what is gone.
 fn takes_keys(ui: &Ui, to: Id) {
-    if ui.memory(|memory| memory.focused()).is_none_or(|focused| focused == crate::composer::field()) {
+    let is_free = ui.memory(|memory| memory.focused()).is_none_or(|focused| focused == crate::composer::field());
+    // On a phone the keyboard would rise over the models.
+    if is_free && !phone::is_on(ui.ctx()) {
         ui.memory_mut(|memory| memory.request_focus(to));
     }
 }

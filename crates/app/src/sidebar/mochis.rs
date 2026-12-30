@@ -5,23 +5,29 @@ mod order;
 
 use super::{
     LINE, Line, Sidebar,
+    anchor::Spot,
     fold::{Fold, more},
     toggle,
 };
 use crate::{
     app::{Order, Seat, View},
     menu,
-    mochis::{MOCHIS, What, card, face, sheet},
+    mochis::{MOCHIS, What, card, chats, face, sheet},
     motion::glide,
     order::Row,
-    sheet::{Look, press},
+    phone, portraits,
+    sheet::{Look, Setter, press},
     texts::Text,
-    theme::{RADIUS_LG, Theme, icon},
+    theme::{Face, RADIUS_LG, RADIUS_MD, Theme, icon},
+    titlebar::SEARCH,
 };
 use api::{MochiId, ThreadId, mochis::Get};
-use egui::{CursorIcon, EventFilter, Id, Key, Modifiers, PointerButton, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{
+    Align, Align2, CursorIcon, EventFilter, Frame, Id, Key, Margin, Modifiers, PointerButton, Rangef, Rect, Sense,
+    StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, text::LayoutJob, vec2,
+};
 use order::{Entry, Held, Zone, drawn, is_of, moved};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const HINT: Text = Text(
     "Your mochis: the ones that need you first, then the ones at work. Each lists the conversations it still handles.",
@@ -31,6 +37,8 @@ const NONE_YET: Text = Text(
     "No mochis yet. A mochi keeps its name, memory and routines, and works on its own.",
     "Aucun mochi pour l'instant. Un mochi garde son nom, sa mémoire et ses routines, et travaille seul.",
 );
+const NO_MOCHIS: Text = Text("No mochis yet", "Aucun mochi pour l'instant");
+const FIRST: Text = Text("Create a mochi", "Créer un mochi");
 const RESTING: Text = Text("{} more at rest", "{} autres au repos");
 /// A list narrower than this has what needs the person on a line of its own, under the name.
 const NARROW: f32 = 372.0;
@@ -46,10 +54,24 @@ const BREAK: f32 = 9.0;
 #[derive(Default)]
 pub(super) struct Mochis {
     /// Those at rest are all shown.
-    all: bool,
+    pub all: bool,
     held: Option<Held>,
+    /// What is looked for among them on a phone, while its field stands in the head.
+    sought: Option<Sought>,
     /// What each has in hand, wherever that is.
     desks: HashMap<(Seat, MochiId), Vec<Row>>,
+    /// Among whom each was when the pointer came over the list.
+    zones: HashMap<(Seat, MochiId), Zone>,
+    /// Those that were in view then.
+    seen: HashSet<(Seat, MochiId)>,
+    /// Where each was drawn, with the lines around them.
+    pub spots: Vec<Spot>,
+}
+
+#[derive(Default)]
+struct Sought {
+    text: String,
+    begun: bool,
 }
 
 /// What came of a frame, done once it is drawn.
@@ -61,9 +83,41 @@ struct Asked {
     over: Vec<(String, bool)>,
     crews: Vec<ThreadId>,
     all: bool,
+    spots: Vec<Spot>,
 }
 
 impl Sidebar {
+    pub fn seeks_mochi(&mut self, seeks: bool) {
+        self.mochis.sought = seeks.then(Sought::default);
+    }
+
+    /// The field in the place of the name of the page, when one is looked for. Says whether it is there.
+    pub fn sought_mochi(&mut self, ui: &mut Ui, set: &Setter, place: Rect) -> bool {
+        let Some(sought) = &mut self.mochis.sought else { return false };
+        let (theme, id, hint) = (set.theme, Id::unique("sought mochi"), set.words.say(SEARCH));
+        let edge = if ui.memory(|memory| memory.has_focus(id)) { theme.muted } else { theme.border };
+        ui.painter().rect(place, RADIUS_MD, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
+        let mark = set.icon(icon::SEARCH, 17.0, theme.muted);
+        ui.painter().galley(place.left_center() + vec2(12.0, -mark.size().y / 2.0), mark, theme.muted);
+        let inside = place.with_min_x(place.left() + 37.0);
+        let edit = TextEdit::singleline(&mut sought.text)
+            .id(id)
+            .font(Theme::text(Face::Text, 16.0, theme.foreground).font_id)
+            .text_color(theme.foreground)
+            .hint_text(egui::RichText::new(hint).size(16.0).color(theme.muted))
+            .frame(Frame::NONE)
+            .margin(Margin::ZERO)
+            .align(Align2::LEFT_CENTER);
+        let field = ui.put(inside, edit.desired_width(inside.width()).min_size(inside.size()));
+        if !std::mem::replace(&mut sought.begun, true) {
+            field.request_focus();
+        }
+        if field.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape)) {
+            self.mochis.sought = None;
+        }
+        true
+    }
+
     /// Draws the category of these machines, or the way to a first mochi.
     pub(super) fn mochis(&mut self, ui: &mut Ui, view: &View, seats: &[Seat], orders: &mut Vec<Order>) {
         let stores = seats.iter().filter_map(|seat| Some((*seat, view.machines.store(*seat)?)));
@@ -71,16 +125,25 @@ impl Sidebar {
         if stores.is_empty() {
             return;
         }
+        if phone::is_on(ui.ctx()) && stores.iter().any(|(_, store)| !store.mochis.is_empty()) {
+            let sought = self.mochis.sought.as_ref().map_or("", |sought| &*sought.text);
+            return chats::show(ui, view, seats, sought, orders);
+        }
         ui.add_space(3.0);
         let mut own = std::mem::take(&mut self.mochis);
         let entries = own.entries(&stores, (&self.kept.mochi_order, &self.stays.mochis));
-        let asked = if entries.is_empty() {
+        let top = ui.cursor().top();
+        let mut asked = Asked::default();
+        if entries.is_empty() {
             none(ui, view, orders);
-            Asked::default()
         } else {
             self.heading(ui, view, &entries, orders);
-            self.crowd(ui, view, &entries, &own, orders)
-        };
+        }
+        asked.spots.push(Spot::line(Id::unique("mochis"), Rangef::new(top, ui.cursor().top())));
+        if !entries.is_empty() {
+            self.crowd(ui, view, &entries, &own, (&mut asked, orders));
+        }
+        let shown: Vec<_> = drawn(&entries, own.all).0.iter().map(|entry| (entry.seat, entry.mochi.id)).collect();
         let order: Vec<_> = entries.iter().map(|entry| entry.key.clone()).collect();
         if let Some((key, to)) = asked.moved {
             let zone = entries.iter().find(|entry| entry.key == key).map(|entry| entry.zone);
@@ -91,8 +154,11 @@ impl Sidebar {
             }
         }
         drop(entries);
+        own.spots = asked.spots;
+        own.shows(shown.into_iter());
         if asked.all {
             own.all = !own.all;
+            own.forgets_seen();
             if !own.all {
                 self.folds_mochis(view, &own);
             }
@@ -153,11 +219,17 @@ impl Sidebar {
     }
 
     /// The cards, down to the line that parts them from the projects.
-    fn crowd(&self, ui: &mut Ui, view: &View, entries: &[Entry], own: &Mochis, orders: &mut Vec<Order>) -> Asked {
+    fn crowd(
+        &self,
+        ui: &mut Ui,
+        view: &View,
+        entries: &[Entry],
+        own: &Mochis,
+        (asked, orders): (&mut Asked, &mut Vec<Order>),
+    ) {
         let (wide, theme, all) = (ui.available_width(), view.set.theme, own.all);
         let pointer = ui.input(|input| input.pointer.latest_pos()).filter(|_| own.held.is_some());
         let (shown, folded) = drawn(entries, all);
-        let mut asked = Asked::default();
         let mut placed = Vec::new();
         let mut tall = 2.0;
         for (nth, entry) in shown.iter().enumerate() {
@@ -187,6 +259,14 @@ impl Sidebar {
                     let line = place.x_range().shrink(8.0);
                     ui.painter().hline(line, card.top() - 8.5, Theme::hairline(theme.border));
                 }
+                let mut top = card.top() + 6.0 + head.tall;
+                let places = lines.iter().map(|line| {
+                    let place = Rangef::new(top, top + line.height(view));
+                    top = place.max;
+                    (line.id(), place)
+                });
+                let lines_at = places.collect();
+                asked.spots.push(Spot { id: head.id, range: card.y_range(), lines: lines_at });
                 if let Some(at) = pointer.filter(|at| card.expand2(vec2(0.0, GAP / 2.0)).contains(*at)) {
                     asked.over.push((entry.key.clone(), at.y > card.center().y));
                 }
@@ -194,7 +274,7 @@ impl Sidebar {
                     let held = own.held.as_ref().is_some_and(|held| held.key == entry.key);
                     let mut own = Vec::new();
                     ui.set_opacity(if held { 0.55 } else { 1.0 });
-                    self.one(ui, view, (entry, head, lines), card, (&mut asked, &mut own));
+                    self.one(ui, view, (entry, head, lines), card, (asked, &mut own));
                     let own =
                         own.into_iter().map(|order: Order| if view.is_front() { order } else { order.on(view.seat) });
                     orders.extend(own);
@@ -208,6 +288,7 @@ impl Sidebar {
                 } else {
                     view.set.words.fill(RESTING, folded)
                 };
+                asked.spots.push(Spot::line(Id::unique("mochis at rest"), bar.y_range()));
                 asked.all = more(ui, view.set, Id::unique("mochis at rest"), bar, (all, &said));
             }
         }
@@ -216,7 +297,6 @@ impl Sidebar {
         }
         let end = ui.allocate_response(vec2(wide, 1.0 + AIR), Sense::hover()).rect;
         ui.painter().hline(end.x_range(), end.top() + 0.5, Theme::hairline(theme.border));
-        asked
     }
 
     /// One card, and under it what its mochi has in hand.
@@ -235,6 +315,7 @@ impl Sidebar {
         // It lies behind what is pressed, as what moves a project does.
         let lift = head.id.with("lift");
         if (ui.rect_contains_pointer(place) || ui.ctx().is_being_dragged(lift))
+            && !ui.input(egui::InputState::any_touches)
             && ui.interact(place, lift, Sense::DRAG).drag_started_by(PointerButton::Primary)
         {
             asked.lifted = Some(entry.key.clone());
@@ -271,6 +352,9 @@ impl Sidebar {
 /// The line of the category while there is no mochi: a press begins the first one.
 fn none(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
+    if phone::is_on(ui.ctx()) {
+        return first(ui, view, orders);
+    }
     let place = ui.allocate_response(vec2(ui.available_width(), LINE + 6.0), Sense::hover()).rect;
     let place = place.with_max_y(place.top() + LINE);
     another(ui, view, place, orders);
@@ -288,6 +372,38 @@ fn none(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     ui.painter().hline(place.x_range(), place.bottom() - 0.5, Theme::hairline(theme.border));
 }
 
+/// The same as a page of a phone: what a mochi is, and the way to the first.
+fn first(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+    let tall = set.ctx.content_rect().height() - phone::HEAD - phone::foot_tall() - 24.0;
+    let place = ui.allocate_response(vec2(ui.available_width(), tall), Sense::hover()).rect;
+    let across = place.center().x;
+    let mut top = place.top() + (place.height() * 0.5 - 150.0).max(24.0);
+    portraits::house(ui, pos2(across, top + 32.0), 32.0);
+    top += 82.0;
+    let wide = (place.width() - 48.0).min(320.0);
+    let title = set.line(words.say(NO_MOCHIS), Theme::text(Face::Title, 20.0, theme.foreground), wide);
+    ui.painter().galley(pos2(across - title.size().x / 2.0, top), title.clone(), theme.foreground);
+    top += title.size().y + 16.0;
+    let mut about =
+        LayoutJob::single_section(words.say(sheet::WELCOME).into(), Theme::text(Face::Text, 14.0, theme.muted));
+    about.wrap.max_width = wide;
+    about.halign = Align::Center;
+    let about = set.job(about);
+    ui.painter().galley(pos2(across, top), about.clone(), theme.muted);
+    top += about.size().y + 12.0;
+    if view.store.guest {
+        let mut below = ui.new_child(UiBuilder::new().max_rect(place.with_min_y(top)));
+        return chats::tell(&mut below, view, chats::ON_COMPUTER, (14.0, Align::Center));
+    }
+    let name = words.say(FIRST);
+    let size = vec2(crate::form::button_wide(set, name), 44.0);
+    let button = Rect::from_min_size(pos2(across - size.x / 2.0, top), size);
+    if crate::form::button(ui, set, button, ("", name), Look::Primary) {
+        orders.push(Order::Mochi(Some(What::New)));
+    }
+}
+
 /// Where a new one is made, and what holds for them all.
 fn another(ui: &Ui, view: &View, line: Rect, orders: &mut Vec<Order>) {
     let (set, theme) = (view.set, view.set.theme);
@@ -299,17 +415,21 @@ fn another(ui: &Ui, view: &View, line: Rect, orders: &mut Vec<Order>) {
     let ink = if is_open || pressed.hovered() { theme.foreground } else { theme.subtle };
     let sign = set.icon(icon::PLUS, 15.0, ink);
     ui.painter().galley(center - sign.size() / 2.0, sign, ink);
-    menu::under(&pressed, |ui| {
-        if menu::item(ui, set, icon::PLUS, name) {
-            orders.push(Order::Mochi(Some(What::New)));
-        }
-        menu::rule(ui, set);
-        let about = Text("For every mochi on this machine", "Pour tous les mochis de cette machine");
-        if menu::told(ui, set, icon::GEAR, set.words.say(sheet::ENGINE), set.words.say(about)) {
-            orders.push(Order::Mochi(Some(What::Engine)));
-        }
-    });
+    menu::under(&pressed, |ui| making(ui, view, orders));
     if !is_open {
         pressed.on_hover_text(name);
+    }
+}
+
+/// What the menu of a new one offers.
+pub fn making(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+    let set = view.set;
+    if menu::item(ui, set, icon::PLUS, set.words.say(sheet::NEW)) {
+        orders.push(Order::Mochi(Some(What::New)));
+    }
+    menu::rule(ui, set);
+    let about = Text("For every mochi on this machine", "Pour tous les mochis de cette machine");
+    if menu::told(ui, set, icon::GEAR, set.words.say(sheet::ENGINE), set.words.say(about)) {
+        orders.push(Order::Mochi(Some(What::Engine)));
     }
 }

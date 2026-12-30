@@ -14,6 +14,7 @@ use crate::{
     lit::Ends,
     markdown::Target,
     order::State,
+    phone,
     pictures::Picture,
     portraits::Portrait,
     shown::{Which, film::Told, live::Live},
@@ -465,6 +466,15 @@ impl Sheet {
     pub fn aside(&mut self, over: Rect, sheet: Self) {
         self.reach(sheet.size.to_pos2());
         self.pieces.push(Piece::Aside { over, sheet });
+    }
+
+    /// The same for what a person presses. A finger points at nothing: a phone always shows it.
+    pub fn tools(&mut self, set: &Setter, over: Rect, tools: Self) {
+        if phone::is_on(set.ctx) {
+            self.place(&tools, Vec2::ZERO);
+        } else {
+            self.aside(over, tools);
+        }
     }
 
     pub fn picture(&mut self, rect: Rect, picture: Picture, corners: impl Into<CornerRadius>, fills: bool) {

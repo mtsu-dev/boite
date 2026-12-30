@@ -2,6 +2,8 @@
 //! into words, and nothing of it is left once they are there.
 
 mod asks;
+mod heard;
+#[cfg_attr(target_arch = "wasm32", path = "browser/microphone.rs")]
 mod microphone;
 mod note;
 mod pill;
@@ -9,7 +11,8 @@ mod sound;
 mod spectrum;
 mod tape;
 
-pub use microphone::{Microphone, Piece, Trouble, names};
+pub use heard::{Piece, Trouble};
+pub use microphone::{Microphone, names};
 pub use note::{Ear, NOTE, length};
 pub use pill::{Live, button};
 pub use sound::loudness;
