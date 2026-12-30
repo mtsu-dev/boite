@@ -47,8 +47,6 @@ pub struct Cold {
     pub asks: bool,
     /// The core is making the conversation short, and it goes behind that.
     pub compacts: bool,
-    /// Another draft opens once it is sent.
-    pub goes: bool,
     remember: bool,
 }
 
@@ -84,7 +82,6 @@ impl Cold {
             files,
             asks: false,
             compacts: false,
-            goes: false,
             remember: false,
         })
     }

@@ -17,7 +17,7 @@ use crate::{
     popover::{Popover, Pulled, tag},
     sheet::{Look, Setter, press},
     store::Store,
-    texts::{CONNECT_PROVIDER, LEFT, Text},
+    texts::{CONNECT_PROVIDER, LEFT, Text, UNAVAILABLE},
     theme::{Face, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     times::local,
     words::Words,
@@ -48,7 +48,6 @@ pub const EMPTY: Text = Text(
     "Connectez un fournisseur pour voir ses limites d'abonnement.",
 );
 const HERE: Text = Text("This conversation", "Cette conversation");
-const NOTHING: Text = Text("Unavailable", "Indisponible");
 pub const STALE: Text = Text("Last successful reading", "Dernière lecture réussie");
 pub const OPENS: Text = Text("Resets {}", "Repart {}");
 const NO_RESET: Text = Text("Reset time not reported", "Heure de réinitialisation non communiquée");
@@ -321,7 +320,7 @@ fn account(ui: &mut Ui, view: &View, quota: &Quota, (apart, used): (bool, bool),
         ui.painter().hline(room.x_range(), room.top(), Theme::hairline(theme.border));
     }
     let share = main.map(|window| words.fill(LEFT, words.share(left(window))));
-    let share = share.unwrap_or_else(|| words.say(NOTHING).into());
+    let share = share.unwrap_or_else(|| words.say(UNAVAILABLE).into());
     press(ui, id, place, &format!("{}: {share}", words.account(&quota.label)), Look::Bare, theme);
     // The whole of it is what a person drags, or moves with the arrow keys.
     let pressed = ui.interact(place, id, Sense::click_and_drag());

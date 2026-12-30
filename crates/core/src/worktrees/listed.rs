@@ -52,7 +52,7 @@ pub(super) struct Holder {
 /// What the names of a folder have in common, also when it is gone.
 pub(super) fn key(path: impl AsRef<Path>) -> PathBuf {
     let path = path.as_ref();
-    disk::key(&files::landing(path).unwrap_or_else(|| path.into()).to_string_lossy()).into()
+    disk::key(&files::landing(path).unwrap_or_else(|| files::plain(path)).to_string_lossy()).into()
 }
 
 /// Refuses a project that has no repository of its own, or no folder.

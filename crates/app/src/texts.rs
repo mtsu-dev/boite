@@ -243,6 +243,7 @@ pub const RAW_AUDIO: Text = Text("Raw audio", "Audio brut");
 /// What an agent chose and nobody asked for.
 pub const UNASKED: Text = Text("Choices you didn't ask for", "Choix que vous n'avez pas demandés");
 pub const NEW: Text = Text("New", "Nouveau");
+pub const UNAVAILABLE: Text = Text("Unavailable", "Indisponible");
 pub const UNTIL_RESTORED: Text = Text("Archived until restored", "Archivés jusqu’à restauration");
 
 #[cfg(test)]

@@ -173,6 +173,8 @@ export const strings = {
     unfavorite: 'Remove from favorites',
     favoritesEmpty: 'Star a model to find it here.',
     favoriteUnavailable: 'This favorite is no longer offered by the account. Choose another model.',
+    favoriteUnavailableBadge: 'Unavailable',
+    favoriteAgentUnavailable: '{provider} is not available on this machine.',
     compact: 'Compact context',
     compactBusy: 'Wait for the current turn to finish',
     compactUnavailable: 'This agent has not advertised context compaction',

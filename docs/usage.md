@@ -161,13 +161,16 @@ turn. The model selected for later messages stays as it was.
 
 Resume conversations after a usage limit, in Settings, Limits, is on by default.
 A conversation stopped by a subscription limit resumes a minute after the limit
-resets, once per window. Changing its account, model or provider cancels the
-old timer. If Boite confirms quota is available on the new selection, it
-continues the interrupted request right away. With an Auto of Douane it
-continues without that check, as only Douane knows the quota behind it. When
-Douane has nobody left for an Auto, the request is tried again three times, over
-about 8 minutes, then waits for you. Stop, a new message or Do not resume in the
-banner cancels the automatic resume.
+resets. If the provider still refuses the same window, Boite tries up to three
+more times after 2, 5 and 15 minutes, then waits for you. If the provider
+reports a later reset time, Boite waits for that reset instead. When several
+conversations wait on the same reset, they resume a few seconds apart. Changing
+its account, model or provider cancels the old timer. If Boite confirms quota is
+available on the new selection, it continues the interrupted request right away.
+With an Auto of Douane it continues without that check, as only Douane knows the
+quota behind it. When Douane has nobody left for an Auto, the request is tried
+again three times, over about 8 minutes, then waits for you. Stop, a new
+message or Do not resume in the banner cancels the automatic resume.
 Subagents also wait for the reset and send their result to the conversation
 that started them. Stopping a subagent or pausing its team cancels its resume.
 
