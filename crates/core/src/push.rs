@@ -410,6 +410,7 @@ mod tests {
         assert_eq!(badge(&db, Some(read)).unwrap(), 4);
         assert_eq!([unread, asks, away].map(|thread| badge(&db, Some(thread)).unwrap()), [3; 3]);
         let plan = db.plan(WAITING);
-        assert!(plan.contains("INDEX threads_calling") && !plan.contains("INDEX threads_shown"), "{plan}");
+        assert!(plan.contains("INDEX threads_calling"), "{plan}");
+        assert_eq!(plan.matches("SCAN threads").count(), 1, "{plan}");
     }
 }
