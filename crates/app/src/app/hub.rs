@@ -43,6 +43,8 @@ const TRAIL: usize = 100;
 
 /// This computer.
 pub const HOME: Seat = Seat(0);
+#[cfg(test)]
+pub const AWAY: Seat = Seat(1);
 
 /// What the window has of a machine besides what it draws: that of the one in front is in the [`App`].
 pub struct Side {

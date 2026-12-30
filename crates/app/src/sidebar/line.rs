@@ -5,16 +5,15 @@ use crate::{
     app::{Reached, View},
     card::head::Room,
     drafts,
-    order::{Card, Part, Row, State},
+    order::{Card, Part, Row},
     people, phone,
     phrases::Counted,
     row,
     theme::FRAME_GAP,
+    times::local,
 };
 use api::Time;
-
-/// How many conversations of a project are shown at least.
-const FIRST: usize = 3;
+use egui::Id;
 
 /// A line of a card.
 pub(super) enum Line<'a> {
@@ -38,7 +37,27 @@ pub(super) enum Line<'a> {
     Nothing,
 }
 
+/// What the line of this one is known by. Two machines can have one of the same id.
+pub(super) fn place(row: &Row) -> Id {
+    row::id(row.thread).with(row.seat)
+}
+
 impl Line<'_> {
+    /// What it is known by in its card, whatever comes over it.
+    pub fn id(&self) -> Id {
+        match self {
+            Self::Row(row) | Self::Member(row) => place(row),
+            Self::Count(what, _) => Id::unique(("count", what)),
+            Self::More(..) => Id::unique("more"),
+            Self::Part(what, _) => Id::unique(("part", what)),
+            Self::Day(at) => Id::unique(("day", local(*at).date_naive())),
+            Self::Unsent(entry) => Id::unique(("unsent", entry.shown)),
+            Self::Away => Id::unique("away"),
+            Self::Shared(shared) => shared.id(),
+            Self::Nothing => Id::unique("nothing"),
+        }
+    }
+
     pub fn height(&self, view: &View) -> f32 {
         match self {
             Self::Row(row) => row::height(row, view),
@@ -74,15 +93,15 @@ impl Sidebar {
             lines.extend(is_away.then_some(Line::Away));
             lines.extend(people::above(view, project.id).map(Line::Shared));
             lines.extend(drafts::of(view, project.id).map(Line::Unsent));
-            self.own(card, view, &mut lines);
+            let shared = self.share(card, view);
+            lines.extend(shared.own.into_iter().flat_map(|row| self.with_crew(row)));
+            let folded = shared.folded.len();
+            lines.extend((folded > 0).then_some(Line::More(folded, shared.whole)));
             lines.extend(people::under(view, project.id).into_iter().map(Line::Shared));
-            let is_told = room.has_working() || counts.needs() == 0 && !open.under;
-            lines.extend(
-                (open.grouped && counts.working > 0 && !is_told)
-                    .then_some(Line::Count(Counted::Working, counts.working)),
-            );
-            if open.grouped && open.working {
-                lines.extend(card.rows.iter().filter(|row| row.state.is_busy()).flat_map(|row| self.with_crew(row)));
+            let says = self.before(card).map_or_else(|| self.says_working(card, view), |before| before.working);
+            lines.extend(says.then_some(Line::Count(Counted::Working, counts.working)));
+            if open.working {
+                lines.extend(shared.apart.into_iter().flat_map(|row| self.with_crew(row)));
             }
         }
         if open.done && counts.done > 0 {
@@ -104,32 +123,21 @@ impl Sidebar {
         lines
     }
 
-    /// Its conversations, without those at work that are a part of their own.
-    fn own<'a>(&'a self, card: &'a Card, view: &View<'a>, lines: &mut Vec<Line<'a>>) {
-        let open = self.open(card);
-        // One that was on screen does not leave the list because it was sent something, or because it was left.
-        let is_here = |row: &Row| self.stays.rows.contains(&row.thread);
-        let is_folded = |row: &Row| is_quietly_busy(view, row) && !is_here(row);
-        let is_apart = |row: &Row| open.grouped && if open.working { row.state.is_busy() } else { is_folded(row) };
-        let shown: Vec<_> = card.rows.iter().filter(|row| !is_apart(row)).collect();
-        let whole = card.project.is_some_and(|project| self.whole.contains(&project));
-        // Down to the last one that is not quiet: no row is missing between two of them, and none is folded alone.
-        // Where all are shown, the line that folds them is there whatever they are: a click that reads one leaves it.
-        let live = |row: &&Row| {
-            let pinned = || view.store.thread(row.thread).is_some_and(|thread| thread.pinned);
-            row.state != State::Rests || is_here(row) || pinned()
-        };
-        let first = if whole { None } else { shown.iter().rposition(live) }.map_or(FIRST, |last| FIRST.max(last + 1));
-        let folded = if shown.len() > first + 1 { shown.len() - first } else { 0 };
-        let count = if whole { shown.len() } else { shown.len() - folded };
-        lines.extend(shown.into_iter().take(count).flat_map(|row| self.with_crew(row)));
-        lines.extend((folded > 0).then_some(Line::More(folded, whole)));
+    /// Whether a line of its own says how many are at work.
+    pub(super) fn says_working(&self, card: &Card, view: &View) -> bool {
+        let Some(project) = card.project.and_then(|id| view.store.project(id)) else { return false };
+        let (open, counts) = (self.open(card), self.counts(project, card));
+        let is_told = Room(self.side() - FRAME_GAP).has_working() || counts.needs() == 0 && !open.under;
+        open.grouped && counts.working > 0 && !is_told
     }
 
-    /// A conversation, and its subagents once they were asked for, as long as it has the chip that folds them.
+    /// A conversation, and its subagents once they were asked for, as long as it has the chip that folds them, or as the
+    /// pointer is on one.
     pub(super) fn with_crew<'a>(&'a self, row: &'a Row) -> impl Iterator<Item = Line<'a>> {
-        let open = row.crew > 0 && self.crews.contains(&row.thread);
-        let crew = self.listing.crews.get(&row.thread).filter(|_| open);
+        let is_open = |crew: &&Vec<Row>| {
+            self.crews.contains(&row.thread) && (row.crew > 0 || crew.iter().any(|row| Some(place(row)) == self.under))
+        };
+        let crew = self.listing.crews.get(&row.thread).filter(is_open);
         [Line::Row(row)].into_iter().chain(crew.into_iter().flatten().map(Line::Member))
     }
 
@@ -143,7 +151,7 @@ impl Sidebar {
 }
 
 /// At work, without a pin or something written that keeps it in view.
-fn is_quietly_busy(view: &View, row: &Row) -> bool {
+pub(super) fn is_quietly_busy(view: &View, row: &Row) -> bool {
     let store = view.store;
     let kept = store.unsent.contains(&row.thread) || store.thread(row.thread).is_some_and(|thread| thread.pinned);
     row.state.is_busy() && !kept

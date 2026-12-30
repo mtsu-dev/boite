@@ -93,7 +93,10 @@ pub fn under(ui: &Ui, view: &View, project: &Project, place: Rect, (what, count,
     let ink = if on { theme.foreground } else { crate::sheet::ink(ui, &pressed, theme) };
     let left = place.left() + 10.0;
     let name = if what == Counted::Working {
-        work(ui, theme, pos2(left + 5.0, middle), view.machines.reached(view.seat) != Reached::Ready);
+        // The last one can end while the pointer is over the list, which keeps the line.
+        if count > 0 {
+            work(ui, theme, pos2(left + 5.0, middle), view.machines.reached(view.seat) != Reached::Ready);
+        }
         (WORKING_WORD, 16.0)
     } else {
         let mark = set.icon(icon::ARCHIVE, 12.0, ink);
