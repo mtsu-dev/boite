@@ -618,6 +618,14 @@ conversations on a phone).
 
 - With either, a conversation you did not mark done stays, and so does one you
   archived by hand.
+- With either, what weighs most leaves old turns, for nobody reads it again.
+  A picture that a tool gave goes about an hour after the turn. After 7 days, so
+  do the long outputs of the steps, the end of what they were given when that is
+  long, the texts of their diffs and documents, the reasoning, and the pictures
+  and videos of the conversation. A line says so where they were. Your messages,
+  the answers, the plans, the questions, what was asked of other agents, the
+  commands you ran and the steps that failed keep every word, and every other
+  step keeps its line.
 - When you go from Persistent data to 30 days, nothing is erased for the next
   30 days, however old it is. Go back within that time and you lose nothing.
 - Usage and costs are kept in both, even for an erased conversation.

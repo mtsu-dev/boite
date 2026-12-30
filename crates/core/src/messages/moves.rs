@@ -1,5 +1,6 @@
 //! Messages that change conversation: cut by a rewind, copied by a fork, gone with the conversation they were in.
 
+use super::came_late;
 use crate::{attachments, error::Result, store::Tx};
 use api::{
     MessageId, ThreadId, TurnId,
@@ -101,10 +102,11 @@ pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Resu
         let turn = tx.get::<Turn>(old)?;
         let over = !matches!(turn.status, TurnStatus::Queued | TurnStatus::Running);
         let status = if over { turn.status } else { TurnStatus::Stopped };
+        let finished_at = turn.finished_at.or(Some(tx.now));
         // What it cost was paid once, in the conversation it comes from.
-        tx.put(&Turn { id: new, thread_id: to, status, usage: None, ..turn })?;
+        tx.put(&Turn { id: new, thread_id: to, status, finished_at, usage: None, ..turn })?;
     }
-    Ok(())
+    came_late(tx, to)
 }
 
 #[cfg(test)]

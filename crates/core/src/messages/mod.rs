@@ -3,6 +3,7 @@
 //! A part is kept twice when it is large: the [light copy](light) that a page shows, and the whole of it, compressed.
 
 mod diffs;
+mod fade;
 mod history;
 mod light;
 mod moves;
@@ -13,6 +14,7 @@ mod stopped;
 mod told;
 
 pub use diffs::edited;
+pub use fade::{came_late, fade};
 pub use history::{Since, beside, excerpt, fits, tell_the_rest};
 pub use moves::{copy_through, move_from, remove_all, remove_former, remove_some};
 pub use shown::{live, show, written};
