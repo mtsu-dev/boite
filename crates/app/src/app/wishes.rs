@@ -38,7 +38,13 @@ impl App {
         self.store.broke = self.desk.broke.take().map(|path| self.words.fill(BROKE, path.display()));
         let (tell, looks) = (self.teller(ctx), self.desk.tray);
         // Either may wait for the system, and the window does not.
-        thread::spawn(move || tell(Wish::Has { tray: looks && tray::is_there(), login: login::is_on() }));
+        thread::spawn(move || {
+            tell(Wish::Has { tray: looks && tray::is_there(), login: login::is_on() });
+            #[cfg(target_os = "linux")]
+            if looks {
+                login::keep();
+            }
+        });
         let shown = ctx.clone();
         let tell = self.teller(ctx);
         instance.listen(move || {
@@ -82,12 +88,22 @@ impl App {
         self.glance.tend(ctx);
     }
 
-    /// One that nobody asked for hides after its first frame, which is what makes the system show it.
+    /// One that nobody asked for hides after its first frame, which is what makes the system show it. Where that frame
+    /// waits until it is asked for, it stays.
     pub(super) fn hide_once(&mut self, ctx: &Context) {
-        if std::mem::take(&mut self.desk.alone) {
-            self.hidden = true;
+        if std::mem::take(&mut self.desk.alone) && self.hidden {
             ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(false));
         }
+    }
+
+    /// Brings the window in front. What is open in it was read by nobody until now.
+    pub(super) fn appear(&mut self, ctx: &Context) {
+        if std::mem::take(&mut self.hidden)
+            && let Some(thread) = self.shown.thread()
+        {
+            self.open(thread, None);
+        }
+        show(ctx);
     }
 
     pub(super) fn wish(&mut self, ctx: &Context, wish: Wish) {
@@ -112,15 +128,7 @@ impl App {
                 send(ViewportCommand::Maximized(!is));
             }
             Wish::Close => send(ViewportCommand::Close),
-            Wish::Show => {
-                // Nobody read it until now.
-                if std::mem::take(&mut self.hidden)
-                    && let Some(thread) = self.shown.thread()
-                {
-                    self.open(thread, None);
-                }
-                show(ctx);
-            }
+            Wish::Show => self.appear(ctx),
             Wish::Quit => {
                 self.leaving = Leaving::Quits;
                 send(ViewportCommand::Close);
@@ -144,7 +152,7 @@ impl App {
                 self.store.tray = self.tray.is_some();
                 // Nobody would find it.
                 if self.hidden && self.tray.is_none() {
-                    show(ctx);
+                    self.appear(ctx);
                 }
             }
         }
@@ -169,7 +177,7 @@ impl App {
         if working > 0 || unknown {
             stays();
             self.sure = Some(Sure::close(self.words, working, unknown));
-            show(ctx);
+            self.appear(ctx);
         }
     }
 

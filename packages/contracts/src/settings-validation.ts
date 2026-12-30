@@ -3,7 +3,8 @@ import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, browse
 import { checkBoiteInstructions } from './boite-instructions-check';
 import { SYNC_KEY_PATTERN, SYNC_OVERRIDES_MAX } from './settings-sync';
 import { TRANSCRIPT_DAYS_MAX, TRANSCRIPT_MODES, TRANSCRIPT_POLICY_FIELDS, transcriptPolicyValid } from './transcripts';
-import { ABSENCES, AGENT_BOT_CREATION, COORDINATION_REACH, STORAGE_CLEANUP_LIMITS, WORKTREE_KEEP_WHEN, type Absence, type AgentBotCreation, type CoordinationReach, type StorageCleanup } from './settings';
+import { ABSENCES, AGENT_BOT_CREATION, COORDINATION_REACH, STORAGE_CLEANUP_LIMITS, WORKTREE_KEEP_WHEN, type Absence, type AgentBotCreation, type ConversationStorage, type CoordinationReach, type StorageCleanup } from './settings';
+import { CONVERSATION_STORAGE } from './conversation-storage';
 
 // Both supported hosts expose URL; contracts otherwise need no DOM or Node types.
 declare const URL: new (value: string) => {
@@ -403,6 +404,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   worktreeStorage: worktreeStorageRule,
   storageCleanup: storageCleanupRule,
   transcriptStorage: transcriptStorageRule,
+  conversationStorage: value => (CONVERSATION_STORAGE as readonly unknown[]).includes(value) ? value as ConversationStorage : refuse(`conversationStorage must be one of ${CONVERSATION_STORAGE.join(', ')}`),
   publicUrl: value => {
     if (value === null) return null;
     return publicOrigin(value) ?? refuse('publicUrl must be an HTTPS origin without path, credentials, query or fragment');

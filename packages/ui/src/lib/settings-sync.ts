@@ -1,10 +1,12 @@
 import { errorText } from './errors';
 import {
+  DEFAULT_THREAD_DELETION_RETENTION_DAYS,
   KEYBINDING_COMMANDS,
   SYNCED_BRAIN,
   SYNCED_DEFAULTS,
   SYNCED_SETTINGS,
   RpcErrorCode,
+  conversationStorageOf,
   type BrainStatus,
   sameKeybindingEntry,
   type KeybindingCommand,
@@ -49,6 +51,8 @@ export interface SyncReport {
 
 /** A synced setting's value in effect: what the core says, or its default when the core leaves it out. */
 function effective(settings: Settings, key: (typeof SYNCED_SETTINGS)[number]): unknown {
+  // A core older than the choice says it in days: the default would have a machine that keeps everything erase it.
+  if (key === 'conversationStorage') return conversationStorageOf(settings);
   return settings[key] === undefined ? SYNCED_DEFAULTS[key] : settings[key];
 }
 
@@ -59,6 +63,31 @@ export function portable(settings: Settings, kept: ReadonlySet<string> = new Set
     if (!kept.has(key)) (patch as Record<string, unknown>)[key] = effective(settings, key);
   }
   return patch;
+}
+
+/** What a core older than the one choice of conversations has in its place. */
+const OLDER_DAYS = {
+  threadDoneRetentionDays: 3,
+  threadDeletionRetentionDays: DEFAULT_THREAD_DELETION_RETENTION_DAYS
+} as const;
+
+/**
+ * A core that knows the choice erases nothing for as long after somebody made
+ * it. An older one would erase its trash that very day: it keeps its own days
+ * until it is updated. Zero is never.
+ */
+function erasesAtOnce(from: Settings, key: keyof typeof OLDER_DAYS, value: number, now: number): boolean {
+  return key === 'threadDeletionRetentionDays' && from.conversationStorage !== undefined && value !== 0 && (now === 0 || value < now);
+}
+
+/** What of the home's settings has another value on a target that keeps `kept`, in the names its core knows. */
+export function differing(from: Settings, to: Settings, kept: ReadonlySet<string>): Partial<Settings> {
+  const wanted = Object.entries(portable(from, kept)).filter(([key, value]) => JSON.stringify(effective(to, key as (typeof SYNCED_SETTINGS)[number])) !== JSON.stringify(value));
+  if (to.conversationStorage !== undefined) return Object.fromEntries(wanted) as Partial<Settings>;
+  // It refuses a name it does not know, and the whole copy with it.
+  const days = (Object.keys(OLDER_DAYS) as (keyof typeof OLDER_DAYS)[]).map(key => [key, from[key] ?? OLDER_DAYS[key], to[key] ?? OLDER_DAYS[key]] as const)
+    .filter(([key, value, now]) => !kept.has(key) && value !== now && !erasesAtOnce(from, key, value, now));
+  return Object.fromEntries([...wanted.filter(([key]) => key !== 'conversationStorage'), ...days]) as Partial<Settings>;
 }
 
 /** The three parts of a copy, in the order they reach the target. */
@@ -137,14 +166,11 @@ export async function syncSettings(source: SyncEnd, target: SyncEnd, signal?: Ab
       target.client.call('settings.get', {})
     ]);
     kept = new Set(toSettings.syncOverrides ?? []);
-    // `autoCompact` is an object: two equal ones are never the same reference.
-    const differs = (settings: Settings) => Object.entries(portable(fromSettings, kept))
-      .filter(([key, value]) => JSON.stringify(effective(settings, key as (typeof SYNCED_SETTINGS)[number])) !== JSON.stringify(value));
-    const changed = differs(toSettings).length;
+    const patch = differing(fromSettings, toSettings, kept);
+    const changed = Object.keys(patch).length;
     signal?.throwIfAborted();
     if (!changed) return { settings: inForce, changed };
     // The target leaves out what it keeps at the moment it writes: a save from another window meanwhile stays its own.
-    const patch = Object.fromEntries(differs(toSettings)) as Partial<Settings>;
     const written = await optional(target.client.call('settings.follow', { patch }));
     return { settings: written ?? await target.client.call('settings.set', patch), changed };
   });

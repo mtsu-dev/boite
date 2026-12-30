@@ -31,7 +31,7 @@
   import PluginsPage from './PluginsPage.svelte';
   import ArchivedThreads from './ArchivedThreads.svelte';
   import DeletedThreads from './DeletedThreads.svelte';
-  import TranscriptStorage from './TranscriptStorage.svelte';
+  import ConversationStorageCard from './ConversationStorageCard.svelte';
   import WorktreesCard from './WorktreesCard.svelte';
   import CompactionSettings from './CompactionSettings.svelte';
   import SettingsPageHeader from './SettingsPageHeader.svelte';
@@ -367,8 +367,8 @@
       {:else if shown === 'archived'}
         <div class="page archived-page">
           <ArchivedThreads store={target} showTitle={false} onopen={onopenthread} />
+          <ConversationStorageCard store={target} />
           <DeletedThreads store={target} />
-          <TranscriptStorage store={target} />
         </div>
       {:else}
         <MachinesPage mobile {onopenthread} {store} showTitle={false} />

@@ -9,7 +9,7 @@ use api::{
     mobiles, mochis, panel, panel_apps, permissions, policy, projects, providers, pulls, questions, secrets, settings,
     steps, talk, team,
     threads::{self, Thread},
-    todos, trace, transcripts, trash, turns, update, windows, workflows,
+    todos, trace, trash, turns, update, windows, workflows,
 };
 use client::Told;
 use serde::de::DeserializeOwned;
@@ -97,7 +97,6 @@ fn events() -> Events {
     events.window(|status: api::presence::Status| News::Presence(presence::Heard::Shown(status)));
     events.window(|policy::Changed(policy)| News::Learned(Fact::of::<policy::Get>(Ok(policy))));
     events.window(|state: announcements::State| News::Learned(Fact::of::<announcements::List>(Ok(state))));
-    events.window(|now: transcripts::Progress| News::Learned(Fact::of::<transcripts::Read>(Ok(now))));
     events.window(|installs::UpdatesChanged(all)| News::Learned(Fact::of::<installs::Updates>(Ok(all))));
     events.page::<mcp::Changed>();
     events.page::<api::plugins::Plugin>();

@@ -190,10 +190,11 @@ export class Life {
       return `${[...words.values()].flat().length} messages in ${words.size}, one of them archived`;
     });
     await check('its attachments open', () => this.#attachments());
-    await check('the setting', async () => {
+    await check('what was deleted stays as long', async () => {
+      // A core that has one choice in the place of these days keeps it for good, which it says with 0.
       const { threadDeletionRetentionDays: days } = await client.call('settings.get', {});
-      must(days === RETENTION, `it is ${days}`);
-      return `${days} days`;
+      must(days === RETENTION || days === 0, `it is ${days} days`);
+      return days === 0 ? 'for good' : `${days} days`;
     });
     await check('the todo', async () => {
       const todos = await client.call('todos.list', { threadId: this.talk });

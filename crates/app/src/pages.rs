@@ -40,7 +40,6 @@ pub mod table;
 mod tasks;
 mod telemetry;
 mod titles;
-mod transcripts;
 mod unlisted;
 pub mod usage;
 pub mod versions;
@@ -271,7 +270,6 @@ impl Page {
             Self::Experiments => vec![Ask::learn::<api::desktop::PointerKey>(Default::default())],
             Self::General => vec![
                 Ask::learn::<api::telemetry::Get>(Empty {}),
-                Ask::learn::<api::transcripts::Read>(Empty {}),
                 #[cfg(target_arch = "wasm32")]
                 Ask::learn::<api::push::Status>(Empty {}),
             ],

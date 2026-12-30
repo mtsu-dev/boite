@@ -60,7 +60,7 @@ heading for each: [turns](rust.md#a-turn), [processes](rust.md#what-agents-may-n
 - [Pointer interactions](interactions.md): edge scrollbars and loading a thread on press.
 - [Titles](titles.md): automatic and manual conversation titles.
 - [Session import](imports.md): import of a Claude Code conversation.
-- [Conversation storage](transcripts.md): modes, the compact archive format, its index and how agents read it.
+- [Conversation storage](transcripts.md): the one choice, the compact archive format, its index and how agents read it.
 - [Agent updates](agent-updates.md): CLI update notices, automatic updates and remote machines.
 - [Diagnostics](diagnostics.md): logs, anonymized exports and problem reports.
 

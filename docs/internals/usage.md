@@ -381,7 +381,7 @@ projects.
   device, and deleted or hidden conversations have no entry even as subagents
   of a visible conversation. Adding the folder again
   restores the project and reopens the conversations archived by the removal.
-  When a deleted conversation is purged (`threadDeletionRetentionDays`),
+  When a deleted conversation is purged,
   its turns leave the journal. The same transaction first copies each finished
   turn into `removed_turn_usage`: the time it finished, the provider and model
   resolved as above, and its stored `Usage`. Nothing there names the turn, its

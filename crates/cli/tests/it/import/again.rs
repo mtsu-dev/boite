@@ -7,6 +7,7 @@ use super::{
 use crate::{
     core::{Core, Folder, soon, words},
     group::AsItIs,
+    threads::turned_long_ago,
 };
 use api::{
     Empty, Time, settings,
@@ -170,7 +171,7 @@ async fn what_was_packed_is_not_copied_and_not_lost() {
     let whole = files(&there);
     drop(before);
 
-    let mut core = Core::start(&folder).await;
+    let core = Core::start(&folder).await;
     all_here(&folder).await;
     let packed = async || core.ask::<transcripts::List>(json!({})).await.pop();
     soon("what was packed is here", async || packed().await.is_some()).await;
@@ -190,11 +191,9 @@ async fn what_was_packed_is_not_copied_and_not_lost() {
     }
 
     // By its age it is due for all of it.
-    let policy =
-        json!({ "idleCompactDays": null, "deletedCompactDays": null, "deletedEraseDays": 1, "imagesEraseDays": null });
-    core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "custom", "custom": policy } })).await;
-    core.hear::<transcripts::Progress>(|progress| !progress.running).await;
-    assert!(!here.exists() && files(&there) == whole);
+    turned_long_ago(&core, &folder).await;
+    soon("it is erased", async || !here.exists()).await;
+    assert!(files(&there) == whole);
     core.stop().await;
 
     // The person goes back for a while, and that Boite packs one more.
@@ -231,7 +230,7 @@ async fn the_usual_login_of_an_agent_is_left_alone_on_a_trial() {
         before.set(thread, &format!("{agent}, status = 'idle'"));
         let home = folder.home().join(".claude/projects/here");
         fs::create_dir_all(&home).unwrap();
-        // The other is of a conversation that only that Boite may have.
+        // No conversation here names the other.
         let files = ["said", "other"].map(|session| home.join(format!("{session}.jsonl")));
         let long_ago = SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
         for file in &files {
@@ -248,9 +247,9 @@ async fn the_usual_login_of_an_agent_is_left_alone_on_a_trial() {
         if !is_trial {
             all_here(&folder).await;
         }
-        core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "storage", "unlinked": true } })).await;
+        core.ask::<settings::Set>(json!({ "transcriptStorage": { "mode": "storage" } })).await;
         core.hear::<transcripts::Progress>(|progress| !progress.running).await;
-        assert_eq!(files.map(|file| file.exists()), [is_trial; 2]);
+        assert_eq!(files.map(|file| file.exists()), [is_trial, true]);
         core.stop().await;
     }
 }

@@ -146,6 +146,7 @@ export * from './brain';
 export * from './boite-instructions-check';
 export * from './boite-instructions';
 export * from './settings-sync';
+export * from './conversation-storage';
 export * from './hooks';
 export * from './terminals';
 export * from './shared-projects';

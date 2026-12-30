@@ -166,6 +166,7 @@
       ...(store.owner ? [{ id: 'agents-alone', label: strings.agentsAlone.heading }] : []),
       { id: 'workspace', label: strings.settings.workspace },
       { id: 'archived', label: strings.settings.archived.heading },
+      ...(store.owner && target.settings?.conversationStorage !== undefined ? [{ id: 'conversation-storage', label: strings.settings.storage.heading }] : []),
       ...(store.owner ? [{ id: 'thread-retention', label: strings.settings.deleted.heading }] : []),
       ...(store.owner ? [{ id: 'worktrees', label: strings.settings.worktrees.heading }] : []),
       { id: 'app', label: strings.settings.app },
@@ -292,7 +293,7 @@
     ['general', 'conversations', strings.features.previewComments.title],
     ['browser', 'browser-profiles', strings.browserProfiles.heading],
     ...(store.owner ? [['machines', 'window-exclusions', strings.windows.settings.addLabel]] as [SettingsTab, string, string][] : []),
-    ['general', 'thread-retention', strings.settings.archived.doneRetentionLabel],
+    ...(store.owner && target.settings?.conversationStorage !== undefined ? [['general', 'conversation-storage', strings.settings.storage.keep]] as [SettingsTab, string, string][] : []),
     // The switch lives in the shell's own card: a browser has no tray.
     ...(inShell ? [['general', 'app', strings.settings.closeToTray] as [SettingsTab, string, string]] : []),
     ...(inShell ? [['general', 'app', strings.settings.launchAtLogin] as [SettingsTab, string, string]] : []),

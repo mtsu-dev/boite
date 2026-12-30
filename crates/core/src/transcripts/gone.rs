@@ -1,6 +1,6 @@
 //! A conversation is gone for good, and what its agents kept of it goes too.
 
-use super::{Owned, Whose, on_disk, work};
+use super::{Folder, Owned, Whose, on_disk, pack_of, work};
 use crate::{
     App,
     error::{Result, log},
@@ -13,6 +13,7 @@ use host::task::{spawn, spawn_blocking};
 use rusqlite::Params;
 use std::{
     collections::{HashMap, HashSet},
+    fs, io,
     time::Duration,
 };
 use tokio::{
@@ -55,10 +56,14 @@ pub fn owned(db: &Db) -> Result<HashMap<ThreadId, Vec<Owned>>> {
     Ok(owned)
 }
 
-/// These conversations are gone. What no other one goes on from is taken away, and what they had for themselves.
+/// These conversations are gone. What no other one goes on from is taken away, and what they had for themselves. The pack
+/// of one that an older version took off the journal is all that is left of it: [its time](super::work) comes by itself.
 pub fn gone(app: &'static App, threads: &[ThreadId], sessions: &HashSet<Owned>) -> Result<()> {
     let (sessions, databases) = (remove(app, sessions), opencode::forget(app, threads));
-    sessions.and(databases)
+    let packs = threads.iter().map(|thread| pack_of(app, *thread)).filter(|pack| pack.exists());
+    let packs = packs.filter(|pack| Folder::at(pack.clone()).is_none_or(|folder| folder.about.deleted_at.is_none()));
+    let packs = packs.map(fs::remove_dir_all).fold(Ok(()), io::Result::and);
+    sessions.and(databases).and(Ok(packs?))
 }
 
 /// What agents have of conversations that are gone, until it is erased.

@@ -4,7 +4,7 @@ use super::{
     Core,
     speed::{frame, left_alone, told},
 };
-use api::{logs, settings::TranscriptMode};
+use api::{logs, settings::ConversationStorage, threads::Remove};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
@@ -72,33 +72,22 @@ fn a_report_waits_for_the_person_to_come_back() {
 }
 
 #[test]
-fn a_person_sees_what_a_mode_does_before_it_is_theirs() {
+fn a_person_picks_how_long_conversations_stay() {
     let Some(core) = Core::start("ages") else { return };
+    let deleted = core.conversation("Old notes", "Hello");
+    core.call::<Remove>(json!({ "threadId": deleted }));
     let mut window = core.window();
-    window.page("General");
-    window.until("the modes", |window| window.query_by_role_and_label(Role::RadioButton, "Classic").is_some());
-    window.harness.get_by_role_and_label(Role::RadioButton, "Classic").scroll_to_me();
-    window.harness.run_steps(30);
-    window.harness.get_by_role_and_label(Role::RadioButton, "Classic").click();
-    window.see("After that · Kept for audits");
-    window.see("Nothing to free today");
-    assert_eq!(core.settings().transcript_storage, None, "it is only looked at");
-    window.reach("Apply");
-    window.until("the mode", |_| {
-        core.settings().transcript_storage.is_some_and(|kept| kept.mode == TranscriptMode::Classic)
+    window.page("Archived conversations");
+    window.part("Deleted · 1");
+    window.see("Permanent deletion: ");
+    window.see("A done conversation is deleted after 30 days, can be restored for 30 more, then is erased.");
+    window.harness.get_by_role_and_label(Role::RadioButton, "Persistent data").click();
+    window.see("What was said is never erased by itself.");
+    window.until("the choice", |_| core.settings().conversation_storage == ConversationStorage::Persistent);
+    window.until("no day when it goes", |window| {
+        window.query_all_by_label_contains("Permanent deletion: ").next().is_none()
     });
-    window.gone("Apply");
-
-    window.harness.get_by_role_and_label(Role::RadioButton, "Custom").click();
-    window.fill("Deleted conversation, erased", "9999");
-    window.see("Enter a whole number between 0 and 3650 days.");
-    window.fill("Deleted conversation, erased", "20");
-    window.see("Deleted for 20 days · Erased");
-    window.reach("Apply");
-    window.until("the days", |_| {
-        let custom = core.settings().transcript_storage.and_then(|kept| kept.custom);
-        custom.and_then(|custom| custom.deleted_erase_days).is_some_and(|days| days.0 == 20)
-    });
+    window.see("Old notes");
 }
 
 #[test]

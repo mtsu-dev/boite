@@ -49,9 +49,8 @@ async function importSession(accountId: string, projectId: string): Promise<stri
 
 /** Deletes the thread, ages the deletion past retention and runs one purge pass. */
 async function purge(threadId: string): Promise<string[]> {
-  await client.call('settings.set', { threadDeletionRetentionDays: 1 });
   await client.call('threads.remove', { threadId });
-  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 2 * 86_400_000, threadId);
+  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 31 * 86_400_000, threadId);
   harness.core.threads.purgeDeleted();
   expect(harness.core.journal.getThread(threadId)).toBeNull();
   return harness.core.threads.transcriptPurge;
@@ -125,9 +124,8 @@ test('an import admitted after journal expiry keeps its transcript through clean
   const folder = join(account.isolationDir, 'projects', claudeProjectFolder(project.path));
   const current = transcript(folder, FIXTURE_SESSION_ID, project.path);
   const threadId = await importSession(account.id, project.id);
-  await client.call('settings.set', { threadDeletionRetentionDays: 1 });
   await client.call('threads.remove', { threadId });
-  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 2 * 86_400_000, threadId);
+  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 31 * 86_400_000, threadId);
 
   // Expire the journal reservation before cleanup starts reading the disk.
   // A recoverable deletion now refuses reimport; a fully expired one does not.
@@ -140,7 +138,7 @@ test('an import admitted after journal expiry keeps its transcript through clean
 
   // Deleted again, a purge that is removing the session refuses an import of it.
   await client.call('threads.remove', { threadId: again.id });
-  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 2 * 86_400_000, again.id);
+  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 31 * 86_400_000, again.id);
   harness.core.threads.purgeDeleted();
   const refusal = harness.core.imports.run({ projectId: project.id, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
   expect(await thrown(refusal)).toThrow(/being removed/);

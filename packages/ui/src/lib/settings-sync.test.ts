@@ -26,8 +26,8 @@ async function end(client: Client): Promise<SyncEnd> {
 test('the target takes the portable settings, the keybindings and the brain switches, and keeps what is its own', async () => {
   const from = await machine();
   const to = await machine();
-  await from.call('settings.set', { quotaOrder: ['a-claude', 'a-codex'], threadDeletionRetentionDays: 90, threadDoneRetentionDays: 14, warmProcessMinutes: 7, agentCpuCapPercent: 80, agentMemoryBudgetPercent: 70, threadMemoryCapMb: 4096, memoryReserveMb: 1024, memoryProtection: false, autoUpdateHarnesses: true, asyncQuestions: false, muteAgents: false, focusGuard: false, listenOnLan: true, publicUrl: 'https://source.example' });
-  await to.call('settings.set', { quotaOrder: ['a-codex', 'a-claude'], threadDeletionRetentionDays: 7, threadDoneRetentionDays: 0, warmProcessMinutes: 2, agentCpuCapPercent: 30, agentMemoryBudgetPercent: 40, threadMemoryCapMb: 2048, memoryReserveMb: 3072, memoryProtection: true, autoUpdateHarnesses: false, muteAgents: true, focusGuard: true, listenOnLan: false, publicUrl: null });
+  await from.call('settings.set', { quotaOrder: ['a-claude', 'a-codex'], conversationStorage: 'persistent', warmProcessMinutes: 7, agentCpuCapPercent: 80, agentMemoryBudgetPercent: 70, threadMemoryCapMb: 4096, memoryReserveMb: 1024, memoryProtection: false, autoUpdateHarnesses: true, asyncQuestions: false, muteAgents: false, focusGuard: false, listenOnLan: true, publicUrl: 'https://source.example' });
+  await to.call('settings.set', { quotaOrder: ['a-codex', 'a-claude'], warmProcessMinutes: 2, agentCpuCapPercent: 30, agentMemoryBudgetPercent: 40, threadMemoryCapMb: 2048, memoryReserveMb: 3072, memoryProtection: true, autoUpdateHarnesses: false, muteAgents: true, focusGuard: true, listenOnLan: false, publicUrl: null });
   // The same rule on both sides is two equal objects, and no change to count.
   for (const client of [from, to]) await client.call('settings.set', { autoCompact: { tokens: 200_000, moments: ['turn-end'] } });
   await from.call('keybindings.set', { command: 'panel', chord: 'mod+shift+p' });
@@ -41,7 +41,7 @@ test('the target takes the portable settings, the keybindings and the brain swit
   const target = await to.call('settings.get', {});
   expect(target).toMatchObject({ warmProcessMinutes: 2, agentCpuCapPercent: 30, agentMemoryBudgetPercent: 40, threadMemoryCapMb: 2048, memoryReserveMb: 3072, memoryProtection: true, autoUpdateHarnesses: false });
   for (const key of SYNCED_SETTINGS) expect(target[key]).toEqual(source[key]);
-  expect(report.changed).toBe(5);
+  expect(report.changed).toBe(4);
   // The machine's network face stays its own.
   expect(target).toMatchObject({ listenOnLan: false, publicUrl: null, quotaOrder: ['a-codex', 'a-claude'] });
   expect(report.settings).toEqual(target);
@@ -51,6 +51,16 @@ test('the target takes the portable settings, the keybindings and the brain swit
   expect(report.keybindings?.bindings).toEqual(sourceKeys.bindings);
   expect(report.brain).toBe('copied');
   expect((await to.call('brain.status', {})).config).toMatchObject({ path: 'E:/Target/brain', enabled: true, globalInstructions: false, boiteGuide: false });
+});
+
+test('a home older than the storage choice hands on what its days come to, never the default', async () => {
+  const from = await machine();
+  const to = await machine();
+  const settings = await from.call('settings.get', {});
+  const { conversationStorage: _, ...days } = { ...settings, threadDoneRetentionDays: 0 };
+  const home = older(from, method => method === 'settings.get' ? Promise.resolve(days) as Promise<never> : null);
+  await syncSettings(await end(home), await end(to));
+  expect(await to.call('settings.get', {})).toMatchObject({ conversationStorage: 'persistent', threadDoneRetentionDays: 0, threadDeletionRetentionDays: 0 });
 });
 
 test('a command with several keys crosses whole, and one already the same on the target is not written again', async () => {
@@ -104,6 +114,39 @@ test('what the target changed for itself stays: a setting, a chord and a brain s
   expect(keys.panel).toBe('mod+alt+p');
   expect(keys.palette).toBe('mod+shift+k');
   expect((await to.call('brain.status', {})).config).toMatchObject({ globalInstructions: true, boiteGuide: true });
+});
+
+test('a core older than the choice of conversations takes it in days, and the rest with it', async () => {
+  const from = await machine(), to = await machine();
+  await from.call('settings.set', { conversationStorage: 'persistent', shortAnswers: false });
+  const sent: unknown[] = [];
+  const old = (kept: string[] = []) => older(to, (method, params) => {
+    if (method === 'settings.get') return Promise.resolve({ autoCompact: DEFAULT_AUTO_COMPACT, shortAnswers: true, threadDoneRetentionDays: 3, threadDeletionRetentionDays: 30, syncOverrides: kept } as never);
+    if (method === 'settings.follow') { sent.push((params as { patch: unknown }).patch); return Promise.resolve({} as never); }
+    return null;
+  });
+  await syncSettings(await end(from), { client: old() });
+  await syncSettings(await end(from), { client: old(['threadDoneRetentionDays']) });
+  expect(sent).toEqual([
+    { shortAnswers: false, threadDoneRetentionDays: 0, threadDeletionRetentionDays: 0 },
+    { shortAnswers: false, threadDeletionRetentionDays: 0 }
+  ]);
+});
+
+test('a home that turns to thirty days erases nothing that day on a core older than the choice', async () => {
+  const from = await machine(), to = await machine();
+  const sent: unknown[] = [];
+  const old = (days: object) => older(to, (method, params) => {
+    if (method === 'settings.get') return Promise.resolve({ autoCompact: DEFAULT_AUTO_COMPACT, ...days } as never);
+    if (method === 'settings.follow') { sent.push((params as { patch: unknown }).patch); return Promise.resolve({} as never); }
+    return null;
+  });
+  await from.call('settings.set', { conversationStorage: 'thirty-days' });
+  for (const threadDeletionRetentionDays of [0, 90, 3]) await syncSettings(await end(from), { client: old({ threadDoneRetentionDays: 0, threadDeletionRetentionDays }) });
+  expect(sent.splice(0)).toEqual([{ threadDoneRetentionDays: 30 }, { threadDoneRetentionDays: 30 }, { threadDoneRetentionDays: 30, threadDeletionRetentionDays: 30 }]);
+  // One that leaves them out has what was usual by then: three days, and thirty more.
+  await syncSettings(await end(from), { client: old({}) });
+  expect(sent).toEqual([{ threadDoneRetentionDays: 30 }]);
 });
 
 test('a core without a brain is skipped, not failed', async () => {

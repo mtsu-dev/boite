@@ -1,4 +1,4 @@
-import { agentDefaultsToWrite, browserUserAgentIsWhole, contactsDefaultToWrite, checkSettingsPatch, defaultSettings, experimentalSettingRefusal, followedPatch, holdExperimentalSettings, keepLaterFavorites, keepStoredExperimentalSettings, readSettings, withBoiteInstruction, MACHINE_SETTINGS, subscriptionProxyOf, type AdminPolicy, type ProviderDescriptor, type Settings, type SubscriptionProxy } from '@boite/contracts';
+import { agentDefaultsToWrite, browserUserAgentIsWhole, contactsDefaultToWrite, checkSettingsPatch, defaultSettings, experimentalSettingRefusal, followedPatch, holdExperimentalSettings, keepLaterFavorites, keepStoredExperimentalSettings, readSettings, withBoiteInstruction, withConversationStorage, mergedStorage, MACHINE_SETTINGS, subscriptionProxyOf, type AdminPolicy, type ProviderDescriptor, type Settings, type SubscriptionProxy } from '@boite/contracts';
 import { HAS_FLEET } from './builds.ts';
 import type { Core } from './core.ts';
 import { writesTitles } from './drivers/index.ts';
@@ -16,7 +16,10 @@ export const DEFAULT_SETTINGS = defaultSettings();
  * missing until the user saves them, so missing keeps meaning "never touched"
  * and a later default still reaches that install. A saved null is a choice.
  */
-const UNSAVED_DEFAULTS = ['autoCompact'] as const satisfies readonly (keyof Settings)[];
+const UNSAVED_DEFAULTS = ['autoCompact', 'conversationStorage'] as const satisfies readonly (keyof Settings)[];
+
+/** When this machine last turned from keeping everything to thirty days. */
+const TURNED = 'thirty-days';
 
 export class SettingsStore {
   readonly #core: Core;
@@ -46,6 +49,23 @@ export class SettingsStore {
 
   /** The user's own choices as saved; a policy that goes away gives them back untouched. */
   stored(): Settings {
+    return this.#settled(this.#raw(), this.#isSaved('conversationStorage'));
+  }
+
+  /** Until the choice is made, this core still runs the whole mode somebody picked for the files of agents. */
+  #settled(settings: Settings, isChosen: boolean): Settings {
+    const next = withConversationStorage(settings, isChosen);
+    if (!isChosen && settings.transcriptStorage !== undefined) next.transcriptStorage = settings.transcriptStorage;
+    return next;
+  }
+
+  #isSaved(key: keyof Settings): boolean {
+    const raw = this.#core.journal.getSetting('settings');
+    return typeof raw === 'object' && raw !== null && Object.hasOwn(raw, key);
+  }
+
+  /** The same, before the older settings of conversations are read as the choice that took their place. */
+  #raw(): Settings {
     const stored = this.#core.journal.getSetting('settings');
     if (typeof stored !== 'object' || stored === null) return defaultSettings();
     const patch = { ...stored } as Partial<Settings>;
@@ -86,6 +106,12 @@ export class SettingsStore {
     if (Object.keys(missing).length === 0) return;
     this.#core.journal.setSetting('settings', { ...(typeof stored === 'object' && stored !== null ? stored : {}), ...missing });
     this.#core.logs.info(`Agent defaults stored: ${Object.entries(missing).map(([key, value]) => `${key} ${value}`).join(', ')}`, { source: 'settings', event: 'settings.agent-defaults', data: { ...missing, ...data } });
+  }
+
+  /** Whether conversations in the trash may be erased after `days`: a choice made by mistake erases nothing for as long. */
+  erasesAfter(days: number): boolean {
+    const turned = this.#core.journal.getSetting(TURNED);
+    return typeof turned !== 'number' || turned <= Date.now() - days * 86_400_000;
   }
 
   #overlay(settings: Settings): Settings {
@@ -146,17 +172,20 @@ export class SettingsStore {
     const normalized = this.normalize(patch, followed);
     // A Release only shows the experiments as off: a save that hands that back is not a choice, the copy from the settings home is.
     const checked = keepLaterFavorites(previous, followed ? normalized : keepStoredExperimentalSettings(normalized, this.#core.version));
-    const kept: Settings = { ...saved, ...this.#withoutHeld(saved, checked) };
+    // Once the choice is made, an older app that sends the days it replaced changes nothing.
+    const merged = mergedStorage(this.#raw(), this.#withoutHeld(saved, checked), this.#isSaved('conversationStorage'));
+    const kept = this.#settled(merged.settings, merged.isChosen);
     const next = this.#overlay(kept);
-    const raw = this.#core.journal.getSetting('settings');
-    const written = { ...kept };
+    const written = { ...(merged.isChosen ? kept : merged.settings) };
     for (const key of UNSAVED_DEFAULTS) {
-      if (!Object.hasOwn(checked, key) && !(typeof raw === 'object' && raw !== null && Object.hasOwn(raw, key))) Reflect.deleteProperty(written, key);
+      const isSaved = Object.hasOwn(checked, key) || this.#isSaved(key) || (key === 'conversationStorage' && merged.isChosen);
+      if (!isSaved) Reflect.deleteProperty(written, key);
     }
     this.#core.journal.append({ type: 'settings.changed', threadId: null, version: 1, payload: next }, () => {
       // Private credentials share the transaction, never its public event payload.
       persistPrivate?.();
       this.#core.journal.setSetting('settings', written);
+      if (previous.conversationStorage === 'persistent' && next.conversationStorage === 'thirty-days') this.#core.journal.setSetting(TURNED, Date.now());
     });
     logSettingsChange(this.#core, previous, next);
     this.#core.scheduler.onSettingsChanged();
