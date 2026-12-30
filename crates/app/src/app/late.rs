@@ -54,8 +54,8 @@ pub fn expected(ctx: &Context) {
     ctx.data_mut(|data| data.insert_temp(Id::unique("keyboard expected"), true));
 }
 
-/// Where something is, now or in the last frame. To read its response before it is drawn would take the keyboard from it
-/// in the frame of a click elsewhere, with the letter that came in it.
+/// Where something is, now or in the last frame. To read its response would take the keyboard from it in the frame of a
+/// click elsewhere, before it is drawn.
 pub fn drawn(ctx: &Context, id: Id) -> Option<Rect> {
     ctx.viewport(|now| {
         [&now.this_pass, &now.prev_pass].iter().find_map(|pass| pass.widgets.get(id).map(|one| one.rect))

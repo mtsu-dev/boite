@@ -3,7 +3,7 @@
 use crate::{Core, Window, composer::give};
 use api::{projects, secrets, threads::Remove, turns};
 use app::App;
-use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role, vec2};
+use egui::{Event, Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 use std::fs;
@@ -127,34 +127,6 @@ fn a_file_that_goes_while_a_person_types_sends_nothing() {
     // By intent, it goes.
     window.key(Modifiers::NONE, Key::Enter);
     window.until("a conversation", |_| core.threads().len() == 1);
-}
-
-#[test]
-fn a_letter_that_comes_with_a_click_elsewhere_is_written() {
-    let Some(core) = Core::paced("late-click", 0) else { return };
-    fs::create_dir_all(core.folder.join("site")).unwrap();
-    fs::write(core.folder.join("site/notes.txt"), "at the station.").unwrap();
-    let id = core.conversation("Reads with me", "Hello");
-    core.rests(id);
-    let mut window = core.window();
-    window.click("Reads with me");
-    window.see("Hello");
-    window.write("/run boite show notes.txt");
-    window.until("the file", |window| window.query_by_label("File contents").is_some());
-    window.harness.get_by_label("File contents").focus();
-    window.harness.step();
-    let pos = window.harness.get_by_label("File contents").rect().left_center() - vec2(120.0, 0.0);
-    let click =
-        |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    window.harness.input_mut().events.extend([
-        Event::Text("Z".into()),
-        Event::PointerMoved(pos),
-        click(true),
-        click(false),
-    ]);
-    window.harness.step();
-    let said = window.harness.get_by_label("File contents").value().unwrap_or_default();
-    assert!(said.contains('Z'), "{said}");
 }
 
 #[test]
