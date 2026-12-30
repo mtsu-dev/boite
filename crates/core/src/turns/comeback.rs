@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_start_opens_no_turn_that_ended() {
-        let plan = crate::store::Db::empty().plan(BUSY);
+        let plan = Db::empty().plan(BUSY);
         assert!(plan.contains("turns USING INDEX turns_active") && !plan.contains("turns_thread"), "{plan}");
     }
 }
