@@ -71,11 +71,13 @@ impl Returning {
 }
 
 /// Those with something to do at the start of a core.
+const BUSY: &str = "SELECT id FROM runs UNION SELECT thread FROM commands
+    UNION SELECT thread FROM turns INDEXED BY turns_active WHERE status = 'queued' OR status = 'running'
+    UNION SELECT id FROM threads INDEXED BY threads_unsettled WHERE instr(data ->> 'activityControls', '\"active\"')";
+
+/// Has them come back one after the other.
 pub fn expect(app: &'static App) -> Result<()> {
-    let busy = "SELECT id FROM runs UNION SELECT thread FROM commands
-        UNION SELECT thread FROM turns WHERE status = 'queued' OR status = 'running'
-        UNION SELECT id FROM threads INDEXED BY threads_unsettled WHERE instr(data ->> 'activityControls', '\"active\"')";
-    let busy: Vec<ThreadId> = app.read(|view| view.all(busy, [], |row| row.get(0)))?;
+    let busy: Vec<ThreadId> = app.read(|view| view.all(BUSY, [], |row| row.get(0)))?;
     app.returning.lock().expect(busy);
     Ok(())
 }
@@ -143,5 +145,11 @@ mod tests {
         assert_eq!(places, [Some(now), Some(now + GAP), Some(now + 2 * GAP), None, None], "each of them once");
         let later = now + 60 * GAP;
         assert_eq!(returning.place(late, later), Some(later), "nobody is before it any more");
+    }
+
+    #[test]
+    fn a_start_opens_no_turn_that_ended() {
+        let plan = Db::empty().plan(BUSY);
+        assert!(plan.contains("turns USING INDEX turns_active") && !plan.contains("turns_thread"), "{plan}");
     }
 }

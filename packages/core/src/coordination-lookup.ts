@@ -257,6 +257,7 @@ export function checkRemoteContact(contact: AgentContact, peer: CoordinationPeer
     ...(branch === undefined ? {} : { branch }), ...(Number.isSafeInteger(contact.activeAt) ? { activeAt: contact.activeAt } : {}),
     ...(contact.lastCompletedAt === null || Number.isSafeInteger(contact.lastCompletedAt) && contact.lastCompletedAt! >= 0 ? { lastCompletedAt: contact.lastCompletedAt } : {}),
     ...(typeof contact.projectArchived === 'boolean' ? { projectArchived: contact.projectArchived } : {}),
+    ...(contact.away !== undefined && ['done', 'archived', 'deleted'].includes(contact.away) ? { away: contact.away } : {}),
     ...(typeof contact.paused === 'boolean' ? { paused: contact.paused } : {}),
     ...(sharedThread === undefined ? {} : { sharedThread }),
   };

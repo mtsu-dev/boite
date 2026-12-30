@@ -1,6 +1,6 @@
 //! What was said before, told to an agent that was not there: its session is lost, was cut, or is another agent's.
 
-use super::{Place, kept, stored};
+use super::{GONE, Place, kept, stored};
 use crate::{
     attachments,
     error::Result,
@@ -11,7 +11,7 @@ use crate::{
 use api::{
     ThreadId, TurnId,
     attachments::{LARGEST_TURN, MOST},
-    messages::{Artifact, Attachment, Head, Kind, Part, Role, Text, Tool},
+    messages::{Artifact, Attachment, Gone, Head, Kind, Outline, Part, Role, Text, Tool},
     turns::Handover,
 };
 use serde::{Deserialize, Serialize};
@@ -213,10 +213,11 @@ pub fn beside(db: &Db, thread: ThreadId) -> Result<String> {
     'said: for message in all.iter().copied().take(LAST) {
         for index in (0..stored(db, message)?.len()).rev() {
             let piece = match kept(db, Place { message, index })? {
-                Part::Tool(Tool { name, input, input_text, output, status, .. }) => {
+                Part::Tool(Tool { name, input, input_text, output, status, gone, .. }) => {
                     let input = input_text.flatten().unwrap_or_else(|| input.to_string());
                     let status = format!("{status:?}").to_lowercase();
-                    Some(format!("[Tool {name} ({status}) {input}]\n{}", output.unwrap_or_default()))
+                    let left = if gone == Some(Gone::Details) { GONE } else { "" };
+                    Some(format!("[Tool {name} ({status}) {input}]\n{}{left}", output.unwrap_or_default()))
                 }
                 part => line(&part, ""),
             };
@@ -336,13 +337,14 @@ fn rest(db: &Db, Place { message, index }: Place, here: Option<&Tx>, is_cut: &mu
 }
 
 /// A call and what it gave back, within the room that the calls after it left.
-fn call(Tool { name, input, output, .. }: &Tool, whole: &str, room: &mut usize, is_cut: &mut bool) -> String {
+fn call(Tool { name, input, output, gone, .. }: &Tool, whole: &str, room: &mut usize, is_cut: &mut bool) -> String {
     let mut told = |text: &str, whole| {
         let most = CALL.min(*room).max(LEAST);
         *room = room.saturating_sub(text.len().min(most));
         cut(text, most, whole, is_cut)
     };
-    let output = told(output.as_deref().unwrap_or("no output"), whole);
+    let none = if *gone == Some(Gone::Details) { GONE } else { "no output" };
+    let output = told(output.as_deref().unwrap_or(none), whole);
     format!("[Tool {name} {}: {output}]", told(&input.to_string(), ""))
 }
 
@@ -354,20 +356,21 @@ fn word(text: &str) -> String {
 
 fn line(part: &Part, at: &str) -> Option<String> {
     let name = |name: &Option<String>| name.clone().unwrap_or_else(|| "unnamed".into());
+    let at = |outline: &Outline| if outline.gone == Some(true) { ", no longer kept" } else { at };
     match part {
         Part::Text(Text { text, more, .. }) => {
             // Where the conversation went before that was said, or the whole of a line about nothing else.
             let moved = more.get("moved").and_then(|moved| moved["note"].as_str()).unwrap_or_default();
             Some([moved, text].concat().trim().to_string()).filter(|text| !text.is_empty())
         }
-        Part::Image(image) => Some(format!("[Image: {}{at}]", name(&image.alt))),
-        Part::File(file) => Some(format!("[File: {}{at}]", name(&file.name))),
+        Part::Image(image) => Some(format!("[Image: {}{}]", name(&image.alt), at(&image.outline))),
+        Part::File(file) => Some(format!("[File: {}{}]", name(&file.name), at(&file.outline))),
         // The next agent may be asked to change it, and finds it in its own file.
-        Part::Artifact(Artifact { view: Some(view), name, .. }) => {
+        Part::Artifact(Artifact { view: Some(view), name, outline, .. }) => {
             let source = view.source.as_ref().unwrap_or(name);
-            Some(format!("[Inline view shown to the user: {}, from {source}{at}]", view.title))
+            Some(format!("[Inline view shown to the user: {}, from {source}{}]", view.title, at(outline)))
         }
-        Part::Artifact(artifact) => Some(format!("[File: {}{at}]", artifact.name)),
+        Part::Artifact(artifact) => Some(format!("[File: {}{}]", artifact.name, at(&artifact.outline))),
         Part::Error { message } => Some(format!("[Error: {message}]")),
         _ => None,
     }

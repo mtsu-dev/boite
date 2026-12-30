@@ -128,6 +128,11 @@ export const fr: Translation = {
       docs: '{count} docs'
     },
     documentImage: "Ce que l'outil a produit",
+    gone: {
+      picture: 'Boite ne garde plus cette image',
+      file: 'Boite ne garde plus ce fichier',
+      details: 'Boite ne garde plus le détail de cette étape'
+    },
     imagePart: 'Image envoyée avec le message',
     imageUnavailable: "Cette image n'a pas pu être chargée. Revenez dessus pour réessayer.",
     diffHidden: '{count} lignes inchangées',

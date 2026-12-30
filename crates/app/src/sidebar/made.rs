@@ -1,6 +1,6 @@
 //! What the list is made from: what the machines know, and what the person chose to see.
 
-use super::{Sidebar, parts};
+use super::{Sidebar, line::place, parts};
 use crate::{
     app::{Seat, View},
     mochis::hand,
@@ -59,7 +59,10 @@ impl Sidebar {
     pub(super) fn refresh<'a>(&mut self, ui: &Ui, view: &View<'a>, area: Rect) {
         let minute = ui.input(|input| (input.time / 60.0) as u64);
         let held = self.holds(ui, area);
+        self.under = self.anchor.pointed().filter(|_| held);
         self.stays(ui, view, held);
+        self.remembers(view, held);
+        self.mochis.holds(view, held);
         // Which projects are folded also goes with what is on screen, and with what is written and not sent.
         let parts =
             |store: &Store| (store.version, store.is_told(), store.here, store.unsent.len(), store.drafts.len());
@@ -89,8 +92,12 @@ impl Sidebar {
                     &categories(machines.iter().map(|(_, store)| *store), view.machines.categories),
                 );
             }
-            self.mochis.read(view, &machines, &listing.crews);
-            self.listing = if still { listing.held(&self.listing) } else { listing };
+            let kept = self.under.filter(|_| still && !self.acts.goes(ui)).and_then(|under| {
+                let here = (view.machines, &listing.crews);
+                self.listing.find(|row| place(row) == under, self.mochis.in_hand(), here)
+            });
+            self.mochis.read(view, &machines, &listing.crews, kept);
+            self.listing = if still { listing.held(&self.listing, kept) } else { listing };
             self.known = if from.1.only.is_some() || from.2.is_some() {
                 let all = Display { only: None, ..from.1 };
                 known(&Listing::of_all(&told(&view.machines.all()), all, &HashSet::new()))
@@ -103,6 +110,7 @@ impl Sidebar {
                 card.part = card.rows.is_empty().then_some(Part::Bare);
             }
             self.gather(view, still);
+            self.comes_out();
             if from.1.recent {
                 self.listing.cards.iter_mut().for_each(|card| parts::days(card, view));
             }

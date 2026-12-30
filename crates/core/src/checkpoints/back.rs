@@ -1,7 +1,7 @@
 //! Taking the files of some turns back, all of them or none.
 
 use super::{
-    Checkpoint, KEPT, after, changed, copies, has_none,
+    Checkpoint, Copying, KEPT, after, before, changed, copies, has_none,
     heads::{Brought, Head},
     old::{self, Old},
     place, repository_of, working,
@@ -10,6 +10,7 @@ use crate::{
     App,
     error::{Error, Result, refuse},
     snapshot::{CONFLICT, Change, LARGE, Repository, Snapshot, Undo, conflict, refuse_vast},
+    store::Document,
 };
 use api::{
     Problem, TurnId,
@@ -80,7 +81,11 @@ async fn take_back(app: &'static App, thread: &Thread, turns: &[TurnId]) -> Resu
         );
     }
     let Some(last) = turns.last() else { return Ok((None, None)) };
-    // One that was cut this very moment is still being noted.
+    // One that was quicker than its copy has none yet, and one that was cut this very moment is still being noted.
+    let copying = app.read(|view| Copying::of(view, thread.id))?;
+    for turn in turns.iter().filter(|turn| copying.0.contains(turn)) {
+        before(app, thread, *turn).await;
+    }
     after(app, *last).await;
     let noted = app.read(|view| turns.iter().map(|turn| view.find::<Checkpoint>(*turn)).collect::<Result<Vec<_>>>())?;
     // Those of the Boite before this one come first, and have theirs elsewhere.

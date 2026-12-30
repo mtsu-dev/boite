@@ -7,7 +7,7 @@ use crate::{
     diff, menu,
     order::State,
     phone,
-    sheet::{Look, Setter, Sheet, Sign, meta},
+    sheet::{Look, Setter, Sheet, Sign, meta, whole},
     texts::{OPEN, Text},
     theme::{Face, Ground, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
@@ -44,6 +44,7 @@ impl Row {
         if let Some(own) = &self.own {
             if let Some(order) = &self.order {
                 sheet.press(own.press, self.title.clone(), Look::Bare, order.clone());
+                sheet.known(whole());
             }
             sheet.place(&own.sheet, Vec2::ZERO);
             if !self.tools.is_empty() {
@@ -63,6 +64,7 @@ impl Row {
         }
         if let Some(order) = &self.order {
             sheet.press(ground, self.title.clone(), Look::Bare, order.clone());
+            sheet.known(whole());
         }
         if let Some(open) = self.heads.or(self.folder) {
             let chevron = if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT };
@@ -85,6 +87,8 @@ impl Row {
             Some(Mark::Tick(mark, ink, name, order)) => {
                 let place = Rect::from_center_size(at, vec2(26.0, 26.0));
                 sheet.press(place, name.clone(), Look::Bare, order.clone());
+                // Each press turns it over.
+                sheet.known(Id::unique("a tick"));
                 sheet.mark(Align2::CENTER_CENTER, at, set.icon(*mark, 14.0, *ink));
             }
             None => {}

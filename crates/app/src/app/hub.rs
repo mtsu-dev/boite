@@ -43,6 +43,8 @@ const TRAIL: usize = 100;
 
 /// This computer.
 pub const HOME: Seat = Seat(0);
+#[cfg(test)]
+pub const AWAY: Seat = Seat(1);
 
 /// What the window has of a machine besides what it draws: that of the one in front is in the [`App`].
 pub struct Side {
@@ -159,6 +161,11 @@ impl App {
     pub(super) fn linked(&self) -> impl Iterator<Item = (&Link, &Store)> {
         let sides = self.hub.sides.iter().map(|side| (&side.link, &side.store));
         once((&self.link, &self.store)).chain(sides).filter(|(_, store)| store.connected)
+    }
+
+    /// The way to those of them that are not in front.
+    pub(super) fn beside(&self) -> impl Iterator<Item = &Link> {
+        self.hub.sides.iter().filter(|side| side.store.connected).map(|side| &side.link)
     }
 
     /// Does the same for all of them, the one in front first.
@@ -410,6 +417,18 @@ impl App {
         self.face(seat);
         self.go(to);
         self.land();
+    }
+
+    /// The machine that has it: the one in front, unless it does not know this conversation and another one does. What
+    /// names a conversation may have come from any of them.
+    pub(super) fn holder(&self, to: Shown) -> Seat {
+        let elsewhere = |thread| {
+            let has = |store: &Store| store.thread(thread).is_some();
+            // One that is away is still gone to when nobody else has it: the window says so, and opens it once it is back.
+            let others = self.hub.sides.iter().filter(|side| has(&side.store));
+            if has(&self.store) { None } else { others.min_by_key(|side| !side.store.connected) }
+        };
+        to.thread().and_then(elsewhere).map_or(self.hub.seat, |side| side.seat)
     }
 
     pub(super) fn visit(&mut self, to: Shown) {

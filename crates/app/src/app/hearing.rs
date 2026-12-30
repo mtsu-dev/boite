@@ -199,6 +199,8 @@ impl App {
             }
 
             News::Opened(open) => drop(self.opened(ctx, open)),
+            News::NotOpened(thread, why) => self.not_opened(thread, why),
+            News::Elsewhere(thread) => self.found_here(thread),
             News::Stood(open) => self.stood_open(ctx, open),
             News::Held(held) => {
                 self.composer.held(&self.link, held);

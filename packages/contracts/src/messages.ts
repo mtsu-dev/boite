@@ -207,15 +207,18 @@ export type MessagePart =
    * read from its header with JPEG's EXIF orientation applied, and `preview`,
    * a ThumbHash blur of at most 32 px as a `data:image/png` URL, once the core
    * made one. Never persisted.
+   *
+   * `gone`, here and on the two parts below: Boite no longer has the bytes and
+   * nobody can fetch them. What names and outlines the file stays.
    */
-  | { type: 'image'; mimeType: ImageMimeType; data: string; alt: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string }
+  | { type: 'image'; mimeType: ImageMimeType; data: string; alt: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string; gone?: true }
   /**
    * A deferred picture file (`previewFileData`) carries `width`, `height` and `preview` as a deferred image does.
    * `source` is the path `boite attach` published it from, relative to the working directory with
    * forward slashes: a line of the turn's answer that names it as a Markdown image draws the file
    * there (`docs/internals/chat-files.md`). Missing on uploads and on files published by older cores.
    */
-  | { type: 'file'; mimeType: string; data: string; name: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string; source?: string }
+  | { type: 'file'; mimeType: string; data: string; name: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string; source?: string; gone?: true }
   /**
    * An immutable published file; resolve its bytes with artifacts.read, never as a disk path.
    * Image artifacts may carry `width`, `height` and a ThumbHash `preview` data URL so clients
@@ -225,7 +228,7 @@ export type MessagePart =
    * the download. `source` is as on a `file` part. Automatic image copies carry only
    * the paths in the answer that resolved to this file in `answerPaths`.
    */
-  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; width?: number; height?: number; preview?: string; view?: InlineView; windowCapture?: true; source?: string; answerPaths?: string[] }
+  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; width?: number; height?: number; preview?: string; view?: InlineView; windowCapture?: true; source?: string; answerPaths?: string[]; gone?: true }
   /**
    * The model's reasoning as the provider streams it, folded in the UI. A page
    * asked with `compactThinking` sends a finished step past
@@ -248,6 +251,12 @@ export type MessagePart =
       inputDeferred?: true;
       /** `documents` are stubs with their kind, path, title or caption and no content (`compactToolParts`). Never persisted. */
       documentsDeferred?: true;
+      /**
+       * What Boite no longer has of a call that ended long ago; nobody can fetch it.
+       * `pictures`: the pictures it gave. `details`: those, its output, the text of
+       * its documents, and all but the start of each text in `input`; a path stays whole.
+       */
+      gone?: 'pictures' | 'details';
       /** What the call is for, by its tool or by the command it runs. Only the core in Rust says it, like `lines`. */
       deed?: 'search' | 'read' | 'web' | 'edit' | 'command' | 'agent' | 'other';
       /** How many lines it read or changed. */

@@ -24,6 +24,8 @@ pub const ENTRIES: u32 = 10;
 pub const ENTRY: usize = 500;
 /// What a page of one entry holds, in characters.
 pub const ENTRY_PAGE: usize = 16_000;
+/// Why a core refuses the address of a conversation that it does not have: another machine may have it.
+pub const NOT_HERE: &str = "target: no reachable thread has this address";
 
 /// What a conversation lets others say to its agent, and its agent say to others.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -235,8 +237,20 @@ pub struct Contact {
     /// A letter brings the project back.
     #[serde(default)]
     pub project_archived: bool,
+    /// Why it only is to be read: it takes no letter.
+    #[serde(default, skip_serializing_if = "none")]
+    pub away: Option<Away>,
     #[serde(default)]
     pub paused: bool,
+}
+
+/// How a conversation was put away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Away {
+    Done,
+    Archived,
+    Deleted,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

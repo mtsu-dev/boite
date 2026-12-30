@@ -125,6 +125,13 @@ impl Adding {
         *self = Self { is_open, begins: is_open, ends: !is_open, written, ..Self::default() };
     }
 
+    /// Opens on this one, and reads it.
+    pub fn previews(&mut self, form: &mut Form, wanted: InspectParams) {
+        [URL, AT].into_iter().for_each(|name| form.forget(form.view.set.words.say(name)));
+        *self = Self { is_open: true, written: (wanted.url, wanted.at.unwrap_or_default()), ..Self::default() };
+        self.look(form);
+    }
+
     /// Hears what became of what was allowed. Says whether it is in the list now.
     pub fn settle(&mut self, form: &mut Form) -> bool {
         let Some(answer) = self.adds.and_then(|mark| form.view.store.facts.to::<Add>(mark)) else { return false };

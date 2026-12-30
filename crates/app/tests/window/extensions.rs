@@ -224,3 +224,25 @@ fn a_person_starts_and_stops_the_program_of_an_extension() {
         window.query_by_role_and_label(Role::Button, "Restart").is_some_and(|it| !it.accesskit_node().is_disabled())
     });
 }
+
+/// The card of an agent leads to the page of the extensions, that reads the repository at once.
+#[test]
+fn an_extension_that_an_agent_suggests_is_shown_and_not_added() {
+    let Some(core) = Core::extended("suggests-one", &json!([])) else { return };
+    published(&core.folder, "owner/greeter", &greeter("greeter", "1.0.0"));
+    let thread = core.conversation("Help", "/say Hello.");
+    let mut window = core.window();
+    window.press("Help");
+    window.see("Hello.");
+    let plugin = json!({ "url": "https://example.com/owner/greeter", "ref": "main" });
+    let asked = json!({ "threadId": thread, "reason": "It greets people.", "page": "plugins", "plugin": plugin });
+    core.call::<api::settings::Request>(asked);
+    window.see("Plugin to add");
+    window.see("example.com/owner/greeter at main");
+    window.click("Preview");
+    window.see("This plugin runs no program.");
+    window.see("Read your conversations");
+    assert!(core.plugin("greeter").is_none(), "it was only read");
+    window.click("Back to conversations");
+    window.see("Preview opened: example.com/owner/greeter at main");
+}

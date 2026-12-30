@@ -17,7 +17,7 @@
 
   /** `store` and `threadId` say where a thread link in the reasoning starts from. */
   /** `open` is the fold, the part's alone: a long run binds it to keep it while the row is away. */
-  /** A `deferred` step's `text` is its first words: `title` is its fold's line, and `load` reads the rest on open. */
+  /** A `deferred` step's `text` is its first words: `title` is its fold's line, and `load` reads the rest on open. One whose words Boite no longer keeps has its `title` alone. */
   let { text, live = false, startedAt = null, finishedAt = null, store, threadId, revision, open = $bindable(false), deferred = false, title = null, load }: { text: string; live?: boolean; startedAt?: number | null; finishedAt?: number | null; store?: Store; threadId?: string; revision?: object; open?: boolean; deferred?: boolean; title?: string | null; load?: () => Promise<void> } = $props();
 
   const took = $derived(startedAt === null || (!live && finishedAt === null) ? '' : elapsed((live ? secondClock.now : finishedAt!) - startedAt));
@@ -28,7 +28,7 @@
   // What the step is about ("Inspecting the driver"), the plain word while it has none.
   // The scan resumes where the last delta left off.
   const titles = new ThoughtTitleScan();
-  const label = $derived((deferred ? title : titles.title(text)) ?? strings.chat.thinking);
+  const label = $derived(title ?? titles.title(text) ?? strings.chat.thinking);
   const shown = $derived(open && !empty);
 
   // Each open of a preview reads the rest once; a failure says why and the next open tries again.

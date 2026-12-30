@@ -179,3 +179,10 @@ test('a load dropped by a reconnect that is already ready reads again instead of
   expect(document.querySelector('[role=alert]')).toBeNull();
   expect(load).toHaveBeenCalledTimes(2);
 });
+
+test('a thought whose words are gone keeps its title and does not open', () => {
+  running = mount(ThinkingPart, { target: document.body, props: { text: '', title: 'Reading the driver', startedAt: 0, finishedAt: 4_000 } });
+  flushSync();
+  expect(document.querySelector('[data-testid=thinking-label]')?.textContent).toBe('Reading the driver');
+  expect(document.querySelector('[data-testid=thinking-toggle]')?.hasAttribute('aria-expanded')).toBe(false);
+});

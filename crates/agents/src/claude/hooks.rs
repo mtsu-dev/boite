@@ -1,6 +1,6 @@
 //! What Claude Code says of the person's hooks, and what it asks through [ours](OURS).
 
-use super::Claude;
+use super::{Claude, gate};
 use crate::{Event, Out, hooks::ended, read::words};
 use api::hooks::{Outcome, Ran};
 use serde_json::{Value, json};
@@ -10,20 +10,27 @@ pub(super) struct Hook {
     event: &'static str,
     /// The seconds that it waits for an answer.
     timeout: u32,
+    /// The calls it is about, as a pattern. All of them without one.
+    about: Option<&'static str>,
 }
 
-/// All the calls of an answer ended, it sums up its conversation, or it is about to end its answer. The first two may
-/// wait for a [copy](super::steps), which has 300 s.
-pub(super) const OURS: [Hook; 3] = [
-    Hook { event: "PostToolBatch", timeout: 330 },
-    Hook { event: "PreCompact", timeout: 330 },
-    Hook { event: "Stop", timeout: 60 },
+/// A call that may change a file is about to run, all the calls of an answer ended, it sums up its conversation, or it is
+/// about to end its answer. The first may wait for the [copy of the files](super::gate), however long this core is away
+/// meanwhile: the program goes on without an answer that comes too late. The next two may wait for a [copy of the conversation](super::steps), which has 300 s.
+pub(super) const OURS: [Hook; 4] = [
+    Hook { event: gate::EVENT, timeout: 86_400, about: Some(gate::CHANGES) },
+    Hook { event: "PostToolBatch", timeout: 330, about: None },
+    Hook { event: "PreCompact", timeout: 330, about: None },
+    Hook { event: "Stop", timeout: 60, about: None },
 ];
 
 impl Hook {
     pub(super) fn asked(&self) -> (String, Value) {
-        let ours = json!([{ "hookCallbackIds": [self.event], "timeout": self.timeout }]);
-        (self.event.into(), ours)
+        let mut ours = json!({ "hookCallbackIds": [self.event], "timeout": self.timeout });
+        if let Some(about) = self.about {
+            ours["matcher"] = about.into();
+        }
+        (self.event.into(), json!([ours]))
     }
 }
 
@@ -31,6 +38,7 @@ impl Claude {
     /// It runs one of ours, and waits for the answer. `None` when the core has yet to say.
     pub(super) fn hooked(&mut self, id: &str, event: &str, input: &Value, out: &mut Out) -> Option<Value> {
         Some(match event {
+            gate::EVENT if self.waits_for_files(id) => return None,
             "PostToolBatch" if self.stops_by(id, input) => return None,
             "PreCompact" if self.is_full(id, input, out) => return None,
             // What a person wrote after `/compact` counts for more.

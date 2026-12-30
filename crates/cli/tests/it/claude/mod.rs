@@ -5,6 +5,7 @@
 
 mod changes;
 mod copies;
+mod gate;
 mod hooks;
 #[cfg(unix)]
 mod late;

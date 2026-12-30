@@ -50,6 +50,7 @@
   import CommandProof from './CommandProof.svelte';
   import { readProof } from '../lib/message-display';
   import ChatFile from './ChatFile.svelte';
+  import GoneFile from './GoneFile.svelte';
   import InlineView from './InlineView.svelte';
   import ToolGroup from './ToolGroup.svelte';
   import { activityShown, compactionText, runKey } from '../lib/tool-groups';
@@ -282,6 +283,8 @@
         {/if}
         {#if part.omitted && open}<p class="omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}
 
+      {:else if (part.type === 'file' || part.type === 'artifact') && part.gone}
+        {#if part.type === 'file' || !part.windowCapture}<GoneFile name={part.name} mimeType={part.mimeType} />{/if}
       {:else if part.type === 'artifact' && part.view}
         <InlineView {part} {store} {threadId} messageId={message.id} partIndex={wholePart(message, index)} />
       {:else if part.type === 'file' || (part.type === 'artifact' && !part.windowCapture)}

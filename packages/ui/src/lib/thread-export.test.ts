@@ -59,6 +59,27 @@ test('the formats include chronological text and attachment names, with each opt
   }
 });
 
+test('a step whose details are gone says so and gives no change', () => {
+  const edit: Message = { ...messages[1]!, parts: [
+    { type: 'tool', toolId: 'edit', name: 'Edit', status: 'done', input: { file_path: 'auth.ts', old_string: 'old li', new_string: 'new li' }, output: null, gone: 'details',
+      documents: [{ kind: 'diff', path: 'auth.ts', oldText: '', newText: '' }] },
+  ] };
+  const text = exportThreadMarkdown(thread, [edit], { ...clean, includeTools: true, includeDiffs: true });
+  expect(text).toContain('auth.ts');
+  expect(text).toContain(strings.chat.gone.details);
+  expect(text).not.toMatch(/^[-+]/m);
+  const changes = exportThreadMarkdown(thread, [edit], { ...clean, includeDiffs: true });
+  expect(changes).toContain('auth.ts');
+  expect(changes).toContain(strings.chat.gone.details);
+});
+
+test('reasoning that is no longer kept leaves its title, or nothing', () => {
+  const old: Message = { ...messages[1]!, parts: [{ type: 'thinking', text: '', title: 'Where the token expires' }, { type: 'thinking', text: '' }] };
+  const text = exportThreadMarkdown(thread, [old], { ...clean, includeThinking: true });
+  expect(text).toContain('Where the token expires');
+  expect(text.match(/<summary>/g)).toHaveLength(1);
+});
+
 test('standalone HTML renders Markdown while treating executable markup as text', () => {
   const attack = '<script>alert(1)</script><img src=x onerror=alert(1)>';
   const message: Message = { ...messages[1]!, parts: [

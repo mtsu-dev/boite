@@ -8,6 +8,9 @@ export interface Asked { at: number; prompt: string; said?: number; cut?: number
 const WORDS = 24;
 /** A prompt that ends with this word has an answer that goes on until it is stopped. */
 export const ENDLESS = 'endless';
+/** One that ends with this word has the agent run a command that does nothing, this many times, one after the other. Claude Code alone. */
+export const CALLS = 'calls';
+export const MANY_CALLS = 10;
 
 /** The events of a whole answer: what comes before its words, one word, what comes after them. */
 function anthropic(model: string): [Json[], (word: string) => Json, Json[]] {
@@ -18,6 +21,27 @@ function anthropic(model: string): [Json[], (word: string) => Json, Json[]] {
     (text) => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }),
     [{ type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 50 } }, { type: 'message_stop' }],
   ];
+}
+
+/** An answer that is a call. */
+function call(model: string): [Json[], (word: string) => Json, Json[]] {
+  const [[start], , after] = anthropic(model);
+  const tool = { type: 'tool_use', id: `toolu_${crypto.randomUUID().replaceAll('-', '')}`, name: 'Bash', input: {} };
+  const input = JSON.stringify({ command: 'true', description: 'Do nothing' });
+  return [
+    [start!, { type: 'content_block_start', index: 0, content_block: tool }],
+    () => ({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: input } }),
+    after.map((event) => event.delta ? { ...event, delta: { ...event.delta, stop_reason: 'tool_use' } } : event),
+  ];
+}
+
+/** Whether the last prompt still wants a command to run. */
+function wantsCall(said: Json[]): boolean {
+  const texts = (one: Json): string[] => typeof one.content === 'string' ? [one.content] : (one.content ?? []).map((part: Json) => String(part.text ?? ''));
+  const last = said.findLastIndex((one) => one.role === 'user' && texts(one).some((text) => text.trimEnd().endsWith(CALLS)));
+  const ran = said.slice(last + 1).flatMap((one) => Array.isArray(one.content) ? one.content : []).filter((part: Json) => part.type === 'tool_result');
+  const isLast = !said.slice(last + 1).some((one) => one.role === 'assistant' && !(one.content ?? []).some((part: Json) => part.type === 'tool_use'));
+  return last >= 0 && isLast && ran.length < MANY_CALLS;
 }
 
 function responses(model: string, text: string): [Json[], (word: string) => Json, Json[]] {
@@ -81,8 +105,9 @@ export function startModel(pace = 10): Model {
       const prompt = said.filter((one) => one.role === 'user' && one.content?.length).at(-1)?.content ?? '';
       const texts = typeof prompt === 'string' ? [prompt] : (prompt as Json[]).map((part) => String(part.text ?? ''));
       const isEndless = isMain && texts.some((one) => one.trimEnd().endsWith(ENDLESS));
-      const words = isMain ? Array.from({ length: WORDS }, (_, n) => `word${n} `) : ['aside'];
-      const [before, word, after] = path.endsWith('/messages') ? anthropic(body.model)
+      const isCall = isMain && path.endsWith('/messages') && wantsCall(said);
+      const words = isCall ? [''] : isMain ? Array.from({ length: WORDS }, (_, n) => `word${n} `) : ['aside'];
+      const [before, word, after] = isCall ? call(body.model) : path.endsWith('/messages') ? anthropic(body.model)
         : path.endsWith('/responses') ? responses(body.model, words.join('')) : chat(body.model);
       let count = 0;
       const text = (event: Json): string => {

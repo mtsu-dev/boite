@@ -1,13 +1,13 @@
 //! The model that names the conversations: that of each, or one for all of them.
 
-use crate::{app::Order, form::Form, store::Store, texts::Text};
+use crate::{app::Order, form::Form, store::Store, texts::Text, words::Words};
 use api::{
     accounts::AccountStatus,
     providers::{Model, Provider},
 };
 use serde_json::{Value, json};
 
-const AUTO: Text = Text("Automatic", "Automatique");
+pub(super) const AUTO: Text = Text("Automatic", "Automatique");
 const SMALL: Text = Text("small", "petit");
 
 /// One that can write them: its agent, its id and its name, and whether it is the one that agent would take.
@@ -16,6 +16,15 @@ struct Writer<'a> {
     id: &'a str,
     name: &'a str,
     small: bool,
+}
+
+/// The one that is chosen, in words.
+pub(super) fn chosen(words: &Words, store: &Store, model: &Value) -> String {
+    let part = |name| model.get(name).and_then(Value::as_str);
+    let Some((agent, id)) = part("providerId").zip(part("model")) else { return words.say(AUTO).into() };
+    let known = store.provider(agent);
+    let name = known.and_then(|agent| agent.models.iter().find(|model| model.id == id)).map_or(id, |model| &model.name);
+    format!("{name} · {}", known.map_or(agent, |agent| &agent.short_name))
 }
 
 pub fn pick(form: &mut Form, name: &str) {

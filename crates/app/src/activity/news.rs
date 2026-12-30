@@ -12,7 +12,7 @@ use crate::{
     menu,
     sheet::{Look, icon_button, press},
     store::{News, Store},
-    texts::{HISTORY, RETURN, Text, UNDO},
+    texts::{DISMISS, HISTORY, RETURN, Text, UNDO},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     words::Words,
 };
@@ -29,7 +29,6 @@ const ONE: Text = Text("News from Boite, 1 unread", "Nouvelles de Boite, 1 non l
 const MANY: Text = Text("News from Boite, {} unread", "Nouvelles de Boite, {} non lues");
 const READ: Text = Text("Mark news as read", "Marquer les actus lues");
 const HIDDEN: Text = Text("Note hidden", "Note masquée");
-const DISMISS: Text = Text("Dismiss", "Ignorer");
 const MORE: Text = Text("Read more", "En savoir plus");
 const BLOCKED: Text = Text(
     "Your organization turned off update checks, so Boite does not fetch these messages.",

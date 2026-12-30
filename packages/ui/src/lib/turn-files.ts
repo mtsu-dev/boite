@@ -28,6 +28,8 @@ export interface FileCall { messageId: string; part: ToolPart }
 export interface TurnFilesData {
   files: TurnFile[];
   diffs: TurnDiff[];
+  /** The paths of the calls whose details are gone: how many lines they changed is not known. */
+  gone: string[];
   cwd: string;
   deferred: { messageId: string; toolId: string }[];
   /** Every call whose diff a visible preview must pin, including hydrated calls. */
@@ -53,7 +55,7 @@ export function answersByTurn(messages: readonly Message[]): Map<string, Message
 
 /** What a finished call's files and diffs are read from. */
 function snapshotOf({ messageId, part }: FileCall): unknown[] {
-  return [messageId, part.toolId, part.name, part.input, part.inputText, part.inputDeferred, part.documents, part.documentsDeferred];
+  return [messageId, part.toolId, part.name, part.input, part.inputText, part.inputDeferred, part.documents, part.documentsDeferred, part.gone];
 }
 
 function sameRow(row: readonly unknown[], before: readonly unknown[] | undefined): boolean {
@@ -95,6 +97,7 @@ export class TurnFileCache {
     const tools = calls.map(call => call.part);
     const named = ({ messageId, part }: FileCall) => ({ messageId, toolId: part.toolId });
     return { files: turnFiles(tools, cwd), diffs: turnDiffs(tools), cwd,
+      gone: tools.filter(part => part.gone === 'details').flatMap(part => touched(part).map(({ path }) => path)),
       deferred: calls.filter(({ part }) => part.inputDeferred || part.documentsDeferred).map(named), sources: calls.map(named) };
   }
 
@@ -181,8 +184,10 @@ function record(value: unknown): Record<string, unknown> | null {
 
 /** Every `(path, change)` one tool call reports, in the order it reports them. */
 function touched(part: ToolPart): { path: string; change: TurnFile['change'] }[] {
+  // The texts of a change that Boite no longer keeps are empty: that says nothing of the file.
+  const bare = part.documentsDeferred || part.gone === 'details';
   const diffs = (part.documents ?? []).flatMap((document) =>
-    document.kind === 'diff' ? [{ path: document.path, change: !part.documentsDeferred && document.oldText === '' ? ('created' as const) : ('changed' as const) }] : []
+    document.kind === 'diff' ? [{ path: document.path, change: !bare && document.oldText === '' ? ('created' as const) : ('changed' as const) }] : []
   );
   if (diffs.length > 0) return diffs;
   const fields = record(part.input);
@@ -247,7 +252,7 @@ export type TurnDiff = Extract<ToolDocument, { kind: 'diff' }>;
  */
 export function turnDiffs(parts: readonly MessagePart[]): TurnDiff[] {
   return parts.flatMap(part => {
-    if (part.type !== 'tool' || part.status !== 'done' || part.documentsDeferred) return [];
+    if (part.type !== 'tool' || part.status !== 'done' || part.documentsDeferred || part.gone === 'details') return [];
     const attached = (part.documents ?? []).filter((document): document is TurnDiff => document.kind === 'diff');
     if (attached.length || part.inputDeferred || typeof part.inputText === 'string') return attached;
     const change = describeTool(part.name, part.input).change;
@@ -265,8 +270,10 @@ export interface LineCounts {
  * keyed as `turnFiles` keys its rows: in `C:\w`, `src/a.ts` and `C:\w\src\a.ts`
  * are one file. A file with no diff document (a shell `rm`, a write the tool
  * did not draw) has no entry: its row shows no count rather than a false zero.
+ * Neither has one that a call among the `gone` changed, and then there is no
+ * count of all.
  */
-export function turnLineCounts(diffs: readonly TurnDiff[], cwd: string): { total: LineCounts; byPath: Map<string, LineCounts> } {
+export function turnLineCounts(diffs: readonly TurnDiff[], cwd: string, gone: readonly string[] = []): { total: LineCounts | null; byPath: Map<string, LineCounts> } {
   const byPath = new Map<string, LineCounts>();
   const total = { added: 0, removed: 0 };
   for (const doc of diffs) {
@@ -277,7 +284,8 @@ export function turnLineCounts(diffs: readonly TurnDiff[], cwd: string): { total
     total.added += added;
     total.removed += removed;
   }
-  return { total, byPath };
+  for (const path of gone) byPath.delete(fileKey(cwd, path));
+  return { total: diffs.length === 0 || gone.length > 0 ? null : total, byPath };
 }
 
 export function countsOf(counts: Map<string, LineCounts>, file: TurnFile): LineCounts | null {

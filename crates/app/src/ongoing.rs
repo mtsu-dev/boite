@@ -236,8 +236,9 @@ fn course(
         sheet.fill(ground, RADIUS_SM, theme.surface_2, Color32::TRANSPARENT);
         say(sheet, right + 8.0, middle, stands);
     }
-    for (nth, (mark, name, act)) in ways.into_iter().rev().enumerate() {
-        sheet.tool(set, pos2(width - 24.0 - nth as f32 * 40.0, middle), mark, name, act);
+    let of = (open.thread, kind == ActivityKind::Goal);
+    for (nth, way) in ways.into_iter().rev().enumerate() {
+        tasks::control(sheet, set, pos2(width - 24.0 - nth as f32 * 40.0, middle), way, of);
     }
     let left = 39.0;
     if waits {
@@ -256,7 +257,7 @@ fn course(
         sheet.size.y += 6.0;
     }
     // The loop takes the place of a goal that goes.
-    sheet.about(Id::unique(("course", open.thread, kind == ActivityKind::Goal)));
+    sheet.about(Id::unique(("course", of)));
 }
 
 /// Words from this point on, which are read aloud too: a mark is not.

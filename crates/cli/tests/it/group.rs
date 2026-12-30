@@ -6,8 +6,9 @@ mod phones;
 mod relay;
 
 use crate::{
-    core::{Core, Folder, soon, words},
+    core::{Core, Folder, commands, holds, soon, words},
     devices::{Phone, knock, refusal},
+    talk::said,
     team::spawn,
     workspace::fetch,
 };
@@ -25,6 +26,7 @@ use api::{
     permissions::Requested,
     settings,
     talk::{self, Changed, Check, Identity, ListContacts, Peer, Read, Search, SendParams, Trust, TrustParams, Untrust},
+    threads::Archive,
     turns::Finished,
 };
 use client::Client;
@@ -367,6 +369,33 @@ async fn an_agent_finds_the_subagents_of_another_machine() {
     let letter = json!({ "threadId": near.thread, "to": to.address(), "text": "Is it smooth?", "requestId": "1" });
     let sent = host.ask::<talk::Send>(letter).await.id;
     assert_eq!(settled(&mut host, &near, &sent).await["status"], "delivered");
+}
+
+/// No list has it any more, so the address that the search prints is all there is to read it by.
+#[tokio::test]
+async fn an_agent_reads_what_another_machine_put_away() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut host, mut guest) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (host_id, guest_id) = join(&mut host, &mut guest).await;
+    let near = End::new(&mut host, &folders[0], &host_id).await;
+    let far = End::new(&mut guest, &folders[1], &guest_id).await;
+    guest.ask::<Archive>(json!({ "threadId": far.thread, "onlyIfIdle": true })).await;
+    let line = format!("{guest_id}/{}  ", far.thread);
+    let find = commands(["threads find paint shed"]);
+    let told = said(&mut host, near.thread, &find).await;
+    assert!(!told.contains(&line), "nobody let it read there:\n{told}");
+
+    let peer = Peer { read_threads: Some(true), ..host.call::<Identity>(Empty {}).await };
+    guest.call::<Trust>(TrustParams { peer }).await;
+    let told = said(&mut host, near.thread, &find).await;
+    holds(&told, &[&line, "done: to read only"]);
+    let read = commands([format!("threads read {guest_id}/{}", far.thread)]);
+    holds(&said(&mut host, near.thread, &read).await, &["done: to read only", "I paint the shed"]);
+
+    // Typed without its machine, it may be at the one that does not answer.
+    guest.crash().await;
+    let read = commands([format!("threads read {}", far.thread)]);
+    holds(&said(&mut host, near.thread, &read).await, &["unavailable, so not searched: "]);
 }
 
 #[tokio::test]

@@ -48,13 +48,27 @@ fn a_person_plans_what_there_is_to_do() {
     let mut window = core.window();
     window.click("Plan it");
     window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    // What was asked says them too: its agent wrote them down once they have their title.
+    window.see("Agent tasks");
     window.see("Oil the chains");
     window.harness.get_by_role(Role::TextInput).focus();
     window.harness.step();
     window.harness.get_by_role(Role::TextInput).type_text("Paint the station");
     window.key(Modifiers::NONE, Key::Enter);
-    window.click("Confirm it is done: Paint the station");
-    window.see("Move back to open: Paint the station");
+    // What a press turns over keeps the keyboard, and the arrows go from one part to the next.
+    let is_on = |window: &Harness<App>, name: &str| {
+        window.query_by_role_and_label(Role::Button, name).is_some_and(|button| button.is_focused())
+    };
+    window.see("Confirm it is done: Paint the station");
+    window.harness.get_by_role_and_label(Role::Button, "Confirm it is done: Paint the station").focus();
+    window.harness.step();
+    window.key(Modifiers::NONE, Key::Enter);
+    window.until("its other name", |window| is_on(window, "Move back to open: Paint the station"));
+    window.harness.get_by_role_and_label(Role::Button, "Project todos").focus();
+    // The arrows are its own from the next frame on.
+    window.harness.run_steps(2);
+    window.key(Modifiers::NONE, Key::ArrowUp);
+    window.until("the part above", |window| is_on(window, "Agent tasks"));
     window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
     window.gone("Hide the panel");
 }
@@ -93,19 +107,17 @@ fn a_person_reads_what_two_agents_wrote_and_what_runs() {
     // What it runs goes on until the person answers.
     core.rests(bikes);
     core.does::<turns::Start>(json!({ "threadId": bikes, "prompt": "/run boite secret ask KEY --why to_look" }));
-    window.until("its row", |window| {
-        let rows = window.query_all_by_role(Role::Button);
-        rows.filter_map(|row| row.accesskit_node().label())
-            .any(|line| line.contains("live") && line.contains("secret ask KEY"))
-    });
+    // The rail of the prompts says it too, on a button.
+    let is_its = |row: &egui_kittest::Node, runs: bool| {
+        let line = row.accesskit_node().label().unwrap_or_default();
+        line.contains("secret ask KEY") && !line.starts_with("Go to message") && line.contains("live") == runs
+    };
+    window.until("its row", |window| window.query_all_by_role(Role::Button).any(|row| is_its(&row, true)));
     window.click("Decline");
-    window.until("its end", |window| {
-        let rows = window.query_all_by_role(Role::Button);
-        rows.filter_map(|row| row.accesskit_node().label())
-            .any(|line| !line.contains("live") && line.contains("secret ask KEY"))
-    });
+    window.until("its end", |window| window.query_all_by_role(Role::Button).any(|row| is_its(&row, false)));
     // How they are followed is said, and why some may be missing.
-    window.click(if cfg!(windows) { "All child processes tracked" } else { "Limited process tracking" });
+    let tracked = if cfg!(windows) { "All child processes tracked" } else { "Limited process tracking" };
+    window.click(tracked);
     window.see("this conversation launches");
 }
 

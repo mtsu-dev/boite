@@ -11,7 +11,7 @@ use api::{
     ThreadId,
     files::{AgentDiff, Changed},
     git::{GitChange, GitChangeStatus},
-    messages::{Document, Tool},
+    messages::{Document, Gone, Tool},
     steps::Deed,
 };
 use serde_json::Value;
@@ -46,8 +46,18 @@ fn edits(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<BTreeMap<Str
     Ok(edits)
 }
 
-/// The files that a call names, and what it did to each. Some agents show what changed, others say it in the input.
+/// The files that a call names, and what it did to each.
 fn of(call: Tool) -> Vec<(String, Edit)> {
+    let is_gone = call.gone == Some(Gone::Details);
+    let mut edits = told(call);
+    if is_gone {
+        edits.iter_mut().for_each(|(_, edit)| *edit = Edit::Unknown);
+    }
+    edits
+}
+
+/// The same as the call tells it. Some agents show what changed, others say it in the input.
+fn told(call: Tool) -> Vec<(String, Edit)> {
     let everywhere = call.input["replace_all"] == true;
     let edit = |document| match document {
         Document::Diff { path, old_text, .. } if old_text.is_empty() => Some((path, Edit::Write)),
@@ -321,6 +331,10 @@ mod tests {
             let wanted: Vec<_> = wanted.map(|edit| ("a".to_string(), edit)).into_iter().collect();
             assert_eq!(call(name, input), wanted, "{name}");
         }
+        // The start of a text is not what was there.
+        let input = json!({ "path": "a", "old_string": "p", "new_string": "q" });
+        let cut = Tool { name: "edit".into(), input, gone: Some(Gone::Details), ..Tool::default() };
+        assert_eq!(of(cut), [("a".to_string(), Edit::Unknown)]);
     }
 
     #[test]

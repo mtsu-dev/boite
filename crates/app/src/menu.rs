@@ -324,17 +324,6 @@ pub fn keyed(ui: &mut Ui, set: &Setter, mark: char, name: &str, key: &str) -> bo
     line.clicked()
 }
 
-/// One line of a list that is counted.
-pub fn numbered(ui: &mut Ui, set: &Setter, number: usize, name: &str) -> bool {
-    let line = line(ui, set, None, name, None);
-    let number = crate::sheet::meta(set, number.to_string(), set.theme.subtle);
-    ui.painter().galley(line.rect.left_center() + vec2(20.0, 0.0) - number.size() / 2.0, number, set.theme.subtle);
-    if line.clicked() {
-        ui.close();
-    }
-    line.clicked()
-}
-
 /// A line that is on or off, with what it does under its name.
 pub fn choice(ui: &mut Ui, set: &Setter, on: bool, name: &str, about: Option<&str>) -> bool {
     let line = lines(ui, set, (on.then_some(icon::CHECK), None, set.theme.foreground), name, about, 0.0);

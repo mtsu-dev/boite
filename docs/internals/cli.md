@@ -704,7 +704,9 @@ directory: one finished or past the directory's cap included, never another
 machine's thread of the same id. `threads read` reads a finished thread under
 the same project and settings rules as a live one, on this machine or on
 another that lets this one read its conversations; a message to it is still
-refused.
+refused. `threads find` names those that are done, archived or deleted too, and
+`threads read` opens them by the address it prints: the bare id for this
+machine, `<core-id>/<thread-id>` for another one.
 
 With `boite send`, `--wait` waits for a coordination reply and `--timeout`
 limits that wait in seconds. Delegation and mochi steering return immediately.

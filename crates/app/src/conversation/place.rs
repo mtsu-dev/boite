@@ -1,5 +1,7 @@
 //! Where a person is in a conversation, and which items are then in view.
 
+use crate::theme::FRAME_GAP;
+
 /// Where a person is in the conversation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum Place {
@@ -8,6 +10,12 @@ pub(super) enum Place {
     End,
     /// This item has its top there, from the top of the view.
     At(usize, f32),
+}
+
+/// The item at the top of those in view. Whoever went to one has a little of what is before it over it.
+pub(super) fn top(seen: &[(usize, f32)]) -> usize {
+    let above = seen.iter().take_while(|(_, top)| *top < FRAME_GAP + 1.0).last();
+    above.or(seen.first()).map_or(0, |(item, _)| *item)
 }
 
 /// Which items are in view, and where their tops are. `place` moves by `moved` and stays within what there is.
@@ -87,6 +95,15 @@ mod tests {
         place = Place::At(item + 2, top);
         let older = seen(&mut place, 0.0, &[50.0, 50.0, 80.0, 900.0]);
         assert_eq!(older, [(2, -40.0), (3, 40.0)], "older messages came");
+    }
+
+    #[test]
+    fn who_went_to_a_message_reads_that_one() {
+        for item in 0..4 {
+            let all = seen(&mut Place::At(item, FRAME_GAP), 0.0, &[60.0, 60.0, 60.0, 60.0, 900.0]);
+            assert_eq!(top(&all), item, "{all:?}");
+        }
+        assert_eq!(top(&seen(&mut Place::At(1, 30.0), 0.0, &[60.0, 60.0, 900.0])), 0);
     }
 
     #[test]
