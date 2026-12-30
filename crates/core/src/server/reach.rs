@@ -33,7 +33,8 @@ use tokio::{
 
 /// How long to wait after something the system refused.
 const BREATH: Duration = Duration::from_secs(1);
-const SLOW: Duration = Duration::from_secs(3);
+/// How long whoever needs the doors of a group waits for them: a firewall is asked first, by a slow program.
+const SLOW: Duration = Duration::from_secs(10);
 /// How long what the firewall and the tailnet said is good for.
 const AGAIN: Duration = Duration::from_mins(2);
 
@@ -200,10 +201,19 @@ pub async fn follow(server: &'static Server, is_told: bool) {
     let mut asked = JoinSet::new();
     loop {
         // Several addresses change together.
-        while network.changed().now_or_never().is_some_and(|change| change.is_ok()) {}
+        while let Some(Ok(stayed)) = network.changed().now_or_never() {
+            app.reach.gate.close(&stayed);
+            (asked, told) = (JoinSet::new(), None);
+        }
         let addresses: BTreeSet<IpAddr> = network.now().collect();
         let is_grouped = group::is_in(app) || group::is_entering(app);
         let is_group = is_grouped && !policy::forbids(Rule::NetworkGroups);
+        // What the firewall says decides on the doors: until then the others keep the addresses they know. An answer
+        // that comes while the doors are set is for the next turn.
+        let is_asked = !is_group || only.is_some() || app.reach.gate.is_asked();
+        if !is_asked {
+            app.reach.grouped.send_replace(false);
+        }
         let mut open = wanted(app, only, is_group);
         if only.is_none() {
             let near = near(app).await;
@@ -217,6 +227,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
         }
         order::by_key(&mut open, |(address, leads)| (is_group && *leads != Leads::Tailnet, rank(address)));
         let now = Some((addresses, open));
+        let mut is_news = false;
         if now != told {
             let (addresses, open) = now.as_ref().expect("it was just read");
             app.reach.open.lock().clone_from(open);
@@ -227,17 +238,17 @@ pub async fn follow(server: &'static Server, is_told: bool) {
                 contacts::moved(app);
             }
             told = now;
-            if is_group && asked.is_empty() {
-                asked.spawn(ask(app));
-            }
+            is_news = true;
         }
-        app.reach.grouped.send_replace(is_grouped);
+        if is_group && (is_news || !is_asked) && asked.is_empty() {
+            asked.spawn(ask(app));
+        }
+        app.reach.grouped.send_replace(is_grouped && is_asked);
         group::moved(app);
         tokio::select! {
             change = network.changed() => {
-                app.reach.gate.close();
-                asked = JoinSet::new();
-                told = None;
+                app.reach.gate.close(change.as_ref().unwrap_or(&BTreeSet::new()));
+                (asked, told) = (JoinSet::new(), None);
                 if let Err(error) = change {
                     log!("network: {error}");
                     sleep(BREATH).await;
