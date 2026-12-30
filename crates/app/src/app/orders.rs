@@ -137,6 +137,8 @@ pub enum Order {
     Profile(Profile),
     /// Opens a conversation at one of its messages.
     Read(ThreadId, MessageId),
+    /// Asks once more for the conversation on screen, which could not be read.
+    Reopen(ThreadId),
     /// Asks for the conversations of a project that were put away, or for those of all.
     PutAway(Option<ProjectId>),
     /// Asks what every mochi has in hand, once the list shows it.
@@ -250,12 +252,13 @@ impl App {
     /// Does what a person asked for, unless what it is about went away.
     pub(super) fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
         match order {
-            Order::Show(to) => self.visit(self.vacant(to)),
+            Order::Show(to) => self.head(self.holder(to), self.vacant(to)),
+            Order::Reopen(thread) => self.reopen(thread),
             Order::Tab(wish) => self.tab(ctx, wish),
             Order::Draft(wish) => self.draft(wish)?,
             Order::Cold(wish) => self.cold(ctx, wish)?,
             Order::Read(thread, message) => {
-                self.visit(Shown::Thread(thread));
+                self.head(self.holder(Shown::Thread(thread)), Shown::Thread(thread));
                 self.timeline.goal = Some(message);
             }
             Order::Run(id) => self.run(ctx, &id)?,

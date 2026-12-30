@@ -47,6 +47,7 @@ const STEP: f32 = 40.0;
 const NEAR: usize = 8;
 
 pub use marks::Reading;
+pub use opening::NotOpened;
 
 /// What has the keyboard when it comes to what was said.
 pub fn landing() -> Id {
@@ -105,6 +106,8 @@ pub struct Timeline {
     marks: Marks,
     /// The conversation that was not there the last time, and since when.
     waits: Option<(ThreadId, f64)>,
+    /// The conversation that could not be read, and why.
+    pub refused: Option<(ThreadId, NotOpened)>,
     unread: Unread,
     /// The last message of the frame before, and those that came since a moment ago, which rise into their place.
     last: Option<MessageId>,

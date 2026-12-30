@@ -7,6 +7,7 @@ use crate::{
     app::{Order, Shown, Step},
     back::Prompt,
     composer::cold,
+    conversation::NotOpened,
     desk::away::Away,
     drafts,
     export::Export,
@@ -155,6 +156,10 @@ pub enum News {
     Team(ThreadId, Box<Team>),
     /// A conversation is gone, and whether that is for good.
     ThreadGone(ThreadId, bool),
+    /// A conversation could not be read, and why.
+    NotOpened(ThreadId, NotOpened),
+    /// A machine beside the one in front has it.
+    Elsewhere(ThreadId),
     /// A conversation that is read to be exported, and the message before which it goes on, until there is none.
     Exported(Box<Export>, Option<MessageId>),
     /// What is written and not sent in some conversations, and the last of them when there are others.
