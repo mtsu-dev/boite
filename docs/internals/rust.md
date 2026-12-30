@@ -1377,6 +1377,11 @@ The window is a program of its computer (`app/src/desk/`):
 - `bar.rs` draws the bar with its buttons. Closing hides the window only while
   something shows its icon beside the clock (`tray.rs`): on Linux that is asked
   of the desktop over D-Bus, without GTK.
+- Wayland has no request that hides a window, and winit does nothing there.
+  `vendor/winit` is winit with one: it takes the picture off the surface, and to
+  show again it asks the compositor for a place as a new window does
+  (`window/state/presence.rs`). One that starts at sign-in is hidden before its
+  first frame, so nobody sees it come and go.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.

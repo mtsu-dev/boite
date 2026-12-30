@@ -13,7 +13,10 @@ mod shade;
 mod tray;
 
 use super::{Core, STUCK, Window, program};
-use app::{App, Desk, Words, desk::login};
+use app::{
+    App, Desk, Words,
+    desk::{Wish, login},
+};
 use egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::Value;
@@ -24,7 +27,11 @@ use std::{
     net::{TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{Receiver, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::{Receiver, channel},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -277,6 +284,30 @@ fn said(window: &Window, part: &str) -> String {
     let node = window.harness.query_all_by_label_contains(part).next().unwrap();
     let node = egui_kittest::kittest::NodeT::accesskit_node(&node);
     node.value().or_else(|| node.label()).unwrap()
+}
+
+/// Under Wayland nothing is drawn of one that waits, so that its first frame is the one it was asked for.
+#[test]
+fn one_that_starts_by_itself_hides_with_its_first_frame_unless_it_was_asked_for_by_then() {
+    for asked in [false, true] {
+        let folder = Folder::new(if asked { "asked" } else { "alone" });
+        let (desk, hid) = (Desk { alone: true, ..Desk::plain(folder.data()) }, Arc::new(AtomicBool::new(false)));
+        let hides = hid.clone();
+        let harness = Harness::<App>::builder().build_eframe(|cc| {
+            let hides = move |ui: &mut egui::Ui| {
+                let does = ui.ctx().viewport(|window| window.commands.contains(&ViewportCommand::Visible(false)));
+                hides.fetch_or(does, Relaxed);
+            };
+            cc.egui_ctx.on_end_pass("hides", Arc::new(hides));
+            let app = App::on(&cc.egui_ctx, desk, Words::of("en")).unwrap();
+            if asked {
+                app.wished(Wish::Show);
+            }
+            app
+        });
+        assert_eq!(hid.load(Relaxed), !asked, "asked for: {asked}");
+        drop(harness);
+    }
 }
 
 #[test]
