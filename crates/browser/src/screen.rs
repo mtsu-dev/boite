@@ -60,13 +60,15 @@ impl Picture {
     }
 
     /// Whether it shows a page of that size. Chrome goes back to the size of its window when it shows another tab, and
-    /// says the size that a page has as the picture leaves, which can have another shape than what is in it.
-    fn is_of(&self, size: Option<(u32, u32)>) -> bool {
+    /// says the size that a page has as the picture leaves, which can have another shape than what is in it. Or the page
+    /// is in it, shrunk into that window: such a picture is narrower than both the page and `least`, what was asked.
+    fn is_of(&self, size: Option<(u32, u32)>, least: u32) -> bool {
         let (width, height) = (f64::from(self.width), f64::from(self.height));
         let is_whole = size_of(&self.jpeg).is_none_or(|(wide, high)| {
             let ratio = height / width;
             // Each side of a smaller one is rounded.
-            (f64::from(high) - f64::from(wide) * ratio).abs() <= 1.0 + ratio
+            let least = f64::from(least).min(width).min(f64::from(TALLEST) / ratio);
+            (f64::from(high) - f64::from(wide) * ratio).abs() <= 1.0 + ratio && f64::from(wide) + 1.0 >= least
         });
         is_whole && size.is_none_or(|size| size == (self.width, self.height))
     }
@@ -235,7 +237,9 @@ impl Screen {
             if self.on_their_way.fetch_add(1, Relaxed) > 0 || self.motion.is_on {
                 self.again = Some(at + RESTS);
             }
-            let was_off = std::mem::replace(&mut self.is_off, !picture.is_of(self.look.tab.page().size));
+            // What the desktop app shows of a view is not known here.
+            let least = if self.look.tab.is_hosted { 0 } else { moving_width(self.width) };
+            let was_off = std::mem::replace(&mut self.is_off, !picture.is_of(self.look.tab.page().size, least));
             if self.is_off {
                 if !was_off {
                     self.look.tab.hold_size();
@@ -319,6 +323,21 @@ mod tests {
     use super::*;
     use crate::wire::Wire;
     use tokio::{sync::mpsc::unbounded_channel, time::timeout};
+
+    /// Chrome shrinks the page into the window that it had, and says the size of the page.
+    #[test]
+    fn a_picture_smaller_than_what_was_asked_is_not_of_the_page() {
+        let is_of = |(wide, high): (u16, u16), (width, height), least| {
+            let ([w, x], [h, y]) = (wide.to_be_bytes(), high.to_be_bytes());
+            let jpeg = vec![0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, h, y, w, x, 3, 0];
+            Picture::still(jpeg, width, height).is_of(Some((width, height)), least)
+        };
+        assert!(!is_of((111, 200), (780, 1400), 390));
+        assert!(is_of((390, 700), (780, 1400), 390));
+        // No wider than the page, on any screen, and no taller than any picture.
+        assert!(is_of((780, 1400), (780, 1400), 1280) && is_of((1280, 2297), (780, 1400), 1280));
+        assert!(is_of((216, 4320), (400, 8000), 390));
+    }
 
     /// Around a change of size, and once Chrome showed another tab.
     #[tokio::test]

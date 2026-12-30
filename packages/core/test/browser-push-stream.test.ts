@@ -340,6 +340,8 @@ test('a pulled frame waits past the pictures of another shape than the surface C
     await until(() => sized.length === 1);
     await Bun.sleep(20);
     draw(492, 274);
+    // The page shrunk into that window, in its own shape.
+    draw(185, 274);
     await Bun.sleep(20);
     expect(answered).toBe(false);
     draw(492, 729);
@@ -350,7 +352,7 @@ test('a pulled frame waits past the pictures of another shape than the surface C
   } finally { drive.dropTab('tab'); }
 });
 
-test('a picture of another shape than the surface Chromium announces is not shown: the page is sized again and a still follows', async () => {
+test.each([['of another shape', 492], ['much smaller', 185]])('a picture %s than the surface Chromium announces is not shown: the page is sized again and a still follows', async (_kind, width) => {
   const { drive, connection, viewport, sized, draw } = fittedPage(), shown: string[] = [];
   const answer = drive.remoteStream({ threadId: 'thread', tabId: 'tab', maxWidth: 492 }, connection);
   if (!('path' in answer)) throw new Error('expected a stream');
@@ -365,7 +367,7 @@ test('a picture of another shape than the surface Chromium announces is not show
     expect(shown).toEqual(['still', '492x729']);
     // Past the still that settles a burst: the one that comes now is the repair's.
     await Bun.sleep(SCREENCAST_SETTLE_MS + 50);
-    draw(492, 274);
+    draw(width, 274);
     await until(() => shown.length === 3);
     expect(shown).toEqual(['still', '492x729', 'still']);
     expect(sized).toEqual([expect.objectContaining(viewport)]);

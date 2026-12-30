@@ -8,7 +8,7 @@
  * full still once the page rests; and one picture on the wire at a time, with
  * only the newest waiting behind it.
  */
-import { screencastSurface, type StreamCdp, type Surface } from './frames.ts';
+import { MAX_HEIGHT, screencastSurface, type StreamCdp, type Surface } from './frames.ts';
 import { renderScale } from './chromium.ts';
 import { jpegSize, shrunkJpeg } from './shrink.ts';
 
@@ -42,7 +42,6 @@ export const VIEWER_OUTPUT_LIMIT = 64;
 export const DEFAULT_QUALITY = 70;
 /** The widest and tallest picture when the viewer names no width. */
 export const DEFAULT_MAX_WIDTH = 1280;
-const MAX_HEIGHT = 4320;
 /** A viewer whose socket holds more than this unsent is disconnected. */
 export const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 /** After a change of document or size, the still that shows it is taken this long after the last one. */
@@ -171,7 +170,7 @@ export class PushStream {
     let acked = false;
     const jpeg = Buffer.from(frame.data, 'base64');
     this.#push({
-      surface: screencastSurface(frame, jpeg),
+      surface: screencastSurface(frame, jpeg, this.#options.maxWidth * motionScale(this.#options.maxWidth)),
       jpeg,
       ack: () => {
         if (acked) return;
