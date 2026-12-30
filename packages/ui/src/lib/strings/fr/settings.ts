@@ -391,8 +391,8 @@ export const fr: Translation = {
       keep: 'Garder les conversations',
       choices: { persistent: 'Données persistantes', 'thirty-days': '30 jours' },
       effects: {
-        persistent: 'Ce qui a été dit n\'est jamais effacé tout seul.',
-        'thirty-days': 'Une conversation terminée est supprimée après 30 jours, reste récupérable 30 jours de plus, puis est effacée.',
+        persistent: 'Ce qui a été dit n\'est jamais effacé tout seul. Les images et le détail des étapes partent après 7 jours.',
+        'thirty-days': 'Une conversation terminée est supprimée après 30 jours, reste récupérable 30 jours de plus, puis est effacée. Les images et le détail des étapes partent après 7 jours.',
       },
     },
     worktrees: {

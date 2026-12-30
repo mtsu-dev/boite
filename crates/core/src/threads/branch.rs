@@ -207,6 +207,8 @@ fn taken_out(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Res
 fn put_back(tx: &mut Tx, point: PointParams, files: Files) -> Result<Unrewound> {
     let (thread_id, kept) = (point.thread_id, taken_out(tx, point)?);
     messages::move_from(tx, kept.under, 0, thread_id)?;
+    // It was not there if the conversation was gone through meanwhile.
+    messages::came_late(tx, thread_id)?;
     goals::give_back(tx, thread_id, kept.activity)?;
     tx.edit(thread_id, |thread: &mut Thread| thread.move_note = kept.move_note)?;
     go_on(tx, thread_id, (kept.session_id, kept.session_resume_at), (kept.context, kept.prompt_cache))?;

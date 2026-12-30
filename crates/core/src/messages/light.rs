@@ -232,7 +232,7 @@ fn size(document: &Document) -> usize {
 }
 
 /// Keeps what names the document.
-fn empty(document: &mut Document) {
+pub fn empty(document: &mut Document) {
     match document {
         Document::Diff { old_text, new_text, .. } => (old_text.clear(), new_text.clear()).0,
         Document::Markdown { text, .. } => text.clear(),
@@ -273,7 +273,7 @@ fn start(text: &str, limit: usize) -> &str {
 }
 
 /// What a reasoning is about: its last heading, or the first sentence of its last paragraph.
-fn title(text: &str) -> Option<String> {
+pub fn title(text: &str) -> Option<String> {
     let heading = |line: &str| line.trim().strip_prefix("**")?.strip_suffix("**").map(|words| words.trim().to_string());
     let found = text.lines().rev().find_map(heading).filter(|words| !words.is_empty() && !words.contains('*'));
     let found = found.or_else(|| {

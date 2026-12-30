@@ -1,9 +1,15 @@
 //! What is in the trash of the Boite before this one stays in its journal until somebody asks for it.
 
-use super::{Before, next::all_here, work::started_a_run};
-use crate::core::{Core, Folder, soon};
+use super::{
+    Before,
+    next::{MINUTE, all_here},
+    work::started_a_run,
+};
+use crate::core::{Core, Folder, soon, tools};
 use api::{
-    Empty, ThreadId, Time, projects,
+    Empty, ThreadId, Time,
+    messages::Gone,
+    projects,
     pulls::{Linked, LookParams},
     talk,
     threads::{AboutParams, ThreadParams},
@@ -95,6 +101,39 @@ async fn what_was_in_the_trash_when_a_person_turned_to_thirty_days_there_stays()
     let core = Core::start(&folder).await;
     all_here(&folder).await;
     assert_eq!(in_the_trash(&core).await, 2);
+    core.stop().await;
+}
+
+/// By then others that are newer were gone through.
+#[tokio::test]
+async fn what_nobody_reads_any_more_of_one_that_is_taken_out_leaves() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, ..] = four(&before);
+    let call = json!({ "type": "tool", "toolId": "t", "name": "Read", "input": {}, "output": "read ".repeat(200),
+        "status": "done" });
+    let its_call = "UPDATE messages SET parts = ?1 WHERE thread_id = ?2";
+    before.db.execute(its_call, params![json!([call]).to_string(), deleted.to_string()]).unwrap();
+    let ended = "UPDATE turns SET finished_at = ?1 - (thread_id = ?2)";
+    let week = Time::now().0 - 8 * 24 * 60 * MINUTE;
+    before.db.execute(ended, params![week, deleted.to_string()]).unwrap();
+    // One that no conversation has any more counts for what it used, and has no name.
+    let used = "INSERT INTO removed_turn_usage SELECT ?1, 'echo', NULL, usage, 0 FROM turns LIMIT 1";
+    before.db.execute(used, [week]).unwrap();
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    let journal = folder.journal();
+    let week = "SELECT count(*) FROM documents WHERE id = 'faded/turns' AND data ->> 'week' > 0";
+    core.stop().await;
+    journal.execute("UPDATE timers SET at = 0", []).unwrap();
+    let core = Core::start(&folder).await;
+    let is_through = || journal.query_row(week, [], |row| row.get::<_, i64>(0)).unwrap() == 1;
+    soon("the others are gone through", async || is_through()).await;
+
+    restore(&core, deleted).await;
+    let gone = async || tools(core.parts(deleted).await).iter().map(|call| call.gone).collect::<Vec<_>>();
+    soon("what its call read leaves", async || gone().await == [Some(Gone::Details)]).await;
     core.stop().await;
 }
 

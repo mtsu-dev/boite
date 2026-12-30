@@ -5,7 +5,7 @@ use super::{
     Old,
     marks::{WORDS, came, mark, moved},
 };
-use crate::error::Result;
+use crate::{error::Result, messages};
 use api::{Time, threads::Thread, turns::TurnStatus};
 
 impl Old {
@@ -26,6 +26,7 @@ impl Old {
         }
         self.app.write(|tx| {
             self.turns_in(tx, &turns)?;
+            messages::came_late(tx, id)?;
             if said.is_some() {
                 tx.edit(id, |here: &mut Thread| {
                     here.last_user_message_at = here.last_user_message_at.max(said);

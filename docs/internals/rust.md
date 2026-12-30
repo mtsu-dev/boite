@@ -406,6 +406,25 @@ the document (`schema.sql`).
   words after it, which can be hundreds of megabytes. The document
   `leaving/<id>` says so until the last of them is gone, for the core after one
   that stops in between.
+- What nobody reads again leaves a conversation that stays (`messages/fade/`),
+  looked for every hour too. An hour after a turn, the pictures that its calls
+  gave; a week after it, the outputs and thoughts over 256 bytes, all but the
+  start of long inputs, the texts of the documents, and the pictures and videos
+  of the messages. `left.rs` has the rules: what was said stays, and so do the
+  words of a call that failed, that a person made, that gave work to an agent
+  (`boite send` in a shell too), or that asked, planned or wrote something.
+  Each part keeps its row, which says what is `gone`, and the index of words is
+  not told of it (`store/words.sql`): it never forgets what it is told anew,
+  and goes past it in each search for a word that few have said. The document
+  `faded/turns` says how far the turns were gone through, in the order they
+  ended in, and `late/<id>` names a conversation some of which came in since:
+  from an older Boite, from the files of an agent, as a copy, or back from an
+  undo. A file leaves the disk once the log that no longer names it is there
+  for sure, and nothing leaves before a new version is sure to stay
+  (`Store::kept`): one that fails takes its changes back. A change takes at
+  most 64 parts, or 1 MB of what was there, and the next one waits for as long
+  as it took, so whoever uses Boite meanwhile waits for one of them at most.
+  The log goes into the file every 4 MB.
 - Somebody who uses Boite all day has 14,500 conversations and 250,000 parts. So
   nothing opens each row to count, to search or to find what a start goes on
   with: an index has the answer (`indexes.sql`). Where SQLite would take another
@@ -426,8 +445,11 @@ the document (`schema.sql`).
   of a year 1,270 and 171, the conversations of one project 563 and 28. With the
   file in memory, putting a conversation away took 146 ms and takes 3.4.
 - What is erased leaves room in the file, which the next records take. Past 16 MB
-  of it the file gives the rest back to the disk, a piece at a time, on the
-  thread that empties the log.
+  of it the file gives the rest back to the disk as the log is emptied, for 10 ms
+  at a time, and leaves the journal to others for as long. To give one page back
+  SQLite goes through the list of all that are unused: with 1.2 million of them
+  that takes 4 ms a page. So whoever erases much gives it back every few MB
+  (`Store::flush`), and the list stays short.
 - What the journal costs the disk is what it writes twice: a change goes to the
   log, and the log moves into the file. A page that changes with every step of an
   agent would move there every other second, so the log moves after 30 s, or once
