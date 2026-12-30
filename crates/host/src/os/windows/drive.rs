@@ -66,17 +66,27 @@ mod tests {
         command
     }
 
-    #[tokio::test]
-    async fn a_browser_that_nobody_ended_ends_with_who_drives_it() {
+    /// A browser that goes on for so many seconds, and whether it still runs `within` a time of nobody driving it.
+    async fn outlives(seconds: u8, is_closing: bool, within: Duration) -> bool {
         let mut command = Command::new("cmd");
         // It takes the words of a browser for a remark.
-        command.args(["/d", "/c", "ping -n 30 127.0.0.1 >nul & rem"]);
+        command.args(["/d", "/c", &format!("ping -n {} 127.0.0.1 >nul & rem", seconds + 1)]);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut browser = drive(command).unwrap();
+        browser.is_closing = is_closing;
         let mut errors = browser.child.stderr.take().unwrap();
         drop(browser);
-        let over = timeout(Duration::from_secs(10), errors.read_to_end(&mut vec![])).await;
-        assert!(over.is_ok(), "it still runs");
+        timeout(within, errors.read_to_end(&mut vec![])).await.is_err()
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_nobody_ended_ends_with_who_drives_it() {
+        assert!(!outlives(30, false, Duration::from_secs(10)).await, "it still runs");
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_closes_has_the_time_to() {
+        assert!(outlives(4, true, Duration::from_secs(1)).await, "it was cut");
     }
 
     #[tokio::test]
