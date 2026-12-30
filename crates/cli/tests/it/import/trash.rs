@@ -1,4 +1,4 @@
-//! What is in the trash of the Boite before this one stays in its journal until somebody asks for it.
+//! What is in the trash of the Boite before this one comes behind all the rest, or when somebody asks for it.
 
 use super::{
     Before,
@@ -18,7 +18,10 @@ use api::{
 };
 use rusqlite::params;
 use serde_json::json;
-use std::fs;
+use std::{fmt::Display, fs};
+
+/// How much more is said in one that takes a while.
+const MUCH: i64 = 4000;
 
 /// How many messages and turns of each of these are in the journal of this core.
 fn here<const N: usize>(folder: &Folder, threads: [ThreadId; N]) -> [(i64, i64); N] {
@@ -28,6 +31,41 @@ fn here<const N: usize>(folder: &Folder, threads: [ThreadId; N]) -> [(i64, i64);
         journal.query_row(&sql, [thread.to_string()], |row| row.get(0)).unwrap()
     };
     threads.map(|thread| (count("messages", thread), count("turns", thread)))
+}
+
+/// As a core leaves it that ends before the words of these come.
+fn asleep(folder: &Folder, threads: &[ThreadId]) {
+    for thread in threads {
+        let journal = folder.journal();
+        journal.execute("DELETE FROM messages WHERE thread = ?1", [thread.to_string()]).unwrap();
+        let mark = "UPDATE documents SET data = '1' WHERE id = 'imported:' || ?1";
+        assert_eq!(journal.execute(mark, [thread.to_string()]).unwrap(), 1);
+    }
+}
+
+/// Whether others may find and read a conversation, once its words are here.
+fn mode(folder: &Folder, thread: ThreadId) -> Option<String> {
+    let mode = "SELECT data ->> '$.config.mode' FROM documents WHERE id = 'talk/' || ?1";
+    folder.journal().query_row(mode, [thread.to_string()], |row| row.get(0)).ok()
+}
+
+/// How far a conversation or another thing is that comes in.
+fn mark(folder: &Folder, what: impl Display) -> i64 {
+    let mark = "SELECT CAST(data AS INTEGER) FROM documents WHERE id = 'imported:' || ?1";
+    folder.journal().query_row(mark, [what.to_string()], |row| row.get(0)).unwrap()
+}
+
+/// So much was said in a conversation that its words take a while to come.
+fn say_much(before: &Before, thread: ThreadId) {
+    let more = "WITH RECURSIVE more (n) AS (SELECT 1001 UNION ALL SELECT n + 1 FROM more WHERE n < 1000 + ?1)
+        INSERT INTO messages SELECT printf('msg_%020d', n), thread_id, turn_id, role, parts, state, n
+        FROM more, messages WHERE thread_id = ?2";
+    before.db.execute(more, params![MUCH, thread.to_string()]).unwrap();
+}
+
+/// Waits until these have their words, on the list or not.
+async fn words_of<const N: usize>(folder: &Folder, threads: [ThreadId; N]) {
+    soon("their words come by themselves", async || here(folder, threads) == [(1, 1); N]).await;
 }
 
 async fn restore(core: &Core, thread: ThreadId) {
@@ -56,35 +94,43 @@ fn four(before: &Before) -> [ThreadId; 4] {
 }
 
 #[tokio::test]
-async fn what_is_in_the_trash_comes_when_somebody_takes_it_out() {
+async fn what_is_in_the_trash_comes_behind_the_rest() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let [lives, deleted, helper, old] = four(&before);
+    let shut = json!({ "mode": "off", "resources": "", "remote": false, "paused": false });
+    before.keep(&format!("coordination:{helper}"), &shut);
     let journal = before.left();
 
     let mut core = Core::start(&folder).await;
     all_here(&folder).await;
     for _ in 0..2 {
-        let words = here(&folder, [lives, deleted, helper, old]);
-        assert_eq!(words, [(1, 1), (0, 1), (0, 1), (0, 0)], "their words stay there");
+        words_of(&folder, [lives, deleted, helper]).await;
+        assert_eq!(here(&folder, [old]), [(0, 0)]);
         assert_eq!(in_the_trash(&core).await, 1, "the one from long ago is forgotten");
+        soon("whoever looks for these words may read them, or not, as it was there", async || {
+            [deleted, helper].map(|id| mode(&folder, id)) == ["brief", "off"].map(|mode| Some(mode.into()))
+        })
+        .await;
+        let found = core.ask::<talk::Search>(json!({ "threadId": lives, "query": "words" })).await.matches;
+        let found = found.into_iter().map(|one| (one.contact.thread_id.thread().unwrap(), one.contact.away));
+        assert_eq!(found.collect::<Vec<_>>(), [(deleted, Some(talk::Away::Deleted))]);
         let used = core.call::<usage::Get>(AboutParams::default()).await.total.input_tokens;
         assert_eq!(used, 400, "what each of them used was used all the same");
         core.stop().await;
         core = Core::start(&folder).await;
     }
 
+    core.stop().await;
+    assert!(fs::read(folder.data().join("journal.db")).unwrap() == journal);
+    // By now nobody needs that journal.
+    fs::remove_file(folder.data().join("journal.db")).unwrap();
+    let mut core = Core::start(&folder).await;
     restore(&core, deleted).await;
     for (thread, words) in [(deleted, "words of 2"), (helper, "words of 3")] {
         assert_eq!(core.last_words(thread).await, words);
     }
     core.turn(deleted, "and more").await;
-    core.stop().await;
-    assert!(fs::read(folder.data().join("journal.db")).unwrap() == journal);
-    // By now nobody needs that journal.
-    fs::remove_file(folder.data().join("journal.db")).unwrap();
-    let core = Core::start(&folder).await;
-    assert_eq!(core.last_words(helper).await, "words of 3");
     let used = core.call::<usage::Get>(AboutParams::default()).await.total.input_tokens;
     assert!((400..500).contains(&used), "each turn once: {used}");
     core.stop().await;
@@ -104,16 +150,18 @@ async fn what_was_in_the_trash_when_a_person_turned_to_thirty_days_there_stays()
     core.stop().await;
 }
 
-/// By then others that are newer were gone through.
+/// By then others that are newer were gone through. It never takes the room of what nobody reads.
 #[tokio::test]
-async fn what_nobody_reads_any_more_of_one_that_is_taken_out_leaves() {
+async fn what_nobody_reads_any_more_of_one_in_the_trash_never_comes() {
     let folder = Folder::new();
     let before = Before::in_place(&folder);
     let [_, deleted, ..] = four(&before);
     let call = json!({ "type": "tool", "toolId": "t", "name": "Read", "input": {}, "output": "read ".repeat(200),
         "status": "done" });
-    let its_call = "UPDATE messages SET parts = ?1 WHERE thread_id = ?2";
-    before.db.execute(its_call, params![json!([call]).to_string(), deleted.to_string()]).unwrap();
+    // The other is damaged.
+    let parts = json!([call, { "type": "thinking", "text": 7 }]).to_string();
+    let its_parts = "UPDATE messages SET parts = ?1 WHERE thread_id = ?2";
+    before.db.execute(its_parts, params![parts, deleted.to_string()]).unwrap();
     let ended = "UPDATE turns SET finished_at = ?1 - (thread_id = ?2)";
     let week = Time::now().0 - 8 * 24 * 60 * MINUTE;
     before.db.execute(ended, params![week, deleted.to_string()]).unwrap();
@@ -130,10 +178,102 @@ async fn what_nobody_reads_any_more_of_one_that_is_taken_out_leaves() {
     let core = Core::start(&folder).await;
     let is_through = || journal.query_row(week, [], |row| row.get::<_, i64>(0)).unwrap() == 1;
     soon("the others are gone through", async || is_through()).await;
+    core.stop().await;
+    asleep(&folder, &[deleted]);
 
+    let core = Core::start(&folder).await;
+    let bodies = "SELECT count(*), count(body) FROM parts JOIN messages ON messages.seq = message WHERE thread = ?1";
+    let bodies = || {
+        let count = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?));
+        folder.journal().query_row(bodies, [deleted.to_string()], count).unwrap()
+    };
+    // Not even at first.
+    soon("its call comes", async || bodies() != (0, 0)).await;
+    assert_eq!(bodies(), (2, 0));
     restore(&core, deleted).await;
-    let gone = async || tools(core.parts(deleted).await).iter().map(|call| call.gone).collect::<Vec<_>>();
-    soon("what its call read leaves", async || gone().await == [Some(Gone::Details)]).await;
+    let said = core.messages(deleted).await.remove(0);
+    let calls = tools(said.parts.iter().filter_map(|part| part.read().ok()).collect());
+    assert_eq!(
+        calls.iter().map(|call| (call.gone, call.output.as_deref())).collect::<Vec<_>>(),
+        [(Some(Gone::Details), None)]
+    );
+    core.stop().await;
+}
+
+/// The next one starts over with the one that was coming in, and has all others too.
+#[tokio::test]
+async fn a_core_that_ends_while_words_come_in_loses_none() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, helper, _] = four(&before);
+    say_much(&before, deleted);
+    // Nobody can say what this one allowed, so it is nothing.
+    before.keep(&format!("coordination:{helper}"), &json!({ "mode": "some", "remote": 1 }));
+    before.left();
+    let core = Core::start(&folder).await;
+    soon("its words begin to come", async || here(&folder, [deleted])[0].0 > 0).await;
+    core.stop().await;
+    let [(cut, _)] = here(&folder, [deleted]);
+    assert!(0 < cut && cut <= MUCH, "it was cut: {cut}");
+    assert_eq!(mode(&folder, deleted).unwrap(), "brief", "who may read them is known before the first");
+
+    let core = Core::start(&folder).await;
+    let all = [(MUCH + 1, 1), (1, 1)];
+    soon("all their words are here", async || here(&folder, [deleted, helper]) == all).await;
+    soon("and nobody finds those of the other", async || mode(&folder, helper).is_some()).await;
+    assert_eq!([deleted, helper].map(|id| mode(&folder, id).unwrap()), ["brief", "off"]);
+    soon("that it could not be read is known for good", async || mark(&folder, helper) == 2).await;
+    assert!(mark(&folder, "unread") > 0);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn one_that_cannot_come_holds_up_no_other() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, helper, _] = four(&before);
+    say_much(&before, deleted);
+    let fails = before.thread(5, 895);
+    before.turn(fails, 5, "done", "words of 5");
+    before.deleted(fails, fails, 1);
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    core.stop().await;
+    asleep(&folder, &[deleted, helper, fails]);
+    let refuses = format!(
+        "CREATE TRIGGER refuses BEFORE INSERT ON messages WHEN new.data ->> 'threadId' = '{fails}'
+         BEGIN SELECT RAISE(ABORT, 'not this one'); END"
+    );
+    folder.journal().execute_batch(&refuses).unwrap();
+    let core = Core::start(&folder).await;
+    soon("the words of another begin to come", async || here(&folder, [deleted])[0].0 > 0).await;
+    core.refused::<trash::Restore>(json!({ "threadId": fails })).await;
+    let all = [(MUCH + 1, 1), (1, 1)];
+    soon("the others are here", async || here(&folder, [deleted, helper]) == all).await;
+    assert_eq!(here(&folder, [fails]), [(0, 1)]);
+    folder.journal().execute_batch("DROP TRIGGER refuses").unwrap();
+    restore(&core, fails).await;
+    assert_eq!(core.last_words(fails).await, "words of 5");
+    core.stop().await;
+}
+
+/// They go without what was kept beside them when nobody can read that.
+#[tokio::test]
+async fn whoever_has_its_words_waits_for_no_journal() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    let [_, deleted, helper, _] = four(&before);
+    before.left();
+    let core = Core::start(&folder).await;
+    let has_words = || [deleted, helper].map(|id| mark(&folder, id)) == [2; 2];
+    soon("their words are here", async || has_words()).await;
+    fs::write(folder.data().join("journal.db"), "no journal".repeat(1000)).unwrap();
+    restore(&core, deleted).await;
+    for (thread, words) in [(deleted, "words of 2"), (helper, "words of 3")] {
+        assert_eq!(core.last_words(thread).await, words);
+        assert!(mark(&folder, thread) > 2, "and nothing of it is read again");
+    }
     core.stop().await;
 }
 
@@ -147,6 +287,7 @@ async fn a_restart_strands_nothing_that_was_taken_out_of_the_trash() {
     let core = Core::start(&folder).await;
     all_here(&folder).await;
     core.stop().await;
+    asleep(&folder, &[deleted, helper]);
     // As a core leaves it that was cut right after somebody took them out.
     let cut = "INSERT INTO threads (id, data) SELECT id, data FROM trash; DELETE FROM trash";
     folder.journal().execute_batch(cut).unwrap();
@@ -171,6 +312,7 @@ async fn whoever_asks_for_words_that_are_gone_is_told() {
     let core = Core::start(&folder).await;
     all_here(&folder).await;
     core.stop().await;
+    asleep(&folder, &[deleted]);
     let (journal, aside) = (folder.data().join("journal.db"), folder.data().join("aside.db"));
     fs::rename(&journal, &aside).unwrap();
 
@@ -233,7 +375,8 @@ async fn no_words_come_without_their_conversation() {
     all_here(&folder).await;
     core.stop().await;
     let lost = format!(
-        "DELETE FROM turns WHERE thread IN ('{deleted}', '{helper}'); DELETE FROM trash;
+        "DELETE FROM messages WHERE thread IN ('{deleted}', '{helper}');
+         DELETE FROM turns WHERE thread IN ('{deleted}', '{helper}'); DELETE FROM trash;
          UPDATE documents SET data = '0' WHERE id IN ('imported:{deleted}', 'imported:{helper}');
          DELETE FROM documents WHERE id = 'imported'"
     );

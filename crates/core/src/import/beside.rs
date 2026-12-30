@@ -23,7 +23,7 @@ use api::{
     activity::Activity,
     composer::Record,
     council::{Council, Post},
-    letters::Letter,
+    letters::{Letter, Mode},
     messages::Attachment,
     moves::Notice,
     pulls::LinkedPullRequest,
@@ -228,9 +228,14 @@ impl Old {
 
     /// What a conversation lets others write to it, and whether a person stopped its agent. That Boite noted a pause of
     /// its own too, after a restart or a letter that could not wake it, and one like a stop for a turn that it cut
-    /// itself: none of them held anything back, or should have.
+    /// itself: none of them held anything back, or should have. What cannot be read may have said that nobody may.
     pub(super) fn talk(&self, id: ThreadId) -> Result<Option<(talk::Config, bool)>> {
-        let Some(mut config) = self.kept::<Option<talk::Config>>("coordination", id)? else { return Ok(None) };
+        let unread = self.unread.get();
+        let config = self.kept::<Option<talk::Config>>("coordination", id)?;
+        if self.unread.get() > unread {
+            return Ok(Some((talk::Config { mode: Mode::Off, ..talk::Config::default() }, false)));
+        }
+        let Some(mut config) = config else { return Ok(None) };
         let why = self.kept::<Value>("coordination-autopause", id)?;
         let is_stopped = why == "stop" && self.beside::<bool>(format!("a pause of {id}"), CUT_ONLY, [id])?.is_empty();
         config.paused &= why.is_null() || is_stopped;

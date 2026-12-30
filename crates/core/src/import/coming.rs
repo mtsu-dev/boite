@@ -1,6 +1,6 @@
 //! The conversations that are on the list and whose words are still to come. Whoever asks for one has it brought in
 //! before the others, and waits until it is here: it is never seen without what was said in it, and nothing begins in it.
-//! Those [in the trash](super::trash) come only when somebody asks.
+//! Those [in the trash](super::trash) come behind all others, or when somebody asks.
 
 use super::{
     marks::{WORDS, came},
@@ -37,7 +37,7 @@ struct Now {
     order: Vec<ThreadId>,
     /// Something goes on in these once they are here.
     awaited: HashSet<ThreadId>,
-    /// These come only when somebody asks for them.
+    /// Nobody sees these: they come once all others are here, or when somebody asks for them.
     asleep: HashSet<ThreadId>,
     /// The words of these are here, and the rest comes once they are on the list again.
     apart: HashSet<ThreadId>,
@@ -47,6 +47,10 @@ struct Now {
     listed: Vec<ThreadId>,
     /// Those whose words are being written. One can have another come first.
     under_way: Vec<ThreadId>,
+    /// These could not come in. They are tried again after the next rest, or when somebody asks.
+    failed: HashSet<ThreadId>,
+    /// One more is on the list since the last rest.
+    has_more: bool,
     /// Why it last stopped.
     why: String,
     /// Nobody brings in what is left.
@@ -133,7 +137,7 @@ impl Coming {
         self.now.lock().notice.as_ref().map(Notice::announcement)
     }
 
-    /// How many come only when somebody asks.
+    /// How many come behind all others.
     pub(super) fn asleep(&self) -> usize {
         self.now.lock().asleep.len()
     }
@@ -190,9 +194,9 @@ impl Coming {
     /// something waits for.
     pub(super) fn next(&self, all: bool) -> Option<(ThreadId, bool)> {
         self.wanted().or_else(|| self.asked(|now| &mut now.listed)).map(|id| (id, true)).or_else(|| {
-            let Now { left, order, awaited, .. } = &mut *self.now.lock();
+            let Now { left, order, awaited, failed, .. } = &mut *self.now.lock();
             order.retain(|id| left.contains(id));
-            let next = order.iter().rposition(|id| all || awaited.contains(id))?;
+            let next = order.iter().rposition(|id| (all || awaited.contains(id)) && !failed.contains(id))?;
             Some((order.remove(next), false))
         })
     }
@@ -203,7 +207,37 @@ impl Coming {
         self.bell.notify_all();
     }
 
-    /// This one is in the trash, and all of it that comes by itself is here.
+    /// One in the trash that nobody asked for.
+    pub(super) fn sleeper(&self) -> Option<ThreadId> {
+        let now = self.now.lock();
+        now.asleep.iter().find(|id| !now.under_way.contains(id) && !now.failed.contains(id)).copied()
+    }
+
+    /// The conversations on the list that are still to come.
+    pub(super) fn left(&self) -> Vec<ThreadId> {
+        self.now.lock().left.iter().copied().collect()
+    }
+
+    /// How many could not come in since the last rest that went to its end.
+    pub(super) fn failed(&self) -> usize {
+        self.now.lock().failed.len()
+    }
+
+    /// This one cannot come in now, and whoever waits for it is told why. The others go on, and go first.
+    pub(super) fn fails(&self, id: ThreadId, why: &str) {
+        let mut now = self.now.lock();
+        let Now { under_way, order, wanted, listed, held, failed, .. } = &mut *now;
+        [under_way, order, wanted, listed].into_iter().for_each(|ids| ids.retain(|one| *one != id));
+        order.insert(0, id);
+        failed.insert(id);
+        let (told, others) = mem::take(held).into_iter().partition::<Vec<_>, _>(|(ids, _)| ids.contains(&id));
+        *held = others;
+        drop(now);
+        self.bell.notify_all();
+        told.into_iter().for_each(|(_, go)| go(Err(Error::Unavailable(why.into()))));
+    }
+
+    /// This one is in the trash, and all of it that somebody may look for soon is here.
     pub(super) fn sleeps(&self, id: ThreadId) {
         let mut now = self.now.lock();
         now.left.remove(&id);
@@ -218,6 +252,8 @@ impl Coming {
         if now.asleep.remove(&id) || now.apart.remove(&id) {
             now.left.insert(id);
             now.order.push(id);
+            now.failed.remove(&id);
+            now.has_more = true;
         }
         self.bell.notify_all();
     }
@@ -231,10 +267,11 @@ impl Coming {
         self.ring(now, false);
     }
 
-    /// Waits until one is to be brought in. Says no when there is none that anybody could ask for.
-    pub(super) fn is_asked(&self) -> bool {
+    /// Waits until one is to be brought in: one that somebody asks for, or of `all` those asleep. Says no when there is
+    /// none that anybody could ask for.
+    pub(super) fn is_asked(&self, all: bool) -> bool {
         let mut now = self.now.lock();
-        while now.left.is_empty() && !now.is_asked() && !now.is_done() {
+        while now.left.is_empty() && !now.is_asked() && !now.is_done() && !(all && !now.asleep.is_empty()) {
             self.bell.wait(&mut now);
         }
         !now.is_done()
@@ -277,23 +314,27 @@ impl Coming {
         self.ring(now, false);
     }
 
-    /// Nothing comes in now, for a reason that whoever waits is told. It may be the fault of `one` alone: the others go
-    /// first the next time.
-    pub(super) fn stop(&self, one: Option<ThreadId>, why: String) {
+    /// Nothing comes in now, for a reason that whoever waits is told.
+    pub(super) fn stop(&self, why: String) {
         let mut now = self.now.lock();
         now.under_way.clear();
         now.wanted.clear();
         now.listed.clear();
-        now.order.splice(0..0, one);
         now.why = why;
         self.ring(now, true);
     }
 
-    /// Waits until somebody asks for one, or for `pause`.
+    /// Waits until somebody asks for one, until one more is on the list, or for `pause`.
     pub(super) fn rest(&self, pause: Duration) {
         let mut now = self.now.lock();
         let until = Instant::now() + pause;
-        while !now.is_asked() && !self.bell.wait_until(&mut now, until).timed_out() {}
+        while !now.is_asked() && !now.has_more {
+            if self.bell.wait_until(&mut now, until).timed_out() {
+                now.failed.clear();
+                break;
+            }
+        }
+        now.has_more = false;
     }
 }
 
@@ -353,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_in_the_trash_comes_only_when_somebody_asks() {
+    fn what_is_in_the_trash_comes_last_or_when_somebody_asks() {
         let [lives, deleted, helper] = [1, 2, 3].map(id);
         let coming = Coming::default();
         coming.expect(vec![lives, deleted], [].into(), [[helper].into(), [].into()]);
@@ -362,21 +403,56 @@ mod tests {
         assert_eq!(coming.next(true), Some((deleted, false)));
         coming.sleeps(deleted);
         assert!(coming.is_empty() && coming.is_left(deleted) && coming.next(true).is_none(), "nothing waits for them");
+        assert!(coming.is_asked(true) && coming.begin(helper), "they come all the same");
+        assert_eq!(coming.sleeper(), Some(deleted), "somebody is at the other");
+        coming.sleeps(helper);
         std::thread::scope(|scope| {
             let asks = scope.spawn(|| coming.wait(&format!(r#"["{deleted}"]"#)));
-            assert!(coming.is_asked());
+            assert!(coming.is_asked(false));
             assert_eq!(coming.next(true), Some((deleted, true)));
             coming.arrived(deleted, true);
             asks.join().unwrap().unwrap();
         });
         coming.wake(helper);
-        assert!(coming.is_asked() && !coming.is_empty(), "it lives");
+        assert!(coming.is_asked(false) && !coming.is_empty(), "it lives");
+        let began = Instant::now();
+        coming.rest(Duration::from_secs(60));
+        assert!(began.elapsed() < Duration::from_secs(30), "one that lives again does not wait for the rest to end");
+        assert!(!coming.now.lock().has_more, "and cuts one rest short, not all");
         coming.forget(helper);
         assert!(!coming.is_left(deleted) && !coming.is_done(), "there is more to come with its row");
         coming.wake(deleted);
-        assert_eq!((coming.is_asked(), coming.next(true)), (true, Some((deleted, false))));
+        assert_eq!((coming.is_asked(false), coming.next(true)), (true, Some((deleted, false))));
         coming.arrived(deleted, false);
-        assert!(!coming.is_asked(), "there is nobody left to ask for");
+        assert!(!coming.is_asked(true), "there is nobody left to ask for");
+    }
+
+    #[test]
+    fn one_that_cannot_come_stops_no_other() {
+        let [fails, other, asleep] = [1, 2, 3].map(id);
+        let coming = Coming::default();
+        coming.expect(vec![fails, other], [].into(), [[asleep].into(), [].into()]);
+        let (tell, told) = mpsc::channel();
+        for one in [fails, other] {
+            let tell = tell.clone();
+            coming.once_here(vec![one], false, move |here| tell.send((one, here.is_ok())).unwrap());
+        }
+        assert_eq!([(); 2].map(|()| coming.wanted()), [Some(other), Some(fails)]);
+        assert!(coming.begin(other) && coming.begin(fails));
+        coming.fails(fails, "a reason");
+        assert_eq!(told.try_recv(), Ok((fails, false)), "whoever waits for it is told");
+        assert!(told.try_recv().is_err() && !coming.begin(other), "the other is still on its way");
+        coming.arrived(other, false);
+        assert_eq!(told.try_recv(), Ok((other, true)));
+        assert_eq!((coming.next(true), coming.sleeper()), (None, Some(asleep)), "it is not tried over and over");
+        coming.once_here(vec![fails], false, |_| {});
+        assert_eq!(coming.next(true), Some((fails, true)), "but for whoever asks again");
+        coming.fails(fails, "a reason");
+        coming.fails(asleep, "a reason");
+        assert_eq!((coming.failed(), coming.sleeper()), (2, None));
+        coming.rest(Duration::ZERO);
+        assert_eq!((coming.next(true), coming.sleeper()), (Some((fails, false)), Some(asleep)), "or after a rest");
+        assert!(coming.begin(fails), "nobody is at it any more");
     }
 
     fn id(number: u8) -> ThreadId {

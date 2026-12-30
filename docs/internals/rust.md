@@ -597,33 +597,44 @@ called until it does (`is_up`).
 ### What is in the trash there
 
 What was said in deleted conversations can be most of an old journal, and
-hardly any of it is asked for again. So it stays there (`trash.rs`): the row
-comes, which the list of the trash shows, and the turns, which say what was used
-and which files of the agents are still needed. Its words, letters, workflows,
-councils and files come
+hardly any of it is asked for again. So it comes last (`trash.rs`). First come
+the row, which the list of the trash shows, and the turns, which say what was
+used and which files of the agents are still needed. Its words, letters,
+workflows, councils and files come
 
-- when somebody takes it out of the trash: that answers once the words of the
-  conversation are here, and those of the ones deleted with it follow at once,
-  before anybody sees them without;
-- when a request names it, or a workflow or council that is under way in a
-  conversation that lives needs what it said;
+- once every conversation that is not in the trash is here, one after the other,
+  in changes of 64 parts or 256 KB, or one message, that let others write in
+  between. One that cannot come holds up no other, and is tried again in an hour.
+  They wait
+  while the disk is nearly full;
+- at once when somebody takes it out of the trash: that answers when the words of
+  the conversation are here, and those of the ones deleted with it follow, before
+  anybody sees them without;
+- at once when a request names it, or a workflow or council that is under way in
+  a conversation that lives needs what it said;
 - before it is packed, where the person chose to keep old conversations that way.
+
+Of a turn that ended over a week ago comes only what this journal would still
+have of it (`messages/fade`), in the trash or not. What nobody reads any more is
+never written here, and its files are not kept.
 
 What was kept beside a conversation, such as its goal, its pull requests, its
 letters and its panel apps, comes once its row is on the list again, and nothing
-of it starts by itself. The same goes for one whose project a person takes off
+of it starts by itself. Only its Communication setting comes with its words: from
+then on agents find and read it as far as that allows, or not at all when nobody
+can say what it allowed. The same goes for one whose project a person takes off
 the list while words are still coming in: its words come all the same, and the
 rest with the project.
 
-So the old journal is needed for as long as the trash has a conversation of that
-Boite: 30 days after it was deleted, or as many as the settings say, and for good
-where they say never. Nothing waits for them otherwise: the trash empties on its
-dates, and files are packed. Nobody has to know the date to be safe: a person
-who takes `journal.db` away earlier loses the words of these alone. Taking one
-out of the trash is then refused, with the path of the file that is missing, and
-the conversation stays in the trash until its date, so putting the file back
-puts it right without a restart. One that is packed after that goes with its
-turns and what its agent kept. A conversation that is not in the trash, and whose
+So the old journal is not needed for what was said once the log says that the
+words of every conversation in the trash are here, and how many things of all
+conversations could not be read, if any (`imported:unread`). It has what was kept beside the conversations in the trash until they
+leave it: without the file they come back without that. A person who takes
+`journal.db` away earlier also loses the words that had not come. Taking one of
+these out of the trash is then refused, with the path of the file that is
+missing, and the conversation stays in the trash until its date, so putting the
+file back puts it right without a restart. One that is packed after that goes
+with its turns and what its agent kept. A conversation that is not in the trash, and whose
 words had not come when the file went, opens without them; they come at the next
 start that finds it.
 
@@ -645,7 +656,8 @@ conversations do not come: they never outlive their core. The rest is
 [on its own page](taking-over.md).
 
 The old journal may be very large, and nothing removes it: it is the way back,
-and [what is in the trash there](#what-is-in-the-trash-there) is read from it.
+and what was kept beside a conversation
+[in the trash there](#what-is-in-the-trash-there) is read from it.
 
 ### A trial beside it
 

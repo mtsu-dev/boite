@@ -3,7 +3,7 @@
 //! Every conversation is on the list before the core serves, with the turns that are under way, so nothing looks lost.
 //! What was said in it follows behind with its other turns, or at once when somebody [asks](super::coming) for it. With
 //! the last of its words it goes on where it was: a prompt that waited is sent, a turn that was cut is taken up, a goal,
-//! a workflow or a watch goes on. What was said in one that is [in the trash](super::trash) stays there.
+//! a workflow or a watch goes on. What was said in one that is [in the trash](super::trash) comes last.
 //!
 //! Each of these is one change, and the [mark](super::marks) of a conversation says how far it is. So a core that stops
 //! anywhere goes on from there, and a disk that is full only makes the rest wait.
@@ -19,7 +19,7 @@ use crate::{
     error::{Result, log},
     goals, messages, mochis, order, pulls,
     store::{Db, Tx},
-    team, threads, titles, transcripts, turns, workflows,
+    talk, team, threads, titles, transcripts, turns, workflows,
 };
 use api::{
     ThreadId, Time,
@@ -184,25 +184,43 @@ impl Old {
         team::sweep(self.app);
         let whole = self.whole()?;
         self.app.write(|tx| tx.put_document(DONE, &whole))?;
-        log!(Info, "import: the words of {} conversations in the trash stay in that journal", coming.asleep());
+        log!(Info, "import: the words of {} conversations in the trash come now", coming.asleep());
         Ok(brought)
     }
 
     /// Brings in one, with its words unless it is in the trash and nobody `is_asked` for it. Says whether they came.
     /// When nothing can come in, whoever waits is told why.
     pub(super) fn take(&self, id: ThreadId, is_asked: bool) -> bool {
-        let comes = || {
-            self.room()?;
-            let comes = is_asked || !self.app.read(|view| is_deleted(view, id))?;
-            if comes { self.arrive(id) } else { self.lay_down(id) }.map(|()| comes)
-        };
-        comes().unwrap_or_else(|error| {
+        self.comes(id, is_asked).unwrap_or_else(|error| {
+            if self.app.ending.borrow().is_some() {
+                return false;
+            }
             let why = error.problem().message;
             log!("import: it stopped, and tries again in a minute: {:?}", error.into_anyhow());
-            self.app.coming.stop(Some(id), why);
+            self.app.coming.fails(id, &why);
+            self.app.coming.stop(why);
             self.app.coming.rest(PAUSE);
             false
         })
+    }
+
+    /// The same, or why it cannot come in now.
+    pub(super) fn comes(&self, id: ThreadId, is_asked: bool) -> Result<bool> {
+        self.room()?;
+        self.bring_in(id, is_asked)
+    }
+
+    fn bring_in(&self, id: ThreadId, is_asked: bool) -> Result<bool> {
+        let comes = is_asked || !self.app.read(|view| is_deleted(view, id))?;
+        if comes { self.arrive(id) } else { self.at_work(id, || self.lay_down(id)) }.map(|()| comes)
+    }
+
+    /// Does this with a conversation, unless it is here or somebody is at it. Whoever waits for it is told when it fails.
+    fn at_work(&self, id: ThreadId, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        if !self.app.coming.begin(id) {
+            return Ok(());
+        }
+        work().inspect_err(|error| self.app.coming.fails(id, &error.problem().message))
     }
 
     /// What was spent in conversations that are gone, and those that were packed. Whether all of it is here.
@@ -213,9 +231,10 @@ impl Old {
 
     /// Brings in what was said in one conversation, unless it is here or on its way, and has it go on.
     fn arrive(&self, id: ThreadId) -> Result<()> {
-        if !self.app.coming.begin(id) {
-            return Ok(());
-        }
+        self.at_work(id, || self.arrives(id))
+    }
+
+    fn arrives(&self, id: ThreadId) -> Result<()> {
         for helper in self.rows::<ThreadId>(rows::HELPERS, [id])? {
             self.arrive(helper)?;
         }
@@ -224,6 +243,10 @@ impl Old {
             Err(error) => self.stays(format!("a turn of {id}"), error.into_anyhow()).map(|()| vec![])?,
         };
         if let Err(error) = self.bring(id, &turns) {
+            // Nothing is wrong with it when the core ends: the next one starts it over.
+            if self.app.ending.borrow().is_some() {
+                return Err(error);
+            }
             self.stays(id, error.into_anyhow())?;
             // Without the rest, but not at work for ever.
             self.app.write(|tx| self.came_in(tx, id, &turns))?;
@@ -258,17 +281,36 @@ impl Old {
 
     fn bring(&self, id: ThreadId, turns: &[Turn]) -> Result<()> {
         if self.app.read(|view| came(view, id))? != Some(WORDS) {
-            self.app.write(|tx| messages::remove_former(tx, id))?;
-            self.all_said(id, None)?;
+            let mut allowed = Some(self.talk(id)?.unwrap_or_default());
+            let begin = |tx: &mut Tx| {
+                // Before its first word, for whoever may find and read them.
+                if let Some((config, is_stopped)) = allowed.take()
+                    && is_known(tx, id)?
+                {
+                    talk::take_over(tx, id, config, is_stopped)?;
+                }
+                messages::remove_former(tx, id)
+            };
+            self.steps(begin)?;
+            self.all_said(id, None, turns)?;
         }
-        let beside = self.thread(id)?.map(|thread| self.what_is_beside(&thread)).transpose()?;
-        self.app.write(|tx| {
-            // It may have left the list, or be on it again, while all this was read.
-            if tx.find::<Thread>(id)?.is_some() {
+        loop {
+            // One that is not on the list goes without the rest until it is.
+            let was_listed = self.app.read(|view| is_listed(view, id))?;
+            let thread = if was_listed { self.thread(id)? } else { None };
+            let beside = thread.map(|thread| self.what_is_beside(&thread)).transpose()?;
+            let is_done = self.app.write(|tx| {
+                // It may have left the list, or be on it again, while all this was read.
+                if is_listed(tx, id)? != was_listed {
+                    return Ok(false);
+                }
                 beside.map_or(Ok(()), |beside| beside.take_over(tx, id))?;
+                self.came_in(tx, id, turns).map(|()| true)
+            })?;
+            if is_done {
+                return Ok(());
             }
-            self.came_in(tx, id, turns)
-        })
+        }
     }
 
     /// Writes the turns of conversations, but for those that are here already.
@@ -305,6 +347,7 @@ impl Old {
         let thread = here.filter(|_| !was_away);
         let up_to = thread.as_ref().map_or(tx.now, |thread| thread.updated_at);
         tx.put_document(&mark(id), if is_away { &WORDS } else { &up_to })?;
+        self.lacks_some(tx)?;
         let is_archived = thread.as_ref().map(|thread| thread.archived);
         if is_archived == Some(true) {
             background::cancel(tx, id, &mut self.running(id)?)?;
@@ -319,13 +362,29 @@ impl Old {
         mochis::of_thread(tx, id)?.map_or(Ok(()), |mochi| mochis::consider(tx, mochi.profile.id))
     }
 
-    /// Between two steps of a conversation: another that somebody waits for goes first.
+    /// Between two steps of a conversation: another that somebody waits for goes first. One that nobody waits for lets
+    /// all others go first that are not like it. What is wrong with another is not wrong with this one.
     pub(super) fn give_way(&self) -> Result<()> {
-        while let Some(id) = self.app.coming.wanted().filter(|_| self.goes_on()) {
-            self.arrive(id)?;
+        if !self.goes_on() {
+            return Ok(());
         }
+        let (coming, is_aside) = (&self.app.coming, self.is_aside.replace(false));
+        let next = || if is_aside { coming.next(true) } else { coming.wanted().map(|id| (id, true)) };
+        while let Some((id, is_asked)) = next() {
+            if let Err(error) = self.bring_in(id, is_asked) {
+                if self.app.ending.borrow().is_some() {
+                    return Err(error);
+                }
+                log!("import: {id} does not come in now: {:?}", error.into_anyhow());
+            }
+        }
+        self.is_aside.set(is_aside);
         Ok(())
     }
+}
+
+fn is_listed(db: &Db, id: ThreadId) -> Result<bool> {
+    Ok(db.find::<Thread>(id)?.is_some())
 }
 
 impl Outline {

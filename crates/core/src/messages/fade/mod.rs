@@ -13,7 +13,11 @@ use crate::{
     error::{Result, log},
     store::{Db, Document, Tx},
 };
-use api::{ThreadId, Time, TurnId, messages::Role};
+use api::{
+    ThreadId, Time, TurnId,
+    messages::{Part, Role},
+    turns::Turn,
+};
 use left::Age;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -72,6 +76,25 @@ impl Document for Late {
 /// Something came into a conversation that may be older than what was gone through.
 pub fn came_late(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     Late(tx.now).put(tx, thread)
+}
+
+/// Whether a turn ended so long ago that hardly anything of it is left but what was said.
+pub fn is_old(turn: &Turn) -> bool {
+    turn.finished_at.is_some_and(|ended| ended <= Time::now() - WEEK)
+}
+
+/// What is left of a part of such a turn, [packed](pack) before and after.
+pub fn left_of((copy, body): (String, Option<Vec<u8>>)) -> Result<(String, Option<Vec<u8>>)> {
+    match left::left(unpack(&copy, None)?, Age::Week, || unpack(&copy, body.clone()))? {
+        Some(part) => pack(&part, Role::Assistant, serde_json::to_string(&part)?),
+        None => Ok((copy, body)),
+    }
+}
+
+/// The same of one that shows a file, when that is not left.
+pub fn left_of_file(part: &Part) -> Result<Option<Part>> {
+    let is_file = matches!(part, Part::Image(_) | Part::File(_) | Part::Artifact(_));
+    if is_file { left::left(part.clone(), Age::Week, || Ok(part.clone())) } else { Ok(None) }
 }
 
 /// Goes through what became old enough since the last time, unless that still goes on.
