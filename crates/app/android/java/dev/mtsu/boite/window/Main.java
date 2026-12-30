@@ -1,6 +1,7 @@
 package dev.mtsu.boite.window;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.ClipDescription;
@@ -16,11 +17,13 @@ import android.net.Network;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
@@ -35,6 +38,8 @@ import java.net.URLConnection;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
@@ -51,10 +56,16 @@ public final class Main extends NativeActivity {
     private static final int FILES = 1;
     /** More than an agent is ever sent. */
     private static final int LARGEST = 64 << 20;
+    /** How long a window without a picture is waited for, in milliseconds. */
+    private static final int WAITS = 5000;
+    /** What was saved among the downloads, by the name that it has there. */
+    private static final Map<String, Uri> SAVED = new ConcurrentHashMap<>();
 
     private Keys keys;
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
+    /** Whether the first picture of the window is there. */
+    private volatile boolean drawn;
 
     static native void written(String text, int from, int to, int began, int ended, int serial);
 
@@ -93,6 +104,18 @@ public final class Main extends NativeActivity {
         keys = new Keys(this);
         addContentView(keys, new ViewGroup.LayoutParams(1, 1));
         View all = getWindow().getDecorView();
+        // What Android shows while the application starts stays until there is a picture, or the screen is black until then.
+        long late = SystemClock.uptimeMillis() + WAITS;
+        all.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (!drawn && SystemClock.uptimeMillis() < late) {
+                    return false;
+                }
+                all.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
+            }
+        });
         all.setOnApplyWindowInsetsListener((view, insets) -> {
             if (!moves) {
                 around(insets);
@@ -177,6 +200,12 @@ public final class Main extends NativeActivity {
     /** Has the keyboard write in this field, or in none. */
     void field(int kind, String text, String had, int from, int to, int serial) {
         runOnUiThread(() -> keys.field(kind, text, had, from, to, serial));
+    }
+
+    /** Hears that the first picture is there. */
+    void drawn() {
+        drawn = true;
+        reportFullyDrawn();
     }
 
     /** Leaves the window as the home button does. */
@@ -317,6 +346,26 @@ public final class Main extends NativeActivity {
         }
     }
 
+    /** Opens what was saved under this name, or shows the downloads where it is. */
+    void views(String name, int shows) {
+        Uri there = SAVED.get(name);
+        if (there == null) {
+            return;
+        }
+        Intent all = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+        Intent one = new Intent(Intent.ACTION_VIEW, there).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        runOnUiThread(() -> {
+            for (Intent asks : shows == 1 ? List.of(all) : List.of(one, all)) {
+                try {
+                    startActivity(asks);
+                    return;
+                } catch (RuntimeException none) {
+                    Log.w("boite", "nothing opens such a file");
+                }
+            }
+        });
+    }
+
     /** Puts a file among the downloads of the phone. Gives the name that it has there, or nothing. */
     String saves(String path, String name) {
         ContentResolver all = getContentResolver();
@@ -334,7 +383,9 @@ public final class Main extends NativeActivity {
             about.clear();
             about.put(MediaStore.MediaColumns.IS_PENDING, 0);
             all.update(there, about, null, null);
-            return called(there);
+            String saved = called(there);
+            SAVED.put(saved, there);
+            return saved;
         } catch (IOException | RuntimeException error) {
             Log.w("boite", "a file was not saved", error);
             if (there != null) {

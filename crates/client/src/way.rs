@@ -20,7 +20,7 @@ use tokio_rustls::{
     rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned, crypto::ring, pki_types::ServerName},
 };
 
-/// How long an address may take to answer a thread that waits for it.
+/// How long an address may take to answer.
 const ANSWERS: Duration = Duration::from_secs(10);
 
 pub trait Speaks: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -79,6 +79,10 @@ async fn reach(at: String, is_secret: bool) -> io::Result<tokio::net::TcpStream>
 }
 
 pub async fn open(url: &str) -> io::Result<Box<dyn Speaks>> {
+    timeout(ANSWERS, speaks(url)).await?
+}
+
+async fn speaks(url: &str) -> io::Result<Box<dyn Speaks>> {
     let (is_secret, name, at) = parts(url)?;
     let stream = reach(at, is_secret).await?;
     stream.set_nodelay(true)?;

@@ -18,7 +18,9 @@ fn chosen(kind: &str, several: bool) -> impl Future<Output = Vec<Given>> + use<>
     if let Ok(mut waits) = WAITS.lock() {
         *waits = Some(gives);
     }
-    java::chooses(kind, several);
+    if !java::chooses(kind, several) {
+        came(Vec::new());
+    }
     async { given.await.unwrap_or_default() }
 }
 

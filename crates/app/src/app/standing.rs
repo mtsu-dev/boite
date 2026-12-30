@@ -117,13 +117,19 @@ impl App {
     /// The machine that the phone is of answered. What was written for another one stays in the folder of that one, for
     /// when the phone is of it again, and what waited there for this one is taken up.
     pub(super) fn is_of(&mut self) {
-        if self.hub.seat != HOME || browser::kept(CORE).as_ref() == Some(&self.store.core) {
+        let before = browser::kept(CORE);
+        if self.hub.seat != HOME || before.as_ref() == Some(&self.store.core) {
             return;
         }
         self.composer.drafts.leave();
         self.composer.hold_last(&self.link, unsent(&self.folder, (HOME, "")));
         browser::keep(CORE, Some(&self.store.core));
         self.composer.drafts.begins_elsewhere(&own(&self.folder));
+        if before.is_some() {
+            // What was in view is not on this machine.
+            self.shown = Shown::Nothing;
+            self.sidebar.lists(true);
+        }
         let Some(now) = unsent(&self.folder, (HOME, "")) else { return };
         reads(&self.link, now, HOME, &self.folder, &self.composer.drafts);
     }

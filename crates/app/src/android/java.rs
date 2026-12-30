@@ -17,6 +17,9 @@ use std::{
 };
 use winit::platform::android::activity::AndroidApp;
 
+/// Where what a person saves is, as they are told.
+const DOWNLOADS: &str = "Download";
+
 static ACTIVITY: Mutex<Option<Arc<Global<JObject<'static>>>>> = Mutex::new(None);
 
 /// Has what follows be asked of this activity.
@@ -62,7 +65,7 @@ pub fn goes() {
 
 /// Says that the first picture is there.
 pub fn drawn() {
-    ask(|env, activity| env.call_method(activity, jni_str!("reportFullyDrawn"), jni_sig!("()V"), &[]).map(drop));
+    ask(|env, activity| env.call_method(activity, jni_str!("drawn"), jni_sig!("()V"), &[]).map(drop));
 }
 
 /// Whether what the bars are drawn over is light.
@@ -103,12 +106,27 @@ pub fn copied() -> String {
     given.unwrap_or_default()
 }
 
-/// Has a person choose files, which `dialogs::came` hears of.
-pub fn chooses(kind: &str, several: bool) {
-    ask(|env, activity| {
+/// Has a person choose files, which `dialogs::came` hears of. Says whether they were asked.
+pub fn chooses(kind: &str, several: bool) -> bool {
+    let asked = ask(|env, activity| {
         let kind = JString::from_str(env, kind)?;
         let given = [JValue::Object(&kind), JValue::Int(several.into())];
         env.call_method(activity, jni_str!("chooses"), jni_sig!("(Ljava/lang/String;I)V"), &given).map(drop)
+    });
+    asked.is_some()
+}
+
+/// Opens a file that [`saves`] put among the downloads, or shows them.
+pub fn views(file: &Path, shows: bool) {
+    // Another path is one of the machine that the conversation is on.
+    if file.parent() != Some(Path::new(DOWNLOADS)) {
+        return;
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    ask(|env, activity| {
+        let name = JString::from_str(env, &name)?;
+        let given = [JValue::Object(&name), JValue::Int(shows.into())];
+        env.call_method(activity, jni_str!("views"), jni_sig!("(Ljava/lang/String;I)V"), &given).map(drop)
     });
 }
 
@@ -128,7 +146,7 @@ pub fn saves(file: &Path) -> io::Result<PathBuf> {
     let _ = std::fs::remove_file(file);
     // The phone gives it another name when it has one of that name already.
     let saved = saved.flatten().ok_or(io::ErrorKind::PermissionDenied)?;
-    Ok(Path::new("Download").join(saved))
+    Ok(Path::new(DOWNLOADS).join(saved))
 }
 
 /// How many letters are before a place in a text of Java.
@@ -259,8 +277,8 @@ mod natives {
         names: JObjectArray<'a, JString<'a>>,
         all: JObjectArray<'a, JByteArray<'a>>,
     ) {
-        let mut given = Vec::new();
-        let hears = env.with_env(|env| -> Result<()> {
+        let hears = env.with_env(|env| -> Result<Vec<Given>> {
+            let mut given = Vec::new();
             for at in 0..names.len(env)? {
                 let name = names.get_element(env, at)?;
                 let name = name.try_to_string(env)?;
@@ -271,9 +289,8 @@ mod natives {
                     Given::Bytes(name, env.convert_byte_array(&bytes)?)
                 });
             }
-            Ok(())
+            Ok(given)
         });
-        hears.resolve::<LogErrorAndDefault>();
-        dialogs::came(given);
+        dialogs::came(hears.resolve::<LogErrorAndDefault>());
     }
 }

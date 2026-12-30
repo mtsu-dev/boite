@@ -14,11 +14,22 @@ pub const fn kind(_: &Path, _: bool) -> Kind {
     Kind::Missing
 }
 
-pub fn open(_: &Link, _: &'static Words, _: PathBuf) {}
+/// Whether the system has what was saved, at no place of the disk that the window can look at.
+pub const KEEPS: bool = cfg!(target_os = "android");
+
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a browser has it, and says so itself"))]
+pub fn open(_: &Link, _: &'static Words, path: PathBuf) {
+    #[cfg(target_os = "android")]
+    crate::browser::java::views(&path, false);
+}
 
 pub fn launch(_: &Link, _: &'static Words, _: PathBuf) {}
 
-pub fn show(_: &Link, _: &'static Words, _: PathBuf) {}
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "a browser has it, and says so itself"))]
+pub fn show(_: &Link, _: &'static Words, path: PathBuf) {
+    #[cfg(target_os = "android")]
+    crate::browser::java::views(&path, true);
+}
 
 /// Has the system open an address of another kind than a page, of those that have a program for it on a phone too. The
 /// one of a script would do as it likes with this page.
