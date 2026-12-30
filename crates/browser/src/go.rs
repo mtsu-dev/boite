@@ -172,7 +172,7 @@ impl Tab {
             self.page.send_modify(|now| now.shown = page.shown + 1);
             (page.url.clone(), page.title.clone(), page.colors)
         };
-        self.measure_as(before).await?;
+        self.measure_as(before, None).await?;
         if colors != ColorScheme::System {
             self.color(colors).await?;
         }

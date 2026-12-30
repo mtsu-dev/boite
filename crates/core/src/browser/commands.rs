@@ -233,8 +233,7 @@ async fn switch(app: &'static App, thread: ThreadId, held: Held, wanted: &str, r
     let mut replaced = false;
     if is_there.is_ok() {
         app.browsers.edit(thread, &held.name, |held| {
-            // Somebody can have chosen another size while the page came.
-            drop(tab.measure_as(&held.tab));
+            tab.replaces(&held.tab);
             (held.tab, held.profile, held.stuck) = (tab.clone(), profile, None);
             replaced = true;
         });

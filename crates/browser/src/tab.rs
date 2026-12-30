@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU32, Ordering},
     },
     time::Instant,
@@ -63,6 +63,8 @@ pub struct Tab {
     pub(crate) seen: Mutex<Seen>,
     /// The size somebody last fitted the page to, for when the agent gives it back. Held while its size changes.
     pub(crate) fitted: Mutex<Option<(u32, u32)>>,
+    /// The one that took its place, with the size it had. Set while `fitted` is held.
+    next: OnceLock<Arc<Self>>,
     pub(crate) watchers: AtomicU32,
     /// When a person last acted in the page.
     pub(crate) driven: watch::Sender<Option<tokio::time::Instant>>,
@@ -202,6 +204,7 @@ impl Tab {
             answers: Mutex::default(),
             seen: Mutex::default(),
             fitted: Mutex::default(),
+            next: OnceLock::new(),
             watchers: AtomicU32::default(),
             driven: watch::Sender::default(),
             scrolled: Mutex::default(),
@@ -290,34 +293,63 @@ impl Tab {
         let ordered = {
             // Two can come together: what is known of the page and what Chrome hears stay the same.
             let mut fitted = self.fitted.lock();
-            // Even when it is not to be now.
-            if sizing == Sizing::Fit {
-                *fitted = size;
+            match self.next.get() {
+                Some(next) => Err(next.clone()),
+                None => {
+                    // Even when it is not to be now.
+                    if sizing == Sizing::Fit {
+                        *fitted = size;
+                    }
+                    if !takes(&self.page, (size, sizing), follows) {
+                        return Ok(());
+                    }
+                    Ok(self.measures())
+                }
             }
-            if !takes(&self.page, (size, sizing), follows) {
-                return Ok(());
-            }
-            self.measures()
         };
-        ordered.await
+        match ordered {
+            Ok(ordered) => ordered.await,
+            Err(next) => Box::pin(next.resize(size, sizing, follows)).await,
+        }
     }
 
     /// The agent has no use for a size any more: the panels that show the page choose again.
     pub(crate) async fn give_back(&self) -> Result<()> {
         let ordered = {
             let fitted = self.fitted.lock();
-            takes(&self.page, (*fitted, Sizing::Free), false);
-            self.measures()
+            match self.next.get() {
+                Some(next) => Err(next.clone()),
+                None => {
+                    takes(&self.page, (*fitted, Sizing::Free), false);
+                    Ok(self.measures())
+                }
+            }
         };
-        ordered.await
+        match ordered {
+            Ok(ordered) => ordered.await,
+            Err(next) => Box::pin(next.give_back()).await,
+        }
     }
 
-    /// Has the page measure as much as another one does, that it takes the place of. It is ordered at once: what is given
-    /// waits for Chrome.
-    pub fn measure_as(&self, before: &Self) -> impl Future<Output = Result<()>> + use<> {
+    /// Takes the place of another one for good. Somebody can have chosen a size while this one came, and what still
+    /// reaches the other one is for this one.
+    pub fn replaces(self: &Arc<Self>, before: &Self) {
+        drop(self.measure_as(before, Some(self)));
+    }
+
+    /// Has the page measure as much as another one does, which has a `next` one from there. It is ordered at once: what is
+    /// given waits for Chrome.
+    pub(crate) fn measure_as(
+        &self,
+        before: &Self,
+        next: Option<&Arc<Self>>,
+    ) -> impl Future<Output = Result<()>> + use<> {
         let mut fitted = self.fitted.lock();
         let wanted = {
             let asked = before.fitted.lock();
+            if let Some(next) = next {
+                before.next.set(next.clone()).ok();
+            }
             *fitted = *asked;
             before.sized()
         };
@@ -506,17 +538,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_tab_of_another_profile_measures_as_the_one_before() {
-        let ((before, _), (tab, mut orders)) = (tab(), tab());
+        let ((before, mut late), (tab, mut orders)) = (tab(), tab());
         before.resize(PANEL, Sizing::Fit, true).now_or_never();
         before.resize(PHONE, Sizing::Pinned, false).now_or_never();
-        tab.measure_as(&before).now_or_never();
+        tab.measure_as(&before, None).now_or_never();
         assert_eq!((ordered(&mut orders), tab.page().sizing), (Some(375), Sizing::Pinned));
         // Nobody chose another while its page came.
-        tab.measure_as(&before).now_or_never();
+        tab.measure_as(&before, None).now_or_never();
         assert_eq!(ordered(&mut orders), None);
         before.give_back().now_or_never();
-        tab.measure_as(&before).now_or_never();
+        tab.replaces(&before);
         assert_eq!((ordered(&mut orders), tab.page().sizing), (Some(640), Sizing::Free));
         assert_eq!(*tab.fitted.lock(), PANEL);
+        // What was on its way to the one before is for this one.
+        ordered(&mut late);
+        before.resize(PHONE, Sizing::Pinned, false).now_or_never();
+        assert_eq!((ordered(&mut late), ordered(&mut orders), tab.page().sizing), (None, Some(375), Sizing::Pinned));
+        before.give_back().now_or_never();
+        assert_eq!((ordered(&mut late), ordered(&mut orders), tab.page().sizing), (None, Some(640), Sizing::Free));
     }
 }
