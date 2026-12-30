@@ -24,13 +24,6 @@ fn said(window: &Harness<App>, text: &str) -> usize {
     window.query_all(By::new().role(Role::Label).label_contains(text)).count()
 }
 
-/// Whether the agent says this in sight, and not only the prompt that has it do so.
-fn is_said(window: &Harness<App>, text: &str) -> bool {
-    let all = window.query_all(By::new().role(Role::Label).label_contains(text));
-    all.filter_map(|node| node.accesskit_node().label())
-        .any(|label| label.starts_with(text) && !label.contains("/tool"))
-}
-
 /// The buttons whose name begins so: another one says how long the turn worked too, among other things.
 fn buttons<'a>(window: &'a Harness<App>, text: &'a str) -> impl Iterator<Item = Rect> + 'a {
     let all = window.query_all(By::new().role(Role::Button).label_contains(text));
@@ -143,7 +136,7 @@ fn a_question_that_holds_nobody_waits_while_the_turn_goes_on() {
     window.see("Skip question");
     // Its line counts on: nobody waits. What it said shows, and what it did by its count until that line is pressed.
     window.until("the time of the turn", |window| is_button(window, "Working for"));
-    window.until("what it did", |window| is_said(window, "First I look.") && is_button(window, "Ran 2 commands"));
+    window.until("what it did", |window| said(window, "First I look.") == 2 && is_button(window, "Ran 2 commands"));
     assert!(core.works(thread));
     window.hit("its line", |window| buttons(window, "Working for").last());
     window.until("its steps", |window| is_button(window, "echo look") && is_button(window, "echo count"));
