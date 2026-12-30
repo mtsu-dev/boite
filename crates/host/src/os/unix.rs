@@ -376,7 +376,7 @@ pub fn drive(mut command: Command) -> io::Result<Driven> {
     }
     let (child, group) = Group::spawn(&mut command, None)?;
     let (to, from) = (pipe::Sender::from_owned_fd(to.into())?, pipe::Receiver::from_owned_fd(from.into())?);
-    Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
+    Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), is_closing: false, group })
 }
 
 /// The browsers this system may have, the one that updates itself first. The rest of the `PATH` comes after.

@@ -289,6 +289,9 @@ impl Chrome {
     pub async fn end(&self) {
         // It would ask a person whether to leave them, on macOS in a window of its own.
         self.downloads.lock().drain().for_each(|guid| self.cancel(&guid));
+        if let Some(driven) = &self.driven {
+            driven.lock().await.is_closing = true;
+        }
         let _ = timeout(ENDS_WITHIN, self.root.send("Browser.close", json!({}))).await;
         // The app goes on, with none of the views.
         let Some(driven) = &self.driven else { return self.let_go() };
