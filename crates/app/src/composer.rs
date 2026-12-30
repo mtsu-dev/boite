@@ -17,7 +17,7 @@ mod question;
 mod recall;
 
 pub use deck::is_plain;
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 pub use field::both;
 pub use field::{caret, field, put_caret};
 pub use mention::{DROP, offer, takes};
@@ -132,6 +132,11 @@ pub struct Composer {
     crew: bool,
     /// What is above it alone.
     over: f32,
+    /// It was written in with the keyboard of a phone in the last frame. The click that sends takes the keyboard from it
+    /// before it is laid out.
+    wrote: bool,
+    /// The frame in which something was last sent with the keyboard of a phone. The person goes on writing.
+    sent: Option<u64>,
 }
 
 /// The box of a new conversation has more air around it, and grows down, until its first prompt is sent. On a phone it
@@ -285,6 +290,7 @@ impl Composer {
         let send = if busy { disc(ui.ctx()) } else { send_wide(view, asked, self.drafts.get(shown)) };
         let heard_tall = heard.as_ref().map_or(0.0, |heard| heard.tall);
         let places = self.places(view, area, (head, heard_tall), send);
+        self.wrote = places.writes;
         let rect = places.rect;
         let above = self.above(ui, view, rect, orders);
         self.over = above;
@@ -354,7 +360,11 @@ impl Composer {
         if busy {
             round(ui, set, end, icon::ARROW_UP, set.words.say(SEND), false);
         } else {
+            let asks = orders.len();
             self.act(ui, view, asked, (end, entered || enters), orders);
+            if places.writes && orders.len() > asks {
+                self.sent = Some(ui.ctx().cumulative_frame_nr());
+            }
         }
         self.asks(ui, view, orders);
         self.seen.take_if(|seen| !seen.show(ui, view));
@@ -366,6 +376,14 @@ impl Composer {
     pub fn covered(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
         let voice = self.voice.as_mut().filter(|voice| voice.is_of(view.shown));
         voice.into_iter().for_each(|voice| voice.over(ui, view, cover, orders));
+    }
+
+    /// Has the box keep the keyboard of a phone in the frame that sends. Whatever looks at the box after a click elsewhere
+    /// takes it, and a second pass of that frame does so again with nothing left to send: this is said last.
+    pub fn stays(&self, ctx: &Context) {
+        if self.sent == Some(ctx.cumulative_frame_nr()) {
+            ctx.memory_mut(|memory| memory.request_focus(field()));
+        }
     }
 
     /// Lays the box out. A new conversation has more air around it, and its box grows down.
@@ -412,7 +430,8 @@ impl Composer {
         let field = (lines * LEADING_READING).min(view.set.ctx.content_rect().height() * 0.4);
         let is_told = view.thread().is_some_and(|thread| context::is_shown(view, thread));
         // While a person writes, the keyboard leaves room for the words alone.
-        let writes = over::is_typed() && view.set.ctx.memory(|memory| memory.has_focus(field::field()));
+        let had = self.wrote && view.set.ctx.input(|input| input.pointer.any_click());
+        let writes = over::is_typed() && (had || view.set.ctx.memory(|memory| memory.has_focus(field::field())));
         let is_told = is_told && !writes;
         let under = if writes { 14.0 } else { 69.0 };
         let height = deck + pad.y + files + field + heard + under + if is_told { 52.0 } else { 0.0 };

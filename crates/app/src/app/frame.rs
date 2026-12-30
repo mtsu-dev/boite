@@ -38,6 +38,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, native: &mut eframe::Frame) {
         self.guarded(|app| app.paints(ui, native));
+        #[cfg(target_os = "android")]
+        crate::browser::page::goes(|| self.leaves(ui.ctx()));
     }
 
     /// What is seen of a frame before anything is drawn in it, and at the edge of a window that grows: the colour of the
@@ -46,12 +48,18 @@ impl eframe::App for App {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
         self.adds(ctx, crate::over::left());
-        crate::browser::page::hears(input);
+        crate::browser::page::hears(input, self.composer.drafts.get(self.shown).map_or("", |written| &written.text));
         input.events.extend(crate::over::keys());
         input.events.extend(crate::browser::pasting::given());
+    }
+
+    /// What is selected is copied after all else of a frame.
+    #[cfg(target_os = "android")]
+    fn output_hook(&mut self, _: &Context, output: &mut egui::FullOutput) {
+        crate::browser::asks(&mut output.platform_output);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -90,7 +98,7 @@ impl App {
         self.follow_press();
         self.look(ctx);
         self.share(ctx);
-        // Nothing is drawn then, and that is where the rest of it is written down.
+        // Nothing is drawn then, and that is where the rest of it is written down. A phone draws once more for it.
         #[cfg(target_arch = "wasm32")]
         if crate::browser::page::is_hidden() {
             self.gives(ctx);
@@ -116,6 +124,9 @@ impl App {
             // Nothing stands around the page of a phone.
             theme.frame = theme.background;
         }
+        // What the bars of a phone and its keyboard leave.
+        #[cfg(target_os = "android")]
+        let ui = &mut crate::browser::page::inside(ui, theme.frame);
         let set = Setter { ctx: &ctx, theme: &theme, words: self.words };
         // A tip keeps the lower one, which is that of the context.
         ui.visuals_mut().popup_shadow = set.theme.shadow();
@@ -133,9 +144,13 @@ impl App {
             self.keep_written(&ctx);
             return;
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         if crate::browser::pairing::is_due(view) {
-            crate::browser::pairing::show(ui, &set);
+            #[cfg(target_os = "android")]
+            if crate::over::back(&ctx, crate::browser::pairing::may_leave()) {
+                crate::browser::pairing::leaves();
+            }
+            crate::browser::pairing::show(ui, &set, crate::browser::pairing::trouble(view));
             crate::over::rest(&ctx, theme.frame);
             self.keep_written(&ctx);
             return;
@@ -169,7 +184,7 @@ impl App {
         set.theme.grained(&ctx);
         self.hold.show(&set, said);
         crate::lit::menu(ui, &set);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         crate::browser::pasting::tend(ui, &set);
         dropping::show(&set);
         let has_box = matches!(self.shown, Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) | Shown::Thread(_));
@@ -219,12 +234,13 @@ impl App {
         pictures::sweep(&ctx);
         self.surfs(&ctx, native);
         self.steps(&ctx);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         {
             let is_in = self.sidebar.listed_alone() != Some(true);
             crate::browser::page::is_in(is_in);
             crate::browser::screen::tend(&self.store, self.shown, is_in && !self.is_covered(&ctx));
         }
+        self.composer.stays(&ctx);
         crate::over::rest(&ctx, theme.frame);
     }
 

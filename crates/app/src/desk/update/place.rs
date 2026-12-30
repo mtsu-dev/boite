@@ -61,7 +61,7 @@ impl Next {
 
 impl Package {
     pub fn of_this() -> Option<Self> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(afar))]
         let program = env::current_exe().ok()?;
         #[cfg(windows)]
         return program.with_file_name("uninstall.exe").exists().then_some(Self::Setup);
@@ -80,7 +80,7 @@ impl Package {
             let files = fs::read_to_string("/var/lib/dpkg/info/boite.list").ok()?;
             files.lines().any(|file| program == *file).then_some(Self::Deb)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         None
     }
 

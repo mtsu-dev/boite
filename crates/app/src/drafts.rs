@@ -332,6 +332,13 @@ impl Drafts {
         }
     }
 
+    /// Another machine takes the place of the one that all of this was written for, and hears of nothing of it. The disk
+    /// has it by now, for that one. What was set aside for the new one is in this folder.
+    #[cfg(any(target_os = "android", test))]
+    pub fn begins_elsewhere(&mut self, folder: &Path) {
+        *self = Self { letters: self.letters, links: self.links, ..Self::new(folder) };
+    }
+
     /// The window goes: what the core does not have is due, also what was written in the frame that broke. The disk is to
     /// have it first, since the core may take longer than the window has.
     pub fn leave(&mut self) {

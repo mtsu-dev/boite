@@ -7,7 +7,7 @@
 //! where it lands, in a shell or in a page. When it is the person who sent the keyboard elsewhere, no key is late.
 
 use crate::{composer, panel, terminal};
-use egui::{Context, Event, Id, Key, Modifiers, Ui};
+use egui::{Context, Event, Id, Key, Modifiers, Rect, Ui};
 use std::mem;
 
 /// How long no key has to come, in seconds, for the person to have seen where they are.
@@ -52,6 +52,14 @@ pub fn hides(ctx: &Context, id: Id, keeps_enter: bool) {
 /// Says that the keyboard goes where the person expects it, after what they asked for was done.
 pub fn expected(ctx: &Context) {
     ctx.data_mut(|data| data.insert_temp(Id::unique("keyboard expected"), true));
+}
+
+/// Where something is, now or in the last frame. To read its response would take the keyboard from it in the frame of a
+/// click elsewhere, before it is drawn.
+pub fn drawn(ctx: &Context, id: Id) -> Option<Rect> {
+    ctx.viewport(|now| {
+        [&now.this_pass, &now.prev_pass].iter().find_map(|pass| pass.widgets.get(id).map(|one| one.rect))
+    })
 }
 
 /// Where it was said last that something is there for Escape.
@@ -156,7 +164,7 @@ impl Late {
             self.did = Some((time, 0));
         }
         // What is still there gave the keyboard itself, as a list does whose field has the arrows.
-        let is_there = !had.hides && ctx.read_response(had.id).is_some();
+        let is_there = !had.hides && drawn(ctx, had.id).is_some();
         if expected || now.is_some_and(|now| now.id == had.id || is_there) {
             return;
         }

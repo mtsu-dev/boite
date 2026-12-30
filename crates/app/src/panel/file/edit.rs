@@ -172,6 +172,7 @@ impl File {
             .inner
         });
         self.laid = laid;
+        crate::over::says(id, &edit.text);
         let (field, top) = (shown.inner.response.response, shown.inner.galley_pos.y);
         ui.ctx().accesskit_node_builder(id, |node| node.set_label(set.words.say(CONTENTS)));
         let seen = shown.inner_rect;
@@ -249,14 +250,14 @@ fn strip(ui: &mut Ui, set: &Setter, text: &str, ink: Color32, ways: &[(Text, &'s
 async fn copied(typed: Option<String>, from: Option<Origin>, to: Place) -> io::Result<()> {
     let bytes = match (typed, from) {
         (Some(typed), _) => typed.into_bytes(),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(afar))]
         (None, Some(Origin::Disk(from))) => return copy(&from, to.path()),
         (None, from) => from.ok_or(io::ErrorKind::NotFound)?.read().await?,
     };
     to.write(&bytes).await
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(afar))]
 #[expect(clippy::disallowed_methods, reason = "both are written the same way, and nobody reads them")]
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     // A copy begins by emptying the place it goes to.

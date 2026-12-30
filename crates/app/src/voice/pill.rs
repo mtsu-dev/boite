@@ -80,7 +80,8 @@ pub fn button(
 ) -> f32 {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let shows = view.store.settings.get("window").and_then(|kept| kept.pointer("/voice/enabled"));
-    if shows.and_then(Value::as_bool) == Some(false) {
+    // On Android the keyboard has a microphone of its own, and this app does not ask for one yet.
+    if cfg!(target_os = "android") || shows.and_then(Value::as_bool) == Some(false) {
         return right.x;
     }
     // One that was said in another box is still being written there: the core listens to one at a time.

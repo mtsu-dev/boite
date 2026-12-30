@@ -36,6 +36,11 @@ pub enum Want {
 }
 
 impl Want {
+    /// Whether the system is given the file, or its folder.
+    pub const fn leaves(self) -> bool {
+        matches!(self, Self::Open | Self::Show)
+    }
+
     /// Where a sound begins.
     pub const fn second(self) -> f64 {
         if let Self::From(second) = self { second } else { 0.0 }

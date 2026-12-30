@@ -261,7 +261,7 @@ impl App {
         let mut app = Self {
             link: Link::new(&desk, move || wake.request_repaint())?,
             // A page is on no disk of a machine, not even of the one it came from.
-            store: Store { afar: cfg!(target_arch = "wasm32"), ..Store::default() },
+            store: Store { afar: cfg!(afar), ..Store::default() },
             words,
             shown: Shown::Nothing,
             past: Vec::new(),
@@ -325,7 +325,7 @@ impl App {
         app.store.typed = Typed::new(&app.folder);
         app.store.aside = Asides::new(app.sidebar.kept.unsent.clone());
         app.store.materials = app.desk.glass.offers();
-        app.composer.drafts = Drafts::new(&app.folder);
+        app.composer.drafts = Drafts::new(&standing::own(&app.folder));
         let taken = app.keeps && app.take_glass();
         app.wear(ctx);
         unread.into_iter().for_each(|why| app.store.problems.say(app.words.fill(UNREADABLE, why)));

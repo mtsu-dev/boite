@@ -152,9 +152,16 @@ pub fn grant() -> Option<(String, String)> {
     kept.split_once(' ').map(|(grant, secret)| (grant.into(), secret.into()))
 }
 
+/// Whether a link brought it to another machine: that of a page is the one it came from.
+pub const fn is_led() -> bool {
+    false
+}
+
 /// Lets go of it: the core answered.
-pub fn granted() {
-    if let Some(kept) = session() {
+pub fn granted(given: &str) {
+    if grant().is_some_and(|(grant, _)| grant == given)
+        && let Some(kept) = session()
+    {
         let _ = kept.remove_item(GRANT);
     }
 }
@@ -223,8 +230,8 @@ pub fn cores() -> Vec<String> {
     names.filter_map(|name| Some(name.strip_prefix(super::TOKEN)?.strip_prefix('.')?.into())).collect()
 }
 
-/// Keeps what lets this page in from now on.
-pub fn keep(token: &str) {
+/// Keeps what lets this page in from now on, at the one address it has.
+pub fn keep(_: &str, token: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(super::TOKEN, token);
     }
@@ -255,7 +262,7 @@ pub fn drop(core: &str) {
 }
 
 /// Says that there is a screen to touch before the first finger comes, or that one would not scroll.
-pub fn hears(input: &mut egui::RawInput) {
+pub fn hears(input: &mut egui::RawInput, _: &str) {
     thread_local!(static SAID: Cell<bool> = const { Cell::new(false) });
     if super::is_touched() && !SAID.replace(true) {
         input.events.push(egui::Event::Touch {

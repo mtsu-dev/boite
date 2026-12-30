@@ -122,7 +122,7 @@ pub struct Written {
 
 impl Written {
     /// Has what was written over this box after it was left.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     pub fn add(&mut self, had: &str, written: &str, now: f64) {
         self.text = crate::composer::both(had, &self.text, written);
         self.typed(now);
