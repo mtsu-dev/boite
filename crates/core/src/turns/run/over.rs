@@ -40,6 +40,7 @@ impl Run {
             tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
         self.background.iter_mut().for_each(|left| left.checkpoint_turn_id = Some(turn));
+        self.note_outbound(host::outbound);
         // Whoever hears of this end asks what is left running.
         tx.put(&*self)?;
         if thread.archived {
