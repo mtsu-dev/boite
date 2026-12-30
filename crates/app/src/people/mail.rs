@@ -2,7 +2,7 @@
 //! until the person hands it over.
 
 use super::{
-    request::{Asks, REFUSE, Said, place, says, titled, words},
+    request::{Asks, Said, place, says, titled, words},
     says_yes,
 };
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     form::{CONTROL, Form},
     sheet::Look,
     store::News,
-    texts::Text,
+    texts::{REFUSE, Text},
     theme::{Face, TEXT_BODY, TEXT_META, icon},
     words::Words,
 };

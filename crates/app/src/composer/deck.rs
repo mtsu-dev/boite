@@ -12,7 +12,6 @@ use crate::{
 use api::{
     ThreadId,
     questions::{Question, told},
-    settings::SettingAsk,
 };
 use egui::{Align2, Color32, Context, Id, Pos2, Rect, Ui, Vec2, pos2, vec2};
 
@@ -36,18 +35,27 @@ pub(super) fn card(view: &View, asked: &Question, state: &State, width: f32) -> 
     if state.folded {
         return (line(view.set, &told::head(&asked.text), width), None);
     }
-    let card = approval::show(view, asked, width).or_else(|| asks::decision::show(view, asked, width));
+    let card = approval::show(view, asked, width)
+        .or_else(|| asks::decision::show(view, asked, width))
+        .map(|card| (card, None))
+        .or_else(|| asks::setting::show(view, asked, width));
     let chosen = (state.picked, state.answers, state.replaces);
     let whole = || asks::question(view.set, asked, by(view, asked), chosen, width);
-    let (mut card, body) = card.map_or_else(whole, |card| (card, None));
+    // A question says by itself who asks it.
+    let under = |(card, body): (Sheet, Option<asks::Body>)| {
+        let Some(of) = by(view, asked) else { return (card, body) };
+        let (mut sheet, down) = (asks::by(view.set, of, width), vec2(0.0, asks::BY));
+        sheet.place(&card, down);
+        (sheet, body.map(|asks::Body { sheet, room }| asks::Body { sheet, room: room.translate(down) }))
+    };
+    let (mut card, body) = card.map_or_else(whole, under);
     card.about(Id::unique(asked.id));
     (card, body)
 }
 
 /// Whether it is no card of another kind.
 pub fn is_plain(asked: &Question) -> bool {
-    let is_bot = matches!(asked.setting, Some(SettingAsk::Bot { .. }));
-    !is_bot && asked.agent_setting.is_none() && asked.decision.is_none() && asked.mail_access.is_none()
+    asked.setting.is_none() && asked.agent_setting.is_none() && asked.decision.is_none() && asked.mail_access.is_none()
 }
 
 /// One of a subagent says whose it is.
@@ -89,7 +97,7 @@ impl Composer {
         let (set, folded) = (view.set, self.is_folded(thread));
         let top = match folded {
             true => FOLDED / 2.0,
-            false if is_plain(asked) && by(view, asked).is_some() => asks::BY + 26.0,
+            false if by(view, asked).is_some() => asks::BY + 26.0,
             false => 26.0,
         };
         let (mark, name) = match folded {

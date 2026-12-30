@@ -22,14 +22,16 @@ use std::time::Duration;
 
 mod compare;
 
+pub(super) use compare::{delay, when};
+
 pub const TITLE: Text = Text("Conversation storage", "Stockage des conversations");
 const INFO: Text = Text(
     "What this machine keeps of a conversation as it ages. A compacted conversation keeps every message, the reasoning, every tool call with its output and every error; the agent's own files of it are compressed.",
     "Ce que cette machine garde d'une conversation avec le temps. Une conversation compactée garde chaque message, le raisonnement, chaque appel d'outil avec sa sortie et chaque erreur\u{a0}; les fichiers de l'agent lui-même sont compressés.",
 );
-const MODE: Text = Text("As it ages", "Avec le temps");
+pub(super) const MODE: Text = Text("As it ages", "Avec le temps");
 /// Each with what it does.
-const MODES: [(Mode, Text, Text); 4] = [
+pub(super) const MODES: [(Mode, Text, Text); 4] = [
     (
         Mode::Delete,
         Text("Delete", "Suppression"),
@@ -83,7 +85,7 @@ const UNLINKED_TIP: Text = Text(
     "Laissées par des conversations effacées avant le choix d'un mode, et par des agents au service d'autres agents. Les compacter les garde pour les audits\u{a0}; rien ici ne les efface.",
 );
 const PACK: Text = Text("Compact them", "Les compacter");
-const ALWAYS: Text =
+pub(super) const ALWAYS: Text =
     Text("Compact sessions no conversation uses", "Compacter les sessions qu'aucune conversation n'utilise");
 const ALWAYS_HINT: Text = Text(
     "After 7 days without activity, in ~/.claude and ~/.codex too. A terminal can no longer resume a session once it is compacted.",

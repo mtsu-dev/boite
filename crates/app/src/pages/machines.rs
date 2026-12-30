@@ -98,15 +98,19 @@ pub struct Machines {
 
 impl Machines {
     /// The tabs of the page. Says whether the updates are what it shows: a person who looks for a setting comes for the
-    /// machines, that have them all.
-    pub fn is_on_updates(&mut self, form: &mut Form, seeks: bool) -> bool {
+    /// machines, that have all of them but one.
+    pub fn is_on_updates(&mut self, form: &mut Form, goal: Option<&str>) -> bool {
         let words = form.view.set.words;
         let newer = updates::count(form.view.machines);
         let newer = if newer == 0 { String::new() } else { format!("  {newer}") };
         let updates = format!("{}{newer}", words.say(updates::TITLE));
         let all = [(Half::Machines, words.say(MACHINES).into()), (Half::Updates, updates)];
         let chosen = form.tabs(words.say(Page::Machines.name()), &all, self.half);
-        self.half = if seeks { Half::Machines } else { chosen.unwrap_or(self.half) };
+        self.half = match goal {
+            Some(updates::card::ALONE_KEY) => Half::Updates,
+            Some(_) => Half::Machines,
+            None => chosen.unwrap_or(self.half),
+        };
         self.half == Half::Updates
     }
 }
