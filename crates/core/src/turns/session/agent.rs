@@ -124,6 +124,7 @@ impl Agent {
             let mut run = Run::new(&about, its.generation, begun.id, (protocol, session, &env), begun.codec.save());
             (run.written, run.unsure, run.read) = (begun.told.len() as u64, begun.told.clone(), begun.read);
             run.spoke = begun.spoke;
+            run.outbound = Some(begun.outbound);
             // It will not say again what it said before it had a conversation.
             take(&mut begun.out.events).into_iter().try_for_each(|event| run.apply(tx, event))?;
             // The journal knows the process before there is one, so no core can lose sight of it.
@@ -277,7 +278,7 @@ impl Agent {
                 match &command {
                     Command::Prompt(_) | Command::Compact => {
                         full = full || is_old || codec.is_spent();
-                        full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                        full = full || !run.takes(codec, wanted(app, tx, run.thread)?, host::outbound, &mut out);
                         if full {
                             // Another process will have it.
                             break;
@@ -327,7 +328,7 @@ impl Agent {
             }
             // Somebody has the conversation on a screen, and chose something else for it.
             if app.ahead.lock().take(run.thread) && run.turn.is_none() && run.background.is_empty() {
-                full = full || !run.takes(codec, wanted(app, tx, run.thread)?, &mut out);
+                full = full || !run.takes(codec, wanted(app, tx, run.thread)?, host::outbound, &mut out);
                 if full {
                     app.ahead.lock().ask(run.thread);
                 }

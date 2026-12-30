@@ -6,7 +6,8 @@
 //!
 //! - [`Host`] is the core's side of it: [`Host::connect`], then [`Host::spawn`] or [`Host::adopt`] a [`Child`].
 //! - [`server::run`] is the process itself.
-//! - [`machine`] is what the whole machine is and uses, and [`network`] where its addresses lead.
+//! - [`machine`] is what the whole machine is and uses, [`network`] where its addresses lead, and [`outbound`] the
+//!   local source addresses of its default route.
 //! - [`desktop`] is a screen nobody sees, for the programs of an agent.
 //! - [`windows`] are what the programs of this machine show, and pictures of them.
 //! - [`sandbox`] is a closed room for the commands of somebody who is not at this machine.
@@ -26,6 +27,7 @@ pub mod machine;
 pub mod network;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
+pub mod outbound;
 mod removal;
 pub mod sandbox;
 pub mod server;
@@ -50,6 +52,7 @@ pub use os::{
     private_folder, read_once, real, room, sandbox_path, share_memory, shell, stamp, start_key, take_output,
     told_to_end, trade, turn_into,
 };
+pub use outbound::{Outbound, outbound};
 pub use removal::remove_folder;
 pub use server::AHEAD;
 

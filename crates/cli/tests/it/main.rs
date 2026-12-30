@@ -79,6 +79,7 @@ mod mochis_triggers;
 mod moves;
 mod moves_mochis;
 mod muse;
+mod outbound;
 mod outside;
 mod panel_apps;
 #[cfg(unix)]

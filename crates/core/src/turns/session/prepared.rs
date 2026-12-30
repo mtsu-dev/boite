@@ -17,7 +17,7 @@ use crate::{
 use agents::{Codec, Env, Out, Protocol, Session, TOKEN};
 use api::{ThreadId, Time, threads::Thread};
 use bytes::BytesMut;
-use host::{Child, ChildId, Host, Output, Spec};
+use host::{Child, ChildId, Host, Outbound, Output, Spec};
 use std::{
     future::poll_fn,
     mem::take,
@@ -46,6 +46,8 @@ pub struct Begun {
     /// Its program, and all it is started with.
     pub program: (String, String),
     pub codec: Box<dyn Codec>,
+    /// The outbound source addresses of this machine when the process was prepared.
+    pub outbound: Outbound,
     /// What came of it that only a conversation can have, and what it is not told yet.
     pub out: Out,
     /// What it was told already.
@@ -91,6 +93,7 @@ impl Begun {
             child: Err(spec),
             program,
             codec,
+            outbound: host::outbound(),
             out,
             told: String::new(),
             spoke: None,
@@ -182,7 +185,7 @@ impl Prepared {
     pub fn serves(&mut self, app: &App, (protocol, session, env): &Wanted) -> bool {
         let goes_on = session.resume.is_some() || session.resume_at.is_some();
         let wanted = (*protocol, session.clone().running(), env.clone());
-        !goes_on && self.wanted == wanted && self.begun.lives(app)
+        !goes_on && self.wanted == wanted && self.begun.lives(app) && self.begun.outbound == host::outbound()
     }
 
     /// Ends one that nobody needs.

@@ -708,7 +708,10 @@ the row is written every two seconds while an answer grows.
 - One turn works in a conversation at a time, the others wait their turn. There
   is no limit across conversations.
 - An agent stays warm after its turn. A setting that changed goes to it through
-  `Codec::adapt`, or a new process resumes its session.
+  `Codec::adapt`, or a new process resumes its session. An idle agent whose
+  machine changed outbound source address (`host::outbound`) is also reopened on
+  its next turn, while one with an active turn, background work or scheduled
+  jobs stays open until it rests.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
   The core waits for an agent that has no room, tells a conversation again to
   one that lost it, starts one again that could not open its own database
