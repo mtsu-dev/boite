@@ -58,7 +58,7 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
                 Inside::None => {}
                 Inside::Repository(found) => {
                     let found = found.strip_prefix(&folder).unwrap_or(&found).display();
-                    refuse!("the ignored folder {name} holds a git repository ({found})");
+                    refuse!("the ignored folder {} holds a git repository ({found})", name.display());
                 }
                 Inside::TooMany => {
                     refuse!("its ignored files are too many to check for a repository inside them (over {SEARCHED})");
@@ -164,6 +164,10 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
         if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
             continue;
         }
+        let marker = folder.join(".git");
+        if fs::symlink_metadata(&marker).is_ok() {
+            return Ok(Inside::Repository(marker));
+        }
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
             let Some(left) = room.checked_sub(1) else {
@@ -181,17 +185,40 @@ pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
     Ok(Inside::None)
 }
 
+/// Paths registered in the index as gitlinks (mode `160000`), such as submodules or staged embedded repositories.
+pub(super) async fn gitlinks(git: &Git) -> Result<Vec<PathBuf>> {
+    let output = git.run(["ls-files", "--stage", "-z"]).await?;
+    Ok(records(&output)
+        .filter_map(|record| {
+            let rest = record.strip_prefix(b"160000 ")?;
+            let tab = rest.iter().position(|byte| *byte == b'\t')?;
+            Some(path_from_bytes(&rest[tab + 1..]))
+        })
+        .collect())
+}
+
 fn is_git_marker(name: &OsStr) -> bool {
     name == ".git" || cfg!(any(windows, target_os = "macos")) && name.eq_ignore_ascii_case(".git")
+}
+
+#[cfg(unix)]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(OsStr::from_bytes(bytes))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// What a worktree has that its commit has not.
 #[derive(Default)]
 pub(super) struct Leftovers {
     /// The two letters of git, and the file.
-    pub changed: Vec<(String, String)>,
-    pub untracked: Vec<String>,
-    pub ignored: Vec<String>,
+    pub changed: Vec<(String, PathBuf)>,
+    pub untracked: Vec<PathBuf>,
+    pub ignored: Vec<PathBuf>,
 }
 
 impl Leftovers {
@@ -200,17 +227,16 @@ impl Leftovers {
         let output = git.run(status).await?;
         let (mut found, mut all) = (Self::default(), records(&output));
         while let Some(record) = all.next() {
-            let record = String::from_utf8_lossy(record);
             let (Some(state), Some(name)) = (record.get(..2), record.get(3..)) else { continue };
             match state {
-                "??" => found.untracked.push(name.into()),
-                "!!" => found.ignored.push(name.into()),
+                b"??" => found.untracked.push(path_from_bytes(name)),
+                b"!!" => found.ignored.push(path_from_bytes(name)),
                 _ => {
                     // The name it had comes next.
-                    if state.contains(['R', 'C']) {
+                    if state.contains(&b'R') || state.contains(&b'C') {
                         all.next();
                     }
-                    found.changed.push((state.into(), name.into()));
+                    found.changed.push((String::from_utf8_lossy(state).into_owned(), path_from_bytes(name)));
                 }
             }
         }

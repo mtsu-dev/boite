@@ -169,7 +169,8 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     let missing = !Path::new(&one.path).is_dir();
     let left = if missing { Leftovers::default() } else { Leftovers::of(&Git::at(&one.path)).await? };
     if !missing {
-        match nested_repository(&one.path, &left).await? {
+        let links = emptied::gitlinks(&Git::at(&one.path)).await?;
+        match nested_repository(&one.path, &left, links).await? {
             Inside::None => {}
             Inside::Repository(found) => refuse_nested(&project, one, &found.to_string_lossy())?,
             Inside::TooMany => refuse!(
@@ -228,14 +229,22 @@ fn nested_worktree<'a>(one: &Listed, all: &'a [Listed]) -> Option<&'a Listed> {
     all.iter().find(|other| other.key != one.key && other.key.starts_with(&one.key))
 }
 
-/// Another git repository or worktree sitting in an ignored or untracked folder of `folder`.
-async fn nested_repository(folder: &str, left: &Leftovers) -> Result<Inside> {
-    let names: Vec<String> = left.ignored.iter().chain(&left.untracked).cloned().collect();
-    if names.is_empty() {
+/// Another git repository or worktree sitting in a gitlink, ignored folder or untracked folder of `folder`.
+async fn nested_repository(folder: &str, left: &Leftovers, links: Vec<PathBuf>) -> Result<Inside> {
+    let names: Vec<PathBuf> = left.ignored.iter().chain(&left.untracked).cloned().collect();
+    if links.is_empty() && names.is_empty() {
         return Ok(Inside::None);
     }
     let root = PathBuf::from(folder);
     spawn_blocking(move || {
+        for link in links {
+            let path = files::plain(&root.join(link));
+            if std::fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir())
+                && std::fs::symlink_metadata(path.join(".git")).is_ok()
+            {
+                return Ok(Inside::Repository(path));
+            }
+        }
         let mut room = emptied::SEARCHED;
         for name in names {
             match emptied::repository_in(&files::plain(&root.join(name)), &mut room)? {
