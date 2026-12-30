@@ -637,42 +637,69 @@ saved selection if the core stops before sending it.
 
 Settings > Limits has "Resume threads after a usage limit"
 (`autoResumeLimitedThreads`, on by default). With it on, a turn that failed
-on a usage limit plans one resume a minute after the window resets
-(`threads/limit-resume.ts`). The reset comes from the agent's rate-limit event,
-else parsed from the agent's error text (`drivers/usage-limit.ts`), else the
-latest future window at 100 % in a fresh `quotas` read of the turn's account
-(bypassing the 10 s fresh cache, or reading the Douane gateway pool when routed
-through Douane); with none, nothing is planned. The plan sits in the journal
-setting `resumes` (`threads/resume.ts`), so a restart arms it again, and long
-waits re-arm in minute steps so a wake from sleep fires on time. The row shows
-it as `retry` (`kind: 'usage-limit'`, `at`, `resetsAt`) with Do not resume.
+on a usage limit plans its first resume 60 s (`MARGIN`) after the window resets
+(`crates/core/src/turns/limited.rs`, `attempt: 1`, `attempts: 4`). The reset
+comes from the agent's structured rate-limit event (`resets::counted` in
+`crates/core/src/turns/resets.rs`), else parsed from the agent's error text
+(`resets::after`), else the latest future window at 100 % in a fresh `quotas`
+read of the turn's account (`crates/core/src/limits/room.rs`, or the Douane
+gateway pool when routed through Douane); with none on a first failure, nothing
+is planned. The plan sits in SQLite (`Timer::Retry` and `Thread.retry` in
+`crates/core/src/turns/resume.rs`), so a restart arms it again. The row shows
+it as `retry` (`kind: 'usage-limit'`, `at`, `resetsAt`, `attempt`, `attempts`)
+with Do not resume.
 
-No reset timer is planned when the window had already reset when the agent
-reported the limit, when the thread already resumed after that window, or for
-a compaction or a letter. A window that resets while the core settles the
-failed turn, during its file checkpoint for example, still plans its resume.
-A mochi's `routine` or `event` turn does plan one: a
-daily routine would otherwise be lost until the next day, and the facts of an
-event turn are spent once it started. When the plan fires, it is dropped
-instead if the setting went off, the thread was archived, answered, stopped or
-is busy, its provider, account, model or session generation changed, a card
-waits for the user, or the user paused its team. A cache ping in the way
-stops and lets it go; it neither cancels the plan nor counts as the turn that
-answered. At startup a dispatching plan with an admission receipt is settled.
-A dispatching plan without a receipt is armed again.
-When the owner switches a thread's account, model or provider, the same
-transaction replaces its old timer with a plan due immediately. It checks the
-new selection's subscription quota and applies the same guards before
-admitting the continuation. A check with no confirmed quota drops the plan.
-A conversation keeps manual recovery and can resume on a later switch. A
-delegated assignment reports the interruption to its parent. The reading must
-cover the selected route, such as the Codex Spark bucket or OpenCode Go models.
-When Codex is set to its own model, Boite reads the configured model for the
-quota check and passes it to the resumed turn. The thread keeps its default
-selection.
-The switch can also continue an interrupted conversation whose reset time is unknown.
-The resume is a `resume` turn with the request id `limit-resume_<turnId>`,
-whose prompt asks the agent to continue without repeating work.
+If the resumed turn is still refused for the same window (a reset within
+`SAME_RESET` = 120 s of the last resumed window, whether repeated as a
+structured timestamp, a bare clock time anchored before the prior reset via
+`resets::repeated`, or omitted, with no later future spent window in a cached
+or fresh quota read), `limited::decide` schedules up to three bounded retries
+after 2, 5 and 15 minutes (`AFTER_RESET`, attempts 2 to 4 of 4), then gives up
+and leaves manual recovery (clearing any past `recovery.resetsAt`). When the
+provider or a quota read reports a later future reset time (more than
+`SAME_RESET` from the last resumed window), Boite waits for that later reset
+(`reset + MARGIN`) instead and resets the retry count to `attempt: 1`. (A
+provider that keeps returning a relative `LimitFor` delay longer than
+`SAME_RESET - MARGIN`, such as "retry in 90 s", advances the window each time
+and is treated as a later reset.) Both the last resumed window and the retry
+count (`Trouble.reset`, `Trouble.limit_tries` in
+`crates/core/src/turns/resume.rs`) are persisted in SQLite so the bound
+survives core restarts; they reset on a successful turn (including one ending on
+a compaction via `limited::cleared`), a new user message (`resume::begun`), or
+an account or model switch (`limited::moved`, `limited::freed`, or a manual
+`turns.resume` on another model).
+
+When several conversations wait on a usage limit, `limited::spread` spaces
+their planned resume times at least 5 seconds apart (`STAGGER`), and
+`limited::defer` / `Pace` enforce the same 5 second spacing at fire time (after
+sleep, core restart, `limited::freed`, or an agent update hold) so overdue
+conversations do not all resume in the same pass. While `attempt === 1`, the
+web UI (`packages/ui/src/components/RetryCountdown.svelte`) and native app
+(`crates/app/src/limit.rs`) show the reset wait and quota reset time; for
+post-reset retries (`attempt > 1`), both show the retry countdown and attempt
+count ("Trying again in ..., try N of 4.") without repeating a past reset time.
+
+No initial reset timer is planned when the window had already reset before any
+prior resume for that window, or for a compaction or a letter. A window that
+resets while the core settles the failed turn still plans its resume. A mochi's
+`routine` or `event` turn does plan one: a daily routine would otherwise be lost
+until the next day, and the facts of an event turn are spent once it started.
+When the plan fires, it is dropped or deferred instead if the setting went off,
+the thread was archived, answered, stopped or is busy, its provider, account,
+model or session generation changed, a card waits for the user, or the user
+paused its team. A cache ping in the way stops and lets it go; it neither
+cancels the plan nor counts as the turn that answered. When the owner switches a
+thread's account, model or provider, the same transaction replaces its old timer
+with a plan due immediately (`First::Room`). It checks the new selection's
+subscription quota and applies the same guards before admitting the
+continuation. A check with no confirmed quota drops the plan. A conversation
+keeps manual recovery and can resume on a later switch. A delegated assignment
+checks with its parent before resuming (`far::here::is_wanted`). The reading
+must cover the selected route, such as the Codex Spark bucket or OpenCode Go
+models. When Codex is set to its own model, Boite reads the configured model for
+the quota check and passes it to the resumed turn. The thread keeps its default
+selection. The switch can also continue an interrupted conversation whose reset
+time is unknown.
 
 Any other failure resumes by itself as an automatic resume
 ([restart handoff](restart-handoff.md#turns-that-stop-before-their-answer)),
@@ -683,7 +710,8 @@ not resume, and no docked notice repeats it (`cardResume` in
 
 `turns.cancelRetry` and `turns.stop` cancel every kind; a paired phone may
 call both, since cancelling spends nothing. `?fake=1&retry=capacity`,
-`?fake=1&retry=usage-limit`, `?fake=1&retry=usage-switch`, `?fake=1&retry=usage-unknown` and
+`?fake=1&retry=usage-limit`, `?fake=1&retry=usage-retry`,
+`?fake=1&retry=usage-switch`, `?fake=1&retry=usage-unknown` and
 `?fake=1&retry=auto-continue` put each banner on a fake thread, the last one
 on the failed turn's error card.
 
@@ -711,15 +739,17 @@ added on top, and the uninstalled mode (`?fake=1&uninstalled=1`) starts empty.
 
 ## Tests
 
-- `packages/core/test/turn-availability.test.ts`: capacity retries with the
-  same input and with the continue prompt, the three-try limit, Stop and
-  Cancel during a wait; usage limit resumes off, once per window, never for a
-  reset window, cancelled by a message, Stop, Cancel or a changed model, and
-  armed again after a restart.
+- `crates/core/src/turns/limited.rs` and `crates/cli/tests/it/turns/resume.rs`:
+  bounded 2, 5 and 15 minute retries after a reset across restarts, later reset
+  windows resetting the count, reset after a successful turn or new user
+  message, staggering across multiple limited threads, and `CancelRetry` /
+  `Stop` / `autoResumeLimitedThreads` / model-switch precedence.
+- `crates/app/src/limit.rs` and `packages/ui/src/components/ThreadRetry.test.ts`
+  and `LimitsPage.test.ts`: the native and web retry banners (initial reset wait
+  and post-reset retry count), countdown and cancel, and the switch.
+- `packages/core/test/turn-availability.test.ts`: legacy TypeScript core tests.
 - `packages/core/test/codex.test.ts` and `claude.availability.test.ts`: each
   driver's capacity and usage limit signals end to end.
-- `packages/ui/src/components/ThreadRetry.test.ts` and `LimitsPage.test.ts`:
-  the banner's countdown and cancel, and the switch.
 
 - `packages/core/test/usage-history.test.ts`: edge boundaries, the provider and
   model split, turns without usage, stored buckets read as they are, pricing at

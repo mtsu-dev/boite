@@ -3,6 +3,7 @@
 
 use super::{
     ends::can_resume,
+    resets,
     resume::{First, Trouble, after_a_limit, give_up, note, plan, take_up},
     stop::stay,
 };
@@ -15,17 +16,26 @@ use crate::{
     team::far,
     timers::{self, Timer},
 };
+use agents::Failure;
 use api::{
     AccountId, ThreadId, Time, TurnId,
     threads::Thread,
     turns::{Recovery, RecoveryKind, Retry, RetryKind, Turn},
 };
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// A plan is back a little after its provider says so.
 const MARGIN: Duration = Duration::from_secs(60);
+/// Wait longer each time when a plan that should be back still refuses the same window.
+const AFTER_RESET: [Duration; 3] =
+    [Duration::from_secs(2 * 60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
+/// One resume once the window resets, then the retries in [`AFTER_RESET`].
+const TRIES: usize = 1 + AFTER_RESET.len();
 /// Two resets this close are the same one, in milliseconds.
 const SAME_RESET: u64 = 120_000;
+/// Minimum gap between two conversations that resume after a limit, so they do not all wake at once.
+const STAGGER: i64 = 5_000;
 /// How long whoever pays has to say how things stand, before it is asked again.
 const ASKED: Duration = Duration::from_secs(60);
 const NO_QUOTA: &str = "The selected account or model has no confirmed quota left.";
@@ -33,43 +43,173 @@ const NO_QUOTA: &str = "The selected account or model has no confirmed quota lef
 const LIMITED: &str = "INDEXED BY threads_unsettled WHERE data ->> '$.retry.kind' = 'usage-limit'";
 const UNWANTED: &str = "the parent no longer accepts the subagent resume";
 
-/// The plan is used up until `resets_at`: the conversation can go on then, by itself if the settings say so.
-pub fn after_limit(tx: &mut Tx, turn: &Turn, resets_at: Option<Time>) -> Result<()> {
+/// When and which conversation last resumed after a usage limit, so overdue timers of other threads still wake apart.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Pace {
+    last: Option<Time>,
+    thread: Option<ThreadId>,
+}
+
+impl Document for Pace {
+    const NAME: &'static str = "limit-pace";
+    type Id = &'static str;
+}
+
+/// What to plan next for a limit window, before staggering against other conversations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Next {
+    at: Time,
+    resets_at: Time,
+    attempt: usize,
+    reset: Option<Time>,
+    tries: usize,
+}
+
+fn same_window(before: Time, reset: Time) -> bool {
+    before.0.abs_diff(reset.0) <= SAME_RESET
+}
+
+/// Decides when to try again for a limit window, or gives up (`None`).
+///
+/// A refusal for the window we already resumed after (repeated future or past reset, or no newer window) gets three
+/// tries after 2, 5 and 15 minutes from `now`, then stops. A new future window waits for `reset + MARGIN` with a fresh
+/// try count.
+fn decide(now: Time, before: Option<Time>, tries: usize, reset: Option<Time>) -> Option<Next> {
+    match (before, reset) {
+        (Some(before), None) => {
+            let delay = *AFTER_RESET.get(tries)?;
+            Some(Next { at: now + delay, resets_at: before, attempt: tries + 2, reset: Some(before), tries: tries + 1 })
+        }
+        (Some(before), Some(reset)) if same_window(before, reset) => {
+            let delay = *AFTER_RESET.get(tries)?;
+            Some(Next { at: now + delay, resets_at: before, attempt: tries + 2, reset: Some(before), tries: tries + 1 })
+        }
+        (_, Some(reset)) if reset > now => {
+            Some(Next { at: reset + MARGIN, resets_at: reset, attempt: 1, reset: None, tries: 0 })
+        }
+        _ => None,
+    }
+}
+
+/// Moves `at` past any other conversation already planned to resume within [`STAGGER`] of it.
+fn spread_from(taken: &mut [i64], mut at: Time) -> Time {
+    taken.sort_unstable();
+    for &other in taken.iter() {
+        if other - at.0 >= STAGGER {
+            break;
+        }
+        if at.0 - other < STAGGER {
+            at = Time(other + STAGGER);
+        }
+    }
+    at
+}
+
+fn spread(tx: &Tx, thread: ThreadId, at: Time) -> Result<Time> {
+    let sql = format!("SELECT data ->> '$.retry.at' FROM threads {LIMITED} AND id <> ?1");
+    let mut taken: Vec<i64> =
+        tx.all(&sql, [thread], |row| row.get::<_, Option<i64>>(0))?.into_iter().flatten().collect();
+    Ok(spread_from(&mut taken, at))
+}
+
+/// Moves a waiting limit resume to `at` (spaced from other planned resumes) and keeps `thread.retry.at` in sync.
+pub fn defer(tx: &mut Tx, thread: ThreadId, at: Time) -> Result<()> {
+    let at = spread(tx, thread, at)?;
+    tx.edit(thread, |thread: &mut Thread| {
+        if let Some(retry) = &mut thread.retry {
+            retry.at = at;
+        }
+    })?;
+    timers::set(tx, &Timer::Retry(thread), at)
+}
+
+/// Defers `thread` when another conversation resumed after a usage limit less than [`STAGGER`] ago.
+fn defer_for_pace(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    let pace = Pace::of(tx, "all")?;
+    let Some(last) = pace.last.filter(|_| pace.thread != Some(thread)) else { return Ok(false) };
+    if last > tx.now || tx.now.0 - last.0 >= STAGGER {
+        return Ok(false);
+    }
+    defer(tx, thread, Time(last.0 + STAGGER))?;
+    Ok(true)
+}
+
+/// The plan is used up: the conversation can go on once it is back, by itself if the settings say so.
+pub fn after_limit(tx: &mut Tx, turn: &Turn, why: Failure, message: &str) -> Result<()> {
     if !can_resume(turn) {
         return Ok(());
     }
-    // An agent can still know of one that has passed.
-    let resets_at = resets_at.filter(|reset| *reset > tx.now);
-    let recovery =
-        Recovery { turn_id: turn.id, kind: RecoveryKind::UsageLimit, resets_at: Some(resets_at), detail: None };
+    let before = Trouble::of(tx, turn.thread_id)?.reset;
+    // A provider that repeats the structured reset or bare clock time we just waited for is refusing the same window,
+    // even if that clock time would otherwise roll forward 24 hours.
+    let same = before.and_then(|before| {
+        resets::repeated(why, message, before, SAME_RESET, tx.now).filter(|reset| same_window(before, *reset))
+    });
+    let resets_at = same.or_else(|| resets::after(why, message, tx.now));
+    let is_same = same.is_some() || resets_at.zip(before).is_some_and(|(reset, before)| same_window(before, reset));
+    let future = resets_at.filter(|reset| *reset > tx.now);
+    let recovery = Recovery { turn_id: turn.id, kind: RecoveryKind::UsageLimit, resets_at: Some(future), detail: None };
     tx.edit(turn.thread_id, |thread: &mut Thread| thread.recovery = Some(recovery))?;
     if !settings(tx)?.auto_resume_limited_threads {
         return Ok(());
     }
-    match resets_at {
-        Some(reset) => wait_for(tx, turn, reset).map(drop),
+    match future.or_else(|| resets_at.filter(|_| is_same)) {
+        Some(reset) => wait_for(tx, turn, Some(reset)).map(drop),
         None => ask(tx, turn, First::Reset),
     }
 }
 
-/// Goes on once the plan is back. A plan that was already waited for is not: whether it is this time.
-fn wait_for(tx: &mut Tx, turn: &Turn, reset: Time) -> Result<bool> {
-    let trouble = note(tx, turn.thread_id, |trouble| trouble.first = First::Nothing)?;
-    if trouble.reset.is_some_and(|before| before.0.abs_diff(reset.0) <= SAME_RESET) {
-        return give_up(tx, turn.thread_id).map(|()| false);
+/// A turn succeeded, so any limit retry streak starts over.
+pub fn cleared(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let trouble = Trouble::of(tx, thread)?;
+    if trouble.reset.is_none() && trouble.limit_tries == 0 {
+        return Ok(());
     }
+    note(tx, thread, |trouble| (trouble.reset, trouble.limit_tries) = (None, 0)).map(drop)
+}
+
+/// Goes on once the plan is back, or retries a few times if the same window still refuses. Says whether a try is planned.
+fn wait_for(tx: &mut Tx, turn: &Turn, mut reset: Option<Time>) -> Result<bool> {
+    let trouble = note(tx, turn.thread_id, |trouble| trouble.first = First::Nothing)?;
+    // Before retrying the same window, check if a cached reading already shows a later spent window.
+    if let Some(before) = trouble.reset
+        && reset.is_none_or(|at| same_window(before, at))
+        && let Ok(thread) = tx.get::<Thread>(turn.thread_id)
+        && let Room::Spent(Some(later)) = room::known(tx, tx.app, &thread)?
+        && later > tx.now
+        && !same_window(before, later)
+    {
+        reset = Some(later);
+    }
+    let Some(next) = decide(tx.now, trouble.reset, trouble.limit_tries, reset) else {
+        return give_up(tx, turn.thread_id).map(|()| false);
+    };
+    note(tx, turn.thread_id, |trouble| {
+        trouble.reset = next.reset;
+        trouble.limit_tries = next.tries;
+    })?;
+    let shown_reset = (next.attempt == 1).then_some(next.resets_at).filter(|at| *at > tx.now);
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         if let Some(recovery) = &mut thread.recovery {
-            (recovery.resets_at, recovery.detail) = (Some(Some(reset)), None);
+            (recovery.resets_at, recovery.detail) = (Some(shown_reset), None);
         }
     })?;
-    let (kind, resets_at) = (RetryKind::UsageLimit, Some(reset));
-    plan(tx, turn, Retry { kind, turn_id: turn.id, at: reset + MARGIN, attempt: 1, attempts: 1, resets_at })?;
+    let at = spread(tx, turn.thread_id, next.at)?;
+    let retry = Retry {
+        kind: RetryKind::UsageLimit,
+        turn_id: turn.id,
+        at,
+        attempt: next.attempt,
+        attempts: TRIES,
+        resets_at: Some(next.resets_at),
+    };
+    plan(tx, turn, retry)?;
     Ok(true)
 }
 
 /// The same for a turn whose end nobody was told, for it was to be tried again.
-fn wait_again(tx: &mut Tx, turn: &Turn, reset: Time) -> Result<()> {
+fn wait_again(tx: &mut Tx, turn: &Turn, reset: Option<Time>) -> Result<()> {
     if wait_for(tx, turn, reset)? { Ok(()) } else { stay(tx, turn.id) }
 }
 
@@ -88,7 +228,7 @@ pub fn moved(tx: &mut Tx, thread: &Thread) -> Result<()> {
         return Ok(());
     }
     let turn = tx.get::<Turn>(held.turn_id)?;
-    note(tx, thread.id, |trouble| trouble.reset = None)?;
+    note(tx, thread.id, |trouble| (trouble.reset, trouble.limit_tries) = (None, 0))?;
     ask(tx, &turn, First::Room)
 }
 
@@ -96,7 +236,13 @@ pub fn moved(tx: &mut Tx, thread: &Thread) -> Result<()> {
 pub fn freed(tx: &mut Tx, account: AccountId) -> Result<()> {
     let held = format!("{LIMITED} AND data ->> '$.accountId' = ?1");
     for thread in tx.rows::<Thread>(&held, [account])? {
-        timers::set(tx, &Timer::Retry(thread.id), tx.now)?;
+        note(tx, thread.id, |trouble| (trouble.reset, trouble.limit_tries) = (None, 0))?;
+        tx.edit(thread.id, |thread: &mut Thread| {
+            if let Some(retry) = &mut thread.retry {
+                retry.resets_at = None;
+            }
+        })?;
+        defer(tx, thread.id, tx.now)?;
     }
     Ok(())
 }
@@ -148,8 +294,12 @@ fn heard(tx: &mut Tx, thread: ThreadId, turn: TurnId, is_wanted: Option<bool>) -
 
 fn go_on(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<()> {
     let is_chosen = Trouble::of(tx, thread.id)?.first == First::Room;
+    if !is_chosen && defer_for_pace(tx, thread.id)? {
+        return Ok(());
+    }
     let resets_at = thread.retry.as_ref().and_then(|retry| retry.resets_at);
     if !is_chosen {
+        Pace { last: Some(tx.now), thread: Some(thread.id) }.put(tx, "all")?;
         note(tx, thread.id, |trouble| trouble.reset = resets_at)?;
     }
     give_up(tx, thread.id)?;
@@ -183,7 +333,7 @@ pub fn still_waits(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<bool> {
     }
     // Another window of the same plan can last longer.
     let Room::Spent(Some(reset)) = room::known(tx, tx.app, thread)? else { return Ok(false) };
-    wait_again(tx, turn, reset)?;
+    wait_again(tx, turn, Some(reset))?;
     Ok(true)
 }
 
@@ -197,12 +347,9 @@ fn settle(tx: &mut Tx, asked: &Thread, room: Room) -> Result<()> {
     match (room, first) {
         (_, First::Nothing) => Ok(()),
         (Room::Open, First::Room) => back(tx, &thread, &turn),
-        (Room::Spent(Some(reset)), _) => wait_again(tx, &turn, reset),
+        (Room::Spent(Some(reset)), _) => wait_again(tx, &turn, Some(reset)),
         (_, First::Room) => rest(tx, &thread, &turn, NO_QUOTA),
-        (_, First::Reset) => match room::first_back(tx, tx.app, &thread)? {
-            Some(reset) => wait_again(tx, &turn, reset),
-            None => stay(tx, turn.id),
-        },
+        (_, First::Reset) => wait_again(tx, &turn, room::first_back(tx, tx.app, &thread)?),
     }
 }
 
@@ -214,4 +361,68 @@ pub fn forget_limits(tx: &mut Tx) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: i64 = 60_000;
+
+    #[test]
+    fn same_window_retries_back_off_then_stop() {
+        let reset = Time(10 * MIN);
+        // Initial wait: 60s after the reset, fresh count.
+        let first = decide(Time(0), None, 0, Some(reset)).unwrap();
+        assert_eq!(first, Next { at: Time(11 * MIN), resets_at: reset, attempt: 1, reset: None, tries: 0 });
+
+        // After resuming at 11m, the provider still refuses: once with the past reset, once with a slightly shifted
+        // reset within SAME_RESET, once with no reset at all, and then gives up on the fourth refusal.
+        let mut clock = first.at;
+        let mut before = Some(first.resets_at);
+        let mut tries = first.tries;
+        for (attempt, delay, reported) in
+            [(2, 2 * MIN, Some(reset)), (3, 5 * MIN, Some(Time(reset.0 + 30_000))), (4, 15 * MIN, None)]
+        {
+            let next = decide(clock, before, tries, reported).expect("bounded retry");
+            assert_eq!(next.at, Time(clock.0 + delay));
+            assert_eq!((next.attempt, next.resets_at), (attempt, reset));
+            clock = next.at;
+            before = next.reset;
+            tries = next.tries;
+        }
+        assert_eq!(decide(clock, before, tries, Some(reset)), None);
+        assert_eq!(decide(clock, before, tries, None), None);
+    }
+
+    #[test]
+    fn a_later_reset_replaces_same_window_retries() {
+        let first_reset = Time(10 * MIN);
+        let later_reset = Time(120 * MIN);
+        let next = decide(Time(13 * MIN), Some(first_reset), 2, Some(later_reset)).unwrap();
+        assert_eq!(next, Next { at: Time(121 * MIN), resets_at: later_reset, attempt: 1, reset: None, tries: 0 });
+    }
+
+    #[test]
+    fn a_past_or_missing_reset_without_a_prior_window_plans_nothing() {
+        assert_eq!(decide(Time(10 * MIN), None, 0, Some(Time(9 * MIN))), None);
+        assert_eq!(decide(Time(10 * MIN), None, 0, None), None);
+    }
+
+    #[test]
+    fn many_threads_for_one_reset_do_not_wake_on_the_same_second() {
+        let base = Time(11 * MIN);
+        let mut planned = Vec::new();
+        for offset in [0, 0, 200, -500, 100] {
+            let at = spread_from(&mut planned.clone(), Time(base.0 + offset));
+            planned.push(at.0);
+        }
+        assert_eq!(
+            planned,
+            [base.0, base.0 + STAGGER, base.0 + 2 * STAGGER, base.0 + 3 * STAGGER, base.0 + 4 * STAGGER]
+        );
+        // A distant thread is left where it is.
+        let far = Time(20 * MIN);
+        assert_eq!(spread_from(&mut planned, far), far);
+    }
 }
