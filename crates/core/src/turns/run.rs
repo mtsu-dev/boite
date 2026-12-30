@@ -328,8 +328,12 @@ impl Run {
         let has_key = self.key.as_ref().is_some_and(|has| holds || *has == key);
         self.note_outbound(outbound);
         // An idle process whose outbound source address changed may still hold a dead socket, so another resumes its
-        // session.
-        let rests = self.turn.is_none() && !holds && !codec.may_wake() && !codec.may_have_unseen_work();
+        // session. A private conversation has no session to resume: what this one knows, no other would.
+        let rests = self.turn.is_none()
+            && !holds
+            && !self.session.private
+            && !codec.may_wake()
+            && !codec.may_have_unseen_work();
         let is_near = protocol == self.protocol && env == self.env && has_key && !(rests && self.outbound_moved);
         let takes =
             is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
@@ -675,6 +679,17 @@ mod tests {
         let mut run = sample_run(Some(v4(1)));
         let mut codec = StubCodec { may_wake: true, ..StubCodec::default() };
         assert!(run.takes(&mut codec, (Protocol::Claude, Session::default(), vec![]), || v4(2), &mut Out::default()));
+
+        // Private conversation: its session is written nowhere, so another process would only have its messages.
+        let mut run = sample_run(Some(v4(1)));
+        let private = Session { private: true, ..Session::default() };
+        run.session = private.clone().running();
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, private, vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
 
         // Legacy run saved by an older core without `outbound` learns its baseline, then catches later moves.
         let mut run = sample_run(None);

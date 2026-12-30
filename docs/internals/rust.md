@@ -715,10 +715,11 @@ the row is written every two seconds while an answer grows.
   between turns is not observed without OS route notifications), while one with
   an active turn, background work, scheduled jobs or unseen delegated work
   (`Codec::may_have_unseen_work`; `Protocol::Muse` always reports unseen work
-  and is never reopened) stays open until it rests. Private or
-  non-resumable conversations fall back to replaying their history when
-  reopened, and a route change that keeps the same local source address is not
-  detected.
+  and is never reopened) stays open until it rests. The process of a private
+  conversation stays too: its session is written nowhere, so another one would
+  only have the messages. Other conversations that cannot resume replay their
+  history when reopened, and a route change that keeps the same local source
+  address is not detected.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
   The core waits for an agent that has no room, tells a conversation again to
   one that lost it, starts one again that could not open its own database
