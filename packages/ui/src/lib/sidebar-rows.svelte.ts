@@ -79,9 +79,8 @@ export type DrawnProject = { key: string; machineId: string; projectId: string; 
  * clicked, else its first row, else the stack of the mochi that keeps it folded (MochiStack.svelte), else its row folded
  * away with its project.
  */
-export function rowToShow(root: Element, threadId: ThreadId, machineId?: string): HTMLElement | null {
-  const on = machineId === undefined ? '' : `[data-machine-id="${CSS.escape(machineId)}"]`;
-  const rows = [...root.querySelectorAll<HTMLElement>(`[data-testid=thread-row]${on}[data-thread-id="${CSS.escape(threadId)}"]`)];
+export function rowToShow(root: Element, threadId: ThreadId, machineId: string): HTMLElement | null {
+  const rows = [...root.querySelectorAll<HTMLElement>(`[data-testid=thread-row][data-machine-id="${CSS.escape(machineId)}"][data-thread-id="${CSS.escape(threadId)}"]`)];
   const stacks = rows.flatMap(row => row.closest('[data-testid=sidebar-mochi-card]')?.querySelector<HTMLElement>('[data-testid=sidebar-mochi-stack]') ?? []);
   const live = rows.filter(row => liveIn(root, row));
   return live.find(inView) ?? live[0] ?? stacks.find(stack => liveIn(root, stack)) ?? rows[0] ?? null;

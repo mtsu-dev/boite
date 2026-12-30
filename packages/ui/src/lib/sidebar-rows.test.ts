@@ -52,9 +52,9 @@ test('a thread comes into view at its first row on screen, else at the stack of 
       <button id="own" data-testid="thread-row" data-machine-id="m" data-thread-id="both"></button>
       <div inert><button id="folded" data-testid="thread-row" data-machine-id="m" data-thread-id="project"></button></div>`;
   };
-  const shown = (id: string, machine?: string) => { const row = rowToShow(document.body, id as never, machine); return row?.id || row?.dataset.testid; };
+  const shown = (id: string, machine = 'm') => { const row = rowToShow(document.body, id as never, machine); return row?.id || row?.dataset.testid; };
   list(false);
-  expect(['both', 'alone', 'project', 'gone'].map(id => shown(id, 'm'))).toEqual(['own', 'sidebar-mochi-stack', 'folded', undefined]);
+  expect(['both', 'alone', 'project', 'gone'].map(id => shown(id))).toEqual(['own', 'sidebar-mochi-stack', 'folded', undefined]);
   expect(shown('both', 'other')).toBeUndefined();
   list(true);
   expect(shown('both')).toBe('under');

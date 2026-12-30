@@ -63,10 +63,10 @@
    * taken its column, scrolled to this thread's row, which takes the focus.
    */
   async function backToList() {
-    const id = store.openThread?.id;
+    const id = store.openThread?.id, owner = workspace.machinesOr(store).find(m => m.store === store)?.id;
     if (store.sidebarCollapsed) store.toggleSidebar();
     await tick();
-    const row = id ? rowToShow(document.documentElement, id) : null;
+    const row = id && owner ? rowToShow(document.documentElement, id, owner) : null;
     row?.scrollIntoView({ block: 'nearest' });
     row?.focus({ preventScroll: true });
   }
