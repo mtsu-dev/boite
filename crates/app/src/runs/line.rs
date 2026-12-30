@@ -5,10 +5,10 @@ use crate::{
     app::Order,
     decision::Verdict,
     sheet::{Look, Setter, Sheet, meta},
-    theme::{RADIUS_SM, icon},
+    theme::{Face, RADIUS_SM, TEXT_META, Theme, icon},
 };
 use api::Time;
-use egui::{Align2, Color32, Galley, Pos2, Rect, TextFormat, pos2, vec2};
+use egui::{Align2, Color32, Galley, Pos2, Rect, TextFormat, pos2, text::LayoutJob, vec2};
 use std::sync::Arc;
 
 /// Where the words of a line start, after its icon.
@@ -86,29 +86,57 @@ impl<'a> Line<'a> {
     }
 
     /// The whole line: its words take what room the rest leaves. It is pressed when there is something to open.
-    pub fn end(mut self, mark: char, says: &str, face: TextFormat, width: f32, opens: Option<(bool, Fold)>) -> Sheet {
+    pub fn end(self, mark: char, says: &str, face: TextFormat, width: f32, opens: Option<(bool, Fold)>) -> Sheet {
+        let words = self.set.line(says, face, width - WORDS - self.right - after(opens));
+        self.put(mark, (says, words), opens)
+    }
+
+    /// The same for words that take two lines at most. When they are `all` there is and nothing of them is cut, there is
+    /// nothing more to open.
+    pub(super) fn end_on_two(
+        self,
+        mark: char,
+        (says, all): (&str, bool),
+        width: f32,
+        opens: Option<(bool, Fold)>,
+    ) -> Sheet {
+        let face = Theme::text(Face::Text, TEXT_META, self.set.theme.muted);
+        let mut job = LayoutJob::single_section(says.into(), face);
+        (job.wrap.max_width, job.wrap.max_rows) = (width - WORDS - self.right - after(opens), 2);
+        let words = self.set.job(job);
+        let opens = opens.filter(|(open, _)| *open || !all || words.elided);
+        self.put(mark, (says, words), opens)
+    }
+
+    /// Its sign and its words, then the rest beside the first line of them.
+    fn put(mut self, mark: char, (says, words): (&str, Arc<Galley>), opens: Option<(bool, Fold)>) -> Sheet {
         let (mut line, set) = (Sheet::default(), self.set);
-        let after = if opens.is_some() { 28.0 } else { 0.0 };
-        let words = set.line(says, face, width - WORDS - self.right - after);
         let by = vec2(WORDS + words.size().x, 0.0);
+        let over = (LINE - words.rows.first().map_or(LINE, |row| row.height())) / 2.0;
+        let tall = if words.rows.len() > 1 { words.size().y + over * 2.0 } else { LINE };
         if let Some((open, _)) = opens {
             let chevron = if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT };
             let at = pos2(self.right + 14.0, MIDDLE);
             self.more.mark(Align2::CENTER_CENTER, at, set.icon(chevron, 12.0, set.theme.muted));
         }
-        let place = Rect::from_min_size(Pos2::ZERO, vec2(by.x + self.right + after, LINE));
+        let place = Rect::from_min_size(Pos2::ZERO, vec2(by.x + self.right + after(opens), tall));
         if let Some((_, fold)) = opens {
             line.press(place, format!("{says}{}", self.tells), Look::Bare, Order::Fold(fold));
         }
         line.mark(Align2::CENTER_CENTER, pos2(15.5, MIDDLE), set.icon(mark, 15.0, set.theme.muted));
-        line.mark(Align2::LEFT_CENTER, pos2(WORDS, MIDDLE), words);
+        line.mark(Align2::LEFT_CENTER, pos2(WORDS, tall / 2.0), words);
         line.place(&self.sheet, by);
         let mut more = Sheet::default();
         more.place(&self.more, by);
         line.aside(place, more);
-        line.size.y = LINE;
+        line.size.y = tall;
         line
     }
+}
+
+/// The room of the arrow of what opens.
+const fn after(opens: Option<(bool, Fold)>) -> f32 {
+    if opens.is_some() { 28.0 } else { 0.0 }
 }
 
 pub fn under(sheet: &mut Sheet, more: &Sheet, left: f32) {

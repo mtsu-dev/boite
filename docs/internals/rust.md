@@ -1467,12 +1467,17 @@ loaded before a page is in view, and the last one that closes takes it away.
 - `tests/page.rs` opens real pages. On Linux it wants a screen (`xvfb-run`) and
   `cargo build -p boite-page --features webkit` before it, and says so when it runs none.
 
-A conversation shows what `packages/ui` shows of it (`app/src/said/`):
+A conversation shows what `packages/ui` shows of it (`app/src/said/`), but for a turn at work,
+which shows all that it does here and only its last sentence there:
 
 - `hidden.rs` says of each part whether it stays in sight, stays while the turn
   goes on, or is behind the line of its turn. `folded.rs` makes the shapes of a
   whole conversation from that, once for each change of it, so a frame lays out
   nothing that is hidden.
+- `work.rs` lays out each run of steps of a message once, until something of it changes
+  (`runs::state`), as is each sentence before the words that come (`Laid::keep`). `runs/now.rs` is what comes under the last sentence of a turn at work: its last
+  thought and what it does, the only steps laid out at each word. Each takes the place of the one
+  before it, so that the line of the turn stays where it is.
 - `opener.rs` is the line that opens the steps, "Worked for 51s". What a person
   opened is kept by the turn (`Fold::Steps`), and Find or a link to a message opens
   what it reaches for as long as it is there.

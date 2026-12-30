@@ -1,6 +1,7 @@
 //! What a turn keeps out of sight until its steps are opened: a conversation reads as messages do. The answer stays, and
-//! the calls, the thoughts and the short words between them wait behind the line under it. A turn that a mochi began by
-//! itself and that had nothing for its person is one line, with what it looked at.
+//! the calls, the thoughts and the short words between them wait behind the line under it. All of that shows for as long
+//! as the turn is at work, but for a mochi, which only says its messages. A turn that a mochi began by itself and that
+//! had nothing for its person is one line, with what it looked at.
 
 use crate::{
     plan,
@@ -32,6 +33,8 @@ pub(super) struct Read {
     pub quiet: Option<String>,
     /// The parts that it leaves out, by the place of their message in the turn.
     pub left: Vec<Vec<usize>>,
+    /// Its line opens its steps: it leaves some out, or did more than what it is at.
+    pub opens: bool,
     /// The messages that came once it was over: they are news of their own.
     pub after: Vec<usize>,
 }
@@ -48,7 +51,7 @@ pub(super) fn read(turn: &Turn, said: &[&Message], reads: Reads) -> Read {
     let quiet = if reads.mochi || turn.quiet == Some(true) { quiet(turn, said) } else { None };
     if let Some(quiet) = quiet {
         let after = (0..said.len()).filter(|nth| came_after(turn, said[*nth])).collect();
-        return Read { quiet: Some(quiet.into()), after, left: Vec::new() };
+        return Read { quiet: Some(quiet.into()), after, ..Read::default() };
     }
     let left = left(turn, said, reads);
     let shown = |thought: &Thinking| {
@@ -63,7 +66,18 @@ pub(super) fn read(turn: &Turn, said: &[&Message], reads: Reads) -> Read {
     };
     // Nobody opens a line on nothing.
     let any = left.iter().zip(said).any(|(left, message)| left.iter().any(|index| opens(&message.parts[*index])));
-    Read { left: if any { left } else { Vec::new() }, ..Read::default() }
+    let is_step = |part: &&Part| (is_call(part) || matches!(part, Part::Thinking(_))) && opens(part);
+    let steps = said.iter().flat_map(|message| &message.parts).filter(is_step).take(2).count();
+    Read {
+        left: if any { left } else { Vec::new() },
+        opens: any || steps > 1 && shows_work(turn, reads),
+        ..Read::default()
+    }
+}
+
+/// Whether all that a turn does shows, until it ends.
+pub(super) fn shows_work(turn: &Turn, reads: Reads) -> bool {
+    !reads.mochi && !is_over(turn)
 }
 
 const fn is_over(turn: &Turn) -> bool {
@@ -163,6 +177,7 @@ fn left(turn: &Turn, said: &[&Message], reads: Reads) -> Vec<Vec<usize>> {
         message.head.role == Role::User && (nth > 0 || is_later)
     };
     let silent = live && reads.mochi && is_its_own(turn) && !said.iter().enumerate().any(wrote);
+    let shows_work = shows_work(turn, reads);
     let mut left = vec![Vec::new(); said.len()];
     let stretches = stretches(said);
     for (nth, places) in stretches.iter().enumerate() {
@@ -174,6 +189,9 @@ fn left(turn: &Turn, said: &[&Message], reads: Reads) -> Vec<Vec<usize>> {
         for (at, place) in places.iter().enumerate() {
             let before = at < from;
             let leaves = match place.part {
+                // Once it goes on, that its older messages were summarized is no news.
+                Part::Compaction { .. } => before || !stands.working && last_call.is_some(),
+                _ if shows_work => false,
                 Part::Tool(call) if is_call(place.part) => {
                     let apart = !reads.mochi && tool::stands_alone(call, reads.grouped);
                     (before || !stands.working) && !apart && !waits.contains(&(place.message, place.index))
@@ -181,7 +199,6 @@ fn left(turn: &Turn, said: &[&Message], reads: Reads) -> Vec<Vec<usize>> {
                 Part::Thinking(_) | Part::Permission { .. } => {
                     (before || !stands.working) && !waits.contains(&(place.message, place.index))
                 }
-                Part::Compaction { .. } => before || !stands.working && last_call.is_some(),
                 part => words(part).is_some_and(|text| silent || before && !is_message(&text.text)),
             };
             if leaves {
