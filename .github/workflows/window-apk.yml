@@ -8,6 +8,9 @@ on:
     paths:
       - crates/app/android/**
       - crates/app/src/android/**
+      - crates/app/Cargo.toml
+      - vendor/winit/**
+      - Cargo.lock
       - apps/mobile/src-tauri/gen/android/app/src/main/res/*/ic_launcher*
       - .github/workflows/window-apk.yml
   workflow_dispatch:

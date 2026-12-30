@@ -49,6 +49,13 @@ pub fn given() -> Option<Event> {
     ASKED.with_borrow_mut(|asked| asked.text.take()).map(Event::Paste)
 }
 
+/// Pastes what was copied in what has the keyboard, at the next frame.
+#[cfg(target_os = "android")]
+pub fn pastes(ctx: &Context) {
+    ASKED.with_borrow_mut(|asked| asked.text = Some(super::copied()).filter(|text| !text.is_empty()));
+    ctx.request_repaint();
+}
+
 /// Shows the word over a field that is held, or pressed again.
 pub fn tend(ui: &Ui, set: &Setter) {
     let ctx = ui.ctx();

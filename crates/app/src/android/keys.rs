@@ -125,11 +125,19 @@ pub fn says(id: Id, text: &str) {
 }
 
 /// Has the window hear what the keyboard did since the last frame, given what the box of a message has now: it is empty
-/// once that was sent, whatever the keyboard still has.
-pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
+/// once that was sent, whatever the keyboard still has. What was pasted by hand comes first.
+pub fn gives(ctx: &Context, input: &mut RawInput, own: &str, pasted: Option<Event>) {
     ALL.with_borrow_mut(|keys| {
+        let mut had = pasted.is_some();
+        if let Some(field) = &mut keys.field
+            && had
+            && field.copy.word.take().is_some()
+        {
+            // egui selects the word that is being written, and would paste in its place.
+            put(ctx, field.id, field.copy.held);
+        }
+        input.events.extend(pasted);
         let Ok(mut all) = CAME.lock() else { return };
-        let mut had = false;
         while let Some(one) = all.pop_front() {
             if let Came::Pressed(_, serial) | Came::Typed(_, serial) | Came::Pasted(_, serial) = &one {
                 if serial.wrapping_sub(keys.since) < 0 {
@@ -140,7 +148,12 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
                     keys.early.push(one);
                     continue;
                 }
-                // It moves the caret from where the keyboard left it.
+                if had && keys.goes.is_some() {
+                    // It is done where the keyboard left the caret, which goes there after a frame.
+                    all.push_front(one);
+                    ctx.request_repaint();
+                    return;
+                }
                 keys.goes = None;
             }
             match one {

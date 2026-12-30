@@ -47,6 +47,10 @@ impl Screen<'_, '_> {
         } else if self.held.clicked() {
             self.live.screen.selection = None;
         } else if self.held.secondary_clicked() && !self.copy() {
+            // winit knows nothing of what was copied on a phone.
+            #[cfg(target_os = "android")]
+            crate::browser::pasting::pastes(ctx);
+            #[cfg(not(target_os = "android"))]
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         } else {
             return;

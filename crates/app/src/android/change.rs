@@ -38,6 +38,10 @@ fn writes(events: &mut Vec<Event>, text: String) {
 /// What egui has to hear for one text to become the other: where its caret is first, then what comes there. `offers`
 /// gives a new line to what is offered over the box.
 pub fn changes(was: &Copy, now: &Copy, offers: bool) -> (Option<(usize, usize)>, Vec<Event>) {
+    if was.word.is_none() && was.text == now.text {
+        // A word that the keyboard takes up again changes nothing yet: egui would select it.
+        return (Some(now.held), Vec::new());
+    }
     let same = |(one, other): &(&char, &char)| one == other;
     // What was written or deleted ends at the caret, or after it: of the same letters in a row, it is not the last one.
     let start = was.text.iter().zip(&now.text).take_while(same).count().min(now.held.0);
@@ -174,6 +178,15 @@ mod tests {
             field.hears(&two[0], &two[1]);
             assert_eq!(field.text, two[1].text.iter().collect::<String>(), "{:?} to {:?}", two[0], two[1]);
         }
+    }
+
+    /// What was pasted then took the place of the whole word.
+    #[test]
+    fn a_word_that_is_taken_up_again_is_not_selected() {
+        let (was, now) = (copy("Hello", 5, None), copy("Hello", 3, Some(0..5)));
+        assert_eq!(changes(&was, &now, false), (Some((3, 3)), Vec::new()));
+        let (at, events) = changes(&was, &copy("Hullo", 5, Some(0..5)), false);
+        assert_eq!((at, events.len()), (Some((0, 5)), 1));
     }
 
     /// A secret is so many points to the keyboard: which one it deleted is known by its caret alone.

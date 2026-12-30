@@ -1,7 +1,7 @@
 //! What stands around a picture that is looked at: its name, what can be done with it, how near it is, and those before
 //! and after it.
 
-use super::{EDGE, Held, STEP, Seen, TALL, View, Viewer};
+use super::{COPIES, EDGE, Held, STEP, Seen, TALL, View, Viewer};
 use crate::{
     app::Order,
     menu,
@@ -72,7 +72,7 @@ impl Viewer {
         }
         let more = tool(ui, set, place(1.0), icon::MORE, set.words.say(ACTIONS), true);
         menu::under(&more, |ui| {
-            if self.plays().is_none() && menu::item(ui, set, icon::COPY, set.words.say(COPY_IMAGE)) {
+            if COPIES && self.plays().is_none() && menu::item(ui, set, icon::COPY, set.words.say(COPY_IMAGE)) {
                 self.take(false, orders);
             }
             // A diagram has no file yet.

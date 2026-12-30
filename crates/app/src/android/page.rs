@@ -367,7 +367,7 @@ pub fn hears(input: &mut RawInput, own: &str) {
     input.system_theme = Some(if DARK.load(Relaxed) { Theme::Dark } else { Theme::Light });
     STEP.set(WENT.swap(false, Relaxed));
     pastes(input);
-    keys::gives(ctx, input, own);
+    keys::gives(ctx, input, own, super::pasting::given());
 }
 
 /// Keeps for itself the finger that presses the word that pastes: no field is to lose the keyboard for it.
