@@ -326,7 +326,8 @@ that starts again knows nothing of it.
   output takes a `Mask` of its own: a value may come in two pieces.
 - The card is a row, and closes with the turn, with its hour, or when nobody
   waits for it any more.
-- A person answers from this machine or over HTTPS (`State::is_sealed`).
+- A person answers from this machine, from a private network or over HTTPS
+  (`server/sealed.rs`).
 
 ## An MCP server
 
@@ -730,8 +731,8 @@ the row is written every two seconds while an answer grows.
   an active turn, background work, scheduled jobs or unseen delegated work
   (`Codec::may_have_unseen_work`; `Protocol::Muse` always reports unseen work
   and is never reopened) stays open until it rests. The process of a private
-  conversation stays too: its session is written nowhere, so another one would
-  only have the messages. Other conversations that cannot resume replay their
+  conversation stays too: a private session is never resumed, so another one
+  would only have the messages. Other conversations that cannot resume replay their
   history when reopened, and a route change that keeps the same local source
   address is not detected.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).

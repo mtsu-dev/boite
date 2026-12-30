@@ -1,5 +1,5 @@
 import { RELEASE_VERSION } from '../release';
-import { parseGroupRelayUrl, RpcErrorCode, type CoreInfo, type ListCursor, type Principal, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { parseGroupRelayUrl, RpcErrorCode, type ClientLink, type CoreInfo, type ListCursor, type Principal, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure, WsClient, type Client, type ClientState, type ObservableClient } from '../client';
 import { deviceLabel, deviceName, noteThisComputer } from '../device';
 import { deviceKey } from '../device-key';
@@ -50,6 +50,8 @@ export class Connection {
   clockOffset = $state(0);
   /** Owner on the core token, session on a paired one; what decides who may pair a phone. */
   principal = $state<Principal | null>(null);
+  /** Who can read this connection; null from a core too old to say, which takes a key only where `secrets.list` says `encrypted`. */
+  link = $state<ClientLink | null>(null);
   /** The address of the core this UI talks to; null on the fake client. */
   endpointUrl = $state<string | null>(null);
   /** The endpoint last attached, with the key and the group's marks it was opened with: what a window counts itself under, whatever another window stores meanwhile. */
@@ -415,7 +417,7 @@ export class Connection {
     s.builds = [];
     this.ctx.accounts.proxyQuotas = null;
     this.ctx.workbench.tracedThreadId = null;
-    this.principal = null;
+    this.principal = null; this.link = null;
     this.core = null; this.clockOffset = 0;
     this.attachEndpoint(endpoint);
     const navigation = s.userNavigation;
@@ -452,7 +454,7 @@ export class Connection {
       if (!observable(client)) this.ctx.projects.restoreFolds();
       if (this.localCore) noteThisComputer(core.hostname);
       this.connection = client.state;
-      this.principal = client.principal;
+      this.principal = client.principal; this.link = client.link ?? null;
       this.agents.heard();
       this.startup.verify(client);
       this.pairingRequired = false;

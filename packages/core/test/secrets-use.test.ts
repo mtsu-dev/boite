@@ -7,7 +7,7 @@ import { runCli } from '../src/cli.ts';
 import type { CoreClient } from '../src/client.ts';
 import { heldUntil, secretCommand } from '../src/secret-cli.ts';
 import { forgetSecretPipeLauncher } from '../src/platform/linux-secret-pipe.ts';
-import { encryptedLink } from '../src/server.ts';
+import { encryptedLink, linkOf } from '../src/server.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { holdTurn, leaks, saveSecret, secretValue } from './secret-fixture.ts';
 import { rejection, thrown } from './settle.ts';
@@ -484,4 +484,42 @@ test('boite secret list says until when in local time: the clock today, the date
   const now = new Date(2026, 11, 8, 17, 31, 26).getTime();
   expect(heldUntil(new Date(2026, 11, 8, 18, 31, 26, 399).getTime(), now)).toBe('18:31');
   expect(heldUntil(new Date(2026, 11, 9, 0, 5).getTime(), now)).toBe('2026-12-09 00:05');
+});
+
+test('in plain, a key travels only inside a private network, or from the proxy of an HTTPS page there', () => {
+  const link = (address: string, host: string | null, origin: string | null = null, relayed: string | null = null) => linkOf(address, host, origin, relayed, false);
+  // At home by address, by a local name, over IPv6, and through the gateway of a container.
+  for (const [address, host] of [
+    ['192.168.1.20', '192.168.1.60:3773'], ['::ffff:10.0.0.4', '10.0.0.2:3773'], ['172.17.0.1', '192.168.1.60:3773'], ['192.168.1.20', 'nas:3773'],
+    ['192.168.1.20', 'NAS.local:3773'], ['192.168.1.20', 'nas.home.arpa'], ['fe80::4%3', '[fe80::10]:3773'], ['fd12:3456::4', '[fd12:3456::10]:3773'],
+    ['100.101.102.103', '100.64.0.15:3773'], ['172.17.0.1', 'box.tail.ts.net:3773'], ['127.0.0.1', '192.168.1.60:3773'],
+  ] as const) expect([address, host, link(address, host)]).toEqual([address, host, 'private']);
+  // From outside, or by a name of the internet, whose client hides behind that gateway.
+  for (const [address, host] of [
+    ['203.0.113.4', '192.168.1.60:3773'], ['172.17.0.1', '203.0.113.9:3773'], ['172.17.0.1', 'boite.example'], ['172.32.0.1', '192.168.1.60:3773'],
+    ['192.168.1.20', '10.boite.example'], ['192.168.1.20', null], ['192.168.1.20', ''],
+  ] as const) expect([address, host, link(address, host)]).toEqual([address, host, 'plain']);
+  // A proxy in another container: its page was HTTPS, and only the way from it is plain.
+  expect(link('172.18.0.3', 'boite.example', 'https://boite.example')).toBe('private');
+  expect(link('203.0.113.4', 'boite.example', 'https://boite.example')).toBe('plain');
+  // One that asks for the core by a name of its own hides neither the page nor the clients it speaks for.
+  for (const [origin, clients, is] of [
+    [null, null, 'private'], ['http://nas:3773', '192.168.1.20', 'private'], ['http://tauri.localhost', 'fd12:3456::4, 172.18.0.2', 'private'],
+    ['https://boite.example', '203.0.113.4', 'private'], ['http://boite.example', null, 'plain'], ['http://tauri.localhost', '203.0.113.4, 172.18.0.2', 'plain'],
+    [null, '2001:db8::4', 'plain'], [null, 'unknown', 'plain'],
+  ] as const) expect([origin, clients, linkOf('172.18.0.3', 'core:3773', origin, null, false, [], [], clients)]).toEqual([origin, clients, is]);
+  // One of this machine that asks by a loopback name does not either.
+  for (const [origin, clients, is] of [
+    [null, null, 'encrypted'], ['http://localhost:5173', null, 'encrypted'], ['http://tauri.localhost', null, 'encrypted'], ['https://boite.example', '203.0.113.4', 'encrypted'],
+    ['http://nas:3773', null, 'private'], [null, '192.168.1.20', 'private'], ['http://boite.example', null, 'plain'], [null, '203.0.113.4', 'plain'],
+    ['http://localhost:5173', '203.0.113.4', 'plain'],
+  ] as const) expect([origin, clients, linkOf('127.0.0.1', '127.0.0.1:3773', origin, null, false, [], [], clients)]).toEqual([origin, clients, is]);
+  // The app's own page came with it.
+  expect(link('192.168.1.20', 'boite.example', 'https://tauri.localhost')).toBe('plain');
+  // The weaker of the two hops of a relayed socket counts.
+  expect(link('127.0.0.1', '127.0.0.1:3773', null, 'encrypted')).toBe('encrypted');
+  expect(link('127.0.0.1', '127.0.0.1:3773', null, 'private')).toBe('private');
+  expect(link('127.0.0.1', '127.0.0.1:3773', null, 'plain')).toBe('plain');
+  expect(link('192.168.1.20', '192.168.1.60:3773', null, 'encrypted')).toBe('private');
+  expect(link('192.168.1.20', '192.168.1.60:3773', null, 'plain')).toBe('plain');
 });

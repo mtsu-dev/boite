@@ -135,12 +135,32 @@ stream.
 
 Pending requests stay in the question dock above the composer, independently
 of history paging. The timeline keeps only metadata and a receipt. The field
-never becomes a composer draft. A value can travel only over loopback,
-Tailscale or an HTTPS link; a phone on plain HTTP can decline but cannot send a
-value. A forwarder on the core's machine (`systemd-socket-proxyd` on the tailnet
+never becomes a composer draft.
+
+Each connection is worth one of three words, which the core says in its answer
+to `hello` (`link`) and holds to when a value comes:
+
+| `link` | Who can read a value on its way | What the clients do |
+| --- | --- | --- |
+| `encrypted` | nobody: loopback, the tailnet, HTTPS up to the core's machine | take it |
+| `private` | someone on the same private network | take it, and say so |
+| `plain` | anybody on the way | offer no field; the card can only be declined |
+
+`private` asks for two things. The socket comes from a private address (RFC
+1918, unique local, link-local, loopback or the tailnet's range). And either the
+page was opened over HTTPS, so that only the way from its proxy is plain, or the
+`Host` is a private address or a local name, an `http://` page is of one as
+well, and so is every client in `X-Forwarded-For`. The address alone proves
+nothing: a container hears its visitors from the internet by its gateway's. A
+group relay says the word of its client's own hop, and the weaker of the two
+counts. A core too old to say the word takes a value only where `secrets.list`
+answers `encrypted`. The rule is `linkOf` in `packages/core/src/server/peer.ts`
+and `overheard` in `crates/core/src/server/sealed.rs`.
+
+A forwarder on the core's machine (`systemd-socket-proxyd` on the tailnet
 address, a proxy serving the HTTPS public address) hands over a loopback socket:
-the core counts it when the client dialled its tailnet address or the HTTPS
-public address's name. A group relay must also attest to its client's encrypted hop.
+the core counts it as encrypted when the client dialled its tailnet address or
+the HTTPS public address's name.
 
 When the core listens on a private address only, that forwarder's socket comes
 from the machine's own address instead of loopback. `encryptedLink`
@@ -157,11 +177,11 @@ WireGuard only. The loopback branch keeps its rule, under which the public
 address counts whatever it is. IPv6 link-local addresses are left out, since
 another link can hold the same one. In the Docker image, a proxy on the host or
 in another container reaches the core from the bridge, not from one of the
-container's own addresses, and stays plain.
+container's own addresses, so its link is `private` at best.
 
 Agents can ask for and use refs only in their own conversation. Owners and
-paired devices can read pending metadata and answer cards, with the encrypted
-link requirement enforced by the real core.
+paired devices can read pending metadata and answer cards; the core refuses a
+value over a `plain` link, whatever the client shows.
 
 On a BoiteOS host, a pipe recipient runs through the checkout's registered
 route. Both routes start the `os` launcher from the conversation's folder,

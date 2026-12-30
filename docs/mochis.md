@@ -223,8 +223,8 @@ the event that should wake it and say what to do when it wakes.
   to urgent problems. A mochi's own updates do not wake it again.
 - Webhook gives another service a URL to POST to. Copy the secret when
   you create the trigger. Rotate secret gives you a new one and disables
-  the old one immediately. Use the local app or an encrypted connection to
-  create or rotate it. Use HTTPS when sending events over the internet.
+  the old one immediately. Use the local app, an encrypted connection or
+  your private network to create or rotate it. Use HTTPS when sending events over the internet.
   Boite's built-in Tailscale Funnel routes expose contacts and coordination
   only; to receive webhooks from the internet, configure a public URL or a
   Tailscale Funnel route to Boite's server.
@@ -303,7 +303,7 @@ outside agent a note on its own, which wakes it the same way.
 Rotate token gives a new token and stops the old one at once. The Enabled
 switch turns an access off without removing it; Remove deletes it with its
 requests and replies. Create an access, rotate its token or set its header
-from the local app or an encrypted connection.
+from the local app, over an encrypted connection or from your private network.
 
 The address must be reachable from the internet. Without a Public HTTPS
 address (Settings, Phone app), the card shows only the path: serve it

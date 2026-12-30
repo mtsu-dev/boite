@@ -127,7 +127,7 @@ export class AgentTriggers {
 
   get #records() { return this.#core.workforce.records; }
 
-  #validateSave(params: RpcParams<'agents.trigger.save'>, value: ReturnType<typeof triggerConfig>, encrypted: boolean) {
+  #validateSave(params: RpcParams<'agents.trigger.save'>, value: ReturnType<typeof triggerConfig>, carries: boolean) {
     const agent = this.#records.get('profile', value.agentId);
     const mochi = this.#caller(params.threadId, 'agents.trigger.save');
     if (mochi !== null && mochi.id !== agent.id) throw refused(`agentId: a mochi saves only its own triggers, and ${agent.name} is not the calling mochi`, { field: 'agentId' });
@@ -145,7 +145,7 @@ export class AgentTriggers {
     const createsSecret = webhook && previous?.source.kind !== 'webhook';
     // A webhook's secret shows once, to whoever creates it: never to a mochi.
     if (createsSecret && mochi !== null) throw refused('source.kind: only the user creates a webhook trigger, in the mochi\'s settings, as its secret shows once', { field: 'source.kind' });
-    if (createsSecret && !encrypted) throw refused('source.kind: create webhook secrets over HTTPS, Tailscale or the local app');
+    if (createsSecret && !carries) throw refused('source.kind: create webhook secrets over HTTPS, Tailscale, a private network or the local app');
     // A project can be archived while a trigger is disabled. Its settings can still be turned off or replaced.
     const projectId = 'projectId' in value.source ? value.source.projectId : null;
     if (projectId !== null && (value.enabled || !previous || previous.source.kind !== value.source.kind || projectOf(previous) !== projectId)) {
@@ -183,9 +183,9 @@ export class AgentTriggers {
     return trigger;
   }
 
-  async save(params: RpcParams<'agents.trigger.save'>, encrypted: boolean): Promise<RpcResult<'agents.trigger.save'>> {
+  async save(params: RpcParams<'agents.trigger.save'>, carries: boolean): Promise<RpcResult<'agents.trigger.save'>> {
     const value = triggerConfig(params.value);
-    const checked = this.#validateSave(params, value, encrypted);
+    const checked = this.#validateSave(params, value, carries);
     const preSameFile = checked.previous?.source.kind === 'file' && value.source.kind === 'file'
       && checked.previous.source.projectId === value.source.projectId;
     let prefetchedAnchor: WatchAnchor | undefined;
@@ -201,7 +201,7 @@ export class AgentTriggers {
     let secret: string | undefined;
     let nextAnchor: WatchAnchor | null | undefined;
     const trigger = this.#records.transaction(() => {
-      const fresh = this.#validateSave(params, value, encrypted);
+      const fresh = this.#validateSave(params, value, carries);
       agent = fresh.agent;
       const previous = fresh.previous;
       webhook = fresh.webhook;
@@ -288,10 +288,10 @@ export class AgentTriggers {
     this.#fireOrDefer(trigger, { kind: 'mail', mails, ...(more > 0 ? { more } : {}) });
   }
 
-  rotateSecret(params: RpcParams<'agents.trigger.rotateSecret'>, encrypted: boolean): RpcResult<'agents.trigger.rotateSecret'> {
+  rotateSecret(params: RpcParams<'agents.trigger.rotateSecret'>, carries: boolean): RpcResult<'agents.trigger.rotateSecret'> {
     const trigger = this.#get(params.triggerId);
     if (trigger.source.kind !== 'webhook') throw refused('triggerId: expected a webhook trigger');
-    if (!encrypted) throw refused('triggerId: rotate webhook secrets over HTTPS, Tailscale or the local app');
+    if (!carries) throw refused('triggerId: rotate webhook secrets over HTTPS, Tailscale, a private network or the local app');
     const secret = newToken();
     this.#secrets.set(trigger.id, secret);
     return { trigger, secret };

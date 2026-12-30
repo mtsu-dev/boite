@@ -7,6 +7,7 @@
   import { openExternal } from '../lib/links';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
+  import LinkNote from './LinkNote.svelte';
 
   /**
    * The OAuth sign-in of one MCP server (`mcp.oauth.*`): Connect opens the
@@ -157,8 +158,9 @@
           <input id="{uid}-client" bind:value={clientId} autocomplete="off" spellcheck="false" data-testid="mcp-sign-in-client-id" />
           <label class="field" for="{uid}-secret">{t.clientSecret}{#if !status.needsSecret} <span class="optional">({strings.mcp.optional})</span>{/if}</label>
           <input id="{uid}-secret" type="password" bind:value={clientSecret} autocomplete="off" data-testid="mcp-sign-in-client-secret" />
+          <LinkNote link={store.link} />
           <div class="row">
-            <button type="submit" class={compact ? 'primary small' : 'primary'} disabled={busy !== '' || !clientId.trim() || (status.needsSecret && !clientSecret)} aria-label={fill(t.connectServer, { name: server.name })} data-testid="mcp-sign-in-connect">
+            <button type="submit" class={compact ? 'primary small' : 'primary'} disabled={busy !== '' || !clientId.trim() || (store.link === 'plain' && !!clientSecret) || (status.needsSecret && !clientSecret)} aria-label={fill(t.connectServer, { name: server.name })} data-testid="mcp-sign-in-connect">
               {#if busy === 'start'}<LoaderCircle class="mcp-sign-in-spinner" size={14} />{t.starting}{:else}<LogIn size={14} />{t.connect}{/if}
             </button>
           </div>

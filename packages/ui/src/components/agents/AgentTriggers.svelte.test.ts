@@ -469,6 +469,30 @@ test('Save waits until the trigger form holds what the core accepts, instead of 
   } finally { await unmount(component); view.close(); }
 });
 
+test('over a link others can read, a new webhook rests, since its secret would cross it, and a file trigger does not', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0, agentsDemo: true, link: 'plain' });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const agent = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const component = mount(TriggerForm, { target: document.body, props: { view, agentId: agent.id, ondone() {}, oncancel() {} } });
+  const set = (id: string, value: string) => {
+    const field = element<HTMLInputElement>(id);
+    field.value = value;
+    flushSync(() => field.dispatchEvent(new Event('input', { bubbles: true })));
+  };
+  try {
+    flushSync(() => element('trigger-kind-webhook').click());
+    set('trigger-name', 'Deploys');
+    set('trigger-prompt', 'Check the deploy.');
+    const save = element<HTMLButtonElement>('trigger-save');
+    expect(save.disabled).toBe(true);
+    expect(element('link-note').textContent).toContain(strings.mcp.plainLinkSecrets);
+    flushSync(() => element('trigger-kind-file').click());
+    expect(element('link-note')).toBeNull();
+    expect(save.disabled).toBe(false);
+  } finally { await unmount(component); view.close(); }
+});
+
 test('Escape cancels the trigger form, asking first once something was typed, and leaves the sheet around it open', async ({ ready }) => {
   const { confirm } = await import('../../lib/confirm.svelte');
   const { store } = await ready({ delayMs: 0, agentsDemo: true });

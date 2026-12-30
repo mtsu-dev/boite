@@ -14,6 +14,7 @@
   import { RpcFailure } from '../../lib/rpc-error';
   import { experimentOn } from '../../lib/experiments.svelte';
   import { strings } from '../../lib/strings';
+  import LinkNote from '../LinkNote.svelte';
   import Menu from '../Menu.svelte';
   import PolicyLock from '../PolicyLock.svelte';
 
@@ -211,6 +212,9 @@
   /** Save waits, as Plan it does, until the fields the core requires hold what it accepts. */
   const filled = $derived(!!name.trim() && !!prompt.trim() && whole(cooldownSeconds, 1, 86_400) && (kind !== 'file' || whole(debounceMs, 50, 60_000)));
 
+  /** Its save answers a secret, which a plain link does not carry. */
+  const makesSecret = $derived(kind === 'webhook' && !initial?.hasSecret);
+
   async function save() {
     if (!filled || cooldownSeconds === undefined) return;
     let source: AgentTriggerSource = { kind: 'webhook' };
@@ -297,7 +301,7 @@
           {#if signInPage}<a class="button small" href={signInPage} target="_blank" rel="noreferrer" data-testid="trigger-mail-open"><LogIn size={14} />{strings.mcp.signIn.open}</a>{/if}
           <button type="button" class="small ghost" onclick={() => void cancelSignIn()} data-testid="trigger-mail-cancel">{strings.common.cancel}</button>
         {:else}
-          <button type="button" class="small" disabled={connecting || mailLocked || (askClient && (!clientId.trim() || !clientSecret.trim()))}
+          <button type="button" class="small" disabled={connecting || mailLocked || (askClient && (!clientId.trim() || !clientSecret.trim() || view.store.link === 'plain'))}
             onclick={() => void connect()} data-testid="trigger-mail-connect">{mailbox?.status === 'lost' ? t.reconnect : t.connect}</button>
           <PolicyLock store={view.store} keys={['mailTriggers', 'mcp']} />
         {/if}
@@ -321,6 +325,7 @@
         <label class="agent-field">{t.clientSecret}
           <input type="password" bind:value={clientSecret} oninput={() => { clientError = ''; }} autocomplete="off" data-testid="trigger-mail-client-secret" />
         </label>
+        <LinkNote link={view.store.link} />
         {#if clientError}<p class="hint failed" role="alert" data-testid="trigger-mail-client-error">{clientError}</p>{/if}
       {/if}
       <p class="hint" data-testid="trigger-mail-sign-in-hint">{signingIn ? (besideCore(view.store) ? t.signInOpened : strings.mailAccess.elsewhere) : t.signInHint}</p>
@@ -368,8 +373,9 @@
     <input type="number" bind:value={cooldownSeconds} min={1} max={86400} required aria-describedby="{uid}-cooldown" data-testid="trigger-cooldown" />
     <span class="hint" id="{uid}-cooldown">{t.cooldownHint}</span>
   </label>
+  {#if makesSecret}<LinkNote link={view.store.link} typed={false} />{/if}
   <div class="agent-actions">
-    <button type="submit" class="primary small" disabled={view.pending || !filled || (kind === 'incidents' && !experimentOn('incidents')) || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
+    <button type="submit" class="primary small" disabled={view.pending || !filled || (makesSecret && view.store.link === 'plain') || (kind === 'incidents' && !experimentOn('incidents')) || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
     <button type="button" class="ghost small" onclick={() => void cancel()}>{strings.common.cancel}</button>
   </div>
   {#if kind === 'mail' && !mailbox}<p class="hint" data-testid="trigger-save-hint">{t.saveNeedsMailbox}</p>{/if}

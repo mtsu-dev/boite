@@ -104,6 +104,14 @@ pub const RECEIVED: Text = Text("Received from", "Reçu de");
 pub const CREW_OF: Text = Text("Subagents", "Sous-agents");
 pub const TASKS: Text = Text("Goal and todos", "Objectif et tâches");
 pub const COUNCIL: Text = Text("Council", "Conseil");
+pub const PLAIN_LINK: Text = Text(
+    "Credentials only travel over an encrypted connection or inside a private network (this computer, its local address, Tailscale or HTTPS).",
+    "Les identifiants ne passent que par une connexion chiffrée ou un réseau privé (cet ordinateur, son adresse locale, Tailscale ou HTTPS).",
+);
+pub const PRIVATE_LINK: Text = Text(
+    "This connection is not encrypted: someone on your network could read these credentials.",
+    "Cette connexion n'est pas chiffrée\u{a0}: quelqu'un sur votre réseau pourrait lire ces identifiants.",
+);
 pub const STOP_CREW: Text = Text("Stop subagents", "Arrêter les sous-agents");
 pub const STOP_CREW_HINT: Text = Text(
     "Stops the work this conversation sent and waits on. The agent itself is not stopped.",

@@ -9,11 +9,12 @@ use crate::{
     app::Order,
     form::{Field, Form, button, button_wide},
     sheet::Look,
-    texts::{ADD_VARIABLE, ALL_PROJECTS, ARGS, ARGS_HINT, CANCEL, COMMAND, EDIT_ONE, FILL_IN, SAVE, Text},
+    texts::{ADD_VARIABLE, ALL_PROJECTS, ARGS, ARGS_HINT, CANCEL, COMMAND, EDIT_ONE, FILL_IN, PLAIN_LINK, SAVE, Text},
     words::Words,
 };
 use api::{
     ProjectId,
+    core::Overheard,
     mcp::{self, Listed, OAuth, Preset, Save, SaveParams, Scope, Server, Target, Transport, Values, Way},
 };
 
@@ -35,10 +36,6 @@ const SIGNS_IN: Text = Text("Sign in with OAuth", "Se connecter avec OAuth");
 const SIGNS_IN_HINT: Text = Text(
     "Boite opens the server's sign-in page and keeps the token itself. You add no Authorization header.",
     "Boite ouvre la page de connexion du serveur et garde le jeton lui-même. Vous n'ajoutez aucun en-tête Authorization.",
-);
-const PLAIN: Text = Text(
-    "Credentials can only be saved over an encrypted connection (this computer, Tailscale, or HTTPS).",
-    "Les identifiants ne peuvent être enregistrés que sur une connexion chiffrée (cet ordinateur, Tailscale ou HTTPS).",
 );
 const MOVED: Text = Text(
     "Saving clears the previous address's secret headers. Enter the credentials for the new address.",
@@ -241,8 +238,10 @@ impl Edit {
     fn end(&mut self, form: &mut Form, all: &Listed) -> bool {
         let (set, words) = (form.view.set, form.view.set.words);
         let has_secret = self.env.iter().chain(&self.headers).any(|entry| entry.secret);
-        if has_secret && !all.encrypted {
-            form.note(words.say(PLAIN), set.theme.danger);
+        // An older core only says whether nobody can read it, and takes a credential only then.
+        let link = form.view.store.link.unwrap_or(if all.encrypted { Overheard::Never } else { Overheard::Anywhere });
+        if has_secret {
+            form.overheard(Some(link), true);
         }
         let refused = form.view.store.facts.of::<Save>().and_then(Result::err).filter(|_| self.sent);
         if let Some(problem) = refused.or(self.refused.as_deref()) {
@@ -253,7 +252,13 @@ impl Edit {
         let (cancel, save) = place.split_left_right_at_x(place.left() + sizes[0]);
         let is_done = button(form.ui, set, cancel, ("", words.say(CANCEL)), Look::Outline);
         if button(form.ui, set, save.with_min_x(save.left() + 8.0), ("", words.say(SAVE)), Look::Primary) {
+            let tells = |params: &SaveParams| {
+                params.secret_env.values().chain(params.secret_headers.values()).any(Option::is_some)
+            };
             match self.params(words) {
+                Ok(params) if link == Overheard::Anywhere && tells(&params) => {
+                    (self.refused, self.sent) = (Some(words.say(PLAIN_LINK).into()), false);
+                }
                 Ok(params) => {
                     (self.refused, self.sent) = (None, true);
                     form.orders.push(Order::Unlearn(|facts| facts.forget::<Save>()));

@@ -6,6 +6,7 @@
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import InfoTip from './InfoTip.svelte';
+  import LinkNote from './LinkNote.svelte';
 
   /**
    * The server address and key under the Dexter pointer experiment switch
@@ -73,7 +74,7 @@
       <input id="{uid}-key" type="password" autocomplete="off" data-testid="dexter-pointer-key" disabled={saving} bind:value={key}
         aria-invalid={!!keyError} aria-describedby={keyError ? `${uid}-key-error` : undefined} oninput={() => { keyError = ''; }}
         placeholder={keySaved ? strings.settings.dexterPointerKeySaved : strings.settings.dexterPointerKeyNone} />
-      <button type="button" class="small" data-testid="dexter-pointer-save-key" disabled={saving || key.trim() === ''} onclick={() => void saveKey(key.trim())}>
+      <button type="button" class="small" data-testid="dexter-pointer-save-key" disabled={saving || key.trim() === '' || store.link === 'plain'} onclick={() => void saveKey(key.trim())}>
         <span class="ui-label">{strings.settings.dexterPointerSaveKey}</span>
       </button>
       {#if keySaved}
@@ -82,6 +83,7 @@
         </button>
       {/if}
     </span>
+    <div class="link"><LinkNote link={store.link} typed={key !== ''} /></div>
     {#if keyError}<p class="field-error" id="{uid}-key-error" role="alert">{keyError}</p>{/if}
   </div>
 {/if}
@@ -92,6 +94,8 @@
   .name { display: flex; align-items: center; gap: 4px 8px; color: var(--color-foreground); font-size: var(--text-base); font-weight: 500; }
   .field { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .field input { flex: 1; min-width: 0; }
+  .link { grid-column: 1 / -1; }
+  .link:empty { display: none; }
   .field-error { grid-column: 1 / -1; margin: 0; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
   input[aria-invalid='true'] { border-color: var(--color-danger); }
   @media (max-width: 480px) {

@@ -174,7 +174,7 @@ pub fn answer(tx: &mut Tx, answer: AnswerParams) -> Result<Done> {
     if answer.declined {
         close(tx, card, CardStatus::Declined, None)?;
     } else {
-        let link = "secrets.answer: a value travels only over an encrypted link; answer from the PC or over HTTPS";
+        let link = "secrets.answer: a value does not travel in plain outside a private network; answer from the PC or over HTTPS";
         check_link(tx.app, tx.client, link)?;
         if answer.keep {
             return Err(wrong("keep", false, "Secret Drop is temporary and cannot keep project secrets"));
