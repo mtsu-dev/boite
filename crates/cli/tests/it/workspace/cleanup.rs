@@ -196,6 +196,34 @@ async fn a_bare_repository_in_what_git_ignores_stays() {
     core.stop().await;
 }
 
+/// Somebody else of this computer wrote there, as a build that ran as root does.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_boite_may_not_erase_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".gitignore", "release/\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "ignore what is released"]);
+    let core = Core::start(&folder).await;
+    let [thread] = on_branches(&core, &path, ["released"]).await;
+    let release = Path::new(&thread.cwd).join("release");
+    write(&release, "image.raw", "an image");
+    let set = |mode| fs::set_permissions(&release, fs::Permissions::from_mode(mode)).unwrap();
+    set(0o555);
+    archive(&core, thread.id).await;
+    long_ago(&folder);
+
+    let item = weighed(&core, true, &thread.cwd).await;
+    assert_eq!(item.action, Action::Keep, "{item:?}");
+    assert!(item.reason.contains("the removal refused: release/ cannot be erased: "), "{item:?}");
+    assert!(release.join("image.raw").exists() && Path::new(&thread.cwd).join(".gitignore").exists());
+    set(0o755);
+    assert_eq!(weighed(&core, true, &thread.cwd).await.action, Action::Remove);
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_file_that_the_repository_lost_stays_in_its_worktree() {
     let folder = Folder::new();

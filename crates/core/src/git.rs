@@ -48,8 +48,9 @@ const ALL: u32 = 1 << 16;
 const LAST: Duration = Duration::from_secs(2);
 /// Those whose complaint is an answer: there is no such name.
 const QUESTIONS: [&str; 5] = ["rev-parse", "symbolic-ref", "show-ref", "merge-base", "check-ignore"];
-/// Those that answer "no" with a 1 and no word: a setting nobody made, two things that differ, an object not there.
-const SILENT_NO: [&str; 3] = ["config", "diff", "cat-file"];
+/// Those that answer "no" with a 1 and no word: a setting nobody made, two things that differ, an object not there, a
+/// file that was there already.
+const SILENT_NO: [&str; 4] = ["config", "diff", "cat-file", "checkout-index"];
 
 /// The name of a tree without files, in either format of git.
 const NOTHING: [&str; 2] =
