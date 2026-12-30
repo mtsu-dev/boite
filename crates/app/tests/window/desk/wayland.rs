@@ -85,10 +85,12 @@ fn it_hides_and_shows_under_wayland() {
         Ends(runs.spawn().unwrap())
     };
     let mut app = runs(&["--autostart"]);
-    registered.recv_timeout(STUCK).expect("no icon came");
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(1) {
+    // Nobody sees it come and go either.
+    let (start, mut icon) = (Instant::now(), None);
+    while icon.is_none_or(|since: Instant| since.elapsed() < Duration::from_secs(1)) {
         assert_eq!(sway.window(), None, "nobody asked for it");
+        icon = icon.or_else(|| registered.try_recv().ok().map(|_| Instant::now()));
+        assert!(start.elapsed() < STUCK, "no icon came");
         thread::sleep(Duration::from_millis(20));
     }
     for turn in 0..3 {
