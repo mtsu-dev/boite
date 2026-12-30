@@ -172,6 +172,7 @@ pub fn edit(ui: &mut Ui, set: &Setter, (place, id, hint): (Rect, Id, &str), (tex
             edit.show(ui);
         });
     });
+    crate::over::says(id, text);
     ui.ctx().accesskit_node_builder(id, |node| node.set_label(hint));
     entered
 }

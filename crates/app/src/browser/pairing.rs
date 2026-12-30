@@ -7,7 +7,6 @@ use crate::{
     form::button,
     logo,
     sheet::{Look, Setter, press},
-    store::Store,
     texts::{CONNECT, LINK_FROM, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     words::Words,
@@ -42,6 +41,14 @@ const NO_LINK: Text = Text(
 const SILENT: Text = Text(
     "This machine does not answer. Check that Boite runs there, and that this phone is on the same network or Tailscale.",
     "Cette machine ne répond pas. Vérifiez que Boite y est lancé, et que ce téléphone est sur le même réseau ou Tailscale.",
+);
+const REFUSED: Text = Text(
+    "This link was used already or is too old, or the machine removed this phone. Make a new link there.",
+    "Ce lien a déjà servi ou est trop ancien, ou la machine a retiré ce téléphone. Créez-y un nouveau lien.",
+);
+const APART: Text = Text(
+    "The versions of Boite on this machine and on this phone are too far apart. Update the older one.",
+    "Les versions de Boite sur cette machine et sur ce téléphone sont trop éloignées. Mettez à jour la plus ancienne.",
 );
 const HINT: Text = Text(
     "On any of your machines, open Settings, Machines and updates, Add a device and point the camera at its QR code.",
@@ -103,13 +110,19 @@ pub fn is_due(view: &View) -> bool {
     view.machines.store(HOME).is_some_and(|own| !own.connected && (waits || own.away == Away::Refused))
 }
 
-/// Whether the machine of the link that was given does not answer.
-pub fn is_silent(view: &View) -> bool {
-    let is_off = |own: &Store| own.away == Away::Off;
-    cfg!(target_os = "android") && super::page::grant().is_some() && view.machines.store(HOME).is_some_and(is_off)
+/// Why the machine of the link that was given does not let this phone in.
+pub fn trouble(view: &View) -> Option<Text> {
+    let own = view.machines.store(HOME).filter(|_| cfg!(target_os = "android") && !super::origin().is_empty())?;
+    match (&own.away, super::page::grant()) {
+        (Away::Off, Some(_)) => Some(SILENT),
+        (Away::Apart, _) => Some(APART),
+        // Until the next link is tried.
+        (Away::Refused, None) => Some(REFUSED),
+        _ => None,
+    }
 }
 
-pub fn show(ui: &mut Ui, set: &Setter, is_silent: bool) {
+pub fn show(ui: &mut Ui, set: &Setter, trouble: Option<Text>) {
     let (theme, words) = (set.theme, set.words);
     let all = ui.max_rect();
     // Under the bars of a phone too.
@@ -212,10 +225,10 @@ pub fn show(ui: &mut Ui, set: &Setter, is_silent: bool) {
                 *is_wrong = !pairs_with(link);
             }
         }
-        if *is_wrong || is_silent {
+        if let Some(trouble) = is_wrong.then_some(NO_LINK).or(trouble) {
             ui.add_space(12.0);
             let look = TextFormat { color: theme.danger, ..quiet(TEXT_META) };
-            says(ui, words.say(if *is_wrong { NO_LINK } else { SILENT }), look, (PAD, Role::Label));
+            says(ui, words.say(trouble), look, (PAD, Role::Label));
         }
         ui.add_space(PAD);
         let card_place = Rect::from_x_y_ranges(left..=left + wide, top..=ui.cursor().top());

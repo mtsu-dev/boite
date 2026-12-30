@@ -151,8 +151,32 @@ impl Way {
     pub async fn find(&mut self, _: &impl Fn(Away)) -> Result<Found, Away> {
         let home = match self {
             Self::Far(far) => return far.find().await,
-            Self::Here(home) => home,
+            Self::Here(home) => &*home,
         };
+        loop {
+            // It may be given another link meanwhile, and what comes of this one is then nothing to show.
+            let (origin, given) = (browser::origin(), page::grant());
+            let is_left = || browser::origin() != origin || page::grant().is_some_and(|now| Some(now) != given);
+            let mut tries = pin!(Self::try_here(home));
+            loop {
+                select! {
+                    found = &mut tries => {
+                        if is_left() {
+                            break;
+                        }
+                        return found;
+                    }
+                    () = page::is_back() => {
+                        if is_left() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn try_here(home: &Path) -> Result<Found, Away> {
         let (origin, token, grant) = (browser::origin(), browser::token(), page::grant());
         let granted = || grant.iter().for_each(|(grant, _)| page::granted(grant));
         let mut found = Err(Away::Refused);

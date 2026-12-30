@@ -346,7 +346,11 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
                 let restarts = tokio::select! {
                     restarts = until_restart(&mut asks, &news) => Some(restarts),
                     () = sleep(wait) => None,
-                    () = is_back() => None,
+                    () = is_back() => {
+                        // Something changed: what failed before says nothing of now.
+                        wait = SOON;
+                        None
+                    }
                 };
                 match restarts {
                     Some(true) => {

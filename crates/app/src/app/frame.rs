@@ -140,7 +140,7 @@ impl App {
         }
         #[cfg(afar)]
         if crate::browser::pairing::is_due(view) {
-            crate::browser::pairing::show(ui, &set, crate::browser::pairing::is_silent(view));
+            crate::browser::pairing::show(ui, &set, crate::browser::pairing::trouble(view));
             crate::over::rest(&ctx, theme.frame);
             self.keep_written(&ctx);
             return;

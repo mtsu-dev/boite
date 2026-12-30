@@ -83,6 +83,8 @@ struct Keys {
     /// The box of a message in this frame, and whether something is offered over it.
     laid: Option<(String, bool)>,
     offers: bool,
+    /// The fields of this frame that take more than one line, however few they have.
+    lines: Vec<Id>,
     /// What the field that has the keyboard held last.
     known: Option<(Id, String)>,
     focused: Option<Id>,
@@ -106,9 +108,10 @@ pub fn hears(text: &str, offers: bool) {
     ALL.with_borrow_mut(|keys| keys.laid = Some((text.into(), offers)));
 }
 
-/// The text of a field that something else than its keys changed.
+/// The text of a field of several lines, which something else than its keys may have changed.
 pub fn says(id: Id, text: &str) {
     ALL.with_borrow_mut(|keys| {
+        keys.lines.push(id);
         if let Some((_, known)) = keys.known.as_mut().filter(|(of, known)| *of == id && known != text) {
             *known = text.into();
         }
@@ -207,7 +210,7 @@ impl Keys {
     }
 
     fn rest(&mut self, ctx: &Context, asked: Option<IMEOutput>, said: Option<String>) {
-        let laid = self.laid.take();
+        let (laid, lines) = (self.laid.take(), std::mem::take(&mut self.lines));
         self.offers = laid.as_ref().is_some_and(|(_, offers)| *offers);
         let had = std::mem::replace(&mut self.focused, ctx.memory(egui::Memory::focused));
         // The person put the keyboard away, which leaves the field as it is until it is pressed again.
@@ -256,8 +259,10 @@ impl Keys {
         let kind = match (&asked, &self.field) {
             (Some(asked), _) if asked.purpose == IMEPurpose::Password => SECRET,
             _ if is_shell => SHELL,
-            (Some(asked), _) if is_box || asked.rect.height() > asked.cursor_rect.height() * 1.9 => LINES,
-            (None, Some(field)) if is_open => field.kind,
+            _ if is_box || lines.contains(&id) => LINES,
+            // One that grows is the same one, or the keyboard would begin again within a word.
+            (asked, Some(field)) if is_open && (asked.is_none() || matches!(field.kind, LINE | LINES)) => field.kind,
+            (Some(asked), _) if asked.rect.height() > asked.cursor_rect.height() * 1.9 => LINES,
             _ => LINE,
         };
         let held = TextEditState::load(ctx, id).and_then(|state| state.cursor.char_range());

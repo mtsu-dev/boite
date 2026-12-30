@@ -72,7 +72,10 @@ fn is_near(host: &str) -> bool {
         }
         Ok(IpAddr::V6(at)) => at.is_loopback() || at.is_unique_local() || at.is_unicast_link_local(),
         Err(_) => {
-            !name.contains('.') || [".local", ".lan", ".home.arpa", ".ts.net"].iter().any(|end| name.ends_with(end))
+            // A number is an address too, and says nothing of where it is.
+            let is_name = !name.starts_with(|first: char| first.is_ascii_digit());
+            is_name && !name.contains('.')
+                || [".local", ".lan", ".home.arpa", ".ts.net"].iter().any(|end| name.ends_with(end))
         }
     }
 }

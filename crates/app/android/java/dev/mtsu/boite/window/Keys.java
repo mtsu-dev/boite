@@ -252,6 +252,8 @@ final class Keys extends View {
             if (asked == android.R.id.selectAll) {
                 return setSelection(0, text.length());
             } else if (asked == android.R.id.paste || asked == android.R.id.pasteAsPlainText) {
+                // What is pasted comes after the word, and not in its place.
+                finishComposingText();
                 Main.pasted(main.clip());
                 return true;
             } else if ((asked == android.R.id.copy || asked == android.R.id.cut) && from < to && kind != SECRET) {
@@ -289,6 +291,7 @@ final class Keys extends View {
                         return commitText(new String(Character.toChars(letter)), 1);
                     }
             }
+            finishComposingText();
             Main.pressed(event.getKeyCode());
             return true;
         }

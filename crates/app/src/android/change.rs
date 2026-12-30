@@ -26,24 +26,35 @@ pub fn press(events: &mut Vec<Event>, key: Key, modifiers: Modifiers) {
     events.extend([key(true), key(false)]);
 }
 
+/// Has egui write it. A new line that comes alone is nothing to it, but for its key.
+fn writes(events: &mut Vec<Event>, text: String) {
+    if text == "\n" {
+        press(events, Key::Enter, Modifiers::SHIFT);
+    } else {
+        events.push(Event::Ime(ImeEvent::Commit(text)));
+    }
+}
+
 /// What egui has to hear for one text to become the other: where its caret is first, then what comes there. `offers`
 /// gives a new line to what is offered over the box.
 pub fn changes(was: &Copy, now: &Copy, offers: bool) -> (Option<(usize, usize)>, Vec<Event>) {
     let same = |(one, other): &(&char, &char)| one == other;
-    let start = was.text.iter().zip(&now.text).take_while(same).count();
-    // The word is given whole, whatever changed in it.
-    let start = now.word.as_ref().map_or(start, |word| start.min(word.start));
+    // What was written or deleted ends at the caret, or after it: of the same letters in a row, it is not the last one.
+    let start = was.text.iter().zip(&now.text).take_while(same).count().min(now.held.0);
+    // The word is given whole, whatever changed in it. No line ends within one.
+    let word = now.word.clone().filter(|word| !now.text[word.clone()].contains(&'\n'));
+    let start = word.as_ref().map_or(start, |word| start.min(word.start));
     let end = was.text[start..].iter().rev().zip(now.text[start..].iter().rev()).take_while(same).count();
     let (mut old, mut new) = (was.text.len() - end, now.text.len() - end);
     let written = |range: Range<usize>| now.text[range].iter().collect::<String>();
     let mut events = Vec::new();
 
-    if let Some(word) = &now.word {
+    if let Some(word) = word {
         let more = word.end.saturating_sub(new);
         (old, new) = (old + more, new + more);
         if new == word.end {
             if start < word.start {
-                events.push(Event::Ime(ImeEvent::Commit(written(start..word.start))));
+                writes(&mut events, written(start..word.start));
             }
             let within = |at: usize| at.clamp(word.start, word.end) - word.start;
             let active_range_chars = Some(within(now.held.0)..within(now.held.1));
@@ -70,7 +81,7 @@ pub fn changes(was: &Copy, now: &Copy, offers: bool) -> (Option<(usize, usize)>,
             // A new line is a key: what is offered over the box takes it.
             let (before, ends) = added.strip_suffix('\n').map_or((&*added, false), |before| (before, true));
             if !before.is_empty() {
-                events.push(Event::Ime(ImeEvent::Commit(before.into())));
+                writes(&mut events, before.into());
             }
             if ends {
                 press(&mut events, Key::Enter, if offers { Modifiers::NONE } else { Modifiers::SHIFT });
@@ -165,6 +176,14 @@ mod tests {
         }
     }
 
+    /// A secret is so many points to the keyboard: which one it deleted is known by its caret alone.
+    #[test]
+    fn what_is_deleted_is_before_the_caret() {
+        let (at, events) = changes(&copy("***", 1, None), &copy("**", 0, None), false);
+        assert_eq!(at, Some((0, 0)));
+        assert_eq!(events[0], Event::Ime(ImeEvent::DeleteSurrounding { before_chars: 0, after_chars: 1 }));
+    }
+
     /// Whatever a keyboard does between two frames, both sides have the same text after them.
     #[test]
     fn a_box_follows_any_keyboard() {
@@ -181,7 +200,7 @@ mod tests {
                 let from = roll(text.len());
                 let to = (from + roll(4)).min(text.len());
                 let letters: Vec<char> =
-                    (0..roll(5)).map(|_| ['a', 'b', ' ', '\u{e9}', '\u{1f600}'][roll(4)]).collect();
+                    (0..roll(5)).map(|_| ['a', 'b', ' ', '\u{e9}', '\u{1f600}', '\n'][roll(5)]).collect();
                 let end = from + letters.len();
                 text.splice(from..to, letters);
                 let word = (roll(1) == 0 && end > from).then_some(from..end);

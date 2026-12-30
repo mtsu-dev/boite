@@ -9,7 +9,8 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     ffi::{CString, c_char, c_int},
-    fs, io,
+    fs,
+    io::{self, Write},
     path::PathBuf,
     sync::{
         Condvar, Mutex, OnceLock,
@@ -99,10 +100,14 @@ impl Kept {
         *self = Self { folder, all: read.unwrap_or_default() };
     }
 
-    /// All of it or nothing, whatever happens meanwhile.
-    fn write(&self) -> io::Result<()> {
+    /// All of it or nothing, whatever happens meanwhile. `surely` even if the phone stops at once.
+    fn write(&self, surely: bool) -> io::Result<()> {
         let new = self.folder.join("phone.new");
-        fs::write(&new, serde_json::to_vec(&self.all)?)?;
+        let mut file = fs::File::create(&new)?;
+        file.write_all(&serde_json::to_vec(&self.all)?)?;
+        if surely {
+            file.sync_all()?;
+        }
         fs::rename(new, self.folder.join(FILE))
     }
 }
@@ -119,7 +124,7 @@ pub fn keep_as(name: &str, value: Option<&str>) {
         Some(value) => kept.all.insert(name.into(), value.into()).as_deref() != Some(value),
         None => kept.all.remove(name).is_some(),
     };
-    if changed && let Err(error) = kept.write() {
+    if changed && let Err(error) = kept.write(name != IN) {
         say(&format!("this phone keeps nothing: {error}"));
     }
 }
@@ -273,9 +278,12 @@ pub fn went() {
     wakes();
 }
 
+// Whether that is for this frame: one that comes while it is drawn is for the next one.
+thread_local!(static STEP: Cell<bool> = const { Cell::new(false) });
+
 /// Whether the person went back to the list from what was chosen in it, given whether that shows.
 pub fn back(ctx: &Context, inside: bool) -> bool {
-    if !inside || !WENT.swap(false, Relaxed) {
+    if !inside || !STEP.replace(false) {
         return false;
     }
     if Popup::is_any_open(ctx) {
@@ -317,6 +325,7 @@ pub fn hears(input: &mut RawInput, own: &str) {
     }
     input.safe_area_insets = Some(SafeAreaInsets(margin(ctx)));
     input.system_theme = Some(if DARK.load(Relaxed) { Theme::Dark } else { Theme::Light });
+    STEP.set(WENT.swap(false, Relaxed));
     pastes(input);
     keys::gives(ctx, input, own);
 }
@@ -362,7 +371,7 @@ pub fn rest(ctx: &Context, ground: Color32) {
     DRAWN.set(DRAWN.get().saturating_add(1).min(2));
     keys::rest(ctx);
     // Nothing in the window had a use for the step back.
-    if WENT.swap(false, Relaxed) {
+    if STEP.replace(false) {
         java::goes();
     }
 }

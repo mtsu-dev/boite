@@ -34,5 +34,5 @@ pub const fn is_typed() -> bool {
 /// Takes it away unless it was laid in this frame, and gives what is around the window this colour.
 pub const fn rest(_: &egui::Context, _: Color32) {}
 
-/// The text of another field that something else than its keys changed: only the keyboard of a phone has a copy of it.
+/// The text of another field of several lines, which something else than its keys may have changed: only the keyboard of a phone has a copy of it.
 pub const fn says(_: egui::Id, _: &str) {}
