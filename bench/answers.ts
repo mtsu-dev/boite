@@ -20,7 +20,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, READING_PAGE_BYTES, lightPageFlags, type RpcMethodName, type RpcMethods } from '../packages/contracts/src/index.ts';
 import type { CoreClient } from '../packages/core/src/client.ts';
-import { tooLong, tooSlow, unanswered, type Held, type Repeat } from './lib/limits.ts';
+import { heldFor, tooLong, tooSlow, unanswered, type Held, type Repeat } from './lib/limits.ts';
 import { median } from './lib/report.ts';
 import { startRustCore, type RustCore } from './lib/rust-core.ts';
 import type { Wait } from './lib/steady-client.ts';
@@ -346,13 +346,13 @@ for (const [number, label] of labels.entries()) {
   for (const { at, ms } of longest.slice(0, 12)) console.log(`- ${ms.toFixed(1)} ms during ${during(at, at + ms)}`);
   // The core names each change that every other one waited over 10 ms for.
   const held: Held[] = told.flatMap(({ at, message }) => {
-    const [, place, time, unit] = /the change at (\S+) held the journal for ([\d.]+)(m?s)/.exec(message) ?? [];
-    return place ? [{ at, place, ms: Number(time) * (unit === 's' ? 1000 : 1) }] : [];
+    const one = heldFor(message);
+    return one ? [{ at, ...one }] : [];
   });
   if (number === labels.length - 1) over.push(...tooLong(held.map(({ at, place, ms }) => {
-    // Every write that a client asks for is one place in the router, so what was asked says which it is.
+    // Every write that a client asks for has one of these two places, so what was asked says which it is.
     const middle = at - ms / 2;
-    const asked = place.includes('router.rs') ? spans.find((span) => span.side === label && span.what.startsWith('write ') && span.from <= middle && span.until >= middle) : undefined;
+    const asked = /(?:router|incognito)\.rs/.test(place) ? spans.find((span) => span.side === label && span.what.startsWith('write ') && span.from <= middle && span.until >= middle) : undefined;
     return { place: asked ? `${place}, ${asked.what},` : place, ms, at: middle };
   }), repeats.filter(({ side }) => side === label)));
   console.log(`\n${label}: ${held.length} changes held the journal over 10 ms. The longest:`);

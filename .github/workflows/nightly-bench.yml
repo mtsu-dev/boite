@@ -28,7 +28,7 @@ concurrency:
 jobs:
   bench:
     name: Core within its limits
-    # The same emergency stop as the nightly. What failed or was a dry run published nothing.
+    # The same emergency stop as the nightly. A dry run publishes nothing, and what failed is run again or started by hand.
     if: >-
       github.event_name == 'workflow_dispatch' || (vars.NIGHTLY_ENABLED != 'false'
       && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'

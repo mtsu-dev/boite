@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { ANSWER, HOLD, KNOWN, tooLong, tooSlow, unanswered } from './limits.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ANSWER, heldFor, HOLD, KNOWN, tooLong, tooSlow, unanswered } from './limits.ts';
 
 test('an answer counts by the best of its repeats, and only with the journal in memory', () => {
   const [slow, busy] = [[ANSWER + 9, ANSWER + 1, ANSWER + 40], [ANSWER + 90, ANSWER - 1, ANSWER + 40]];
@@ -7,6 +9,19 @@ test('an answer counts by the best of its repeats, and only with the journal in 
   expect(tooSlow([{ what: 'write turns.start', ms: slow }], {})).toHaveLength(1);
   expect(tooSlow([{ what: 'warm threads.list', ms: busy }, { what: 'warm never.asked', ms: [] }], {})).toEqual([]);
   for (const when of ['cold', 'crowd', 'start']) expect(tooSlow([{ what: `${when} threads.list`, ms: slow }], {}), when).toEqual([]);
+});
+
+test('a start counts by its own ceilings', () => {
+  const [connects, asks] = ['start to the first connection', 'start, all it asks at once'];
+  expect(tooSlow([{ what: connects, ms: [KNOWN[connects]! + 1, 900] }, { what: asks, ms: [KNOWN[asks]! - 1, 900] }])).toHaveLength(1);
+});
+
+test('the core still says in its log what the bench looks for', () => {
+  const said = 'slow: the change at {place} held the journal for {:?}';
+  expect(readFileSync(join(import.meta.dir, '../../crates/core/src/store/tx.rs'), 'utf8')).toContain(said);
+  const line = (time: string) => heldFor(said.replace('{place}', 'a.rs:1:2').replace('{:?}', time));
+  expect([line('45.151562ms'), line('1.5s')]).toEqual([{ place: 'a.rs:1:2', ms: 45.151562 }, { place: 'a.rs:1:2', ms: 1500 }]);
+  expect(heldFor('git status ended with 0')).toBeNull();
 });
 
 test('one that is known to be slow has a ceiling of its own, by its whole name', () => {

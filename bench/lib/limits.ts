@@ -3,7 +3,8 @@
  *
  * Another program on the machine makes anything slow once, so what counts is the best of the repeats: a change that held
  * the journal too long in every one of them, an answer that was never quick. Only answers with the journal in memory
- * count (`warm`, `write`). Those from the disk (`cold`) or beside agents at work (`crowd`) say how fast the machine is.
+ * count (`warm`, `write`), and the two waits of a start. Those from the disk (`cold`) or beside agents at work (`crowd`)
+ * say how fast the machine is.
  */
 
 /** What was asked, its times in milliseconds, one for each repeat. */
@@ -29,7 +30,16 @@ export const KNOWN: Record<string, number> = {
   'threads.search (the middle of a word)': 60,
   'threads.search (a rare word)': 60,
   'diagnostics.summary': 35,
+  // Before a person sees anything, with the journal out of memory: 28 to 35 and 28 to 57 on those machines.
+  'start to the first connection': 100,
+  'start, all it asks at once': 120,
 };
+
+/** What `store/tx.rs` says in the log of a change that held the journal over `HOLD`. */
+export function heldFor(message: string): { place: string; ms: number } | null {
+  const [, place, time, unit] = /the change at (\S+) held the journal for ([\d.]+)(m?s)/.exec(message) ?? [];
+  return place ? { place, ms: Number(time) * (unit === 's' ? 1000 : 1) } : null;
+}
 
 /** What the made-up journal has nothing for, and what a core says then: it is off there, or is not there. */
 const REFUSED: Record<string, string> = {
@@ -42,11 +52,12 @@ const REFUSED: Record<string, string> = {
   'push.status': 'for a paired device',
 };
 
-const JUDGED = /^(?:warm|write) /;
+const ASKED = /^(?:warm|write) /;
+const JUDGED = /^(?:warm |write |start to |start, )/;
 
 export function tooSlow(answers: Answered[], known = KNOWN): string[] {
   return answers.filter(({ what, ms }) => JUDGED.test(what) && ms.length > 0).flatMap(({ what, ms }) => {
-    const [best, most] = [Math.min(...ms), known[what.replace(JUDGED, '')] ?? ANSWER];
+    const [best, most] = [Math.min(...ms), known[what.replace(ASKED, '')] ?? ANSWER];
     return best > most ? [`${what} took ${best.toFixed(1)} ms at best in ${ms.length} times, and may take ${most}`] : [];
   });
 }

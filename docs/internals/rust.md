@@ -432,9 +432,9 @@ the document (`schema.sql`).
   connection 1,963 ms and 74 ms, a search for two words 8,343 and 326, the usage
   of a year 1,270 and 171, the conversations of one project 563 and 28. With the
   file in memory, putting a conversation away took 146 ms and takes 3.4.
-- Every nightly is asked the same on a journal a twelfth of that size, and the job
-  fails when a change holds the journal or an answer takes too long, every time it
-  is tried ([the bench of a nightly](ci.md#the-bench-of-a-nightly)).
+- Every nightly is asked the same, but for the agents at work, on a journal a twelfth
+  of that size, and the job fails when a change holds the journal or an answer takes
+  too long, every time it is tried ([the bench of a nightly](ci.md#the-bench-of-a-nightly)).
 - What is erased leaves room in the file, which the next records take. Past 16 MB
   of it the file gives the rest back to the disk, a piece at a time, on the
   thread that empties the log.

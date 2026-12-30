@@ -1421,9 +1421,18 @@ has to hold the journal in each repeat. The limits come from six hosted machines
 (2026-12-30, about a minute each with the setup). On the four that had the core of
 this change, the journal was held over 10 ms once in all, for 18.9. The core from
 before `recover` was made quick held it for 45.0 and 40.1 ms at the best of five
-starts, and fails. What the bench does not see: the deleted conversations that leave
-the journal after a month, since the core looks for them an hour after one is put
-away.
+starts, and fails.
+
+What the bench does not see:
+
+- the upgrade of an older journal, since the core makes the one it is asked about;
+- a conversation as long as the table says: at this scale the one of 5,000 messages
+  has 800;
+- the deleted conversations that leave the journal after a month, since the core
+  looks for them an hour after one is put away;
+- a change that holds the journal during a question asked from the disk, or while
+  agents write (`--only load`, which the job leaves out);
+- a nightly that failed after its release was made: start the job by hand.
 
 An answer that is known to be slow has a ceiling of its own in `KNOWN`. Whoever
 makes it quick takes it off that list.
