@@ -185,6 +185,8 @@ mod steady;
 mod steps;
 #[path = "window/still.rs"]
 mod still;
+#[path = "window/suggested.rs"]
+mod suggested;
 #[path = "window/surfs.rs"]
 mod surfs;
 #[path = "window/switches.rs"]

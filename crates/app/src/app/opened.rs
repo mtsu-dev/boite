@@ -4,14 +4,20 @@ use super::{App, Shown};
 use crate::{
     back::{self, Prompt},
     composer::put_caret,
+    conversation::NotOpened,
     files::Given,
     pictures,
-    store::{Conversation, Older, Said},
+    store::{Conversation, News, Older, Said},
     texts::Text,
     undo::Offer,
     web::points,
 };
-use api::{MessageId, ThreadId, composer::Queued, messages::Attachment};
+use api::{
+    MessageId, ThreadId,
+    composer::Queued,
+    messages::Attachment,
+    threads::{Get, GetParams},
+};
 use egui::Context;
 
 const NOT_ASIDE: Text = Text(
@@ -31,12 +37,46 @@ impl App {
             // What did not come is asked for again.
             pictures::again(ctx);
             open.shapes = pictures::sizes(ctx);
+            if open.before.is_some() {
+                self.prompts(open.thread);
+            }
             self.store.open(*open);
             self.timeline.reopened();
             self.plans();
             self.ask_apps();
         }
         here
+    }
+
+    /// What is on screen stays there, with why it was not read again beside it.
+    pub(super) fn not_opened(&mut self, thread: ThreadId, why: NotOpened) {
+        if self.shown != Shown::Thread(thread) {
+            return;
+        }
+        if self.store.open.is_some() {
+            return self.store.problems.say(why.said(self.words));
+        }
+        // The other machines say what they have, but for what was put away there.
+        for link in self.beside().filter(|_| why.is_gone()) {
+            let params = GetParams { limit: Some(1), ..GetParams::page(thread) };
+            link.try_ask::<Get>(params, move |answer| answer.map_or(News::Done, |_| News::Elsewhere(thread)));
+        }
+        self.timeline.refused = Some((thread, why));
+    }
+
+    /// This machine has the conversation that the one in front did not find.
+    pub(super) fn found_here(&mut self, thread: ThreadId) {
+        let is_missed = self.timeline.refused.as_ref().is_some_and(|(refused, _)| *refused == thread);
+        if is_missed && self.on_screen() == Shown::Thread(thread) {
+            self.visit(Shown::Thread(thread));
+        }
+    }
+
+    /// Asks for it once more, or goes where it is known to be by now.
+    pub(super) fn reopen(&mut self, thread: ThreadId) {
+        let to = Shown::Thread(thread);
+        let seat = self.holder(to);
+        if seat == self.hub.seat { self.open(thread, None) } else { self.head(seat, to) }
     }
 
     pub(super) fn taken_back(

@@ -3,8 +3,8 @@
 use crate::core::{Core, Folder, PIXEL};
 use api::{
     ThreadId, code,
-    messages::{self, Attachment, Channel, Channels, PartChanged, ToolParams, ToolPart},
-    threads::{self, Get, SubscribeParams},
+    messages::{self, Attachment, Channel, Channels, PartChanged, Prompts, ToolParams, ToolPart},
+    threads::{self, Get, SubscribeParams, ThreadParams},
     turns,
 };
 use client::{Client, Events};
@@ -21,6 +21,23 @@ impl Core {
 /// The parts of the last message of a page.
 fn last(page: &Value) -> &Vec<Value> {
     page["messages"].as_array().unwrap().last().unwrap()["parts"].as_array().unwrap()
+}
+
+/// A client that has only the end of a conversation shows where each prompt of it is.
+#[tokio::test]
+async fn every_prompt_is_known_by_its_start() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.turn(id, "The first\n\n  one").await;
+    core.turn(id, &"long ".repeat(100)).await;
+    core.turn(id, "The last one").await;
+    let page = core.read(id, json!({ "limit": 1 })).await;
+    let prompts = core.call::<Prompts>(ThreadParams { thread_id: id }).await.prompts;
+    let said: Vec<_> = prompts.iter().map(|prompt| &*prompt.text).collect();
+    assert_eq!(said, ["The first one", &"long ".repeat(32), "The last one"]);
+    assert!(page["messages"].as_array().unwrap().iter().all(|message| message["id"] != json!(prompts[0].id)));
+    core.stop().await;
 }
 
 #[tokio::test]

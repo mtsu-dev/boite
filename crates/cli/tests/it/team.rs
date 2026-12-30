@@ -4,11 +4,12 @@ use crate::core::{Core, Folder, commands, git, repository, words};
 use api::{
     Empty, ThreadId,
     agent::SpawnThread,
+    messages::Prompts,
     permissions::Requested,
     providers::{self, SetEnabledParams},
     questions::Asked,
     team::{self, Child, FolderState, Settlement},
-    threads::{self, Thread},
+    threads::{self, Thread, ThreadParams},
     turns::{self, Finished, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -360,6 +361,7 @@ async fn an_agent_leads_its_team_from_a_terminal() {
     let lines = ["delegate spawn /ask now? --title Helper --context light", "delegate wait", "delegate list"];
     let said = core.answer(parent, &alone(&lines)).await;
     let child = core.ask::<team::Get>(json!({ "threadId": parent })).await.agents[0].thread.read().unwrap().id;
+    assert!(core.call::<Prompts>(ThreadParams { thread_id: child }).await.prompts.is_empty(), "its work is no prompt");
     for expected in [
         &format!("agent: {child}\nmodel: echo/echo context=light (this conversation)\nstatus: "),
         "\nIts result comes back to you as a message. Keep working or end your turn; do not poll.\nstate: needs_input\n",

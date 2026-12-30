@@ -12,6 +12,7 @@ use crate::{
     store::Store,
     texts::{EFFORT, MODEL, PERMISSION, Text},
     theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
+    words::Words,
 };
 use api::{
     accounts::{Account, AccountStatus},
@@ -121,10 +122,10 @@ pub fn model<'a>(store: &'a Store, choice: &Choice) -> Option<&'a Model> {
 }
 
 /// The name of a level of effort, when an agent that is known has it.
-pub fn effort(view: &View, id: &str) -> String {
-    let models = view.store.providers.iter().flat_map(|provider| &provider.models);
+pub fn effort(words: &Words, store: &Store, id: &str) -> String {
+    let models = store.providers.iter().flat_map(|provider| &provider.models);
     let mut levels = models.filter_map(|model| model.effort.as_ref()).flat_map(|effort| &effort.levels);
-    levels.find(|level| level.id == id).map_or(id, |level| view.set.words.level(level)).into()
+    levels.find(|level| level.id == id).map_or(id, |level| words.level(level)).into()
 }
 
 /// The three of them from a point on, in that room of a box that wide.
