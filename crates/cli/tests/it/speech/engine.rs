@@ -85,17 +85,17 @@ async fn a_process_of_its_own_holds_the_model() {
     let parakeet = shelf.loads("parakeet");
     assert_eq!(parakeet.len(), 1, "it is read once");
 
-    // Another model has another process, once this one is gone.
+    // Another model has another process, once this one is gone. Cohere hears half as much silence after the sound.
     let now = configure(&core, json!({ "model": "cohere-transcribe" })).await.unwrap();
     assert!(!runs(parakeet[0]));
-    assert_eq!((heard(&core, dictation(&now, "three")).await, now.preview_interval_ms), ("en 1000".into(), 3000));
+    assert_eq!((heard(&core, dictation(&now, "three")).await, now.preview_interval_ms), ("en 1500".into(), 3000));
     let french = TranscribeParams { app_language: Some("fr".into()), ..dictation(&now, "four") };
-    assert_eq!(heard(&core, french.clone()).await, "fr 1000");
+    assert_eq!(heard(&core, french.clone()).await, "fr 1500");
     let refused = configure(&core, json!({ "language": "ru" })).await.unwrap_err();
     assert!(refused.contains("does not transcribe \"ru\""), "{refused}");
     let now = configure(&core, json!({ "language": "de" })).await.unwrap();
     let german = TranscribeParams { revision: now.revision, ..french };
-    assert_eq!(heard(&core, german).await, "de 1000");
+    assert_eq!(heard(&core, german).await, "de 1500");
     let cohere = shelf.loads("cohere");
     assert_eq!(cohere.len(), 1, "a language is no other model");
 
@@ -108,7 +108,7 @@ async fn a_process_of_its_own_holds_the_model() {
     let now = configure(&core, json!({ "language": "" })).await.unwrap();
     // The first one that is there took its place.
     assert!(now.ready && now.error.is_none() && now.preview_interval_ms == 1500);
-    assert_eq!(heard(&core, dictation(&now, "five")).await, "en 1000");
+    assert_eq!(heard(&core, dictation(&now, "five")).await, "en 1500");
     let nano = shelf.loads("cohere-nano");
     assert_eq!(nano.len(), 1);
     // Even with one that leaves its agents to the next.

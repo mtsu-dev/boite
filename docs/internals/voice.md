@@ -154,7 +154,14 @@ int8 export `Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8`, whose files
 are named `encoder.onnx` and `decoder.onnx`: `os/sherpa.rs` takes those names
 where the folder has them. sherpa-onnx 1.13.8 decodes it like the model before
 it: it is told the language, although the model could detect it, and it writes
-at most six tokens per second of sound.
+at most six tokens per second of sound. That cut the end of fast speech, and of
+languages that take more tokens, so `boite speech` adds half as much silence
+after each piece it gives to Cohere. Word errors of Cohere Nano went from 13.2 %
+to 6.4 % on 40 French clips played 1.35 times faster, from 8.2 % to 5.9 % in
+Polish, 16.2 % to 8.5 % in Greek and 8.2 % to 3.7 % in Arabic (24 clips each,
+2026-12-30), and stayed as they were in German, English and Japanese and on
+pieces of 28 seconds. The silence can go with a sherpa-onnx that has
+k2-fsa/sherpa-onnx#4481.
 
 [Whistle](https://cactuscompute.com/blog/whistle) supports English, German,
 French, Spanish, Italian, Dutch and Polish. It is a batch engine rather than
