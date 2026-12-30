@@ -118,7 +118,18 @@ pub fn first(store: &Store) -> Option<Choice> {
 /// The model of a choice: the one it names, or the one its agent takes by itself.
 pub fn model<'a>(store: &'a Store, choice: &Choice) -> Option<&'a Model> {
     let models = &store.provider(&choice.provider_id)?.models;
-    models.iter().find(|model| choice.model.as_ref().map_or(model.default, |id| *id == model.id))
+    match choice.model.as_deref() {
+        Some(id) => api::providers::resolve(models, id).map(|(model, _)| model),
+        None => models.iter().find(|model| model.default),
+    }
+}
+
+/// The effort of a choice: the one it names, or the one carried by a folded alias of `model`.
+pub fn chosen_effort<'a>(model: &'a Model, choice: &'a Choice) -> Option<&'a str> {
+    choice.effort.as_deref().or_else(|| {
+        let id = choice.model.as_deref()?;
+        model.aliases.iter().find(|alias| alias.id == id)?.effort.as_deref()
+    })
 }
 
 /// The name of a level of effort, when an agent that is known has it.

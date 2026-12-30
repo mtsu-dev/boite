@@ -153,7 +153,7 @@ fn enters(input: &mut InputState) -> bool {
 
 /// What a box has once what was written over it since is there too: all of that, or no more than what was added when the
 /// window changed the text meanwhile, as it does with one that is sent.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(afar, test))]
 pub fn both(had: &str, here: &str, written: &str) -> String {
     if here == had {
         return written.into();
@@ -215,7 +215,7 @@ pub(super) fn write(
         // The keyboard is for that one, and not for this.
         ui.output_mut(|output| output.ime = None);
     }
-    if over.is_none() && ui.memory(|memory| memory.focused().is_none()) {
+    if over.is_none() && !over::is_touched() && ui.memory(|memory| memory.focused().is_none()) {
         ui.memory_mut(|memory| memory.request_focus(id));
     }
     (over.unwrap_or(entered), shown.inner.inner)

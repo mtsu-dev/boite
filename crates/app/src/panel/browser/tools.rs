@@ -3,7 +3,7 @@
 use super::{Browser, Deed, report::REPORT, takes::Step};
 use crate::{
     app::{Order, View},
-    dialogs, menu,
+    dialogs, menu, outside,
     panel::cover::note,
     sheet::{spinner, taken},
     texts::{MORE, OPEN_OUTSIDE, SAVED_IN, Text},
@@ -97,7 +97,7 @@ impl Browser {
                     Ending::Error => format!("\n{}", words.say(BY_ERROR)),
                 };
                 // A browser keeps where it puts them to itself.
-                (words.fill(SAVED_IN, path.display()) + &why, dialogs::FOLDERS.then_some(path))
+                (words.fill(SAVED_IN, outside::told(&path)) + &why, dialogs::FOLDERS.then_some(path))
             }
             Step::Failed(why) => (why, None),
             _ => (words.say(LOST).into(), None),

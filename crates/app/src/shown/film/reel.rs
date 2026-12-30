@@ -39,4 +39,5 @@ mod apart;
 #[cfg_attr(windows, path = "reel/windows.rs")]
 #[cfg_attr(target_os = "macos", path = "reel/mac.rs")]
 #[cfg_attr(target_os = "linux", path = "reel/linux.rs")]
+#[cfg_attr(target_os = "android", path = "reel/android.rs")]
 mod system;

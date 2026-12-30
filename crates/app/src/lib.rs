@@ -1,7 +1,7 @@
 //! Boite as a native window: a client of a core that runs, drawn by egui. The look is that of `packages/ui`.
 
 // A page has less to do than a program, whose build is the one that says what nothing needs.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
+#![cfg_attr(afar, allow(dead_code, unused_imports))]
 
 mod activity;
 mod agents;
@@ -13,8 +13,14 @@ mod back;
 mod backdrop;
 #[cfg(target_arch = "wasm32")]
 mod browser;
+#[cfg(target_os = "android")]
+#[path = "android/mod.rs"]
+mod browser;
 mod captured;
 mod card;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/change.rs"]
+mod change;
 mod chip;
 mod choices;
 mod chords;
@@ -27,6 +33,7 @@ mod cut;
 mod decision;
 pub mod desk;
 #[cfg_attr(target_arch = "wasm32", path = "browser/dialogs.rs")]
+#[cfg_attr(target_os = "android", path = "android/dialogs.rs")]
 mod dialogs;
 mod diff;
 #[cfg_attr(target_arch = "wasm32", path = "browser/disk.rs")]
@@ -71,9 +78,10 @@ pub mod notices;
 mod numbered;
 mod ongoing;
 mod order;
-#[cfg_attr(target_arch = "wasm32", path = "browser/outside.rs")]
+#[cfg_attr(afar, path = "browser/outside.rs")]
 mod outside;
 #[cfg_attr(target_arch = "wasm32", path = "browser/over.rs")]
+#[cfg_attr(target_os = "android", path = "android/over.rs")]
 mod over;
 mod pages;
 mod palette;
@@ -132,6 +140,9 @@ mod vault;
 mod voice;
 mod waiting;
 mod wave;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/ways.rs"]
+mod ways;
 pub mod web;
 mod welcome;
 mod wheel;

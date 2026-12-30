@@ -89,13 +89,18 @@ jobs:
       - name: Clippy, on what draws the pages on Linux
         if: ${{ !cancelled() }}
         run: cargo clippy --locked --quiet --package boite-page --all-targets --features webkit -- -D warnings
-      # The release packs a core for Boite Server on Android (apps/shell/scripts/build-core.ts).
+      # The release packs a core for Boite Server on Android (apps/shell/scripts/build-core.ts), and the window is an
+      # application there (window-apk.yml).
       - name: Clippy, on Android
         if: ${{ !cancelled() }}
         run: |
           bin=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           export CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang AR_aarch64_linux_android=$bin/llvm-ar
-          cargo clippy --locked --quiet --package boite-cli --target aarch64-linux-android -- -D warnings
+          code=0
+          cargo clippy --locked --quiet --package boite-cli --target aarch64-linux-android -- -D warnings || code=1
+          export CXX_aarch64_linux_android=$bin/aarch64-linux-android33-clang++
+          cargo clippy --locked --quiet --package boite-app --lib --target aarch64-linux-android -- -D warnings || code=1
+          exit $code
       # The window is a page of the web too (.github/workflows/page.yml).
       - name: Clippy, on the page
         if: ${{ !cancelled() }}
@@ -150,7 +155,7 @@ jobs:
       - name: What the window links, what closes a room, and a screen
         run: |
           bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libasound2-dev libfontconfig1-dev libwayland-dev libcap-dev \
-            libwebkit2gtk-4.1-dev gstreamer1.0-libav gstreamer1.0-plugins-good libxkbcommon-x11-0 xvfb dbus-daemon dbus-bin at-spi2-core openbox x11-utils x11-apps
+            libwebkit2gtk-4.1-dev gstreamer1.0-libav gstreamer1.0-plugins-good libxkbcommon-x11-0 xvfb dbus-daemon dbus-bin at-spi2-core openbox sway x11-utils x11-apps
           bun packages/core/bin/install-linux-sandbox.ts "$RUNNER_TEMP/bin/bwrap"
           # Ubuntu keeps namespaces from whoever is not root.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

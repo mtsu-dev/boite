@@ -101,7 +101,11 @@ impl Store {
             Change::Accounts(accounts) => (self.accounts, self.heard[0]) = (accounts, true),
             Change::Account(account) => put(&mut self.accounts, account, |account| account.id),
             Change::AccountGone(id) => self.accounts.retain(|account| account.id != id),
-            Change::Providers(providers) => (self.providers, self.heard[1]) = (providers, true),
+            Change::Providers(providers) => {
+                (self.providers, self.heard[1]) = (providers, true);
+                self.asked.clear();
+                self.whole.clear();
+            }
             Change::Models(agent, models) => {
                 let known = self.providers.iter_mut().find(|known| known.id == agent);
                 known.into_iter().for_each(|known| known.models.clone_from(&models));
@@ -226,5 +230,30 @@ pub(super) fn put<T, I: PartialEq>(list: &mut Vec<T>, item: T, id: impl Fn(&T) -
     match list.iter_mut().find(|known| id(known) == id(&item)) {
         Some(known) => *known = item,
         None => list.push(item),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn provider_updates_clear_probed_model_state() {
+        let agent: api::providers::Provider = serde_json::from_value(json!({
+            "id": "antigravity", "name": "Antigravity", "shortName": "Antigravity",
+            "protocol": "acp", "available": true, "enabled": true, "models": [],
+        }))
+        .unwrap();
+        let mut store = Store::default();
+        store.apply(Change::Providers(vec![agent.clone()]));
+        store.asked.insert("antigravity".into());
+        store.apply(Change::Models("antigravity".into(), vec![]));
+        assert!(store.whole.contains("antigravity"));
+        assert!(store.asked.contains("antigravity"));
+
+        store.apply(Change::Providers(vec![agent]));
+        assert!(!store.whole.contains("antigravity"));
+        assert!(!store.asked.contains("antigravity"));
     }
 }

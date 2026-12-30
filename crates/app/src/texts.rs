@@ -172,7 +172,7 @@ pub const ACTIONS_OF: Text = Text("Actions of {}", "Actions de {}");
 pub const AGENTS: Text = Text("Agents", "Agents");
 pub const SHOW_ALL: Text = Text("Show all", "Tout afficher");
 pub const LINK_FROM: Text = Text("Link from another machine", "Lien d'une autre machine");
-#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+#[cfg(any(target_os = "linux", afar))]
 pub const PASTE: Text = Text("Paste", "Coller");
 pub const ALL_PROJECTS: Text = Text("All projects", "Tous les projets");
 pub const ALL_MACHINES: Text = Text("All machines", "Toutes les machines");
@@ -243,6 +243,7 @@ pub const RAW_AUDIO: Text = Text("Raw audio", "Audio brut");
 /// What an agent chose and nobody asked for.
 pub const UNASKED: Text = Text("Choices you didn't ask for", "Choix que vous n'avez pas demandés");
 pub const NEW: Text = Text("New", "Nouveau");
+pub const UNAVAILABLE: Text = Text("Unavailable", "Indisponible");
 pub const UNTIL_RESTORED: Text = Text("Archived until restored", "Archivés jusqu’à restauration");
 
 #[cfg(test)]

@@ -47,6 +47,9 @@ test('a usage limit resume names the time it resumes at, and a paired phone can 
   const banner = document.querySelector('[data-testid="thread-retry"]')!;
   expect(banner.textContent).toContain('Usage limit reached');
   expect(banner.textContent).toMatch(/Resumes at .+, once the limit has reset, in 1h 59m\./);
+  client.planRetry('t-trace', { kind: 'usage-limit', turnId, at: Date.now() + 120_000, attempt: 2, attempts: 4, resetsAt: Date.now() - 60_000 });
+  await vi.waitFor(() => expect(banner.textContent).toMatch(/Trying again in (1m 59s|2m.*), try 2 of 4\./));
+  expect(banner.textContent).not.toContain('Quota resets at');
   document.querySelector<HTMLButtonElement>('[data-testid="thread-retry-cancel"]')!.click();
   await vi.waitFor(() => expect(store.openThread?.retry ?? null).toBeNull());
 });

@@ -77,7 +77,7 @@ impl Saved {
             Step::Idle | Step::Busy => {}
             Step::Failed(why) => form.note(&why, set.theme.danger),
             Step::Done(path) => {
-                let said = words.fill(SAVED_IN, path.display());
+                let said = words.fill(SAVED_IN, outside::told(&path));
                 if form.button(&said, "", words.say(SHOW_IN_FOLDER), Look::Bare) {
                     form.orders.push(Order::Ask(Ask::by("show", move |link| outside::show(link, words, path.clone()))));
                 }

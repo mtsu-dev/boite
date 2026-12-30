@@ -4,10 +4,11 @@
 use super::{HEAVIEST, Piece, Source, Step, Want, cut, held::split};
 use crate::{link::Link, store::News};
 use base64::{Engine, prelude::BASE64_STANDARD};
+#[cfg(not(target_os = "android"))]
+use std::{env, net::TcpStream};
 use std::{
-    env, fs,
+    fs,
     io::{self, BufRead, BufReader, Write},
-    net::TcpStream,
     path::{Path, PathBuf},
 };
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -51,10 +52,22 @@ const TOLD: Duration = Duration::from_millis(150);
 /// So long without a byte is the end.
 const SILENT: Duration = Duration::from_secs(30);
 
+#[cfg(not(target_os = "android"))]
+fn reach(core: &str) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect(core)?;
+    stream.set_read_timeout(Some(SILENT))?;
+    Ok(stream)
+}
+
+/// The core of a phone is on another machine, and may be spoken to in secret.
+#[cfg(target_os = "android")]
+fn reach(_: &str) -> io::Result<impl io::Read + Write> {
+    client::way::still(&crate::browser::origin(), SILENT)
+}
+
 /// Fetches an address of the core that listens there.
 fn fetch(core: &str, address: &str, to: &mut dyn Write, told: &dyn Fn(u64)) -> io::Result<()> {
-    let mut stream = TcpStream::connect(core)?;
-    stream.set_read_timeout(Some(SILENT))?;
+    let mut stream = reach(core)?;
     // An answer to 1.0 comes in one piece and ends with the connection.
     write!(stream, "GET {address} HTTP/1.0\r\nHost: {core}\r\n\r\n")?;
     let mut answer = BufReader::with_capacity(64 << 10, stream);
@@ -76,7 +89,8 @@ fn fetch(core: &str, address: &str, to: &mut dyn Write, told: &dyn Fn(u64)) -> i
         }
     }
     let (mut came, mut said) = (0, Instant::now());
-    loop {
+    // Some let go of the connection without the word that ends it.
+    while size != Some(came) {
         let piece = answer.fill_buf()?;
         if piece.is_empty() {
             break;
@@ -124,7 +138,10 @@ pub fn gather(
 fn save(name: &str, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<PathBuf> {
     let folder = downloads().ok_or(io::ErrorKind::NotFound)?;
     fs::create_dir_all(&folder)?;
-    save_in(&folder, &named(name), fill)
+    let path = save_in(&folder, &named(name), fill)?;
+    #[cfg(target_os = "android")]
+    let path = crate::browser::java::saves(&path)?;
+    Ok(path)
 }
 
 fn save_in(folder: &Path, name: &str, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<PathBuf> {
@@ -196,7 +213,11 @@ fn free(folder: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+#[cfg(target_os = "android")]
+use crate::browser::downloads;
+
 /// Where the system has the person find what they saved.
+#[cfg(not(target_os = "android"))]
 fn downloads() -> Option<PathBuf> {
     let home = env::home_dir()?;
     let named = || {

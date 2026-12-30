@@ -206,7 +206,7 @@ pub const HOURGLASS: char = '\u{e0cb}';
 pub const RULER: char = '\u{e0cc}';
 pub const TIMER_OFF: char = '\u{e0cd}';
 pub const CLOCK_FADING: char = '\u{e0ce}';
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 pub const PASTE: char = '\u{e0cf}';
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 pub const SCAN: char = '\u{e0d0}';

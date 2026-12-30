@@ -6,10 +6,16 @@
 //! while let Some(event) = events.next().await {}
 //! ```
 
+/// The core goes to the servers of others the same way.
+#[cfg(any(target_os = "android", all(test, not(target_arch = "wasm32"))))]
+#[path = "../../core/src/web/first.rs"]
+mod first;
 pub mod folder;
 pub mod pictures;
 #[cfg(target_arch = "wasm32")]
 mod socket;
+#[cfg(any(target_os = "android", all(test, not(target_arch = "wasm32"))))]
+pub mod way;
 
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::Context;
@@ -36,12 +42,11 @@ use std::{
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
-use tokio::sync::{mpsc, oneshot};
 #[cfg(not(target_arch = "wasm32"))]
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    net::TcpStream,
-};
+use tokio::io::{AsyncRead, AsyncWrite};
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, oneshot};
 #[cfg(not(target_arch = "wasm32"))]
 use yawc::{Frame, OpCode, Options, WebSocket};
 
@@ -110,7 +115,7 @@ impl Client {
     }
 
     /// The same for whoever has something else to show than a token. A core that says no answers with a [`Problem`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     pub async fn open(url: &str, hello: &Hello) -> Result<(Self, Welcome, Events)> {
         let host = url
             .trim_end_matches('/')
@@ -118,6 +123,13 @@ impl Client {
             .with_context(|| format!("{url} is not an http address"))?;
         let stream = TcpStream::connect(host).await.with_context(|| format!("no core answers at {url}"))?;
         stream.set_nodelay(true)?;
+        Self::over(stream, url, hello).await
+    }
+
+    /// The same on a phone, encrypted or not. A core that passes on what a client says takes more than a [`Hello`].
+    #[cfg(target_os = "android")]
+    pub async fn open(url: &str, hello: &impl Serialize) -> Result<(Self, Welcome, Events)> {
+        let stream = way::open(url).await.with_context(|| format!("no core answers at {url}"))?;
         Self::over(stream, url, hello).await
     }
 

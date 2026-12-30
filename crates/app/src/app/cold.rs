@@ -34,13 +34,10 @@ impl App {
             }
             Wish::Send { always } => {
                 self.decided(always, kept::Cold::Send);
-                let Cold { thread, goes, .. } = self.composer.cold.take()?;
+                let Cold { thread, .. } = self.composer.cold.take()?;
                 let shown = Shown::Thread(thread);
                 let prompt = self.composer.drafts.of(shown).leave();
                 self.obey(ctx, Order::Send(shown, prompt.into(), false))?;
-                if goes {
-                    self.go_on(shown);
-                }
             }
             Wish::Leave => self.composer.cold = None,
         }
@@ -86,9 +83,6 @@ impl App {
                 written.send(prompt, false);
                 if here {
                     self.timeline.go_to_end();
-                }
-                if cold.goes && here {
-                    self.go_on(self.shown);
                 }
             }
             Said::Behind(Err(why)) => self.store.problems.say(why),

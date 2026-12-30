@@ -59,7 +59,9 @@ to approve two requests, approve the other conversation first.
 
 - The star on a model adds it to Favorites, which then heads the column.
   Your favorites follow you on every machine you own. A paired phone or
-  browser shows them but cannot change them.
+  browser shows them but cannot change them. If a starred model is no
+  longer offered by the account or its agent is not available on this
+  machine, it is marked Unavailable and clicking it explains why.
 - The effort scale has one notch per level the model reports, from the
   lowest to the highest. Default lets the agent pick its own level for that
   model; with OpenCode it sits beside the scale instead of on it.

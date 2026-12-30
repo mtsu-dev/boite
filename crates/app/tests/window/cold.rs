@@ -82,12 +82,11 @@ fn sending_and_going_on_asks_as_well() {
     window.see(ASKS);
     holds(&mut window, "Go on");
     window.click("Send as is");
-    // Another draft is in view, and the message is with its agent.
-    window.gone("Long words");
+    // The conversation stays in view, and the message is with its agent.
+    window.see("Long words");
     holds(&mut window, "");
-    core.rests(thread);
-    window.click("Forgotten");
     said_twice(&mut window, "the answer", "Go on");
+    assert!(window.harness.query_by_label_contains("Start a conversation in").is_none());
 }
 
 fn lower(window: &mut Window) {

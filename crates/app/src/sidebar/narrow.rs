@@ -98,7 +98,7 @@ impl Sidebar {
     }
 
     /// Has a page that begins show what was chosen, and not the list, where there is room for one of them.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     pub fn enters(&mut self) {
         self.narrow = Some(Narrow { listed: false, place: Place::default(), side: 0.0 });
     }

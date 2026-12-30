@@ -18,6 +18,14 @@ pub fn set(on: bool) -> io::Result<()> {
     if on { system::add(&own()?) } else { system::remove() }
 }
 
+/// What an earlier Boite left out when it was told to start by itself.
+#[cfg(target_os = "linux")]
+pub fn keep() {
+    if is_on() {
+        system::keep();
+    }
+}
+
 #[cfg(windows)]
 mod system {
     use super::ALONE;
@@ -95,13 +103,53 @@ mod system {
         path::{Path, PathBuf},
     };
 
+    /// A desktop may have systemd start it, which ends all of a service when the kernel ends one program of it for its
+    /// memory. A heavy page would take the core along, and nothing starts that again.
+    #[cfg(target_os = "linux")]
+    const SERVICE: &str = "systemd/user/app-com.boite.two@autostart.service.d";
+    /// Comes before what a person adds there, which counts then.
+    #[cfg(target_os = "linux")]
+    const STAYS: &str = "00-boite.conf";
+    #[cfg(target_os = "linux")]
+    const POLICY: &str = "[Service]\nOOMPolicy=continue\n";
+
+    fn home() -> io::Result<PathBuf> {
+        env::var_os("HOME").map(PathBuf::from).ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    /// Where the programs of a person keep their settings.
+    fn settings() -> io::Result<PathBuf> {
+        let said = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+        said.map_or_else(|| Ok(home()?.join(".config")), Ok)
+    }
+
     fn entry() -> io::Result<PathBuf> {
-        let home = env::var_os("HOME").map(PathBuf::from).ok_or(io::ErrorKind::NotFound)?;
         if cfg!(target_os = "macos") {
-            return Ok(home.join("Library/LaunchAgents/com.boite.two.plist"));
+            return Ok(home()?.join("Library/LaunchAgents/com.boite.two.plist"));
         }
-        let settings = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
-        Ok(settings.unwrap_or_else(|| home.join(".config")).join("autostart/com.boite.two.desktop"))
+        Ok(settings()?.join("autostart/com.boite.two.desktop"))
+    }
+
+    /// Not where there is something for that service: a person may have taken this out of it.
+    #[cfg(target_os = "linux")]
+    pub fn keep() {
+        if settings().is_ok_and(|settings| !settings.join(SERVICE).exists()) {
+            stays();
+        }
+    }
+
+    /// Boite starts without it too, so that it is no failure of the switch.
+    #[cfg(target_os = "linux")]
+    fn stays() {
+        let written = settings().and_then(|settings| {
+            let folder = settings.join(SERVICE);
+            fs::create_dir_all(&folder)?;
+            let file = folder.join(STAYS);
+            if file.exists() { Ok(()) } else { fs::write(file, POLICY) }
+        });
+        if let Err(error) = written {
+            eprintln!("boite: a start at sign-in ends as a whole when the memory runs out: {error}");
+        }
     }
 
     /// What starts it, as each system writes it.
@@ -148,13 +196,21 @@ mod system {
         } else {
             format!("[Desktop Entry]\nType=Application\nName=Boite\n{line}\nTerminal=false\n")
         };
-        fs::write(entry, written)
+        fs::write(entry, written)?;
+        #[cfg(target_os = "linux")]
+        stays();
+        Ok(())
     }
 
     pub fn remove() -> io::Result<()> {
-        match fs::remove_file(entry()?) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        let gone = fs::remove_file(entry()?);
+        // One that a person changed is theirs. Left behind it does nothing, for want of the service.
+        #[cfg(target_os = "linux")]
+        if let Ok(folder) = settings().map(|settings| settings.join(SERVICE))
+            && fs::read_to_string(folder.join(STAYS)).is_ok_and(|text| text == POLICY)
+        {
+            let _ = fs::remove_file(folder.join(STAYS)).and_then(|()| fs::remove_dir(folder));
         }
+        gone.or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
     }
 }

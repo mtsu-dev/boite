@@ -245,7 +245,7 @@ impl Foot {
         // What waits for its answer, or came too late, is read and copied, not changed.
         let copy = if is_open { String::new() } else { text.clone() };
         let mut copy = &*copy;
-        let buffer: &mut dyn TextBuffer = if is_open { text } else { &mut copy };
+        let buffer: &mut dyn TextBuffer = if is_open { &mut *text } else { &mut copy };
         ui.scope_builder(UiBuilder::new().max_rect(words).id_salt("to the council"), |ui| {
             ScrollArea::vertical().max_height(words.height()).show(ui, |ui| {
                 TextEdit::multiline(buffer)
@@ -261,6 +261,10 @@ impl Foot {
                     .show(ui);
             });
         });
+        if is_open {
+            // A name that was taken from the list is not of its keys.
+            crate::over::says(id, text);
+        }
         ui.ctx().accesskit_node_builder(id, |node| node.set_label(name));
         if let Some((_, above)) = &mut self.offers {
             *above = place;

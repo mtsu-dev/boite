@@ -1,7 +1,7 @@
 //! What pastes in a field that the window draws. A browser gives what was copied to a press on something of its own alone,
 //! and shows no menu over what it knows nothing of: an unseen button of the page is under each word that says it.
 
-use super::is_touched;
+use super::{is_touched, pasted, pasting};
 use crate::{
     composer::field,
     sheet::Setter,
@@ -9,24 +9,14 @@ use crate::{
     theme::{Face, RADIUS_MD, TEXT_BODY, Theme, raised},
 };
 use egui::{
-    Area, Context, Event, Id, Order, Pos2, Rect, Role, Sense, Ui, WidgetInfo, pos2, text_edit::TextEditState, vec2,
+    Area, Context, Event, Id, Order, PointerButton, Pos2, Rect, Role, Sense, Ui, WidgetInfo, pos2,
+    text_edit::TextEditState, vec2,
 };
 use std::cell::RefCell;
-use wasm_bindgen::prelude::wasm_bindgen;
 
 /// How tall it is for a finger, and how far from the field.
 const TALL: f32 = 40.0;
 const GAP: f32 = 8.0;
-
-#[wasm_bindgen]
-extern "C" {
-    /// Puts the button there, or nowhere when it has no width.
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn pasting(x: f32, y: f32, wide: f32, tall: f32, name: &str);
-    /// What a press on it gave, once: nothing of it when the browser refused.
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn pasted() -> Option<String>;
-}
 
 #[derive(Default)]
 struct Asked {
@@ -59,21 +49,30 @@ pub fn given() -> Option<Event> {
     ASKED.with_borrow_mut(|asked| asked.text.take()).map(Event::Paste)
 }
 
+/// Pastes what was copied in what has the keyboard, at the next frame.
+#[cfg(target_os = "android")]
+pub fn pastes(ctx: &Context) {
+    ASKED.with_borrow_mut(|asked| asked.text = Some(super::copied()).filter(|text| !text.is_empty()));
+    ctx.request_repaint();
+}
+
 /// Shows the word over a field that is held, or pressed again.
 pub fn tend(ui: &Ui, set: &Setter) {
     let ctx = ui.ctx();
     ASKED.with_borrow_mut(|asked| {
         let focused = ctx.memory(egui::Memory::focused);
-        let now = focused.filter(|id| is_touched() && *id != field() && TextEditState::load(ctx, *id).is_some());
+        let now = focused
+            .filter(|id| is_touched() && (super::BOX || *id != field()) && TextEditState::load(ctx, *id).is_some());
         let read = now.and_then(|id| ctx.read_response(id));
         let had = std::mem::replace(&mut asked.field, now) == now;
         let (moves, at) = ctx.input(|input| {
-            let writes = |event: &Event| matches!(event, Event::Text(_) | Event::Key { pressed: true, .. });
+            let writes =
+                |event: &Event| matches!(event, Event::Text(_) | Event::Ime(_) | Event::Key { pressed: true, .. });
             (input.events.iter().any(writes) || input.pointer.any_pressed(), input.pointer.latest_pos())
         });
         let open = asked.at.take().filter(|_| had && !moves);
         asked.at = match &read {
-            Some(read) if read.long_touched() || had && open.is_none() && read.clicked() => {
+            Some(read) if read.long_touched() || had && open.is_none() && read.clicked_by(PointerButton::Primary) => {
                 at.or(Some(read.rect.center()))
             }
             Some(_) => open,

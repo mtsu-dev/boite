@@ -98,11 +98,15 @@ impl Store {
     /// Nothing of a machine shows that turned this one away before it said anything.
     pub fn unstand(&mut self) {
         if self.copied.at.take().is_some() {
-            (self.listed, self.heard) = (false, [false; 3]);
-            (self.projects, self.categories, self.accounts, self.providers) = Default::default();
-            self.threads = Vec::new().into();
-            self.version += 1;
+            self.lists_nothing();
         }
+    }
+
+    fn lists_nothing(&mut self) {
+        (self.listed, self.heard) = (false, [false; 3]);
+        (self.projects, self.categories, self.accounts, self.providers) = Default::default();
+        self.threads = Vec::new().into();
+        self.version += 1;
     }
 
     /// Writes down what it has when that changed, seldom, and at once when the machine left.
