@@ -754,8 +754,7 @@ mod tests {
                     .unwrap()
             };
             let init_id = last_id(&out);
-            let prompt =
-                agents::Prompt { text: "go".into(), attachments: vec![], earlier: 0, wordless: false, added: None };
+            let prompt = agents::Prompt { text: "go".into(), ..Default::default() };
             codec.command(Command::Prompt(prompt), &mut out);
             out.stdin.clear();
             let can = json!({ "loadSession": true });
