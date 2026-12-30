@@ -104,7 +104,8 @@ async fn keeps_agent_with_background_work_until_it_rests() {
     assert_eq!(core.turn(thread, "check server").await.status, TurnStatus::Done);
     assert_eq!(noted(&notes), ["start new", "answer new", "answer new"]);
 
-    // Background work is now done: the next turn sees an idle agent on a stale address and reopens it.
+    // Even if the address moves back to the original one, background work is now done and the agent reopens.
+    fs::write(&outbound, "198.18.1.2\n").unwrap();
     assert_eq!(core.turn(thread, "after server stopped").await.status, TurnStatus::Done);
     assert_eq!(noted(&notes), ["start new", "answer new", "answer new", "start s1", "answer s1"]);
     core.stop().await;
@@ -124,16 +125,39 @@ async fn keeps_running_turn_and_reopens_on_next_turn_when_outbound_changes() {
     let running = core.prompt(thread, "long turn").await;
     soon("turn entered agent", async || entered.exists()).await;
 
-    // Outbound changes mid-turn: the active turn finishes on the same process.
+    // Outbound changes mid-turn: the active turn finishes on the same process and latches the change at turn end.
     fs::write(&outbound, "198.18.2.2\n").unwrap();
     fs::remove_file(&hold).unwrap();
     let finished = core.finished(running.id).await;
     assert_eq!(finished.status, TurnStatus::Done);
     assert_eq!(noted(&notes), ["start new", "answer new"]);
 
-    // Now idle on the stale address: the next turn reopens the agent, resuming its session.
+    // Even after moving back to the original address, the next turn reopens the idle agent, resuming its session.
+    fs::write(&outbound, "198.18.1.2\n").unwrap();
     assert_eq!(core.turn(thread, "next").await.status, TurnStatus::Done);
     assert_eq!(noted(&notes), ["start new", "answer new", "start s1", "answer s1"]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn learns_late_ipv6_without_reopening_then_reopens_on_loss() {
+    let folder = Folder::new();
+    let (notes, outbound) = setup(&folder, "198.18.1.2\n");
+    let mut core = Core::start_with(&folder, [("BOITE_OUTBOUND_FILE", outbound.to_string_lossy().into_owned())]).await;
+    core.keep_agents().await;
+    let thread = core.thread_with(&folder, "played").await.id;
+
+    assert_eq!(core.turn(thread, "one").await.status, TurnStatus::Done);
+
+    // Late IPv6 arrival keeps the open process and learns the new family.
+    fs::write(&outbound, "198.18.1.2 2001:db8:1::2\n").unwrap();
+    assert_eq!(core.turn(thread, "two").await.status, TurnStatus::Done);
+    assert_eq!(noted(&notes), ["start new", "answer new", "answer new"]);
+
+    // Losing that learned IPv6 route later reopens the idle agent, resuming its session.
+    fs::write(&outbound, "198.18.1.2\n").unwrap();
+    assert_eq!(core.turn(thread, "three").await.status, TurnStatus::Done);
+    assert_eq!(noted(&notes), ["start new", "answer new", "answer new", "start s1", "answer s1"]);
     core.stop().await;
 }
 
@@ -166,7 +190,7 @@ async fn reopens_adopted_agent_after_restart_and_keeps_legacy_run() {
     assert_eq!(core.turn(thread, "one").await.status, TurnStatus::Done);
     core.crash().await;
 
-    // A run saved by an older core without `outbound` is kept across adoption.
+    // A run saved by an older core without `outbound` is kept on first turn and learns the current address.
     let updated = folder.journal().execute("UPDATE runs SET data = json_remove(data, '$.outbound')", []).unwrap();
     assert_eq!(updated, 1);
     fs::write(&outbound, "198.18.2.2\n").unwrap();
@@ -176,12 +200,8 @@ async fn reopens_adopted_agent_after_restart_and_keeps_legacy_run() {
     assert_eq!(noted(&notes), ["start new", "answer new", "answer new"]);
     core.crash().await;
 
-    // Now write an explicit old outbound into the run row and reopen: the adopted idle agent reopens.
-    let saved = folder
-        .journal()
-        .execute("UPDATE runs SET data = json_set(data, '$.outbound', json('{\"v4\":\"198.18.1.2\",\"v6\":null}'))", [])
-        .unwrap();
-    assert_eq!(saved, 1);
+    // After another restart on a new address, the adopted run now has its learned outbound and reopens.
+    fs::write(&outbound, "198.18.3.2\n").unwrap();
     let mut core = Core::start_with(&folder, env()).await;
     core.subscribe(thread).await;
     assert_eq!(core.turn(thread, "three").await.status, TurnStatus::Done);

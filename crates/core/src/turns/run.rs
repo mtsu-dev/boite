@@ -68,6 +68,9 @@ pub struct Run {
     /// The outbound source addresses of this machine when the process opened. `None` for runs saved by an older core.
     #[serde(default)]
     pub outbound: Option<Outbound>,
+    /// The machine's outbound source address changed since this process opened, even if it later moved back.
+    #[serde(default)]
+    pub outbound_moved: bool,
     /// The codec, as it [saved](agents::Codec::save) itself.
     pub codec: Box<RawValue>,
     /// How much of its output the journal has.
@@ -207,6 +210,7 @@ impl Run {
             env,
             key: Some(key),
             outbound: None,
+            outbound_moved: false,
             codec,
             read: 0,
             skips: false,
@@ -283,6 +287,21 @@ impl Run {
         Ok(run.map(|run| (run.child, run.session.instructions)))
     }
 
+    /// Compares the machine's current outbound addresses against what this process opened with, latching a change so
+    /// switching away and back still reopens it once it rests.
+    pub fn note_outbound(&mut self, now: impl FnOnce() -> Outbound) {
+        // Muse can run background work without emitting background or job events; never close it on a network change.
+        if self.protocol == Protocol::Muse || self.outbound_moved {
+            return;
+        }
+        let now = now();
+        match &mut self.outbound {
+            Some(opened) if opened.changed_to(now) => self.outbound_moved = true,
+            Some(opened) => opened.learn(now),
+            None => self.outbound = Some(now),
+        }
+    }
+
     /// Whether this process can take a prompt that wants such a session: the one it has, or one it can be told to
     /// move to.
     pub fn takes(
@@ -307,13 +326,11 @@ impl Run {
         let (env, key) = marks(&env);
         // The key changed: the one it has is good until the gateway says otherwise.
         let has_key = self.key.as_ref().is_some_and(|has| holds || *has == key);
+        self.note_outbound(outbound);
         // An idle process whose outbound source address changed may still hold a dead socket, so another resumes its
         // session.
         let rests = self.turn.is_none() && !holds && !codec.may_wake();
-        let is_near = protocol == self.protocol
-            && env == self.env
-            && has_key
-            && (!rests || self.outbound.is_none_or(|opened| opened == outbound()));
+        let is_near = protocol == self.protocol && env == self.env && has_key && !(rests && self.outbound_moved);
         let takes =
             is_near && !codec.is_spent() && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
@@ -604,7 +621,7 @@ mod tests {
             reason: None,
         };
 
-        // Active turn.
+        // Active turn: kept while busy, and once it finishes even switching back to A still rejects.
         let mut run = sample_run(Some(v4(1)));
         run.turn = Some(TurnId::new());
         assert!(run.takes(
@@ -613,14 +630,29 @@ mod tests {
             || v4(2),
             &mut Out::default()
         ));
+        assert!(run.outbound_moved);
+        run.turn = None;
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(1),
+            &mut Out::default()
+        ));
 
-        // Background command / server.
+        // Background command / server: kept while running, then rejected once resting even back on A.
         let mut run = sample_run(Some(v4(1)));
         run.background.push(bg(run.thread));
         assert!(run.takes(
             &mut StubCodec::default(),
             (Protocol::Claude, Session::default(), vec![]),
             || v4(2),
+            &mut Out::default()
+        ));
+        run.background.clear();
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(1),
             &mut Out::default()
         ));
 
@@ -644,12 +676,50 @@ mod tests {
         let mut codec = StubCodec { may_wake: true, ..StubCodec::default() };
         assert!(run.takes(&mut codec, (Protocol::Claude, Session::default(), vec![]), || v4(2), &mut Out::default()));
 
-        // Legacy run saved by an older core without `outbound`.
+        // Legacy run saved by an older core without `outbound` learns its baseline, then catches later moves.
         let mut run = sample_run(None);
         assert!(run.takes(
             &mut StubCodec::default(),
             (Protocol::Claude, Session::default(), vec![]),
             || v4(2),
+            &mut Out::default()
+        ));
+        assert_eq!(run.outbound, Some(v4(2)));
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(3),
+            &mut Out::default()
+        ));
+    }
+
+    #[test]
+    fn skips_muse_and_learns_late_address_family() {
+        // Muse can run background work without emitting background/job events, so never close it on network change.
+        let mut muse = sample_run(Some(v4(1)));
+        muse.protocol = Protocol::Muse;
+        assert!(muse.takes(
+            &mut StubCodec::default(),
+            (Protocol::Muse, Session::default(), vec![]),
+            || v4(2),
+            &mut Out::default()
+        ));
+        assert!(!muse.outbound_moved);
+
+        // Late IPv6 arrival keeps the idle run and records the family so a later IPv6 loss reopens it.
+        let dual = Outbound { v4: v4(1).v4, v6: Some("2001:db8:1::2".parse().unwrap()) };
+        let mut run = sample_run(Some(v4(1)));
+        assert!(run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || dual,
+            &mut Out::default()
+        ));
+        assert_eq!(run.outbound, Some(dual));
+        assert!(!run.takes(
+            &mut StubCodec::default(),
+            (Protocol::Claude, Session::default(), vec![]),
+            || v4(1),
             &mut Out::default()
         ));
     }

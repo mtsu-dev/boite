@@ -185,7 +185,12 @@ impl Prepared {
     pub fn serves(&mut self, app: &App, (protocol, session, env): &Wanted) -> bool {
         let goes_on = session.resume.is_some() || session.resume_at.is_some();
         let wanted = (*protocol, session.clone().running(), env.clone());
-        !goes_on && self.wanted == wanted && self.begun.lives(app) && self.begun.outbound == host::outbound()
+        let now = host::outbound();
+        if goes_on || self.wanted != wanted || !self.begun.lives(app) || self.begun.outbound.changed_to(now) {
+            return false;
+        }
+        self.begun.outbound.learn(now);
+        true
     }
 
     /// Ends one that nobody needs.
