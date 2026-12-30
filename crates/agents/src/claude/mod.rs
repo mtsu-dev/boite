@@ -2,7 +2,7 @@
 //!
 //! What it starts with is in [`launch`], what it has to confirm then in [`limit`], and how it changes on the way in
 //! [`changes`]. What it writes is read in [`stream`], the answer of its model in [`message`], what it says of itself in [`notices`], what it asks a person in
-//! [`asks`], why it failed in [`failure`]. Where a turn can go on in a compacted copy is in [`steps`], by the [`size`] it has.
+//! [`asks`], why it failed in [`failure`], what it may do before its files are copied in [`gate`]. Where a turn can go on in a compacted copy is in [`steps`], by the [`size`] it has.
 //!
 //! Every prompt carries a uuid, and the program says when it takes each one up. A steer that comes too late for the
 //! running answer gets one of its own, so a turn ends with the first result that leaves no prompt waiting.
@@ -11,6 +11,7 @@ mod asks;
 mod changes;
 mod choices;
 mod failure;
+mod gate;
 mod hooks;
 mod jobs;
 mod launch;
@@ -88,6 +89,10 @@ pub struct Claude {
     is_spent: bool,
     /// How it ended while its first prompt waited for that.
     last_word: Option<Value>,
+    /// It runs our hook before each call that may change a file. One that an older Boite started does not.
+    asks_first: bool,
+    /// The calls that wait for the copy of the files, while it is made.
+    gate: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -168,6 +173,7 @@ impl Claude {
             is_cut: session.resume_at.is_some(),
             focus: session.focus().map(String::from),
             has_copies: session.has_copies(),
+            asks_first: true,
             ..Self::default()
         }
     }
@@ -309,6 +315,22 @@ impl Codec for Claude {
     /// It goes on without an answer, but another one has the turn from here on.
     fn late(&mut self, out: &mut Out) -> bool {
         self.hears() && self.is_fit().is_some() && self.gives_up_mode(out)
+    }
+
+    fn asks_first(&self) -> bool {
+        self.asks_first
+    }
+
+    fn holds_calls(&mut self) {
+        self.gate.get_or_insert_default();
+    }
+
+    fn is_holding(&self) -> bool {
+        self.gate.is_some()
+    }
+
+    fn frees_calls(&mut self, out: &mut Out) {
+        self.opens(out);
     }
 
     fn says_taken(&self) -> bool {
