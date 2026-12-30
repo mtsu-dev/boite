@@ -226,7 +226,7 @@ fn a_project_that_was_opened_far_down_is_short_once_it_was_folded() {
 #[test]
 fn an_answer_that_is_read_far_down_leaves_the_line_that_folds_its_project() {
     let Some(core) = keeps("clicks-less", SORTED) else { return };
-    let old = core.conversation("Old", "/run until [ -e go ]; do sleep 0.1; done");
+    let old = core.conversation("Old", "/shell until [ -e go ]; do sleep 0.1; done; echo Done");
     let known = core.threads().into_iter().find(|thread| thread.id == old).unwrap();
     for nth in 0..6 {
         core.call::<api::threads::Create>(json!({
