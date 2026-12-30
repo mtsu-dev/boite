@@ -14,8 +14,7 @@ use crate::{
 };
 use api::speech::Engine;
 use egui::{
-    Area, Galley, Id, Pos2, Rect, Response, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Live as Told,
-    pos2, vec2,
+    Area, Galley, Id, Pos2, Rect, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Live as Told, pos2, vec2,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -45,6 +44,8 @@ const SILENCE: Text = Text(
 const DISCARD: Text = Text("Discard recording", "Supprimer l'enregistrement");
 const AGAIN: Text = Text("Retry transcription", "Relancer la transcription");
 
+/// The text that says how it goes, in the box or in the pill.
+const STATE: &str = "how it is heard";
 const SIDE: f32 = 30.0;
 /// What is between the button and the one that sends.
 const BESIDE: f32 = 9.0;
@@ -52,8 +53,10 @@ const GAP: f32 = 4.0;
 const TALL: f32 = 38.0;
 const WAVE: Vec2 = vec2(140.0, 22.0);
 const CLOCK: f32 = 30.0;
-/// What is between the pill and the edges of what covers the box.
-const INSET: f32 = 16.0;
+/// What is between the pill and the sides of what covers the box, and under it: buttons stand at the foot of a panel.
+const INSET: Vec2 = vec2(16.0, 56.0);
+/// How wide the reason of a failure is in a pill without its box.
+const REASON: f32 = 260.0;
 
 /// The button that begins and ends it, and the one that listens again.
 pub(super) fn dictate() -> Id {
@@ -136,22 +139,24 @@ impl Live {
 
     pub fn draw(self, ui: &Ui, at: Pos2) {
         let place = Rect::from_min_size(at, self.state.size());
-        let read = |place: Rect, name: &str, galley: &Galley, live| {
-            let told = ui.interact(place, Id::unique(name), Sense::hover());
-            told.widget_info(|| WidgetInfo::labeled(Role::Label, true, galley.text()));
-            ui.ctx().accesskit_node_builder(told.id, |node| node.set_live(live));
-        };
-        read(place, "how it is heard", &self.state, if self.failed { Told::Assertive } else { Told::Polite });
+        read(ui, place, STATE, &self.state, if self.failed { Told::Assertive } else { Told::Polite });
         let under = place.left_bottom() + vec2(0.0, 2.0);
         ui.painter().galley(place.min, self.state, egui::Color32::PLACEHOLDER);
         if let Some(said) = self.said {
             let (tall, all) = (last(&said), said.size());
             let place = Rect::from_min_size(under, vec2(all.x, tall));
-            read(place, "what is heard", &said, Told::Polite);
+            read(ui, place, "what is heard", &said, Told::Polite);
             let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(place.expand2(vec2(1.0, 0.0))));
             painter.galley(under - vec2(0.0, all.y - tall), said, egui::Color32::PLACEHOLDER);
         }
     }
+}
+
+/// Has this text read aloud as it changes.
+fn read(ui: &Ui, place: Rect, name: &str, galley: &Galley, live: Told) {
+    let told = ui.interact(place, Id::unique(name), Sense::hover());
+    told.widget_info(|| WidgetInfo::labeled(Role::Label, true, galley.text()));
+    ui.ctx().accesskit_node_builder(told.id, |node| node.set_live(live));
 }
 
 /// How tall the last two lines are.
@@ -183,23 +188,25 @@ impl Dictation {
     /// The pill under the box, or over what is above it when there is no room.
     pub fn show(&mut self, ui: &Ui, view: &View, (rect, top): (Rect, f32), orders: &mut Vec<Order>) {
         let under = rect.bottom() + 8.0;
-        let y = if under + TALL < ui.clip_rect().bottom() { under } else { top - 8.0 - TALL };
-        self.stand(ui, view, (pos2(rect.right(), y), true), orders);
+        let bottom = if under + TALL < ui.clip_rect().bottom() { under + TALL } else { top - 8.0 };
+        self.stand(ui, view, (pos2(rect.right(), bottom), None), orders);
     }
 
-    /// The pill in the corner of what covers the box. It is all that shows of it there, so it also ends it.
+    /// The pill in the corner of what covers the box. It is all that shows of it there, so it also ends it and says why
+    /// it failed.
     pub fn over(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
-        self.stand(ui, view, (cover.right_bottom() - vec2(INSET, INSET + TALL), false), orders);
+        self.stand(ui, view, (cover.right_bottom() - INSET, Some(cover.width() - 2.0 * INSET.x)), orders);
     }
 
-    /// Draws the pill on the left of this point, beside its box or without it.
-    fn stand(&mut self, ui: &Ui, view: &View, (right, has_box): (Pos2, bool), orders: &mut Vec<Order>) {
+    /// Draws the pill on the left of this point and above it: beside its box, or without it and at most this wide.
+    fn stand(&mut self, ui: &Ui, view: &View, (end, alone): (Pos2, Option<f32>), orders: &mut Vec<Order>) {
         self.drawn = ui.ctx().cumulative_pass_nr();
+        let set = view.set;
         let speaks = self.stage == Stage::Speaking;
         let holds = self.is_busy() || self.keeps();
         let does = match &self.stage {
             Stage::Failed(Why::Setup) => Some((icon::SLIDERS, Page::Voice.name(), Order::Setting(Page::Voice, None))),
-            Stage::Speaking if !has_box => {
+            Stage::Speaking if alone.is_some() => {
                 Some((icon::CHECK, if self.note { ATTACHES } else { FINISH }, Order::Voice(Wish::Finish)))
             }
             _ if self.keeps() => {
@@ -209,17 +216,20 @@ impl Dictation {
         };
         let parts = [(speaks, 7.0 + GAP), (holds, CLOCK + GAP), (does.is_some(), SIDE + GAP), (!speaks, GAP)];
         let more: f32 = parts.iter().filter(|(on, _)| *on).map(|(_, wide)| wide).sum();
-        let size = vec2(GAP + SIDE + 2.0 * GAP + WAVE.x + 2.0 * GAP + more, TALL);
-        let place = Rect::from_min_size(right - vec2(size.x, 0.0), size);
+        let around = GAP + SIDE + 4.0 * GAP + more;
+        // The box says it when it is there.
+        let reason = alone.filter(|_| !self.is_busy()).map(|wide| {
+            let ink = Theme::text(Face::Text, TEXT_META, set.theme.danger);
+            set.text(self.state(set.words).0, ink, (wide - around).clamp(WAVE.x, REASON))
+        });
+        let middle = reason.as_ref().map_or(WAVE, |reason| reason.size());
+        let size = vec2(around + middle.x, TALL.max(middle.y + 4.0 * GAP));
+        let place = Rect::from_min_size(end - size, size);
         let area = Area::new(Id::unique("dictation")).order(egui::Order::Foreground);
         area.fixed_pos(place.min).constrain(false).show(ui.ctx(), |ui| {
             ui.allocate_rect(place, Sense::click());
             crate::web::spare(ui, place);
-            let group = self.pill(ui, view.set, place, (holds, does), orders);
-            // The box says it when it is there.
-            if !has_box && !self.is_busy() {
-                group.on_hover_text(self.state(view.set.words).0);
-            }
+            self.pill(ui, set, place, (reason, holds, does), orders);
         });
     }
 
@@ -228,9 +238,9 @@ impl Dictation {
         ui: &Ui,
         set: &Setter,
         place: Rect,
-        (holds, does): (bool, Option<(char, Text, Order)>),
+        (reason, holds, does): (Option<Arc<Galley>>, bool, Option<(char, Text, Order)>),
         orders: &mut Vec<Order>,
-    ) -> Response {
+    ) {
         let (theme, words, speaks) = (set.theme, set.words, self.stage == Stage::Speaking);
         let group = ui.interact(place, Id::unique("the dictation"), Sense::hover());
         group.widget_info(|| WidgetInfo::labeled(Role::Group, true, words.say(Page::Voice.name())));
@@ -259,9 +269,17 @@ impl Dictation {
             Stage::Failed(_) => (Moves::Rests, theme.muted.gamma_multiply(0.7)),
             Stage::Opening | Stage::Writing => (Moves::Alone, theme.muted),
         };
-        let wave = Rect::from_min_size(at + vec2(GAP, -WAVE.y / 2.0), WAVE);
-        self.spectrum.show(ui, wave, moves, &self.tape, ink);
-        at.x = wave.right() + 2.0 * GAP;
+        at.x += GAP;
+        if let Some(reason) = reason {
+            let said = Rect::from_min_size(at - vec2(0.0, reason.size().y / 2.0), reason.size());
+            read(ui, said, STATE, &reason, Told::Assertive);
+            at.x = said.right();
+            ui.painter().galley(said.min, reason, theme.danger);
+        } else {
+            self.spectrum.show(ui, Rect::from_min_size(at - vec2(0.0, WAVE.y / 2.0), WAVE), moves, &self.tape, ink);
+            at.x += WAVE.x;
+        }
+        at.x += 2.0 * GAP;
         if holds {
             let (seconds, ink) = (self.tape.seconds(), if speaks { theme.foreground } else { theme.muted });
             let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
@@ -275,6 +293,5 @@ impl Dictation {
                 orders.push(order);
             }
         }
-        group
     }
 }

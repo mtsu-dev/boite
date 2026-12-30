@@ -26,7 +26,9 @@ under the composer when the window has room below, above it otherwise. It holds
 a bin that discards the recording, a live spectrum and the elapsed time, and it
 floats over the page, so no control of the composer moves and the menu never
 covers the draft or the live transcript. The microphone itself turns into the
-Finish button, in place. The spectrum reads an analyser beside the recording
+Finish button, in place. Where the maximized panel covers the composer, the
+window draws the menu in the corner of the panel instead, with its own Finish
+button and the reason of a failure. The spectrum reads an analyser beside the recording
 path, never on it, and draws on a canvas: voice bands between 90 Hz and
 5.2 kHz, mirrored around the middle. While the microphone opens or the core
 transcribes, it shows a slow wave instead; after a failure it rests, with a

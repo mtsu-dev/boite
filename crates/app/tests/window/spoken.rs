@@ -98,7 +98,8 @@ fn it_goes_on_over_a_panel_that_covers_the_box() {
     }
     let Some(core) = Core::start("maximized") else { return };
     core.conversation("The bikes", "Hello");
-    Listener::ready(&core).says("What I said");
+    let listener = Listener::ready(&core);
+    listener.says("What I said");
     let mut window = core.window();
     window.ready();
     window.click("Panel");
@@ -128,6 +129,34 @@ fn it_goes_on_over_a_panel_that_covers_the_box() {
     window.click("Restore the panel");
     window.see("Dictate");
     assert_eq!(window.text(), "What I said What I said");
+    // Why it failed is said where the person is.
+    listener.says("");
+    window.click("Dictate");
+    window.see("Finish dictation");
+    window.covers();
+    window.click("Finish dictation");
+    window.see("No speech was detected");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.gone("No speech was detected");
+}
+
+#[test]
+fn a_diagram_over_all_of_the_window_ends_it() {
+    if !hears("spoken::a_diagram_over_all_of_the_window_ends_it", Some(speech(20))) {
+        return;
+    }
+    let Some(core) = Core::start("enlarged") else { return };
+    core.conversation("The map", "```mermaid\nflowchart LR\n  a[Map] --> b[Show]\n```\n\nIt is drawn");
+    Listener::ready(&core).says("What I said");
+    let mut window = core.window();
+    window.click("The map");
+    window.see("Retry this answer");
+    window.dictate();
+    window.click("Enlarge");
+    window.gone("Discard recording");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.see("Dictate");
+    assert_eq!(window.text(), "What I said");
 }
 
 #[test]
