@@ -77,11 +77,15 @@ test('disconnect, configuration changes and session expiry release the decoder r
   // The session expires once it has started, however long a busy machine takes to start it.
   const expiresMs = 170_000, timers = spyOn(globalThis, 'setTimeout'), cleared = spyOn(globalThis, 'clearTimeout');
   harness.core.speech.streams.expiresMs = expiresMs;
-  await next.call('speech.streamStart', { revision, requestId: 'expiry' });
-  const armed = timers.mock.calls.flatMap(([expire, ms], at) => ms === expiresMs ? [{ expire: expire as () => void, timer: timers.mock.results[at]!.value }] : []);
-  const stopped: unknown[] = cleared.mock.calls.map(([timer]) => timer);
-  timers.mockRestore();
-  cleared.mockRestore();
+  let armed: { expire: () => void; timer: unknown }[] = [], stopped: unknown[] = [];
+  try {
+    await next.call('speech.streamStart', { revision, requestId: 'expiry' });
+    armed = timers.mock.calls.flatMap(([expire, ms], at) => ms === expiresMs ? [{ expire: expire as () => void, timer: timers.mock.results[at]!.value }] : []);
+    stopped = cleared.mock.calls.map(([timer]) => timer);
+  } finally {
+    timers.mockRestore();
+    cleared.mockRestore();
+  }
   expect(armed).toHaveLength(1);
   expect(stopped.includes(armed[0]!.timer)).toBe(false);
   armed[0]!.expire();

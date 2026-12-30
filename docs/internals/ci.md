@@ -922,8 +922,8 @@ median, 3.5 to 4.4 s at most. Another wait of five seconds, for the end of a tur
 once: the turn ended after 5.4 s, while starting `bun` took 1.3 s instead of 0.02 (run
 52729757871). The condition came late; the core was not stuck. `waitFor` and `client.next`
 therefore allow twice their limit on an Intel Mac, and five seconds more at most (`waitLimit` in
-`packages/core/src/client.ts`): past the time its test has, a wait could not say what it
-waited for.
+`packages/core/src/client.ts`). The cap leaves most waits time to say what they waited for. A
+wait nearly as long as its test can still be cut by the test's own limit, which does not say it.
 
 A longer wait does not help where the state is never reached. The fourth test set a quota
 reset four seconds ahead, then ran a turn; when that turn was slow the reset was past and
