@@ -45,8 +45,9 @@ impl App {
                 login::keep();
             }
         });
+        // A window that is no part of its desktop leaves the menu as it is: that of a test is on another thread.
         #[cfg(target_os = "macos")]
-        {
+        if looks {
             self.menu = crate::desk::menu::Bar::make(self.words, self.teller(ctx));
         }
         let shown = ctx.clone();
