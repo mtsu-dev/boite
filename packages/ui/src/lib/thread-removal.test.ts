@@ -223,13 +223,15 @@ test('an older core keeps the conversation and explains which machine needs an u
 });
 
 test.each([
-  [0, 'You can restore it anytime in Settings > General.'],
-  [1, 'Restore it in Settings > General within 1 day.'],
-  [12, 'Restore it in Settings > General within 12 days.'],
-  [30, 'Restore it in Settings > General within 30 days.'],
-] as const)('deletion explains how long you can restore it (%s days) and offers Archive', async (days, explanation) => {
+  [{ conversationStorage: 'persistent' }, 'You can restore it anytime in Settings > General.'],
+  [{ conversationStorage: 'thirty-days' }, 'Restore it in Settings > General within 30 days.'],
+  // A core older than the choice has any number of days.
+  [{ threadDeletionRetentionDays: 1 }, 'Restore it in Settings > General within 1 day.'],
+  [{ threadDeletionRetentionDays: 12 }, 'Restore it in Settings > General within 12 days.'],
+] as const)('deletion explains how long you can restore it (%o) and offers Archive', async (kept, explanation) => {
   const store = await ready();
-  await store.saveSettings({ threadDeletionRetentionDays: days });
+  if ('conversationStorage' in kept) await store.saveSettings(kept);
+  else store.settings = { ...store.settings!, ...kept };
   const thread = store.threads.find(t => t.id === 't-trace')!;
   const removal = deleteThread(store, thread);
   try {

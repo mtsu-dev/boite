@@ -1,6 +1,6 @@
 <script lang="ts">
   import { CONVERSATION_STORAGE, type ConversationStorage } from '@boite/contracts';
-  import CardScope from './CardScope.svelte';
+  import SettingsSection from './SettingsSection.svelte';
   import SyncMark from './SyncMark.svelte';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -21,8 +21,7 @@
 </script>
 
 {#if store.owner && kept !== undefined}
-  <section class="card" id="settings-conversation-storage" data-testid="conversation-storage">
-    <h2 class="ui-label-box"><span class="ui-label">{words.heading}</span><CardScope {store} /></h2>
+  <SettingsSection id="settings-conversation-storage" testid="conversation-storage" title={words.heading}>
     <div class="switch-row">
       <span class="text"><span class="ui-label-box"><span id="{uid}-name">{words.keep}</span><SyncMark {store} key="conversationStorage" /></span></span>
       <div class="segmented" role="group" aria-labelledby="{uid}-name" aria-describedby="{uid}-effect" data-testid="setting-conversation-storage">
@@ -33,7 +32,7 @@
       </div>
     </div>
     <p class="hint effect" id="{uid}-effect" data-testid="conversation-storage-effect">{words.effects[kept]}</p>
-  </section>
+  </SettingsSection>
 {/if}
 
 <style>
