@@ -57,7 +57,7 @@ fn gone(db: &Db, folder: &str) -> Result<Option<Away>> {
 /// The folders of those.
 fn all_gone(db: &Db) -> Result<Vec<String>> {
     let paths = "SELECT data ->> '$.project.path' FROM documents WHERE id GLOB 'removed/*'";
-    Ok(db.all(paths, [], |row| row.get(0))?)
+    db.all(paths, [], |row| row.get(0))
 }
 
 /// A folder as a project of it was once written, where the disk of a Mac now spells it otherwise.
