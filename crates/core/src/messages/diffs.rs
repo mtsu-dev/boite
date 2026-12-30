@@ -1,6 +1,6 @@
 //! What a call changed, for an export that wants nothing else of it: one log can weigh more than the conversation.
 
-use api::messages::{Document, Tool, ToolStatus};
+use api::messages::{Document, Gone, Tool, ToolStatus};
 use serde_json::{Map, Value, json};
 use std::mem::take;
 
@@ -9,7 +9,7 @@ pub fn only(mut call: Tool) -> Tool {
     let (input, output, typed) = (call.input.take(), call.output.take(), call.input_text.take().flatten());
     let mut documents = take(&mut call.documents);
     let bare = Tool { deed: None, lines: None, summary: None, user_run: None, ..call };
-    if bare.status != ToolStatus::Done {
+    if bare.status != ToolStatus::Done || bare.gone == Some(Gone::Details) {
         return bare;
     }
     documents.retain(|document| matches!(document, Document::Diff { .. }));

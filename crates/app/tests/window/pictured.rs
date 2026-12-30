@@ -1,11 +1,14 @@
 //! The pictures that go with a prompt, from the box to the message, and what comes instead of a person.
 
 use super::{Core, Window};
-use api::{ThreadId, messages, threads};
+use api::{ThreadId, messages, threads, turns};
 use egui::{ColorImage, Event, Key, Modifiers, Rect, accesskit::Role};
 use egui_kittest::kittest::{self, NodeT, Queryable};
+use rusqlite::Connection;
 use serde_json::{from_value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+
+const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 /// Pastes a picture of this size.
 fn paste(window: &mut Window, size: [usize; 2]) {
@@ -381,4 +384,33 @@ fn a_letter_is_never_its_envelope() {
     let is_raw = |said: &String| said.starts_with("Boite agent coordination.") && said.contains("\"address\"");
     let raw: Vec<_> = said.filter(is_raw).collect();
     assert!(raw.is_empty(), "the envelope shows: {raw:?}");
+}
+
+/// As a clean-up leaves the parts of this kind.
+fn fade(core: &Core, kind: &str, change: &str) {
+    let journal = Connection::open(core.folder.join("data/boite.db")).unwrap();
+    journal.busy_timeout(Duration::from_secs(5)).unwrap();
+    let sql = format!("UPDATE parts SET body = NULL, head = {change} WHERE head ->> 'type' = ?1");
+    assert_eq!(journal.execute(&sql, [kind]).unwrap(), 1, "{kind}");
+}
+
+#[test]
+fn what_is_no_longer_kept_says_so_in_its_place() {
+    let Some(core) = Core::paced("gone", 0) else { return };
+    let thread = core.conversation("Old", "/show diff\nIt is done.");
+    core.rests(thread);
+    let pixel = json!({ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": "dot.png" });
+    let asked = from_value(json!({ "threadId": thread, "prompt": "See", "attachments": [pixel] })).unwrap();
+    core.runtime.block_on(core.client.call::<turns::Start>(&asked)).unwrap();
+    core.rests(thread);
+    let texts = "'$.documents[0].oldText', '', '$.documents[0].newText', ''";
+    fade(&core, "tool", &format!("json_set(head, '$.gone', 'details', '$.output', NULL, {texts})"));
+    fade(&core, "image", "json_set(json_remove(head, '$.dataDeferred'), '$.gone', json('true'), '$.data', '')");
+
+    let mut window = core.window();
+    window.click("Old");
+    window.see("dot.png. Boite no longer keeps this picture");
+    assert!(window.harness.query_by_role_and_label(Role::Button, "dot.png").is_none(), "nothing opens");
+    window.click("Show diff");
+    window.see("Boite no longer keeps the details of this step");
 }

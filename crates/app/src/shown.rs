@@ -22,7 +22,7 @@ use crate::{
     pictures::{Picture, shapes},
     said::Scene,
     sheet::{Act, Look, Setter, Sheet, meta},
-    texts::{DOWNLOAD, OPEN, OPEN_IT, RETRY, SHOW_IN_FOLDER, Text, UNSEEN},
+    texts::{DOWNLOAD, GONE_FILE, GONE_PICTURE, OPEN, OPEN_IT, RETRY, SHOW_IN_FOLDER, Text, UNSEEN},
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
     voice,
 };
@@ -50,6 +50,9 @@ pub fn file(scene: &Scene, message: MessageId, index: usize, part: &Part, most: 
         _ => return None,
     };
     let (set, name) = (scene.set, name.unwrap_or(kind));
+    if outline.gone.is_some() {
+        return Some(gone(set, name, kind, most.x.min(WIDEST)));
+    }
     let mut sheet = Sheet::default();
     let of = (message, index);
     let film = kind.starts_with("video/").then(|| film::known(set.ctx, of));
@@ -122,6 +125,9 @@ pub fn small(scene: &Scene, of: Which, file: &FilePart, most: f32) -> Sheet {
     let theme = set.theme;
     let held = scene.open.files.get(&of);
     let name = file.name.as_ref().unwrap_or(&file.mime_type);
+    if file.outline.gone.is_some() {
+        return gone(set, name, &file.mime_type, most);
+    }
     let (label, about) = match held {
         Some(Held::Failed(_, why)) => {
             (name, set.line(why, Theme::text(Face::Text, TEXT_META, theme.danger), most - 56.0))
@@ -143,6 +149,21 @@ pub fn small(scene: &Scene, of: Which, file: &FilePart, most: f32) -> Sheet {
     let below = 10.0 + label.size().y + 3.0;
     sheet.mark(Align2::LEFT_TOP, pos2(43.0, 10.0), label);
     sheet.mark(Align2::LEFT_TOP, pos2(43.0, below), about);
+    sheet
+}
+
+/// A file that nobody can have any more.
+fn gone(set: &Setter, name: &str, kind: &str, most: f32) -> Sheet {
+    let (mut sheet, theme) = (Sheet::default(), set.theme);
+    let says = set.words.say(if kind.starts_with("image/") { GONE_PICTURE } else { GONE_FILE });
+    let line = |text: &str, color| set.line(text, Theme::text(Face::Text, TEXT_META, color), most - 52.0);
+    let (label, about) = (line(name, theme.foreground), line(says, theme.muted));
+    let place = Rect::from_min_size(Pos2::ZERO, vec2(label.size().x.max(about.size().x) + 52.0, 60.0));
+    sheet.fill(place, RADIUS_LG, theme.card, theme.edge);
+    sheet.told(place, format!("{name}. {says}"), false);
+    sheet.mark(Align2::CENTER_CENTER, pos2(21.0, 30.0), set.icon(sign(kind), 18.0, theme.muted));
+    sheet.mark(Align2::LEFT_CENTER, pos2(40.0, 20.0), label);
+    sheet.mark(Align2::LEFT_CENTER, pos2(40.0, 40.0), about);
     sheet
 }
 

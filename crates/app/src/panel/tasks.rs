@@ -15,7 +15,7 @@ use crate::{
     app::{Order, View},
     sheet::{Act, Setter, Sheet},
     store::Conversation,
-    texts::{PAUSE, RESUME, TAKE_OUT, Text},
+    texts::{GONE_DETAILS, PAUSE, RESUME, TAKE_OUT, Text},
     theme::icon,
     undo,
     words::Words,
@@ -23,7 +23,7 @@ use crate::{
 use api::{
     Json, ThreadId,
     activity::{ActivityKind, Control, ControlActivity, ControlParams, CourseStatus},
-    messages::{Part, ToolParams, ToolPart},
+    messages::{Gone, Part, ToolParams, ToolPart},
     resources::KillTree,
     threads::{BackgroundKind, BackgroundTask, ThreadParams},
     todos::{self, Todo, TodoStatus},
@@ -60,7 +60,8 @@ pub struct Tasks {
     thread: Option<ThreadId>,
     todos: Option<Vec<Todo>>,
     /// What the programs that were opened said, by the message and the call that started them.
-    outputs: HashMap<String, String>,
+    /// None of one that Boite no longer keeps.
+    outputs: HashMap<String, Option<String>>,
     /// What is written of the next one, once it was brought back: it stays until the core has it.
     written: Option<String>,
     /// What is on its way there.
@@ -136,7 +137,8 @@ impl Pane for Tasks {
             ToolParams { thread_id: asks.thread, message_id, tool_id, diffs_only: false },
             |pane, part, _| {
                 if let Some(Part::Tool(call)) = part.ok().and_then(|answer| answer.part.read().ok()) {
-                    pane.outputs.insert(key, call.output.unwrap_or_default());
+                    let is_gone = call.gone == Some(Gone::Details);
+                    pane.outputs.insert(key, (!is_gone).then(|| call.output.unwrap_or_default()));
                     pane.revision += 1;
                 }
             },
@@ -229,7 +231,7 @@ pub fn control(
     }
 }
 
-fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashMap<String, String>) {
+fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashMap<String, Option<String>>) {
     let Some(open) = &view.store.open else { return };
     let (words, theme, doing) = (view.set.words, view.set.theme, &open.doing);
     let ended: Vec<_> = doing.ended.iter().filter(|one| one.finished_at.is_some()).rev().take(ENDED).collect();
@@ -259,7 +261,7 @@ fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashM
             ..Row::default()
         });
         match key.filter(|key| rows.is_flipped(key)).map(|key| outputs.get(&key)) {
-            Some(Some(output)) => rows.output(output),
+            Some(Some(output)) => rows.output(output.as_deref().unwrap_or(words.say(GONE_DETAILS))),
             Some(None) => rows.wait(),
             None => {}
         }

@@ -19,6 +19,7 @@
   import { answerPieces, filePart, placedCaption, viewAt, viewPart, type AnswerPiece } from '../lib/inline-view';
   import InlineView from './InlineView.svelte';
   import ChatFile from './ChatFile.svelte';
+  import GoneFile from './GoneFile.svelte';
   import { richMarkdown, type RichMarkdownOptions } from '../lib/rich-markdown';
   import { viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
   import Deferred from './Deferred.svelte';
@@ -213,14 +214,16 @@
     {#each groups as group (group.key)}
       {#if group.kind === 'view'}
         {@const file = filePart(group.message)}
-        {#if file}
+        {@const view = viewPart(group.message)}
+        {@const gone = file?.gone ? file : view?.gone ? view : null}
+        {#if file || gone}
           <!-- A file the answer places: its card where the line stood, the line's caption under it. -->
           <figure class="placed-file" data-testid="placed-file">
-            <ChatFile {file} {store} {threadId} messageId={group.message.id} partIndex={0} />
-            {#if group.caption && group.caption !== file.name && group.caption !== file.source}<figcaption data-testid="placed-file-caption">{group.caption}</figcaption>{/if}
+            {#if gone}<GoneFile name={gone.name} mimeType={gone.mimeType} />{:else if file}<ChatFile {file} {store} {threadId} messageId={group.message.id} partIndex={0} />{/if}
+            {#if group.caption && group.caption !== (file ?? gone)?.name && group.caption !== (file ?? gone)?.source}<figcaption data-testid="placed-file-caption">{group.caption}</figcaption>{/if}
           </figure>
         {:else}
-          <InlineView part={viewPart(group.message)!} {store} {threadId} messageId={group.message.id} partIndex={0} />
+          <InlineView part={view!} {store} {threadId} messageId={group.message.id} partIndex={0} />
         {/if}
       {:else}
         <!-- A slice of a cut answer joins the slices around it at its continuous ends: its first and its last run of text. -->
