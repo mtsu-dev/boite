@@ -5,7 +5,11 @@ use super::{
     brand,
     tray::{self, QUITS},
 };
-use crate::{desk::Wish, texts::Text, words::Words};
+use crate::{
+    desk::Wish,
+    texts::{COPY, CUT, PASTE, Text, UNDO},
+    words::Words,
+};
 use std::ptr;
 use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem as Item, Result, Submenu};
 
@@ -15,11 +19,7 @@ const OTHERS: Text = Text("Hide Others", "Masquer les autres");
 const ALL: Text = Text("Show All", "Tout afficher");
 const QUIT: Text = Text("Quit {}", "Quitter {}");
 const EDIT: Text = Text("Edit", "Édition");
-const UNDO: Text = Text("Undo", "Annuler");
 const REDO: Text = Text("Redo", "Rétablir");
-const CUT: Text = Text("Cut", "Couper");
-const COPY: Text = Text("Copy", "Copier");
-const PASTE: Text = Text("Paste", "Coller");
 const SELECT: Text = Text("Select All", "Tout sélectionner");
 const WINDOW: Text = Text("Window", "Fenêtre");
 const MINIMIZE: Text = Text("Minimize", "Placer dans le Dock");

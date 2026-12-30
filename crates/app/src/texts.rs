@@ -174,6 +174,8 @@ pub const SHOW_ALL: Text = Text("Show all", "Tout afficher");
 pub const LINK_FROM: Text = Text("Link from another machine", "Lien d'une autre machine");
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 pub const PASTE: Text = Text("Paste", "Coller");
+#[cfg(not(any(windows, target_arch = "wasm32")))]
+pub const CUT: Text = Text("Cut", "Couper");
 pub const ALL_PROJECTS: Text = Text("All projects", "Tous les projets");
 pub const ALL_MACHINES: Text = Text("All machines", "Toutes les machines");
 pub const MACHINE: Text = Text("Machine", "Machine");
