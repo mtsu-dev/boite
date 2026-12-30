@@ -34,6 +34,8 @@ final class Keys extends View {
     /** Which text of the window this one began with: what the keyboard did to an older one is worth nothing. */
     private int serial;
     private Wire wire;
+    /** Between two fields there is a frame that has none, for which the keyboard does not go. */
+    private final Runnable hides = this::hides;
 
     Keys(Main main) {
         super(main);
@@ -59,15 +61,15 @@ final class Keys extends View {
         }
         this.kind = kind;
         this.serial = serial;
-        WindowInsetsController bars = main.getWindow().getInsetsController();
         if (kind == NONE) {
-            if (had != NONE && bars != null) {
-                bars.hide(WindowInsets.Type.ime());
+            if (had != NONE) {
+                postDelayed(hides, 100);
             }
             // It may be a secret.
             text.clear();
             return;
         }
+        removeCallbacks(hides);
         boolean same = TextUtils.equals(text, now);
         BaseInputConnection.removeComposingSpans(text);
         if (!same) {
@@ -83,12 +85,20 @@ final class Keys extends View {
         } else {
             keyboard.updateSelection(this, from, to, -1, -1);
         }
+        WindowInsetsController bars = main.getWindow().getInsetsController();
         if (had == NONE && bars != null) {
             bars.show(WindowInsets.Type.ime());
         }
         if (heard != null && kind != SHELL) {
             // The keys that were pressed before this wait for it, also when nothing was written.
             Main.written(now, from, to, -1, -1, serial);
+        }
+    }
+
+    private void hides() {
+        WindowInsetsController bars = main.getWindow().getInsetsController();
+        if (bars != null) {
+            bars.hide(WindowInsets.Type.ime());
         }
     }
 

@@ -10,6 +10,9 @@ here=$root/crates/app/android
 : "${ANDROID_HOME:?the folder of the Android SDK}"
 newest() { printf '%s\n' "$@" | sort -V | tail -1; }
 tools=$(newest "$ANDROID_HOME"/build-tools/*/) platform=$(newest "$ANDROID_HOME"/platforms/android-[0-9]*/)android.jar
+for tool in javac keytool zip; do
+  command -v "$tool" > /dev/null || { echo "build.sh: $tool is not there" >&2; exit 2; }
+done
 case $arch in
   aarch64) abi=arm64-v8a ;;
   x86_64) abi=x86_64 ;;

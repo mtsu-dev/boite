@@ -21,8 +21,9 @@ use std::{
 use tokio::sync::Notify;
 use winit::platform::android::activity::AndroidApp;
 
-/// How long the system waits for the window to begin to write down what is in it, before it is put away.
-const LEAVES: Duration = Duration::from_millis(400);
+/// How long the system waits for the window to begin to write down what is in it, before it is put away. A frame
+/// that lasts is waited for, or what was typed during it would go with the process.
+const LEAVES: Duration = Duration::from_secs(2);
 
 static CTX: OnceLock<Context> = OnceLock::new();
 static HIDDEN: AtomicBool = AtomicBool::new(false);
@@ -102,7 +103,14 @@ const IN: &str = "in";
 
 impl Kept {
     fn begin(&mut self, folder: PathBuf) {
-        let read = fs::read(folder.join(FILE)).ok().and_then(|text| serde_json::from_slice(&text).ok());
+        let path = folder.join(FILE);
+        let read = fs::read(&path).and_then(|text| Ok(serde_json::from_slice(&text)?));
+        if let Err(error) = &read
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            say(&format!("what this phone kept was not read, and is set aside: {error}"));
+            let _ = fs::rename(path, folder.join("phone.unread.json"));
+        }
         INSIDE.store(folder.join(IN).exists(), Relaxed);
         *self = Self { folder, all: read.unwrap_or_default() };
     }

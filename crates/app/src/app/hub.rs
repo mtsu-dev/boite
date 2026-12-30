@@ -300,7 +300,7 @@ impl App {
         (self.sure, self.due, self.offered, self.search) = (None, None, None, None);
         (self.folders, self.imports, self.merging, self.afresh) = Default::default();
         (self.sidebar.later, self.sidebar.leaving) = Default::default();
-        (self.looked, self.large, self.visit) = (None, None, None);
+        (self.looked, self.large, self.visit, self.sidebar.kept.last) = (None, None, None, None);
         (self.hub.handing, self.hub.pressed, self.hub.opens, self.hub.grouped) = (None, None, None, false);
         self.go(Shown::Nothing);
         if !self.hub.beside {
