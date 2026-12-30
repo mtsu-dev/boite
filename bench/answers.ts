@@ -60,15 +60,17 @@ function keep(side: Side, what: string, ms: number, bytes: number, from: number)
   spans.push({ side: side.label, what, from, until: from + ms });
 }
 
+const called = ([method, , note]: Ask): string => note ? `${method} (${note})` : method;
+
 /** Asks one thing, and counts until its answer is here, before anybody reads it. */
-async function ask(side: Side, [method, params, note]: Ask, when: string): Promise<unknown> {
+async function ask(side: Side, each: Ask, when: string): Promise<unknown> {
   const from = now();
   try {
-    const answer = await side.client.call(method, params);
-    keep(side, `${when} ${method}${note ? ` (${note})` : ''}`, side.answer.at - from, side.answer.bytes, from);
+    const answer = await side.client.call(each[0], each[1]);
+    keep(side, `${when} ${called(each)}`, side.answer.at - from, side.answer.bytes, from);
     return answer;
   } catch (error) {
-    problems.add(`${side.label} ${method}${note ? ` (${note})` : ''}: ${error instanceof Error ? error.message : String(error)}`);
+    problems.add(`${side.label} ${called(each)}: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
@@ -279,7 +281,11 @@ if (phases.has('reads')) {
   }
   for (const each of asks) {
     for (const side of sides) await side.client.call(each[0], each[1] as never).catch(() => null);
-    for (let run = 0; run < runs; run += 1) for (const side of sides) await ask(side, each, 'warm');
+    for (let run = 0; run < runs; run += 1) for (const side of sides) {
+      const from = now();
+      await ask(side, each, 'warm');
+      repeats.push({ side: side.label, phase: `warm ${called(each)}`, from, until: now() });
+    }
   }
   sides.forEach((side) => weigh(side, 'after every question'));
 }
@@ -343,7 +349,12 @@ for (const [number, label] of labels.entries()) {
     const [, place, time, unit] = /the change at (\S+) held the journal for ([\d.]+)(m?s)/.exec(message) ?? [];
     return place ? [{ at, place, ms: Number(time) * (unit === 's' ? 1000 : 1) }] : [];
   });
-  if (number === labels.length - 1) over.push(...tooLong(held, repeats.filter(({ side }) => side === label)));
+  if (number === labels.length - 1) over.push(...tooLong(held.map(({ at, place, ms }) => {
+    // Every write that a client asks for is one place in the router, so what was asked says which it is.
+    const middle = at - ms / 2;
+    const asked = place.includes('router.rs') ? spans.find((span) => span.side === label && span.what.startsWith('write ') && span.from <= middle && span.until >= middle) : undefined;
+    return { place: asked ? `${place}, ${asked.what},` : place, ms, at: middle };
+  }), repeats.filter(({ side }) => side === label)));
   console.log(`\n${label}: ${held.length} changes held the journal over 10 ms. The longest:`);
   for (const { at, place, ms } of held.sort((one, other) => other.ms - one.ms).slice(0, 12)) console.log(`- ${ms.toFixed(1)} ms at ${place} during ${during(at - ms, at)}`);
 }

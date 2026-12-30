@@ -48,24 +48,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NIGHTLY_RUN/artifacts?name=desktop-bundle-linux-x64" --jq .total_count)
-          if [ "$count" = 0 ]; then echo "::notice::Run $NIGHTLY_RUN built no package"; exit 0; fi
+          packages=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$NIGHTLY_RUN/artifacts?per_page=100" --jq '.artifacts[].name | select(startswith("desktop-bundle-"))')
+          if [ -z "$packages" ]; then echo "::notice::Run $NIGHTLY_RUN built no package"; exit 0; fi
           gh run download "$NIGHTLY_RUN" --repo "$GITHUB_REPOSITORY" --name desktop-bundle-linux-x64 --dir "$RUNNER_TEMP/bundles"
           dpkg-deb --extract "$RUNNER_TEMP"/bundles/*.deb "$RUNNER_TEMP/package"
           cp "$RUNNER_TEMP/package/usr/bin/boite-core" "$RUNNER_TEMP/boite"
-          echo "built=true" >> "$GITHUB_OUTPUT"
+          echo "tag=v$(dpkg-deb --field "$RUNNER_TEMP"/bundles/*.deb Version)" >> "$GITHUB_OUTPUT"
+      # The questions of the commit that was built, which may not be the one that the nightly started on.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: steps.core.outputs.built == 'true'
+        if: steps.core.outputs.tag != ''
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: refs/tags/${{ steps.core.outputs.tag }}
           persist-credentials: false
       - uses: ./.github/actions/setup
-        if: steps.core.outputs.built == 'true'
+        if: steps.core.outputs.tag != ''
       - name: Make the journal
-        if: steps.core.outputs.built == 'true'
+        if: steps.core.outputs.tag != ''
         run: bun bench/heavy-journal.ts "$RUNNER_TEMP/boite" "$RUNNER_TEMP/heavy" --scale 0.08
       - name: Ask it everything
-        if: steps.core.outputs.built == 'true'
+        if: steps.core.outputs.tag != ''
         run: |
           code=0
           bun bench/answers.ts "$RUNNER_TEMP/heavy" "$RUNNER_TEMP/boite" --runs 5 --only starts,reads,writes --limits > "$RUNNER_TEMP/said.md" || code=$?

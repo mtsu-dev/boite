@@ -66,7 +66,7 @@ test('a draft nightly reaches no app and no server', () => {
 });
 
 test('the bench of a nightly measures what was published, and holds nothing back', () => {
-  type Workflow = { name: string; on: { workflow_run: { workflows: string[] } }; jobs: Record<string, { if?: string; permissions?: object; steps?: { run?: string }[] }> };
+  type Workflow = { name: string; on: { workflow_run: { workflows: string[] } }; jobs: Record<string, { if?: string; permissions?: object; steps?: { run?: string; uses?: string; with?: { ref?: string } }[] }> };
   const load = (file: string) => Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows', file), 'utf8')) as Workflow;
   const [nightly, bench] = [load('nightly.yml'), load('nightly-bench.yml')];
   expect(bench.on.workflow_run.workflows).toEqual([nightly.name]);
@@ -74,7 +74,8 @@ test('the bench of a nightly measures what was published, and holds nothing back
   const job = bench.jobs.bench!;
   expect(job.permissions).toEqual({ actions: 'read', contents: 'read' });
   for (const part of ["conclusion == 'success'", "head_branch == 'main'", "!contains(github.event.workflow_run.display_title, 'dry run')"]) expect(job.if).toContain(part);
-  // What desktop.yml names the packages of Linux x64, and what they hold.
+  // The nightly may build another commit than its own run names: the tag it put on that one is in the package.
+  expect(job.steps!.find((step) => step.uses?.startsWith('actions/checkout@'))!.with!.ref).toBe('refs/tags/${{ steps.core.outputs.tag }}');
   const run = job.steps!.map((step) => step.run ?? '').join('\n');
   expect(run).toContain('--name desktop-bundle-linux-x64');
   expect(run).toMatch(/bench\/answers\.ts .*--limits/);

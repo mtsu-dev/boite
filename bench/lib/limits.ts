@@ -10,7 +10,7 @@
 export interface Answered { what: string; ms: number[] }
 /** One time that a phase of the bench was gone through. */
 export interface Repeat { phase: string; from: number; until: number }
-/** A change that held the journal for more than 10 ms, as the core says in its log, and when that was over. */
+/** A change that held the journal for more than 10 ms, as the core says in its log, and when that was half over. */
 export interface Held { place: string; ms: number; at: number }
 
 /** `store/tx.rs` names a change in the log from here on, so a shorter one is not known. No change was over it in each repeat. */
@@ -34,8 +34,16 @@ export const KNOWN: Record<string, number> = {
   'diagnostics.summary': 55,
 };
 
-/** What the made-up journal has nothing for, so that a core refuses it: what it is about is off there, or is not there. */
-const REFUSED = ['threads.agentShape', 'todos.list', 'panelApps.list', 'incidents.list', 'projects.icon', 'worktrees.list', 'git.status', 'push.status'];
+/** What the made-up journal has nothing for, and what a core says then: it is off there, or is not there. */
+const REFUSED: Record<string, string> = {
+  'threads.agentShape': 'this thread runs echo',
+  'panelApps.list': 'Panel apps are off',
+  'incidents.list': 'incidents are off',
+  'projects.icon': 'this project has no image icon',
+  'worktrees.list': 'is not a git repository',
+  'git.status': 'is not inside a git repository',
+  'push.status': 'for a paired device',
+};
 
 const JUDGED = /^(?:warm|write) /;
 
@@ -49,7 +57,10 @@ export function tooSlow(answers: Answered[], known = KNOWN): string[] {
 /** What a core refused, each as its side, the question and why. One that it answers no more would never be slow again. */
 export function unanswered(problems: string[]): string[] {
   const asked = problems.map((problem) => problem.slice(problem.indexOf(' ') + 1));
-  return asked.filter((problem) => !REFUSED.includes(/^[\w.]+/.exec(problem)?.[0] ?? ''));
+  return asked.filter((problem) => {
+    const words = REFUSED[/^[\w.]+/.exec(problem)?.[0] ?? ''];
+    return !words || !problem.includes(words);
+  });
 }
 
 /** The core names a change by its file and line, and the same one can hold the journal more than once in a repeat: its longest counts. */

@@ -31,6 +31,6 @@ test('a change fails when it holds the journal in every repeat of a phase, by th
 
 test('a question that the made-up journal has nothing for is no fault, and any other that is refused is one', () => {
   const off = 'core panelApps.list: Panel apps are off in Settings > Experiments';
-  const lost = 'core threads.get (5,000 messages): no such method';
-  expect(unanswered([off, lost])).toEqual([lost.slice(5)]);
+  const lost = ['core threads.get (5,000 messages): no such method', 'core panelApps.list: no such method'];
+  expect(unanswered([off, ...lost])).toEqual(lost.map((problem) => problem.slice(5)));
 });
