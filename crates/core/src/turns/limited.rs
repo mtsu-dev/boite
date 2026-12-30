@@ -73,15 +73,13 @@ fn same_window(before: Time, reset: Time) -> bool {
 /// Decides when to try again for a limit window, or gives up (`None`).
 ///
 /// A refusal for the window we already resumed after (repeated future or past reset, or no newer window) gets three
-/// tries after 2, 5 and 15 minutes from `now`, then stops. A new future window waits for `reset + MARGIN` with a fresh
-/// try count.
+/// tries after 2, 5 and 15 minutes from `now`, then stops. So does a reset that is almost now: "retry in 30 s" is said
+/// again at each refusal, and would start the count over without end. Any later window waits for `reset + MARGIN` with
+/// a fresh try count.
 fn decide(now: Time, before: Option<Time>, tries: usize, reset: Option<Time>) -> Option<Next> {
+    let is_near = |reset: Time| reset.0 - now.0 <= SAME_RESET as i64;
     match (before, reset) {
-        (Some(before), None) => {
-            let delay = *AFTER_RESET.get(tries)?;
-            Some(Next { at: now + delay, resets_at: before, attempt: tries + 2, reset: Some(before), tries: tries + 1 })
-        }
-        (Some(before), Some(reset)) if same_window(before, reset) => {
+        (Some(before), reset) if reset.is_none_or(|reset| same_window(before, reset) || is_near(reset)) => {
             let delay = *AFTER_RESET.get(tries)?;
             Some(Next { at: now + delay, resets_at: before, attempt: tries + 2, reset: Some(before), tries: tries + 1 })
         }
@@ -393,6 +391,22 @@ mod tests {
         }
         assert_eq!(decide(clock, before, tries, Some(reset)), None);
         assert_eq!(decide(clock, before, tries, None), None);
+    }
+
+    /// Each refusal says how long to wait from then on, so its reset is never the one before.
+    #[test]
+    fn a_short_wait_that_is_said_again_and_again_stops_too() {
+        for wait in [30_000, 90_000, SAME_RESET as i64] {
+            let (mut clock, mut before, mut tries) = (Time(0), None, 0);
+            let mut attempts = vec![];
+            while let Some(next) = decide(clock, before, tries, Some(Time(clock.0 + wait))) {
+                attempts.push(next.attempt);
+                assert!(attempts.len() <= TRIES, "{wait}: {attempts:?}");
+                // It goes on then, and what it waited for is what it is asked about from there.
+                (clock, before, tries) = (next.at, Some(next.resets_at), next.tries);
+            }
+            assert_eq!(attempts, [1, 2, 3, 4], "{wait}");
+        }
     }
 
     #[test]

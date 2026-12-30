@@ -656,14 +656,13 @@ structured timestamp, a bare clock time anchored before the prior reset via
 `resets::repeated`, or omitted, with no later future spent window in a cached
 or fresh quota read), `limited::decide` schedules up to three bounded retries
 after 2, 5 and 15 minutes (`AFTER_RESET`, attempts 2 to 4 of 4), then gives up
-and leaves manual recovery (clearing any past `recovery.resetsAt`). When the
-provider or a quota read reports a later future reset time (more than
-`SAME_RESET` from the last resumed window), Boite waits for that later reset
-(`reset + MARGIN`) instead and resets the retry count to `attempt: 1`. (A
-provider that keeps returning a relative `LimitFor` delay longer than
-`SAME_RESET - MARGIN`, such as "retry in 90 s", advances the window each time
-and is treated as a later reset.) Both the last resumed window and the retry
-count (`Trouble.reset`, `Trouble.limit_tries` in
+and leaves manual recovery (clearing any past `recovery.resetsAt`). A reset
+within `SAME_RESET` from now counts as the same window too: a provider that
+answers "retry in 30 s" to every refusal names another moment each time, and
+would otherwise never run out of retries. When the provider or a quota read
+reports a later reset than those, Boite waits for it (`reset + MARGIN`)
+instead and resets the retry count to `attempt: 1`. Both the last resumed
+window and the retry count (`Trouble.reset`, `Trouble.limit_tries` in
 `crates/core/src/turns/resume.rs`) are persisted in SQLite so the bound
 survives core restarts; they reset on a successful turn (including one ending on
 a compaction via `limited::cleared`), a new user message (`resume::begun`), an
