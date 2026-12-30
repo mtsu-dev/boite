@@ -18,6 +18,14 @@ import type {
  */
 export const LONGEST_PAUSE_MS = 1_000;
 
+/**
+ * How long a wait may take here: on an Intel Mac twice its limit, and five seconds more at most. A wait for an
+ * agent's turn takes two of the usual five seconds on a hosted one, and now and then more than five
+ * (docs/internals/ci.md#the-intel-mac).
+ */
+export const waitLimit = (ms: number, platform: string = process.platform, arch: string = process.arch): number =>
+  platform === 'darwin' && arch === 'x64' ? ms + Math.min(ms, 5_000) : ms;
+
 export interface ConnectOptions {
   client?: { name: string; version: string; device?: string };
   timeoutMs?: number;
@@ -235,7 +243,7 @@ export async function connect(url: string, token: string, options: ConnectOption
           cancel(): void { clearTimeout(timer); off(); watchers.delete(watcher); },
           fail(error: Error): void { watcher.cancel(); reject(error); },
         };
-        let left = waitMs, seen = performance.now();
+        let left = waitLimit(waitMs), seen = performance.now();
         const look = (): void => {
           const now = performance.now();
           left -= Math.min(now - seen, LONGEST_PAUSE_MS);
