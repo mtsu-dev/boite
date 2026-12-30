@@ -380,8 +380,30 @@ async fn manual_removal_leaves_a_linked_sibling_alone() {
     let core = Core::start(&folder).await;
     let project = add_project(&core, &path).await;
     core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": outer })).await;
-    assert!(!outer.exists());
     assert_eq!(fs::read_to_string(other.join("notes")).unwrap(), "only copy");
+    assert!(!outer.join(".git").exists(), "worktree .git stayed in {}", outer.display());
+    assert!(!outer.join("src").exists(), "tracked files stayed in {}", outer.display());
+    let listed = worktrees(&core, &project).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(Path::new(&listed[0].path), other.as_path());
+    let entries = |dir: &Path| {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    if cfg!(windows) {
+        // Git for Windows skips IO_REPARSE_TAG_MOUNT_POINT (junctions) in remove_dir_recurse,
+        // leaving only the empty directory chain holding the junction while removing the worktree itself.
+        if outer.exists() {
+            assert_eq!(entries(&outer), vec!["cache"]);
+            assert_eq!(entries(&outer.join("cache")), vec!["link"]);
+        }
+    } else {
+        assert!(!outer.exists(), "outer remained with {:?}", entries(&outer));
+    }
     core.stop().await;
 }
 
