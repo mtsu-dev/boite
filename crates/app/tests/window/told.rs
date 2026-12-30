@@ -6,7 +6,7 @@ use app::{
     App,
     notices::{Errand, Heard, Hears, Notice},
 };
-use egui::{Event, Key, Modifiers, accesskit::Role};
+use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 use std::{
@@ -219,7 +219,9 @@ fn a_press_waits_until_what_it_leads_to_is_known() {
     window.gone("Elsewhere");
     // A phone hears the press before what its core said while it slept.
     desk.hears(Heard::Pressed(desk.shown()[0].to));
-    window.wait();
+    window.until("the window shows, had it hidden", |window| {
+        window.output().viewport_output[&ViewportId::ROOT].commands.contains(&ViewportCommand::Visible(true))
+    });
     window.see("Hello");
     core.call::<trash::Restore>(json!({ "threadId": id }));
     window.see("Bread is ready");

@@ -150,7 +150,7 @@ jobs:
       - name: What the window links, what closes a room, and a screen
         run: |
           bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends libasound2-dev libfontconfig1-dev libwayland-dev libcap-dev \
-            libwebkit2gtk-4.1-dev gstreamer1.0-libav gstreamer1.0-plugins-good libxkbcommon-x11-0 xvfb dbus-daemon dbus-bin at-spi2-core openbox x11-utils x11-apps
+            libwebkit2gtk-4.1-dev gstreamer1.0-libav gstreamer1.0-plugins-good libxkbcommon-x11-0 xvfb dbus-daemon dbus-bin at-spi2-core openbox sway x11-utils x11-apps
           bun packages/core/bin/install-linux-sandbox.ts "$RUNNER_TEMP/bin/bwrap"
           # Ubuntu keeps namespaces from whoever is not root.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
