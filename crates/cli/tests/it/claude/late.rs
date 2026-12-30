@@ -303,3 +303,202 @@ async fn one_that_ends_when_nobody_asked_it_to_fails_its_turn() {
     assert_eq!((turn.status, turn.error.as_deref()), (TurnStatus::Error, Some(why)));
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_steer_frees_a_long_command_once_the_program_lists_it() {
+    let first = r#"
+begins
+says stream_event '"event":{"type":"message_start","message":{"id":"m"}}'
+says stream_event '"event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"build","name":"Bash","input":{}}}'
+says assistant '"message":{"id":"m","content":[{"type":"tool_use","id":"build","name":"Bash","input":{"command":"build"}}]}'
+says stream_event '"event":{"type":"message_delta","delta":{"stop_reason":"tool_use"}}'
+says stream_event '"event":{"type":"message_stop"}'
+read -r more
+case "$more" in *'and wave'*) ;; *) exit 1;; esac
+for how in error success; do
+    read -r line
+    case "$line" in *'"subtype":"background_tasks"'*'"tool_use_id":"build"'*) ;; *) exit 1;; esac
+    id=${line##*'"request_id":"'}
+    says control_response '"response":{"request_id":"'"${id%%'"'*}"'","subtype":"'"$how"'"}'
+done
+BUILDS
+says user '"message":{"content":[{"type":"tool_result","tool_use_id":"build","content":"Running in background"}]}'
+uuid=${more##*'"uuid":"'}
+says command_lifecycle '"state":"started","command_uuid":"'"${uuid%%'"'*}"'"'
+"#;
+    let first = first.replace("BUILDS", BUILDS);
+    let (folder, mut core, thread) = played(Plays { first: first.leak(), ..PLAYS }).await;
+    let turn = core.prompt(thread, "build").await;
+    core.hear::<api::messages::PartChanged>(|event| event.part.text().contains("build")).await;
+    let since = Instant::now();
+    core.steer(&turn, "and wave").await;
+    let ended = tokio::time::timeout(Duration::from_secs(8), core.finished(turn.id)).await;
+    let row = core.row(thread).await;
+    core.stop().await;
+    is_done(&ended.expect("the program never got a retry for the foreground command"));
+    assert!(since.elapsed() >= Duration::from_secs(3));
+    assert!(row.background_work.is_some());
+    assert_eq!(read(&folder, "notes.told").len(), 1);
+}
+
+#[tokio::test]
+async fn a_queued_message_frees_a_long_command_and_wakes_when_it_ends() {
+    let first = r#"
+begins
+says stream_event '"event":{"type":"message_start","message":{"id":"m"}}'
+says stream_event '"event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"build","name":"Bash","input":{}}}'
+says assistant '"message":{"id":"m","content":[{"type":"tool_use","id":"build","name":"Bash","input":{"command":"build"}}]}'
+says stream_event '"event":{"type":"message_delta","delta":{"stop_reason":"tool_use"}}'
+says stream_event '"event":{"type":"message_stop"}'
+read -r line
+case "$line" in *'"subtype":"background_tasks"'*'"tool_use_id":"build"'*) ;; *) exit 1;; esac
+id=${line##*'"request_id":"'}
+says control_response '"response":{"request_id":"'"${id%%'"'*}"'","subtype":"success","response":{"backgrounded":false}}'
+read -r line
+case "$line" in *'"subtype":"background_tasks"'*'"tool_use_id":"build"'*) ;; *) exit 1;; esac
+id=${line##*'"request_id":"'}
+says control_response '"response":{"request_id":"'"${id%%'"'*}"'","subtype":"success","response":{"backgrounded":true}}'
+BUILDS
+says user '"message":{"content":[{"type":"tool_result","tool_use_id":"build","content":"Running in background"}]}'
+says control_request '"request_id":"h1","request":{"subtype":"hook_callback","callback_id":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","tool_calls":[{"tool_use_id":"build"}]}}'
+read -r more
+case "$more" in *'"type":"user"'*'and wave'*) ;; *) exit 1;; esac
+read -r hook_reply
+case "$hook_reply" in *'"request_id":"h1"'*) ;; *) exit 1;; esac
+uuid=${more##*'"uuid":"'}
+says command_lifecycle '"state":"started","command_uuid":"'"${uuid%%'"'*}"'"'
+says assistant '"parent_tool_use_id":null,"message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Heard it."}]}'
+ends
+until [ -e "NOTES.go" ]; do sleep 0.05; done
+BUILT
+says system '"subtype":"background_tasks_changed","tasks":[]'
+begins
+"#;
+    let first = first.replace("BUILDS", BUILDS).replace("BUILT", BUILT);
+    let (folder, mut core, thread) = played(Plays { first: first.leak(), ..PLAYS }).await;
+    let turn = core.prompt(thread, "build").await;
+    core.hear::<api::messages::PartChanged>(|event| event.part.text().contains("build")).await;
+    let put = json!({
+        "section": "inputs", "id": thread, "expectedRevision": 0,
+        "value": { "input": { "text": "", "attachments": [],
+            "queued": [{ "id": "also", "text": "and wave", "attachments": [] }], "paused": false } }
+    });
+    assert!(core.ask::<api::composer::Put>(put).await.accepted);
+    let ended = tokio::time::timeout(Duration::from_secs(8), core.finished(turn.id)).await;
+    is_done(&ended.expect("queued composer message should background the command"));
+    assert!(core.row(thread).await.background_work.is_some());
+    fs::write(folder.path().join("notes.go"), "").unwrap();
+    let wake = tokio::time::timeout(Duration::from_secs(5), core.next_end(thread)).await;
+    is_done(&wake.expect("completion of backgrounded command should wake the agent"));
+    core.rests(thread).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn send_now_stops_the_turn_instead_of_backgrounding() {
+    let first = r#"
+if [ ! -e "NOTES.seen" ]; then
+    : > "NOTES.seen"
+    begins
+    says stream_event '"event":{"type":"message_start","message":{"id":"m"}}'
+    says stream_event '"event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"build","name":"Bash","input":{}}}'
+    says assistant '"message":{"id":"m","content":[{"type":"tool_use","id":"build","name":"Bash","input":{"command":"build"}}]}'
+    says stream_event '"event":{"type":"message_delta","delta":{"stop_reason":"tool_use"}}'
+    says stream_event '"event":{"type":"message_stop"}'
+    read -r line
+    case "$line" in *'"subtype":"interrupt"'*) ;; *) exit 1;; esac
+    ends
+    continue
+fi
+"#;
+    let (_folder, mut core, thread) = played(Plays { first, ..PLAYS }).await;
+    let turn = core.prompt(thread, "build").await;
+    core.hear::<api::messages::PartChanged>(|event| event.part.text().contains("build")).await;
+    let put = json!({
+        "section": "inputs", "id": thread, "expectedRevision": 0, "sendNow": true, "sendNowFor": "now",
+        "value": { "input": { "text": "", "attachments": [],
+            "queued": [{ "id": "now", "text": "stop and do this", "attachments": [] }], "paused": false } }
+    });
+    assert!(core.ask::<api::composer::Put>(put).await.accepted);
+    let stopped = tokio::time::timeout(Duration::from_secs(5), core.finished(turn.id)).await.unwrap();
+    assert_eq!(stopped.status, TurnStatus::Stopped);
+    let next = tokio::time::timeout(Duration::from_secs(5), core.next_end(thread)).await.unwrap();
+    is_done(&next);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_external_ask_holds_backgrounding_until_answered() {
+    struct AnswerSecret;
+    impl api::Method for AnswerSecret {
+        const NAME: &'static str = "secrets.answer";
+        const CALLERS: api::Callers = api::DEVICE;
+        type Params = serde_json::Value;
+        type Answer = api::Done;
+    }
+
+    let first = r#"
+begins
+says stream_event '"event":{"type":"message_start","message":{"id":"m"}}'
+says stream_event '"event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"build","name":"Bash","input":{}}}'
+says assistant '"message":{"id":"m","content":[{"type":"tool_use","id":"build","name":"Bash","input":{"command":"build"}}]}'
+says stream_event '"event":{"type":"message_delta","delta":{"stop_reason":"tool_use"}}'
+says stream_event '"event":{"type":"message_stop"}'
+until [ -e "NOTES.ask" ]; do sleep 0.05; done
+boite secret ask API_KEY --why "need it" >/dev/null 2>&1 &
+while read -r line; do
+    case "$line" in
+        *'"subtype":"background_tasks"'*)
+            : > "NOTES.asked"
+            id=${line##*'"request_id":"'}
+            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"backgrounded":true}}}\n' "${id%%'"'*}"
+            break;;
+    esac
+done
+says user '"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"build","content":"running in background"}]}}'
+says control_request '"request_id":"hook1","request":{"subtype":"hook_callback","callback_id":"PostToolBatch","input":{"hook_event_name":"PostToolBatch","tool_calls":[{"tool_use_id":"build"}]}}'
+while read -r line; do
+    case "$line" in
+        *'"type":"user"'*)
+            uuid=${line##*'"uuid":"'}
+            says command_lifecycle '"state":"started","command_uuid":"'"${uuid%%'"'*}"'"'
+            break;;
+    esac
+done
+says assistant '"parent_tool_use_id":null,"message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Heard it."}]}'
+ends
+continue
+"#;
+    let (folder, mut core, thread) = played(Plays { first, ..PLAYS }).await;
+    let turn = core.prompt(thread, "build").await;
+    core.hear::<api::messages::PartChanged>(|event| event.part.text().contains("build")).await;
+
+    // Queue a message BEFORE the external ask opens.
+    let put = json!({
+        "section": "inputs", "id": thread, "expectedRevision": 0,
+        "value": { "input": { "text": "", "attachments": [],
+            "queued": [{ "id": "also", "text": "and wave", "attachments": [] }], "paused": false } }
+    });
+    assert!(core.ask::<api::composer::Put>(put).await.accepted);
+
+    // Open a secret request so thread.status becomes Waiting.
+    fs::write(folder.path().join("notes.ask"), "").unwrap();
+    let card = tokio::time::timeout(Duration::from_secs(5), core.hear::<api::secrets::Requested>(|_| true))
+        .await
+        .expect("secret card should open")
+        .0;
+
+    // Wait past the 3 s grace window: the pending external ask must prevent background_tasks.
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(!folder.path().join("notes.asked").exists(), "must not background while waiting on an external ask");
+
+    // Answer the secret request: thread.status returns to Running and triggers background_tasks after grace.
+    core.ask::<AnswerSecret>(json!({
+        "threadId": card.thread_id, "requestId": card.id, "value": "secret-val", "lifetime": "turn"
+    }))
+    .await;
+    let ended = tokio::time::timeout(Duration::from_secs(8), core.finished(turn.id)).await;
+    is_done(&ended.expect("answering the external ask should resume backgrounding"));
+    assert!(folder.path().join("notes.asked").exists());
+    core.stop().await;
+}
