@@ -39,6 +39,11 @@ fn main() -> anyhow::Result<()> {
                     app::desk::card::note(&own.folder, cc);
                 }
                 if let Some(window) = cc.winit_window() {
+                    // Under Wayland its first frame waits until it is asked for: nobody sees it come and go.
+                    #[cfg(target_os = "linux")]
+                    if alone {
+                        window.set_visible(false);
+                    }
                     opening::fit(window, last);
                     own.glass = material::Glass::of(window, renderer);
                     if own.frame == Frame::Ours && window.is_decorated() {

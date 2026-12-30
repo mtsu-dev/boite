@@ -15,7 +15,6 @@ use crate::{
 };
 use api::{
     Empty, Json, Problem, ThreadId, Time,
-    settings::{TranscriptMode, TranscriptStorage},
     threads::{Archive, ArchiveParams, ArchiveReason, ListArchived, Remove, Thread, ThreadParams},
     trash::{self, Deleted, DeletedThread},
 };
@@ -42,7 +41,6 @@ const BY_HAND: Text =
     Text("Archived by you, kept until you delete it", "Archivé par vous, gardé jusqu'à sa suppression");
 const GOES: Text = Text("Deleted on {}", "Supprimé le {}");
 const ERASED: Text = Text("Permanent deletion: {}", "Suppression définitive : {}");
-const LEAVES: Text = Text("Leaves this list: {}", "Quitte cette liste : {}");
 const TALL: f32 = 60.0;
 const DAY: i64 = 86_400_000;
 
@@ -62,8 +60,6 @@ pub fn asks() -> Vec<Ask> {
     });
     vec![
         archived,
-        // On a phone, what the conversations hold is under them.
-        Ask::learn::<api::transcripts::Read>(Empty {}),
         Ask::of::<Deleted>(Empty {}, |answer| News::Learned(Fact::record::<Deleted, Vec<DeletedThread>>(answer))),
     ]
 }
@@ -111,8 +107,7 @@ pub fn show(form: &mut Form) {
         (true, Some(Err(reason))) => form.note(reason, form.view.set.theme.danger),
         (true, Some(Ok(gone))) if gone.is_empty() => form.note(words.say(NONE_GONE), form.view.set.theme.muted),
         (true, Some(Ok(gone))) => {
-            let leaves = leaves(view.store);
-            gone.iter().for_each(|one| line(form, one.thread.id, |form, place| erased(form, place, one, leaves)));
+            gone.iter().for_each(|one| line(form, one.thread.id, |form, place| erased(form, place, one)));
         }
         (false, _) if !view.store.archive => match view.store.facts.record::<ListArchived, Vec<Thread>>() {
             Some(Err(reason)) => form.note(reason, form.view.set.theme.danger),
@@ -146,26 +141,6 @@ fn since(thread: &Thread) -> Time {
     match &thread.archive_reason {
         Some(ArchiveReason::Plugin { archived_at, .. }) => *archived_at,
         None => thread.archived_at.or(thread.done_at).unwrap_or(thread.updated_at),
-    }
-}
-
-/// How many days one that was deleted stays, and whether it is erased then or only packed.
-fn leaves(store: &Store) -> Option<(i64, bool)> {
-    let usual = || Some(days(store, "threadDeletionRetentionDays", 30) as i64).filter(|days| *days > 0);
-    let chosen = store.settings.get("transcriptStorage").and_then(|kept| {
-        // The modes are the core's own.
-        serde_json::from_value::<TranscriptStorage>(kept.clone()).ok()
-    });
-    let Some(chosen) = chosen else { return usual().map(|days| (days, true)) };
-    match chosen.mode {
-        TranscriptMode::Delete => Some((0, false)),
-        TranscriptMode::Classic => Some((7, false)),
-        TranscriptMode::Storage => Some((30, false)),
-        TranscriptMode::Custom => {
-            let Some(custom) = chosen.custom else { return usual().map(|days| (days, false)) };
-            let first = [custom.deleted_compact_days, custom.deleted_erase_days].into_iter().flatten();
-            first.map(|days| (i64::from(days.0), false)).min()
-        }
     }
 }
 
@@ -205,7 +180,7 @@ fn away(form: &mut Form, place: Rect, thread: &Thread, back: &mut HashSet<Thread
         Some(ArchiveReason::Plugin { by, .. }) => words.fill(BY_PLUGIN, &by.plugin_name),
         None => words.say(if thread.done_at.is_some() { DONE } else { BY_HAND }).into(),
     };
-    let kept = days(view.store, "threadDoneRetentionDays", 3) as i64;
+    let kept = days(view.store, "threadDoneRetentionDays", 30) as i64;
     let goes = thread.done_at.filter(|_| kept > 0 && thread.archived);
     let goes = goes.map(|at| words.fill(GOES, words.date(local(Time(at.0 + kept * DAY)))));
     let about = [project(&view, thread), thread.archived.then_some(why), goes];
@@ -215,17 +190,14 @@ fn away(form: &mut Form, place: Rect, thread: &Thread, back: &mut HashSet<Thread
 }
 
 /// One that was deleted, which can come back until it is gone for good.
-fn erased(form: &mut Form, place: Rect, one: &DeletedThread, leaves: Option<(i64, bool)>) {
+fn erased(form: &mut Form, place: Rect, one: &DeletedThread) {
     let (view, words, thread) = (form.view, form.view.set.words, &one.thread);
     let mut right = place.right();
     let sign = (Some(icon::ARCHIVE), words.say(RESTORE));
     if form.end(&mut right, place.center().y, sign, Look::Outline).clicked() {
         form.orders.push(Order::tell::<trash::Restore>(ThreadParams { thread_id: thread.id }));
     }
-    let until = leaves.map(|(days, erased)| {
-        let at = Time(one.deleted_at.0 + days * DAY);
-        words.fill(if erased { ERASED } else { LEAVES }, format!("{}, {}", words.date(local(at)), words.clock(at)))
-    });
+    let until = one.erased_at.map(|at| words.fill(ERASED, format!("{}, {}", words.date(local(at)), words.clock(at))));
     let place = place.with_max_x(right - 8.0);
     said(form, place, thread, ([project(&view, thread), until, None], None));
 }

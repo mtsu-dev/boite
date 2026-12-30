@@ -473,8 +473,8 @@ retry; startup applies the normal recovery rules to any unfinished rows.
 
 Threads marked done, by the user or by their agent (`agent.done`), and the
 automatic archives older cores made after a PR merge, record a durable
-`doneAt` date. `threadDoneRetentionDays` defaults to 3 days; 0 disables automatic
-deletion. Startup and minute passes delete expired idle families through the normal
+`doneAt` date. They are deleted after 30 days where the machine keeps
+conversations for 30 days ([one choice](transcripts.md)), else never. Startup and minute passes delete expired idle families through the normal
 recoverable deletion flow. Restore cancels expiry, and a later Mark done starts a
 fresh delay. Manual and legacy archives without a done date remain conserved.
 Paired phones can mark done under the owner's retention policy and delete a
@@ -483,9 +483,9 @@ recoverable deletion record commits, so interrupted cleanup can retry after rest
 
 Deletion stops a conversation and its children before hiding them behind durable
 markers. Restore retains history and previous archive flags without restarting
-agents. The default deletion retention is 30 days; `threadDeletionRetentionDays`
-accepts 0 to 3650, with 0 disabling automatic purge. Startup and minute passes
-purge expired families, one per turn of the event loop, each checked again when
+agents. The same choice purges them 30 days after the deletion, and after the
+machine turned to it when that was later, or never.
+Startup and minute passes purge expired families, one per turn of the event loop, each checked again when
 its turn comes: a family restored meanwhile stays. One transaction removes the
 family's threads, turns, settings and trash markers and keeps its usage; from
 then on it is gone for everyone. A history that fits one slice (64 rows and 512

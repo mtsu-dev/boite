@@ -325,17 +325,14 @@ test('on a phone too, a page of one machine is picked above it without moving th
   store.showSettings('general', 'archived');
   await waitFor(() => document.querySelector('[data-testid=archived-list]') !== null);
   expect(query('[data-testid=mobile-settings-page-scope] [data-testid=settings-machine]').textContent).toContain(remote.label);
-  const retention = query<HTMLInputElement>('[data-testid=done-retention-days]');
-  retention.value = '5';
-  retention.dispatchEvent(new Event('input', { bubbles: true }));
-  retention.dispatchEvent(new Event('change', { bubbles: true }));
-  await waitFor(() => remote.store.settings?.threadDoneRetentionDays === 5);
-  expect(store.settings?.threadDoneRetentionDays).not.toBe(5);
+  query<HTMLButtonElement>('[data-testid=conversation-storage-persistent]').click();
+  await waitFor(() => remote.store.settings?.conversationStorage === 'persistent');
+  expect(store.settings?.conversationStorage).toBe('thirty-days');
   store.showSettings('general');
   await waitFor(() => document.querySelector('[data-testid=mobile-settings-general]') !== null);
-  expect(document.querySelector('[data-testid=done-retention-days]')).toBeNull();
-  store.showSettings('general', 'thread-retention');
-  await waitFor(() => document.querySelector('[data-testid=done-retention-days]') !== null);
+  expect(document.querySelector('[data-testid=conversation-storage]')).toBeNull();
+  store.showSettings('general', 'conversation-storage');
+  await waitFor(() => document.querySelector('[data-testid=conversation-storage]') !== null);
   expect(query('[data-testid=mobile-settings-page-scope] [data-testid=settings-machine]').textContent).toContain(remote.label);
 });
 

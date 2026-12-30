@@ -2,7 +2,7 @@
 
 use super::{
     Page, accounts, archived, brain, browser, buttons, diagnostics, home, hooks, index, instructions, keyboard, limits,
-    policy, reach, resources, secrets, system, table::Card, tasks, telemetry, transcripts, usage, versions,
+    policy, reach, resources, secrets, system, table::Card, tasks, telemetry, usage, versions,
 };
 use crate::{form::Form, phone, texts::Text, updates};
 use api::{Method, update};
@@ -63,25 +63,16 @@ pub fn under(form: &mut Form, card: &Card) {
 
 /// And what stands under them.
 pub fn below(form: &mut Form, page: Page) {
-    let is_phone = phone::is_on(form.ui.ctx());
     match page {
-        Page::General if is_phone => {
-            telemetry::show(form);
-            let name = form.view.set.words.say(crate::welcome::LABEL);
-            form.card(name, |form| buttons::tour(form, name));
-            policy::show(form);
-        }
         Page::General => {
-            transcripts::show(form);
             telemetry::show(form);
+            if phone::is_on(form.ui.ctx()) {
+                let name = form.view.set.words.say(crate::welcome::LABEL);
+                form.card(name, |form| buttons::tour(form, name));
+            }
             policy::show(form);
         }
-        Page::Archived => {
-            archived::show(form);
-            if is_phone {
-                transcripts::show(form);
-            }
-        }
+        Page::Archived => archived::show(form),
         Page::Accounts => {
             limits::gateway::card(form);
             secrets::show(form);

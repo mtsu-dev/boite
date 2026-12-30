@@ -1,6 +1,6 @@
 import type { BrainConfig } from './brain';
 import { KEYBINDING_COMMANDS, type KeybindingCommand } from './keybindings';
-import { DEFAULT_THREAD_DELETION_RETENTION_DAYS, DEFAULT_THREAD_DONE_RETENTION_DAYS, type Settings } from './settings';
+import type { Settings } from './settings';
 
 /**
  * What a machine takes from its group's settings home (`Group.settingsHome`):
@@ -10,8 +10,7 @@ import { DEFAULT_THREAD_DELETION_RETENTION_DAYS, DEFAULT_THREAD_DONE_RETENTION_D
  * machines makes the copy; neither core depends on it.
  */
 export const SYNCED_SETTINGS = [
-  'threadDeletionRetentionDays',
-  'threadDoneRetentionDays',
+  'conversationStorage',
   'focusGuard',
   'muteAgents',
   'reapOrphans',
@@ -35,8 +34,8 @@ export type SyncedSetting = (typeof SYNCED_SETTINGS)[number];
  * follower that gives a setting back takes the home's value, implicit or not.
  */
 export const SYNCED_DEFAULTS: { [K in SyncedSetting]-?: Exclude<Settings[K], undefined> } = {
-  threadDeletionRetentionDays: DEFAULT_THREAD_DELETION_RETENTION_DAYS,
-  threadDoneRetentionDays: DEFAULT_THREAD_DONE_RETENTION_DAYS,
+  // A core older than the choice comes to one all the same: `conversationStorageOf` reads it from what that core has.
+  conversationStorage: 'thirty-days',
   focusGuard: true,
   muteAgents: true,
   reapOrphans: true,

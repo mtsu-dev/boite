@@ -177,7 +177,7 @@ export class TranscriptStore {
   }
 
   /**
-   * The index to read from: opened read-only until something is written, so a preview changes nothing on disk. One that
+   * The index to read from: opened read-only until something is written, so reading changes nothing on disk. One that
    * its core did not close, or a power cut left without its tables, is opened to write instead, which mends it:
    * Apple's SQLite cannot read an index in WAL mode whose WAL is gone. Call after `exists()`.
    */
@@ -234,24 +234,6 @@ export class TranscriptStore {
     renameSync(copy, join(this.dir, row.file));
     this.db.query('UPDATE sessions SET bytes = ? WHERE thread_id = ? AND id = ?').run(bytes, threadId, row.id);
     return true;
-  }
-
-  /**
-   * Blobs several conversations hold that leave the disk when `erased` drop every hold and `faded` their holds
-   * on images: the images among them, and the bytes of the others.
-   */
-  sharedBlobs(erased: readonly string[], faded: readonly string[]): { images: { count: number; bytes: number }; others: number } {
-    const out = { images: { count: 0, bytes: 0 }, others: 0 };
-    if (!this.exists() || erased.length + faded.length === 0) return out;
-    const rows = this.read.query(`SELECT b.stored, b.mime LIKE 'image/%' AS image FROM blobs b
-      WHERE (SELECT COUNT(*) FROM blob_refs r WHERE r.sha256 = b.sha256) > 1
-        AND NOT EXISTS (SELECT 1 FROM blob_refs r WHERE r.sha256 = b.sha256
-          AND r.thread_id NOT IN (SELECT value FROM json_each(?1))
-          AND NOT (b.mime LIKE 'image/%' AND r.thread_id IN (SELECT value FROM json_each(?2))))`).all(JSON.stringify(erased), JSON.stringify(faded)) as { stored: number; image: number }[];
-    for (const row of rows) {
-      if (row.image === 1) { out.images.count += 1; out.images.bytes += row.stored; } else out.others += row.stored;
-    }
-    return out;
   }
 
   thread(threadId: string): { updatedAt: number | null; deletedAt: number | null; erasedAt: number | null; compactedAt: number } | null {

@@ -26,12 +26,15 @@ pub fn boite(folder: &Folder, words: &[&str]) -> Result<String, String> {
 
 /// A core that starts instead would refuse the port: it was one on the port of every day, with the folder of every day.
 #[test]
-fn a_help_flag_of_the_core_prints_the_help_and_starts_nothing() {
+fn a_core_that_is_asked_for_help_or_its_version_says_it_and_starts_nothing() {
     let folder = Folder::new();
     for words in
         [&["core", "--help", "--port", "none"][..], &["core", "--port", "none", "-h"], &["core", "pair", "--help"]]
     {
         assert!(boite(&folder, words).unwrap().starts_with("Usage: boite <command>"), "{words:?}");
+    }
+    for words in [&["core", "--version", "--port", "none"][..], &["core", "--port", "none", "-V"], &["--version"]] {
+        assert_eq!(boite(&folder, words).unwrap(), env!("CARGO_PKG_VERSION"), "{words:?}");
     }
     assert!(!folder.data().exists());
 }

@@ -110,8 +110,6 @@ export interface CoreInfo {
     threadListPages?: boolean;
     /** `threads.archived`: the archive is read without the threads that a client has already. */
     archivedThreads?: boolean;
-    /** `Settings.transcriptStorage.unlinked`: sessions no conversation uses are compacted by themselves. */
-    unlinkedSessions?: boolean;
     /** `Settings.resumeAfterAbsence`: the owner says how long an outage may last for what it cut to go on by itself. */
     resumeAfterAbsence?: boolean;
     /** `threads.search` searches the text of conversations on this machine. */

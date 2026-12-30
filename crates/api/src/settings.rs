@@ -95,8 +95,10 @@ settings! {
     /// The accounts, in the order their limits are shown.
     quota_order: Items<Name, 512>;
 
-    // What is kept. Zero days keeps it for ever.
-    thread_done_retention_days: Whole<0, 3650> = Whole(3);
+    /// How long conversations stay.
+    conversation_storage: ConversationStorage = ConversationStorage::ThirtyDays;
+    /// What older programs have in its place. They are told what it comes to, in days: zero is for ever.
+    thread_done_retention_days: Whole<0, 3650> = Whole(30);
     thread_deletion_retention_days: Whole<0, 3650> = Whole(30);
     #[serde(skip_serializing_if = "none")]
     transcript_storage: Option<TranscriptStorage>;

@@ -109,17 +109,18 @@ async function retireThere(ctx: FakeContext, rootId: string): Promise<void> {
   }
 }
 
+/** When a deleted family is erased, or null when nothing erases it by itself. */
+function erasedAt(ctx: FakeContext, deletedAt: number): number | null {
+  const days = ctx.settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS;
+  return days === 0 ? null : Math.max(deletedAt, ctx.storageTurned) + days * 86_400_000;
+}
+
 /** Like the resident core, expire stopped families from their deletion date. */
 export function purgeDeletedThreads(ctx: FakeContext): void {
-  // A storage mode, once picked, decides what becomes of a deleted conversation; Custom with no delay set keeps this one.
-  const storage = ctx.settings.transcriptStorage;
-  if (storage !== undefined && (storage.mode !== 'custom' || storage.custom !== undefined)) return;
-  const days = ctx.settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS;
-  if (days === 0) return;
-  const before = Date.now() - days * 86_400_000;
   let changed = false;
   for (const [id, family] of ctx.deletedThreads) {
-    if (family.deletedAt > before) continue;
+    const at = erasedAt(ctx, family.deletedAt);
+    if (at === null || at > Date.now()) continue;
     ctx.deletedThreads.delete(id);
     for (const thread of family.threads) {
       ctx.composer.forgetThread(thread.id);
@@ -526,7 +527,7 @@ export function threadMethods(ctx: FakeContext) {
       purgeDeletedThreads(ctx);
       // As the core: a removed project's deletions wait, hidden, for its folder to come back.
       return [...ctx.deletedThreads.values()].reverse().filter(family => !removedProject(ctx, family.threads[0]!.projectId))
-        .map(family => ({ ...structuredClone(toSummary(family.threads[0]!)), deletedAt: family.deletedAt }));
+        .map(family => ({ ...structuredClone(toSummary(family.threads[0]!)), deletedAt: family.deletedAt, erasedAt: erasedAt(ctx, family.deletedAt) }));
     },
     'threads.restore': async ({ threadId }) => {
       purgeDeletedThreads(ctx);

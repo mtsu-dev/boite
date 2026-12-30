@@ -155,7 +155,7 @@ impl Git {
         command.current_dir(&self.cwd).args(["--no-optional-locks", "--literal-pathspecs"]);
         // Git reads this name on every system. Long paths are a matter of Windows only.
         let apart = ["core.hooksPath=/dev/null", "core.fsmonitor="].into_iter().filter(|_| !self.as_person);
-        for setting in apart.chain(["core.longpaths=true"]) {
+        for setting in apart.chain(["core.longpaths=true", "log.showSignature=false"]) {
             command.args(["-c", setting]);
         }
         for setting in &self.settings {

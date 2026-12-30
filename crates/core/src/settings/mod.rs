@@ -4,6 +4,7 @@ pub mod apps;
 pub mod asked;
 mod check;
 pub mod experiments;
+pub mod storage;
 pub mod there;
 
 use crate::{
@@ -38,9 +39,8 @@ const RETIRED: [&str; 5] =
     ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars"];
 
 /// What the machines of one owner have in common, unless one keeps its own (`syncOverrides`).
-const FOLLOWED: [&str; 13] = [
-    "threadDeletionRetentionDays",
-    "threadDoneRetentionDays",
+const FOLLOWED: [&str; 12] = [
+    storage::NAME,
     "focusGuard",
     "muteAgents",
     "reapOrphans",
@@ -105,16 +105,23 @@ pub fn limit(rules: &CompactionPolicy) -> Option<u64> {
     rules.auto_compact.as_ref()?.tokens.as_ref().map(|tokens| tokens.0.into())
 }
 
-/// The settings in force with these rules. A value that this version refuses waits in the journal for one that takes it.
+/// The settings in force with these rules.
 fn under(db: &Db, rules: &Rules) -> Result<Settings> {
-    let mut chosen: Map<String, Value> = db.document(DOCUMENT)?;
+    in_force(db.document(DOCUMENT)?, rules)
+}
+
+/// What a person chose, with these rules. A value that this version refuses waits in the journal for one that takes it.
+fn in_force(mut chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
     chosen.retain(|name, _| experiments::runs(name));
     for (name, _, value) in rules.decided(&chosen) {
         chosen.insert(name.into(), value);
     }
     loop {
         match check::read(&chosen) {
-            Ok(settings) => return Ok(settings),
+            Ok(mut settings) => {
+                storage::settle(&mut settings, chosen.contains_key(storage::NAME));
+                return Ok(settings);
+            }
             Err(wrong) => {
                 let name = wrong.field.split('.').next().unwrap_or_default();
                 if chosen.remove(name).is_none() {
@@ -175,11 +182,27 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     }
     tx.then(|app| app.panel_apps.ring());
     let before = settings(tx)?;
+    let is_choice = change.contains_key(storage::NAME);
+    let says_whom = change.contains_key("syncOverrides");
+    let is_given_back = says_whom && storage::is_own(&before) && !storage::is_own(&wanted);
     // Two machines may change the list at once: the later one stays, and of two of the same time the same everywhere.
     if rank(&wanted.model_favorites)? < rank(&before.model_favorites)? {
         change.remove("modelFavorites");
     }
     let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
+    if is_choice {
+        // An older program that has this journal again keeps them as long.
+        wanted.transcript_storage = before.transcript_storage.clone();
+        storage::settle(&mut wanted, true);
+        change.extend(storage::OLDER.map(|name| (name.into(), Value::Null)));
+        if !says_whom && !before.sync_overrides.0.is_empty() {
+            // It may be found in the older settings alone that this machine keeps its own.
+            wanted.sync_overrides = before.sync_overrides.clone();
+            change.insert("syncOverrides".into(), Value::Null);
+        }
+    } else if chosen.contains_key(storage::NAME) {
+        change.retain(|name, _| !storage::OLDER.contains(&&**name));
+    }
     let Value::Object(mut wanted) = api::to_value(&wanted)? else { unreachable!("settings are an object") };
     let rules = policy::read();
     for (name, rule, value) in rules.decided(&wanted) {
@@ -199,9 +222,17 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
             None => chosen.remove(&name),
         };
     }
+    if is_given_back && !chosen.contains_key(storage::NAME) {
+        // What was found for it becomes its choice, or it would be found again and never follow another machine.
+        let found = in_force(chosen.clone(), &rules)?.conversation_storage;
+        chosen.insert(storage::NAME.into(), json!(found));
+    }
     tx.put_document(DOCUMENT, &chosen)?;
     let settings = under(tx, &rules)?;
     follow(tx, &before, &settings)?;
+    if is_choice {
+        storage::chosen(tx)?;
+    }
     Ok(settings)
 }
 
@@ -213,6 +244,7 @@ pub fn ruled(tx: &mut Tx, before: &Rules, now: &Rules) -> Result<()> {
 
 /// Tells the clients, and does what follows from it.
 fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
+    storage::changed(tx, before, settings)?;
     if !settings.auto_resume_limited_threads {
         turns::forget_limits(tx)?;
     }

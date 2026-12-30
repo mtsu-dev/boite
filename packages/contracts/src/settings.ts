@@ -73,12 +73,21 @@ export interface TelemetryState {
   undecided?: boolean;
 }
 
-export const DEFAULT_THREAD_DONE_RETENTION_DAYS = 3;
+export const DEFAULT_THREAD_DONE_RETENTION_DAYS = 30;
 export const DEFAULT_THREAD_DELETION_RETENTION_DAYS = 30;
+
+/**
+ * What becomes of a conversation nobody needs any more. `persistent`: what was
+ * said in it is never erased by itself. `thirty-days`: one that is done is
+ * deleted after 30 days, and one that was deleted is erased 30 days later.
+ */
+export type ConversationStorage = 'persistent' | 'thirty-days';
 
 /** A recoverable conversation, with the time its whole family was deleted. */
 export interface DeletedThreadSummary extends ThreadSummary {
   deletedAt: number;
+  /** When it is erased for good, null if it never is by itself. An older core leaves it out. */
+  erasedAt?: number | null;
 }
 
 export interface Settings {
@@ -86,15 +95,23 @@ export interface Settings {
   subscriptionProxy?: SubscriptionProxy | null;
   /** Subscription priority shared by this core's clients and tray. Account ids stay on their owning machine. */
   quotaOrder?: AccountId[];
+  /**
+   * How long conversations stay. It took the place of the three settings below,
+   * which every core still answers for older apps: on one where nobody chose
+   * yet it is read from them (`conversation-storage.ts`). Missing from an
+   * older core, which has those three only.
+   */
+  conversationStorage?: ConversationStorage;
   /** Days after deletion before history is purged. 0 keeps it indefinitely. Missing means 30. */
   threadDeletionRetentionDays?: number;
   /**
-   * What this machine keeps of a conversation as it ages (`transcripts.ts`).
-   * Missing until the user picks a mode: nothing is compacted, and
-   * `threadDeletionRetentionDays` alone decides when a deleted conversation goes.
+   * What an older app chose to keep of a conversation as it ages
+   * (`transcripts.ts`). Missing where nobody picked a mode: nothing is
+   * compacted, and `threadDeletionRetentionDays` alone decides when a deleted
+   * conversation goes.
    */
   transcriptStorage?: TranscriptStorage;
-  /** Days after marking done before deletion. 0 disables it. Missing means 3. */
+  /** Days after marking done before deletion. 0 disables it. Missing means 30. */
   threadDoneRetentionDays?: number;
   /** New worktrees only. Missing means project mode; existing checkouts keep their path. */
   worktreeStorage?: WorktreeStorage;
