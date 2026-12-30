@@ -46,7 +46,7 @@ export const fr: Translation = {
     denied: 'L\'accès au micro a été refusé. Autorisez-le dans les réglages du navigateur ou du système, puis réessayez.',
     noMicrophone: 'Aucun micro trouvé. Branchez-en un et réessayez.', microphoneBusy: 'Le micro est indisponible. Vérifiez qu\'une autre application ne l\'utilise pas.',
     silence: 'Aucune parole détectée. Réessayez plus près du micro.', failed: 'Enregistrement impossible. Réessayez.',
-    model: 'Modèle', modelHint: 'Cohere Nano fait le moins d\'erreurs et va aussi vite que Parakeet. Parakeet détecte la langue et connaît plus de langues européennes. Nemotron écrit le texte pendant que vous parlez. TinyASR est le plus petit téléchargement. Cohere Transcribe, Whistle et Whisper restent dans Avancé pour la compatibilité.',
+    model: 'Modèle', modelHint: 'Cohere Nano fait le moins d\'erreurs et va aussi vite que Parakeet. Parakeet détecte la langue et connaît plus de langues européennes. Nemotron écrit le texte pendant que vous parlez. TinyASR est le plus petit téléchargement des quatre. Cohere Transcribe, Whistle et Whisper restent dans Avancé pour la compatibilité.',
     tiers: { fast: 'Petit téléchargement', balanced: 'Rapide et précis', accurate: 'Le plus précis', live: 'Texte en direct' },
     download: 'Télécharger', downloadModel: 'Télécharger {model}', downloading: 'Téléchargement', remove: 'Supprimer {model}',
     link: 'Ajouter depuis un lien', linkPlaceholder: 'https://huggingface.co/.../ggml-model.bin',

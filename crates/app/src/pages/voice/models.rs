@@ -14,8 +14,8 @@ use api::speech::{Backend, Config, Install, InstallParams, Model, Status, Tier, 
 use egui::{Key, Rect, Role, Stroke, UiBuilder, WidgetInfo, pos2, vec2};
 
 pub const ABOUT: Text = Text(
-    "Cohere Nano makes the fewest mistakes and is as fast as Parakeet. Parakeet detects the language and knows more of the European ones. Nemotron writes the text while you speak. TinyASR is the smallest download. Cohere Transcribe, Whistle and Whisper remain under Advanced for compatibility.",
-    "Cohere Nano fait le moins d'erreurs et va aussi vite que Parakeet. Parakeet détecte la langue et connaît plus de langues européennes. Nemotron écrit le texte pendant que vous parlez. TinyASR est le plus petit téléchargement. Cohere Transcribe, Whistle et Whisper restent dans Avancé pour la compatibilité.",
+    "Cohere Nano makes the fewest mistakes and is as fast as Parakeet. Parakeet detects the language and knows more of the European ones. Nemotron writes the text while you speak. TinyASR is the smallest download of the four. Cohere Transcribe, Whistle and Whisper remain under Advanced for compatibility.",
+    "Cohere Nano fait le moins d'erreurs et va aussi vite que Parakeet. Parakeet détecte la langue et connaît plus de langues européennes. Nemotron écrit le texte pendant que vous parlez. TinyASR est le plus petit téléchargement des quatre. Cohere Transcribe, Whistle et Whisper restent dans Avancé pour la compatibilité.",
 );
 const FAST: Text = Text("Small download", "Petit téléchargement");
 const BALANCED: Text = Text("Fast and accurate", "Rapide et précis");

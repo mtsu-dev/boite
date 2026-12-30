@@ -230,6 +230,7 @@ test('the main choices run from the most accurate to the smallest, and Whisper T
   expect(choices[1]).toContain('671 MB · Fast and accurate · 25 European languages');
   expect(choices[2]).toContain('682 MB · Live text');
   expect(choices[2]).not.toContain('Live transcription');
+  expect(choices[3]).toContain('70 MB · Small download · English, Spanish, Italian, Portuguese, French and German, detected');
   for (const legacy of ['cohere-transcribe', 'whistle', 'base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0']) expect(document.querySelector(`[data-testid="voice-model-${legacy}"]`)).toBeNull();
   click('voice-model-download-cohere-nano');
   await settle();

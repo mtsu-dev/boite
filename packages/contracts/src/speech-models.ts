@@ -34,12 +34,14 @@ export interface SpeechCatalogueModel {
 
 /**
  * Word error rates in French, on the same 60 FLEURS clips with four threads
- * and sherpa-onnx 1.13.8 (2026-12-30): Cohere Nano 5.8 %, Parakeet TDT 0.6B v3
- * 8.1 %, TinyASR 8.5 %. An 11 s clip decoded in 0.55 s with Cohere Nano
- * (0.8 GiB resident), 0.53 s with Parakeet (1.3 GiB), 0.14 s with TinyASR and
- * 2.2 s with Cohere Transcribe (3.7 GiB). Nemotron stays for text written while
- * the user speaks; TinyASR for a small download, on every system. Whistle, the
- * small one before it, got 20.2 % of the words wrong in 20 of the clips. The ggml models come from huggingface.co/ggerganov/whisper.cpp.
+ * (2026-12-30): with sherpa-onnx 1.13.8, Cohere Nano 5.8 % and Parakeet TDT
+ * 0.6B v3 8.1 %; with its own code, TinyASR 8.5 %. An 11 s clip decoded in
+ * 0.55 s with Cohere Nano (0.8 GiB resident), 0.53 s with Parakeet (1.3 GiB),
+ * 0.14 s with TinyASR and 2.2 s with Cohere Transcribe (3.7 GiB). Nemotron
+ * stays for text written while the user speaks; TinyASR for a small download,
+ * on every system. Whistle, the small one before it, got 20.2 % of the words
+ * wrong in 20 of the clips. The ggml models come from
+ * huggingface.co/ggerganov/whisper.cpp.
  */
 export const SPEECH_CATALOGUE: readonly SpeechCatalogueModel[] = [
   { id: 'cohere-nano', file: 'cohere-nano/encoder.onnx.data', name: 'Cohere Nano', bytes: 517940087, sha256: '3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece', tier: 'accurate', backend: 'cohere' },
