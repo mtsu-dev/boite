@@ -11,7 +11,10 @@ use crate::{
     words::Words,
 };
 use std::ptr;
-use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem as Item, Result, Submenu};
+use tray_icon::menu::{
+    Menu, MenuItem, PredefinedMenuItem as Item, Result, Submenu,
+    accelerator::{Accelerator, Code, Modifiers},
+};
 
 const ABOUT: Text = Text("About {}", "À propos de {}");
 const HIDE: Text = Text("Hide {}", "Masquer {}");
@@ -60,8 +63,9 @@ impl Bar {
 fn drawn(words: &Words, edits: bool) -> Result<Menu> {
     let name = brand::own().name;
     let say = |text| Some(words.say(text));
-    // Its key is not there: the window hears it, and wants it held.
-    let quit = MenuItem::with_id(QUITS, words.fill(QUIT, name), true, None);
+    // The window hears its key by itself and wants it held, unless a page has the keyboard: the page says nothing of it.
+    let key = edits.then(|| Accelerator::new(Modifiers::META, Code::KeyQ));
+    let quit = MenuItem::with_id(QUITS, words.fill(QUIT, name), true, key);
     let own = Submenu::with_items(
         name,
         true,

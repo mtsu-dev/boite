@@ -1392,8 +1392,9 @@ The window is a program of its computer (`app/src/desk/`):
   first frame, so nobody sees it come and go.
 - A Mac has its menu bar (`menu.rs`). Its **Edit** menu is there only while a page
   of the web has the keyboard, which copies and pastes through it alone; anywhere
-  else its keys would be taken from the window. **Quit** names no key, so that
-  Cmd+Q stays the one that is held.
+  else its keys would be taken from the window. **Quit** has its key at the same
+  time only, since such a page says nothing of Cmd+Q: it then quits at once.
+  Anywhere else Cmd+Q stays the one that is held.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.
