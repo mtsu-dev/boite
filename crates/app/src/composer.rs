@@ -362,6 +362,12 @@ impl Composer {
         voice.into_iter().for_each(|voice| voice.show(ui, view, (rect, self.top), orders));
     }
 
+    /// What still shows of it where something covers it: a person sees that they are heard.
+    pub fn covered(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_of(view.shown));
+        voice.into_iter().for_each(|voice| voice.over(ui, view, cover, orders));
+    }
+
     /// Lays the box out. A new conversation has more air around it, and its box grows down.
     fn places(&mut self, view: &View, area: Rect, (deck, heard): (f32, f32), send: f32) -> Places {
         let (tall, finger) = (tall(view), phone::is_on(view.set.ctx));

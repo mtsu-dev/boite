@@ -1516,6 +1516,10 @@ a device is read, and opens none before a person asks. A test names a WAV file i
 piece at a time when its model streams, else to the last seconds for a preview and to
 the whole at the end, which is also what is left when a stream fails. No event says
 how far the download of a model is: the page asks once a second, while one runs.
+Nobody is recorded who does not see it: a frame without the pill (`pill.rs`) closes the
+microphone. Where the panel covers the box, the pill stands in the corner of the panel
+and ends the recording itself. A page of the web is cut out under it on Windows, and
+ends above it where the system cuts nothing out (`web/cover.rs`).
 
 ## What it cost and what went wrong
 

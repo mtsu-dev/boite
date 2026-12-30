@@ -14,7 +14,8 @@ use crate::{
 };
 use api::speech::Engine;
 use egui::{
-    Area, Galley, Id, Pos2, Rect, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Live as Told, pos2, vec2,
+    Area, Galley, Id, Pos2, Rect, Response, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Live as Told,
+    pos2, vec2,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -51,6 +52,8 @@ const GAP: f32 = 4.0;
 const TALL: f32 = 38.0;
 const WAVE: Vec2 = vec2(140.0, 22.0);
 const CLOCK: f32 = 30.0;
+/// What is between the pill and the edges of what covers the box.
+const INSET: f32 = 16.0;
 
 /// The button that begins and ends it, and the one that listens again.
 pub(super) fn dictate() -> Id {
@@ -179,11 +182,26 @@ impl Dictation {
 
     /// The pill under the box, or over what is above it when there is no room.
     pub fn show(&mut self, ui: &Ui, view: &View, (rect, top): (Rect, f32), orders: &mut Vec<Order>) {
+        let under = rect.bottom() + 8.0;
+        let y = if under + TALL < ui.clip_rect().bottom() { under } else { top - 8.0 - TALL };
+        self.stand(ui, view, (pos2(rect.right(), y), true), orders);
+    }
+
+    /// The pill in the corner of what covers the box. It is all that shows of it there, so it also ends it.
+    pub fn over(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
+        self.stand(ui, view, (cover.right_bottom() - vec2(INSET, INSET + TALL), false), orders);
+    }
+
+    /// Draws the pill on the left of this point, beside its box or without it.
+    fn stand(&mut self, ui: &Ui, view: &View, (right, has_box): (Pos2, bool), orders: &mut Vec<Order>) {
         self.drawn = ui.ctx().cumulative_pass_nr();
         let speaks = self.stage == Stage::Speaking;
         let holds = self.is_busy() || self.keeps();
         let does = match &self.stage {
             Stage::Failed(Why::Setup) => Some((icon::SLIDERS, Page::Voice.name(), Order::Setting(Page::Voice, None))),
+            Stage::Speaking if !has_box => {
+                Some((icon::CHECK, if self.note { ATTACHES } else { FINISH }, Order::Voice(Wish::Finish)))
+            }
             _ if self.keeps() => {
                 Some((icon::AGAIN, if self.note { texts::RETRY } else { AGAIN }, Order::Voice(Wish::Again)))
             }
@@ -192,13 +210,16 @@ impl Dictation {
         let parts = [(speaks, 7.0 + GAP), (holds, CLOCK + GAP), (does.is_some(), SIDE + GAP), (!speaks, GAP)];
         let more: f32 = parts.iter().filter(|(on, _)| *on).map(|(_, wide)| wide).sum();
         let size = vec2(GAP + SIDE + 2.0 * GAP + WAVE.x + 2.0 * GAP + more, TALL);
-        let under = rect.bottom() + 8.0;
-        let y = if under + TALL < ui.clip_rect().bottom() { under } else { top - 8.0 - TALL };
-        let place = Rect::from_min_size(pos2(rect.right() - size.x, y), size);
+        let place = Rect::from_min_size(right - vec2(size.x, 0.0), size);
         let area = Area::new(Id::unique("dictation")).order(egui::Order::Foreground);
         area.fixed_pos(place.min).constrain(false).show(ui.ctx(), |ui| {
             ui.allocate_rect(place, Sense::click());
-            self.pill(ui, view.set, place, (holds, does), orders);
+            crate::web::spare(ui, place);
+            let group = self.pill(ui, view.set, place, (holds, does), orders);
+            // The box says it when it is there.
+            if !has_box && !self.is_busy() {
+                group.on_hover_text(self.state(view.set.words).0);
+            }
         });
     }
 
@@ -209,7 +230,7 @@ impl Dictation {
         place: Rect,
         (holds, does): (bool, Option<(char, Text, Order)>),
         orders: &mut Vec<Order>,
-    ) {
+    ) -> Response {
         let (theme, words, speaks) = (set.theme, set.words, self.stage == Stage::Speaking);
         let group = ui.interact(place, Id::unique("the dictation"), Sense::hover());
         group.widget_info(|| WidgetInfo::labeled(Role::Group, true, words.say(Page::Voice.name())));
@@ -254,5 +275,6 @@ impl Dictation {
                 orders.push(order);
             }
         }
+        group
     }
 }
