@@ -417,7 +417,7 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     // On the desk of another it is said without half of its answers: all of them are on the card.
     let mira = core.call::<Get>(json!({})).profiles.iter().find(|mochi| mochi.own.name == "Mira").unwrap().id;
     core.call::<PutOnDesk>(json!({ "agentId": mira, "watchThreadId": thread, "watched": true }));
-    window.press("Mira");
+    window.press("Mira, ");
     window.see("Actions of Mira");
     window.see("Take Help off its desk");
     assert!(window.harness.query_all_by_label_contains("Decline").next().is_none());
