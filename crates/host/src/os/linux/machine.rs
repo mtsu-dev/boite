@@ -7,7 +7,7 @@ use rustix::system::uname;
 use std::{
     collections::BTreeMap,
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 /// What the system calls itself. A phone has no such file: there it is the kernel.
