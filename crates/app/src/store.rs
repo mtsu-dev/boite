@@ -321,9 +321,23 @@ impl Store {
         })
     }
 
-    /// Whether a model has a star.
+    /// Whether a model has a star, directly or through an alias without a separate effort.
     pub fn favorite(&self, provider: &str, model: &str) -> bool {
-        self.favorites.iter().any(|star| star.provider_id.0 == provider && star.model.id.0 == model)
+        let models = self.provider(provider).map_or(&[][..], |agent| &agent.models);
+        self.favorites.iter().any(|star| {
+            if star.provider_id.0 != provider {
+                return false;
+            }
+            if star.model.id.0 == model {
+                return true;
+            }
+            let Some((resolved, alias)) = api::providers::resolve(models, &star.model.id.0) else {
+                return false;
+            };
+            let effort = alias.and_then(|alias| alias.effort.as_deref());
+            let default = resolved.effort.as_ref().and_then(|effort| effort.default.as_deref());
+            resolved.id == model && (effort.is_none() || effort == default)
+        })
     }
 
     /// The name of an agent, or what identifies it when it is gone.

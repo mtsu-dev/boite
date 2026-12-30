@@ -473,6 +473,7 @@ export class Store {
   probeModelEffort(...args: Parameters<Models['probeModelEffort']>) { return this.#ctx.models.probeModelEffort(...args); }
   isProbing(...args: Parameters<Models['isProbing']>) { return this.#ctx.models.isProbing(...args); }
   catalogHas(...args: Parameters<Models['catalogHas']>) { return this.#ctx.models.catalogHas(...args); }
+  catalogKnown(...args: Parameters<Models['catalogKnown']>) { return this.#ctx.models.catalogKnown(...args); }
   modelsPending(...args: Parameters<Models['modelsPending']>) { return this.#ctx.models.modelsPending(...args); }
   probeModels(...args: Parameters<Models['probeModels']>) { return this.#ctx.models.probeModels(...args); }
   lookModels(...args: Parameters<Models['lookModels']>) { return this.#ctx.models.lookModels(...args); }
