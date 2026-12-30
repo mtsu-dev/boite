@@ -54,7 +54,7 @@ impl Old {
         // One is found by its id. Of all of them, only those that kept something are opened.
         let by = if one.is_some() { "" } else { "INDEXED BY threads_placed" };
         let archived = format!(
-            "threads {by} WHERE archived AND EXISTS (SELECT 1 FROM checkpoints WHERE thread = threads.id)
+            "threads {by} WHERE archived AND id IN (SELECT thread FROM checkpoints)
                 AND coalesce(data ->> 'doneAt', data ->> 'archivedAt', data ->> 'updatedAt')"
         );
         let (days, rows) = match self {

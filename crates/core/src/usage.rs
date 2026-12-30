@@ -126,7 +126,7 @@ const PLACES: &str = "WITH RECURSIVE hidden (id) AS (
       SELECT id FROM threads INDEXED BY threads_placed WHERE private
       UNION SELECT threads.id FROM threads JOIN hidden ON parent = hidden.id)
     SELECT id, project, id IN hidden, 0 FROM threads INDEXED BY threads_placed
-    UNION ALL SELECT id, project, 0, 1 FROM shelved
+    UNION ALL SELECT id, project, 0, 1 FROM shelved INDEXED BY shelved_project
     UNION ALL SELECT id, data ->> 'projectId', coalesce(data ->> 'incognitoParent', 0), 1 FROM trash";
 
 /// The first and the last edge.

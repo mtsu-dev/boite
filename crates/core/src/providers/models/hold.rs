@@ -56,12 +56,14 @@ async fn hold_levels(app: &'static App, account: &Account, model: &str) -> Resul
 /// offer.
 async fn hold_older(app: &'static App, account: &Account, model: &str) -> Result<Option<Catalog>> {
     let _turn = app.providers.asking.lock(account.id).await;
-    let (kept, is_used) = app.read(|view| {
+    let (kept, is_wanted) = app.read(|view| {
+        let kept = Kept::of(view, account.id)?;
+        // This opens every conversation until it finds one.
         let sql = "SELECT 1 FROM threads WHERE data ->> 'accountId' = ?1 AND data ->> 'model' = ?2 LIMIT 1";
-        let used = view.one::<i64>(sql, (account.id, model))?;
-        Ok((Kept::of(view, account.id)?, used.is_some()))
+        let is_wanted = !kept.knows(model)? && view.one::<i64>(sql, (account.id, model))?.is_some();
+        Ok((kept, is_wanted))
     })?;
-    if !is_used || kept.knows(model)? {
+    if !is_wanted {
         return Ok(kept.catalog);
     }
     let listed = ask_on(app, account, model).await?;

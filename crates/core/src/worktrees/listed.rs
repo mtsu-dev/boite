@@ -119,7 +119,8 @@ fn parse(output: &[u8]) -> Vec<Listed> {
 pub(super) async fn holders(app: &'static App) -> Result<Vec<Holder>> {
     // A folder may be on a machine that is away, which takes long to tell. Neither a request nor the journal waits.
     spawn_blocking(move || {
-        let cwds = "SELECT data ->> 'cwd' FROM threads UNION SELECT data ->> 'cwd' FROM trash";
+        let cwds = "SELECT data ->> 'cwd' FROM threads INDEXED BY threads_folder
+                    UNION SELECT data ->> 'cwd' FROM trash INDEXED BY trash_folder";
         let cwds = app.read(|view| view.all(cwds, [], |row| row.get::<_, String>(0)))?;
         let folders = cwds.into_iter().map(|cwd| (cwd.clone(), key(cwd))).collect();
         app.read(|view| standing(view, folders))

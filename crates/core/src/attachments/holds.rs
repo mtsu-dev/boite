@@ -63,7 +63,8 @@ pub fn hold_all(tx: &mut Tx, name: &str, files: &HashSet<&str>) -> Result<()> {
 /// A conversation is gone for good, and what was named after it.
 pub fn forget_thread(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let files = all_held(tx, "name LIKE '%/' || ?1", [thread])?;
-    tx.execute("DELETE FROM holds WHERE name LIKE '%/' || ?1", [thread])?;
+    let named = "DELETE FROM holds WHERE rowid IN (SELECT rowid FROM holds WHERE name LIKE '%/' || ?1)";
+    tx.execute(named, [thread])?;
     let_go(tx, files)
 }
 

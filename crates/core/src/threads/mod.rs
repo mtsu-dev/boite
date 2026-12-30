@@ -132,7 +132,9 @@ fn rows(view: &View, filter: &str, params: impl Params) -> Result<Json<Vec<Threa
     Ok(Json::list(found))
 }
 
-const OF_ALL: &str = "WHERE ?1 IS NULL AND (?2 OR NOT archived) ORDER BY updated DESC, rowid DESC";
+const OF_ALL: &str = "ORDER BY updated DESC, rowid DESC";
+/// No archived one is opened.
+const OPEN: &str = "INDEXED BY threads_shown WHERE NOT archived ORDER BY updated DESC, rowid DESC";
 /// No conversation of another project is opened.
 const OF_ONE: &str = "WHERE project = ?1 AND (?2 OR NOT archived) ORDER BY updated DESC, rowid DESC";
 
@@ -141,7 +143,10 @@ const ARCHIVED: &str = "INDEXED BY threads_placed WHERE archived AND (?1 IS NULL
                         ORDER BY updated DESC, rowid DESC";
 
 fn list(view: &View, ListParams { project_id, include_archived }: ListParams) -> Result<Json<Vec<Thread>>> {
-    rows(view, if project_id.is_some() { OF_ONE } else { OF_ALL }, (project_id, include_archived))
+    match project_id {
+        Some(project) => rows(view, OF_ONE, (project, include_archived)),
+        None => rows(view, if include_archived { OF_ALL } else { OPEN }, ()),
+    }
 }
 
 /// The slash commands an agent said it has.

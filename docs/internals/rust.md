@@ -412,6 +412,13 @@ the document (`schema.sql`).
   way, the statement names the index (`INDEXED BY`) or has the small table come
   first (`CROSS JOIN`). `store/plan.rs` tells a test which rows a statement
   opens.
+- A debug build holds to that (`store/walks.rs`): it reads the plan of each
+  statement the first time it is asked for, and refuses one that walks a large
+  table with no index, or along one that has nothing of what the condition asks
+  of `data`, with the statement and its place in the code. The tests
+  run that build, and one whose core said so fails. A new table that grows with
+  use goes in its list. What has to read all of a table is named there with the
+  reason. A build for people has none of it.
 - One connection hears its answers in the order it asked, and they are not
   compressed. The list of conversations is the longest thing a client asks as it
   starts, so it begins with a page of 256 rows (`threads/listed.rs`): the

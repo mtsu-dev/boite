@@ -49,7 +49,11 @@ impl Drop for Story {
         if thread::panicking() {
             print!("{}", last(&self.file));
         }
+        // What a core does by itself fails without a word to the test.
+        let said = String::from_utf8_lossy(&fs::read(&self.file).unwrap_or_default()).into_owned();
         let _ = fs::remove_file(&self.file);
+        let walk = said.lines().find(|line| line.contains(": walks a large table: "));
+        assert!(walk.is_none() || thread::panicking(), "crates/core/src/store/walks.rs: {}", walk.unwrap_or_default());
     }
 }
 

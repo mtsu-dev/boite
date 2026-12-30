@@ -118,7 +118,8 @@ fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
 pub fn archived(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Archived>> {
     let own = view.get::<Thread>(thread_id)?;
     let mut found = vec![];
-    for thread in view.rows::<Thread>("WHERE archived AND parent IS NULL ORDER BY updated DESC", [])? {
+    let all = "INDEXED BY threads_placed WHERE archived AND parent IS NULL ORDER BY updated DESC";
+    for thread in view.rows::<Thread>(all, [])? {
         if !may_reopen(view, &own, &thread)? {
             continue;
         }
