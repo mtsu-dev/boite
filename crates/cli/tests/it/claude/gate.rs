@@ -179,28 +179,31 @@ async fn a_turn_ends_before_its_copy_is_made() {
     slow.core.stop().await;
 }
 
-/// The turn that goes on as the core starts has one copy: another would have what its calls did since.
+/// The turn that begins as the core starts has one copy: another would have what its calls did since.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn a_turn_that_goes_on_after_a_power_cut_goes_back_whole() {
+async fn a_turn_that_begins_after_a_power_cut_goes_back_whole() {
     let script =
         [vec![Say::Wait(Duration::from_secs(60))], vec![bash("echo two > made.txt")], vec![Say::Text("Done.")]];
     let Some(slow) = slow(script).await else { return };
-    slow.core.prompt(slow.thread, "make a file").await;
+    slow.core.prompt(slow.thread, "take your time").await;
+    slow.core.queue_up(slow.thread, "make a file").await;
     soon("the model has the prompt", async || slow.stage.asked().len() > 1).await;
     let copies = "SELECT count(*) FROM checkpoints";
     let is_copied = async || slow.folder.journal().query_row(copies, [], |row| row.get::<_, u32>(0)).unwrap() > 1;
     soon("its files are copied", is_copied).await;
     slow.core.crash().await;
     Core::fell(&slow.folder);
-    // The first copy is of what the turn left, the second is for the one that goes on.
-    fs::write(slow.folder.path().join("counted"), "").unwrap();
+    // The first copy is of what the turn left, the second is for the one that waited.
+    let counted = slow.folder.path().join("counted");
+    fs::write(&counted, "").unwrap();
     let core = Core::start_with(&slow.folder, env(&slow.folder, &slow.stage, "")).await;
     let made = slow.project.join("made.txt");
     let slow = Slow { core, ..slow };
     soon("the file is made", async || made.exists()).await;
     slow.core.rests(slow.thread).await;
-    assert_eq!(slow.back(1).await, 1);
+    fs::remove_file(counted).unwrap();
+    assert_eq!(slow.back(2).await, 1);
     assert!(!made.exists(), "the copy was made after the call");
     slow.core.stop().await;
 }

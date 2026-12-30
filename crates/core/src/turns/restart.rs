@@ -100,7 +100,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         Ok((told, old))
     })?;
     expect(app)?;
-    let left = app.read(unready)?;
+    let left = app.read(|view| unready(view))?;
     let mut survivors: HashMap<_, _> = survivors.into_iter().map(|status| (status.child, status)).collect();
     let rows = app.read(|view| {
         view.all("SELECT id, data FROM runs", [], |row| Ok((row.get::<_, ThreadId>(0)?, row.get::<_, String>(1)?)))
