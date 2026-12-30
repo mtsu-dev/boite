@@ -77,6 +77,8 @@ export class PushStream {
   #output: Picture[] = [];
   #take: ((picture: Picture) => void) | null = null;
   #options: PushOptions;
+  /** The width asked for before, when it was smaller, until a picture has the new one. */
+  #least: number;
   /** When the viewer last scrolled the page: only then are pictures sent smaller. */
   scrolledAt = 0;
   #drivenAt = -Infinity;
@@ -84,6 +86,7 @@ export class PushStream {
 
   constructor(private cdp: StreamCdp, private targetId: string, options: PushOptions, private capture: Capture) {
     this.#options = { ...options };
+    this.#least = options.maxWidth;
   }
 
   /** Attaches the session and starts the screencast; a page at rest draws nothing for it, so a still comes first. */
@@ -169,8 +172,12 @@ export class PushStream {
     (this.#settle as { unref?: () => void }).unref?.();
     let acked = false;
     const jpeg = Buffer.from(frame.data, 'base64');
+    const { maxWidth } = this.#options, full = screencastSurface(frame, jpeg, maxWidth);
+    if (full?.width === (frame.metadata as { deviceWidth?: number } | undefined)?.deviceWidth) this.#least = maxWidth;
+    // One of a movement, or shrunk into a window not much smaller: it does until the still.
+    else if (!repeat && !this.#motion) this.refresh();
     this.#push({
-      surface: screencastSurface(frame, jpeg, this.#options.maxWidth * motionScale(this.#options.maxWidth)),
+      surface: screencastSurface(frame, jpeg, this.#least * motionScale(this.#least), MAX_HEIGHT * motionScale(maxWidth)),
       jpeg,
       ack: () => {
         if (acked) return;
@@ -256,6 +263,7 @@ export class PushStream {
   resize(maxWidth: number): void {
     if (this.closed || maxWidth === this.#options.maxWidth) return;
     this.#options.maxWidth = maxWidth;
+    this.#least = Math.min(this.#least, maxWidth);
     void this.#startScreencast(this.#scale);
     this.refresh();
   }

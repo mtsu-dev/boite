@@ -1204,10 +1204,12 @@ size while the page still reports the fitted or pinned dimensions. The core
 checks the screencast surface against the tab's viewport before delivering
 a picture. Chromium announces the surface it has when the picture leaves, which
 on a busy machine is not always the one it was drawn on, so a picture of other
-proportions than its announced surface is a mismatch too. So is one narrower
-than both the page and the width asked for: Chromium shrinks the page into the
-window it had, 111 by 200 pixels for a page of 780 by 1400 asked for at 390.
-`Picture::is_of` does the same in the Rust core (`crates/browser/src/screen.rs`).
+proportions than its announced surface is a mismatch too. So is one smaller
+than the pictures of a scrolled page: Chromium shrinks the page into the window
+it had, 111 by 200 pixels for a page of 780 by 1400 asked for at 390. One in
+between, for a viewer wider than 960 pixels, is shown and the page is drawn
+again. `Picture::is_of` does the same in the Rust core
+(`crates/browser/src/screen.rs`).
 For stills it uses
 the JPEG dimensions before shrinking, divided by the rendering scale. Viewers
 drop mismatches and share a screen turn to reapply the current viewport. A pull

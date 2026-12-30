@@ -121,6 +121,40 @@ test('wide pictures come at half size and lighter while the viewer scrolls, and 
   stream.close();
 });
 
+test('a picture smaller than the page asked for is refused, unless the page scrolls or the viewer just grew', async () => {
+  const chromium = fakeCdp(), taken: Picture[] = [];
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 1920, quality: 70 }, run => run());
+  stream.attach(picture => { taken.push(picture); picture.ack(); });
+  const draw = (width: number, height: number, deviceWidth: number, deviceHeight: number) => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]);
+    chromium.draw({ data: jpeg.toString('base64'), metadata: { deviceWidth, deviceHeight } });
+    return taken.at(-1)!.surface!.width === deviceWidth;
+  };
+  try {
+    await stream.start();
+    expect(draw(1920, 1080, 1920, 1080)).toBe(true);
+    expect(draw(300, 169, 1920, 1080)).toBe(false);
+    // A tall page in motion is as high as its pictures may be then.
+    expect(draw(897, 2160, 1080, 2600)).toBe(true);
+    // Not much smaller: shown, and a page at rest is shown whole after it.
+    await Bun.sleep(SCREENCAST_SETTLE_MS + 400);
+    const stills = chromium.of('Page.captureScreenshot').length;
+    expect(draw(1268, 713, 1920, 1080)).toBe(true);
+    await Bun.sleep(400);
+    expect(chromium.of('Page.captureScreenshot')).toHaveLength(stills + 1);
+    // Chromium rounds the height of a wide page, then its width to it.
+    stream.resize(950);
+    expect(draw(947, 148, 1920, 300)).toBe(true);
+    stream.resize(600);
+    expect(draw(600, 338, 1920, 1080)).toBe(true);
+    // One was on its way when the viewer grew; none is once a picture has the new width.
+    stream.resize(900);
+    expect(draw(600, 337, 1920, 1080)).toBe(true);
+    expect(draw(900, 506, 1920, 1080)).toBe(true);
+    expect(draw(600, 338, 1920, 1080)).toBe(false);
+  } finally { stream.close(); }
+});
+
 test('a page shown no wider than a panel scrolls in whole pictures', async () => {
   expect(motionScale(SCREENCAST_MOTION_MIN_WIDTH)).toBe(1);
   expect(motionScale(SCREENCAST_MOTION_MIN_WIDTH * 1.5)).toBeCloseTo(2 / 3);
