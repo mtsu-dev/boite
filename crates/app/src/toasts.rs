@@ -6,14 +6,13 @@ pub mod memory;
 pub mod nowhere;
 
 use crate::{
-    app::{Order, Shown, View},
+    app::{Order, Seat, Shown, View},
     form::{button, button_wide},
     lit,
     motion::{self, Comes},
     pages::Page,
     people,
     sheet::{IS_COPIED, Look, Setter, icon_button},
-    store::Store,
     texts::{CLOSE, COPY_PATH, ERROR, FAILED, OPEN_CONVERSATION, SEE, Text},
     theme::{CONTROL_HEAD, Face, RADIUS_LG, TEXT_META, TITLEBAR, Theme, icon},
     tip,
@@ -36,11 +35,11 @@ const KEPT: usize = 20;
 /// How long the failure of a subagent stays: its row says it too.
 const BRIEF: f64 = 5.0;
 
-/// Something that went wrong, or the conversation whose turn did.
+/// Something that went wrong, or the conversation whose turn did, with the machine it is on.
 #[derive(Clone, Debug, PartialEq)]
 struct Problem {
     said: String,
-    thread: Option<ThreadId>,
+    thread: Option<(Seat, ThreadId)>,
 }
 
 /// What went wrong and was not put away yet, the last at the end.
@@ -59,12 +58,12 @@ impl Problems {
     }
 
     /// A turn of this conversation failed. The conversation says why.
-    pub fn failed(&mut self, thread: ThreadId, title: String) {
+    pub fn failed(&mut self, thread: (Seat, ThreadId), title: String) {
         self.add(Problem { said: title, thread: Some(thread) });
     }
 
     /// A person has this conversation in front of them.
-    pub fn seen(&mut self, thread: ThreadId) {
+    pub fn seen(&mut self, thread: (Seat, ThreadId)) {
         self.0.retain(|problem| problem.thread != Some(thread));
     }
 
@@ -154,11 +153,11 @@ impl Toasts {
                 short: problem.thread.is_some(),
             };
             match (self.shows(ui, set, &card, &mut top), problem.thread) {
-                (Some(Pressed::Act), Some(thread)) => {
-                    orders.extend([Order::Dismiss, Order::Show(Shown::Thread(thread))]);
+                (Some(Pressed::Act), Some((seat, thread))) => {
+                    orders.extend([Order::Dismiss, Order::Show(Shown::Thread(thread)).on(seat)]);
                 }
                 (Some(_), _) => orders.push(Order::Dismiss),
-                (None, _) if self.is_over(ui, store, problem) => orders.push(Order::Dismiss),
+                (None, _) if self.is_over(ui, view, problem) => orders.push(Order::Dismiss),
                 (None, _) => {}
             }
         }
@@ -281,11 +280,12 @@ impl Toasts {
     }
 
     /// Whether this is the failure of a subagent that was there long enough.
-    fn is_over(&mut self, ui: &Ui, store: &Store, problem: &Problem) -> bool {
-        let of_crew = |id: &ThreadId| store.thread(*id).is_some_and(|thread| thread.parent_thread_id.is_some());
-        let Some(thread) = problem.thread.filter(of_crew) else {
-            return false;
+    fn is_over(&mut self, ui: &Ui, view: &View, problem: &Problem) -> bool {
+        let of_crew = |(seat, id): &(Seat, ThreadId)| {
+            let thread = view.machines.store(*seat).and_then(|store| store.thread(*id));
+            thread.is_some_and(|thread| thread.parent_thread_id.is_some())
         };
+        let Some((_, thread)) = problem.thread.filter(of_crew) else { return false };
         let now = ui.input(|input| input.time);
         let since = self.brief.filter(|(of, _)| *of == thread).map_or(now, |(_, since)| since);
         self.brief = Some((thread, since));

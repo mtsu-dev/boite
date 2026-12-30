@@ -161,6 +161,11 @@ impl App {
         once((&self.link, &self.store)).chain(sides).filter(|(_, store)| store.connected)
     }
 
+    /// The way to those of them that are not in front.
+    pub(super) fn beside(&self) -> impl Iterator<Item = &Link> {
+        self.hub.sides.iter().filter(|side| side.store.connected).map(|side| &side.link)
+    }
+
     /// Does the same for all of them, the one in front first.
     pub(super) fn each(&mut self, mut act: impl FnMut(&mut Self)) {
         act(self);
@@ -410,6 +415,16 @@ impl App {
         self.face(seat);
         self.go(to);
         self.land();
+    }
+
+    /// The machine that has it: the one in front, unless it does not know this conversation and another one does. What
+    /// names a conversation may have come from any of them.
+    pub(super) fn holder(&self, to: Shown) -> Seat {
+        let elsewhere = |thread| {
+            let has = |store: &Store| store.thread(thread).is_some();
+            if has(&self.store) { None } else { self.hub.sides.iter().find(|side| has(&side.store)) }
+        };
+        to.thread().and_then(elsewhere).map_or(self.hub.seat, |side| side.seat)
     }
 
     pub(super) fn visit(&mut self, to: Shown) {

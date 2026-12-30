@@ -171,7 +171,8 @@ impl App {
         });
     }
 
-    pub(super) fn open(&self, thread_id: ThreadId, previous: Option<ThreadId>) {
+    pub(super) fn open(&mut self, thread_id: ThreadId, previous: Option<ThreadId>) {
+        self.timeline.refused = None;
         let previous = previous.map(|thread| SomeId(thread.to_string()));
         let params = threads::GetParams {
             limit: Some(PAGE),
@@ -183,8 +184,10 @@ impl App {
         self.link.try_ask::<threads::Get>(params, move |answer| match answer {
             // The person did not ask for it: the window goes elsewhere.
             Err(problem) if returns && problem.code == code::NOT_FOUND => News::ThreadGone(thread_id, false),
-            answer => News::unless_cut(answer, |answer| {
-                News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot))))
+            answer => News::unless_cut(answer, |answer| match answer.map(|snapshot| snapshot.read()) {
+                Ok(Ok(snapshot)) => News::Opened(Box::new(Conversation::from(snapshot))),
+                Ok(Err(unread)) => News::NotOpened(thread_id, unread.to_string().into()),
+                Err(problem) => News::NotOpened(thread_id, problem.into()),
             }),
         });
         self.requests();
@@ -197,10 +200,12 @@ impl App {
         });
     }
 
-    /// Asks who works for a conversation.
+    /// Asks who works for a conversation. One that is not there is told where it would show.
     pub(super) fn team(&self, thread_id: ThreadId) {
-        self.link
-            .show::<team::Get>(threads::ThreadParams { thread_id }, move |team| News::Team(thread_id, Box::new(team)));
+        self.link.try_ask::<team::Get>(threads::ThreadParams { thread_id }, move |team| match team {
+            Err(problem) if problem.code == code::NOT_FOUND => News::Done,
+            team => News::unless_cut(team, |team| News::or_refused(team, |team| News::Team(thread_id, Box::new(team)))),
+        });
     }
 
     /// Asks which workflows a conversation started. Those that are known stay when it cannot be read.

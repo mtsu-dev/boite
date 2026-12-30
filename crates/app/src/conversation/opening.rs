@@ -1,21 +1,77 @@
-//! A conversation on its way: the outline of one, for the page not to look empty.
+//! A conversation on its way: the outline of one, for the page not to look empty, or why it does not come.
 
 use super::{Timeline, goes, wide};
 use crate::{
     app::{Order, Shown},
+    form::{CONTROL, button, button_wide},
     motion::{Arrival, arrive},
     said,
-    sheet::{Setter, meta},
+    sheet::{Look, Setter, meta},
     store::Store,
-    texts::Text,
-    theme::{RADIUS_BUBBLE, Theme},
+    texts::{RETRY, Text},
+    theme::{Face, RADIUS_BUBBLE, TEXT_BODY, Theme},
+    words::Words,
 };
-use api::ThreadId;
+use api::{Problem, ThreadId, code};
 use egui::{Id, Rect, Role, Sense, Ui, WidgetInfo, accesskit::Live, pos2, vec2};
 
 const OPENING: Text = Text("Loading the conversation", "Chargement de la conversation");
+const NOT_OPENED: Text = Text("This conversation did not open", "Cette conversation ne s'est pas ouverte");
+const NOT_THERE: Text = Text("It is no longer on this machine.", "Elle n'est plus sur cette machine.");
 /// One that comes sooner shows no outline, in seconds.
 const QUIET: f64 = 0.2;
+/// How wide the words are that say why it does not come.
+const WHY: f32 = 420.0;
+
+/// Why a conversation could not be read, in the words of its machine. Nothing when it is not there.
+pub struct NotOpened(Option<String>);
+
+impl From<Problem> for NotOpened {
+    fn from(problem: Problem) -> Self {
+        Self((problem.code != code::NOT_FOUND).then_some(problem.message))
+    }
+}
+
+impl From<String> for NotOpened {
+    fn from(why: String) -> Self {
+        Self(Some(why))
+    }
+}
+
+impl NotOpened {
+    pub const fn is_gone(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub fn said(self, words: &Words) -> String {
+        self.0.unwrap_or_else(|| words.say(NOT_THERE).into())
+    }
+
+    /// Says it where the conversation would be, with a way to ask once more.
+    fn show(&self, ui: &Ui, set: &Setter, thread: ThreadId, orders: &mut Vec<Order>) {
+        let (theme, view) = (set.theme, ui.max_rect());
+        let why = self.0.as_deref().unwrap_or_else(|| set.words.say(NOT_THERE));
+        let title = Theme::text(Face::Title, TEXT_BODY, theme.foreground);
+        let title = set.line(set.words.say(NOT_OPENED), title, view.width() - 48.0);
+        let said = set.text(why, Theme::text(Face::Text, TEXT_BODY, theme.muted), (view.width() - 48.0).min(WHY));
+        let again = set.words.say(RETRY);
+        let tall = title.size().y + 6.0 + said.size().y + 16.0 + CONTROL;
+        let mut top = view.center().y - tall / 2.0;
+        for (what, line, under) in [("title", title, 6.0), ("why", said, 16.0)] {
+            let place = Rect::from_center_size(pos2(view.center().x, top + line.size().y / 2.0), line.size());
+            let told = ui.interact(place, Id::unique(("not opened", what)), Sense::hover());
+            told.widget_info(|| WidgetInfo::labeled(Role::Label, true, line.text()));
+            ui.ctx().accesskit_node_builder(told.id, |node| node.set_live(Live::Polite));
+            top = place.bottom() + under;
+            ui.painter().galley(place.min, line, theme.foreground);
+        }
+        let place = vec2(button_wide(set, again), CONTROL);
+        let place = Rect::from_center_size(pos2(view.center().x, top + CONTROL / 2.0), place);
+        if button(ui, set, place, (again, again), Look::Outline) {
+            orders.push(Order::Reopen(thread));
+        }
+    }
+}
 
 impl Timeline {
     /// Draws it once it was waited for long enough. What the person just sent there is known already, and what begins with
@@ -30,6 +86,9 @@ impl Timeline {
             return arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, since, || sheet.draw(ui, id, at, orders));
         }
         let Some(thread) = shown.thread() else { return };
+        if let Some((_, why)) = self.refused.as_ref().filter(|(of, _)| *of == thread) {
+            return why.show(ui, set, thread, orders);
+        }
         let now = ui.input(|input| input.time);
         let since = self.since(thread, now);
         if now - since < QUIET {
