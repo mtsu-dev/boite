@@ -42,7 +42,7 @@ const GOES: f64 = 3.0;
 /// or a key for what they put away.
 #[derive(Default)]
 pub(super) struct Acts {
-    open: [usize; 9],
+    open: [usize; 10],
     folds: f64,
     presses: f64,
     goes: f64,
@@ -73,7 +73,8 @@ impl Sidebar {
             ui.input(|input| (input.time, input.events.iter().any(is_press), input.events.iter().any(is_key)));
         let kept = &self.kept;
         let (shut, all) = (usize::from(kept.mochis_shut), usize::from(self.mochis.all));
-        let kept = [kept.folded.len(), kept.shut.len(), kept.working.len(), shut, all];
+        let mochis = kept.mochis_open.len();
+        let kept = [kept.folded.len(), kept.shut.len(), kept.working.len(), shut, all, mochis];
         let open = [self.whole.len(), self.parts.len(), self.crews.len(), self.open.len()];
         let open = std::array::from_fn(|nth| kept.iter().chain(&open).copied().nth(nth).unwrap_or_default());
         if self.acts.open != open {

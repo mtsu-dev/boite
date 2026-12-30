@@ -40,7 +40,8 @@ export function reachable(element: HTMLElement | null | undefined): HTMLElement 
 function landing(region: Exclude<Region, 'composer'>, root: HTMLElement): HTMLElement | null {
   switch (region) {
     case 'sidebar': {
-      return first(root, '[data-testid=thread-row][aria-current=page]') ?? first(root, '[data-testid=thread-row], [data-testid=project-row]');
+      return first(root, '[data-testid=thread-row][aria-current=page]') ?? first(root, '[data-testid=sidebar-mochi-stack].lit')
+        ?? first(root, '[data-testid=thread-row], [data-testid=project-row]');
     }
     case 'conversation':
       return reachable([...root.querySelectorAll<HTMLElement>('[data-testid=message]')].at(-1) ?? root.querySelector<HTMLElement>('[data-testid=timeline]'));

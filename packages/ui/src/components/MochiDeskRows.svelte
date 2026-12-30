@@ -10,8 +10,8 @@
 
   /**
    * The threads a mochi still handles, under its card in the sidebar's Mochis category (lib/sidebar-mochis.ts
-   * `deskInHand`, first launched first; lib/mochi-desk.ts `deskThreads` finds each on its machine): a project card's
-   * rows, the project's name on the line under the title, the machine's too once several are connected. They stay in
+   * `deskInHand`; lib/mochi-desk.ts `deskThreads` finds each on its machine, the ones that need the user first, then the
+   * ones at work): a project card's rows, the project's name on the line under the title, the machine's too once several are connected. They stay in
    * their project's card as well, with the mochi's mention (`DESK_UNDER_MOCHI`). A thread of another machine of the
    * group lists once this client reaches that machine and holds its row; a thread no store holds yet lists nothing.
    */
