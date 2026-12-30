@@ -3,11 +3,13 @@
 use super::{CHECKOUT, removal::SAVED};
 use crate::{
     error::{Result, refuse},
+    files,
     git::{Git, records},
 };
 use host::task::spawn_blocking;
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     fs::{self, Metadata},
     io,
     path::{Path, PathBuf},
@@ -15,7 +17,17 @@ use std::{
 };
 
 /// More files than this in what git ignores are not searched for another repository.
-const SEARCHED: usize = 200_000;
+pub(super) const SEARCHED: usize = 200_000;
+
+/// What a search for another repository inside a folder found.
+#[derive(Debug, PartialEq)]
+pub(super) enum Inside {
+    None,
+    /// The `.git` marker of another worktree or repository.
+    Repository(PathBuf),
+    /// Too many entries to check all of them.
+    TooMany,
+}
 
 /// Empties a worktree that was moved aside down to what ties it to the repository, if git has all that is in it.
 pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, began: bool) -> Result<()> {
@@ -42,9 +54,15 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
     spawn_blocking(move || {
         let mut room = SEARCHED;
         for name in &left.ignored {
-            if let Some(found) = repository_in(&folder.join(name), &mut room)? {
-                let found = found.strip_prefix(&folder).unwrap_or(&found).display();
-                refuse!("the ignored folder {name} holds a git repository ({found})");
+            match repository_in(&files::plain(&folder.join(name)), &mut room)? {
+                Inside::None => {}
+                Inside::Repository(found) => {
+                    let found = found.strip_prefix(&folder).unwrap_or(&found).display();
+                    refuse!("the ignored folder {name} holds a git repository ({found})");
+                }
+                Inside::TooMany => {
+                    refuse!("its ignored files are too many to check for a repository inside them (over {SEARCHED})");
+                }
             }
         }
         for name in &left.ignored {
@@ -139,8 +157,8 @@ fn drop_all(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Another repository in a folder that git ignores: that is somebody's work.
-fn repository_in(folder: &Path, room: &mut usize) -> Result<Option<PathBuf>> {
+/// Another repository in a folder that git ignores or leaves untracked: that is somebody's work.
+pub(super) fn repository_in(folder: &Path, room: &mut usize) -> Result<Inside> {
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
         if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
@@ -149,18 +167,22 @@ fn repository_in(folder: &Path, room: &mut usize) -> Result<Option<PathBuf>> {
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
             let Some(left) = room.checked_sub(1) else {
-                refuse!("its ignored files are too many to check for a repository inside them (over {SEARCHED})");
+                return Ok(Inside::TooMany);
             };
             *room = left;
-            if entry.file_name() == ".git" {
-                return Ok(Some(entry.path()));
+            if is_git_marker(&entry.file_name()) {
+                return Ok(Inside::Repository(entry.path()));
             }
-            if entry.file_type()?.is_dir() && entry.file_name() != "node_modules" {
+            if entry.file_type()?.is_dir() {
                 folders.push(entry.path());
             }
         }
     }
-    Ok(None)
+    Ok(Inside::None)
+}
+
+fn is_git_marker(name: &OsStr) -> bool {
+    name == ".git" || cfg!(any(windows, target_os = "macos")) && name.eq_ignore_ascii_case(".git")
 }
 
 /// What a worktree has that its commit has not.

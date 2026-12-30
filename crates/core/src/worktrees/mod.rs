@@ -26,6 +26,7 @@ pub use undo::{is_part, undo};
 use crate::{
     App, checkpoints,
     error::{Error, Result, log, refuse},
+    files,
     git::Git,
     router::{Ctx, Routes},
     settings::settings,
@@ -43,6 +44,8 @@ use api::{
         Cleanup, CleanupParams, List, RecoverFolder, Recoveries, Recovery, Remove, RemoveParams, Removed, Report,
     },
 };
+use emptied::{Inside, Leftovers};
+use host::task::spawn_blocking;
 use listed::{Listed, key};
 use parking_lot::Mutex;
 use removal::{Branch, Settled};
@@ -158,10 +161,33 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     }
     let _leaving = removal::Leaving::new(app, &one.key);
     vacant(app, &project, one, &[]).await?;
+    if let Some(other) = nested_worktree(one, &all) {
+        refuse_nested(&project, one, &other.path)?;
+    }
     checkpoints::settle(app, Path::new(&one.path)).await?;
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let missing = !Path::new(&one.path).is_dir();
-    let dirty = !missing && Git::at(&one.path).is_dirty().await?;
+    let left = if missing { Leftovers::default() } else { Leftovers::of(&Git::at(&one.path)).await? };
+    if !missing {
+        match nested_repository(&one.path, &left).await? {
+            Inside::None => {}
+            Inside::Repository(found) => refuse_nested(&project, one, &found.to_string_lossy())?,
+            Inside::TooMany => refuse!(
+                {
+                    "says": "worktree-many-files",
+                    "path": one.path,
+                    "max": emptied::SEARCHED,
+                    "projectId": project.id,
+                    "field": "path",
+                    "expected": "a worktree whose ignored and untracked folders can be checked"
+                },
+                "{} has over {} ignored or untracked files, too many to check for another repository inside it. Check it and remove it by hand.",
+                one.path,
+                emptied::SEARCHED
+            ),
+        }
+    }
+    let dirty = !left.changed.is_empty() || !left.untracked.is_empty();
     let unmerged = listed::is_unmerged(&git, one).await?;
     if !force && (dirty || unmerged) {
         let why = [
@@ -195,6 +221,49 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
         None => false,
     };
     Ok(Removed { ok: true, branch_deleted })
+}
+
+/// Another worktree of the repository that sits inside `one`.
+fn nested_worktree<'a>(one: &Listed, all: &'a [Listed]) -> Option<&'a Listed> {
+    all.iter().find(|other| other.key != one.key && other.key.starts_with(&one.key))
+}
+
+/// Another git repository or worktree sitting in an ignored or untracked folder of `folder`.
+async fn nested_repository(folder: &str, left: &Leftovers) -> Result<Inside> {
+    let names: Vec<String> = left.ignored.iter().chain(&left.untracked).cloned().collect();
+    if names.is_empty() {
+        return Ok(Inside::None);
+    }
+    let root = PathBuf::from(folder);
+    spawn_blocking(move || {
+        let mut room = emptied::SEARCHED;
+        for name in names {
+            match emptied::repository_in(&files::plain(&root.join(name)), &mut room)? {
+                Inside::None => {}
+                Inside::Repository(marker) => {
+                    return Ok(Inside::Repository(marker.parent().unwrap_or(&marker).into()));
+                }
+                Inside::TooMany => return Ok(Inside::TooMany),
+            }
+        }
+        Ok(Inside::None)
+    })
+    .await?
+}
+
+fn refuse_nested(project: &Project, one: &Listed, nested: &str) -> Result<()> {
+    refuse!(
+        {
+            "says": "worktree-nested",
+            "path": one.path,
+            "nested": nested,
+            "projectId": project.id,
+            "field": "path",
+            "expected": "a worktree with no other worktree or repository inside it"
+        },
+        "{} contains another worktree or repository ({nested}). Remove or move it first.",
+        one.path
+    );
 }
 
 /// Commits everything that a removal by force would lose where only [`recoveries`] shows it.
@@ -277,4 +346,48 @@ pub async fn leave(app: &'static App, thread: &Thread) -> Result<Left> {
         Err(error) => log!(Info, "kept the worktree {}: {}", one.path, error.problem().message),
     }
     Ok(Left::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn listed(path: &str) -> Listed {
+        Listed { path: path.into(), key: PathBuf::from(path), head: None, branch: None, locked: None, is_main: false }
+    }
+
+    #[test]
+    fn nested_worktree_matches_only_children_not_siblings() {
+        let outer = listed("/w/outer");
+        let sibling = listed("/w/outer-more");
+        let inner = listed("/w/outer/cache/inner");
+        assert_eq!(nested_worktree(&outer, &[outer.clone(), sibling.clone()]), None);
+        assert_eq!(nested_worktree(&outer, &[outer.clone(), sibling, inner.clone()]), Some(&inner));
+    }
+
+    #[test]
+    fn repository_in_finds_nested_git_and_stops_at_links_or_budget() {
+        let base = std::env::temp_dir().join(format!("boite-nested-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let external = base.join("external");
+        fs::create_dir_all(external.join(".git")).unwrap();
+        let linked = base.join("link");
+        host::link_folder(&external, &linked).unwrap();
+        let mut room = 100;
+        let with_slash = files::plain(&PathBuf::from(format!("{}/", linked.display())));
+        assert_eq!(emptied::repository_in(&with_slash, &mut room).unwrap(), Inside::None);
+
+        let inside = base.join("cache").join("node_modules").join("inner");
+        fs::create_dir_all(inside.join(".git")).unwrap();
+        let mut room = 100;
+        assert_eq!(
+            emptied::repository_in(&base.join("cache"), &mut room).unwrap(),
+            Inside::Repository(inside.join(".git"))
+        );
+
+        let mut tiny = 1;
+        assert_eq!(emptied::repository_in(&base.join("cache"), &mut tiny).unwrap(), Inside::TooMany);
+        let _ = fs::remove_dir_all(&base);
+    }
 }

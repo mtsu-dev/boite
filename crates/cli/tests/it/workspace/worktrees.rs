@@ -287,6 +287,84 @@ async fn a_branch_that_only_the_remote_has_starts_where_it_is_there() {
 }
 
 #[tokio::test]
+async fn manual_removal_keeps_an_ignored_worktree() {
+    nested_removal(true).await;
+}
+
+#[tokio::test]
+async fn manual_removal_keeps_an_independent_repository() {
+    nested_removal(false).await;
+}
+
+async fn nested_removal(linked: bool) {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".git/info/exclude", "/cache/\n");
+    git(&path, &["worktree", "add", "-b", "outer", "../Outer"]);
+    let outer = folder.path().join("Outer");
+    let inner = outer.join("cache").join("node_modules").join("inner");
+    if linked {
+        git(&path, &["worktree", "add", "-b", "inner", inner.to_str().unwrap()]);
+    } else {
+        git(&path, &["init", "-q", inner.to_str().unwrap()]);
+    }
+    write(&inner, "notes", "only copy");
+    assert_eq!(git(&outer, &["status", "--porcelain"]), "");
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let alias = folder.path().join("alias");
+    host::link_folder(&outer, &alias).unwrap();
+    let targets = if cfg!(windows) {
+        vec![outer.with_file_name("outer").to_string_lossy().replace('\\', "/"), alias.display().to_string()]
+    } else {
+        vec![alias.display().to_string()]
+    };
+    for target in &targets {
+        for force in [!linked, linked] {
+            let removal = json!({ "projectId": project.id, "path": target, "force": force });
+            let result = core.attempt::<worktrees::Remove>(removal).await;
+            assert!(inner.join("notes").exists(), "lost the only copy (force={force})");
+            let problem = result.expect_err("removal must be refused");
+            assert!(problem.message.contains(inner.to_str().unwrap()), "{}", problem.message);
+            let data = problem.data.unwrap();
+            assert_eq!(data["says"], "worktree-nested");
+            assert_eq!(data["nested"], json!(inner));
+        }
+    }
+    if !linked {
+        host::remove_folder(&outer.join("cache")).unwrap();
+        let untracked = outer.join("sub").join("nested");
+        git(&path, &["init", "-q", untracked.to_str().unwrap()]);
+        write(&untracked, "notes", "only copy");
+        let removal = json!({ "projectId": project.id, "path": targets[0], "force": true });
+        let problem = core.refused::<worktrees::Remove>(removal).await;
+        assert!(untracked.join("notes").exists(), "lost untracked repository under force");
+        assert_eq!(problem.data.unwrap()["nested"], json!(untracked));
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn manual_removal_leaves_a_linked_sibling_alone() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".git/info/exclude", "/cache/\n");
+    git(&path, &["worktree", "add", "-b", "outer", "../outer"]);
+    git(&path, &["worktree", "add", "-b", "other", "../outer-more"]);
+    let outer = folder.path().join("outer");
+    let other = folder.path().join("outer-more");
+    write(&other, "notes", "only copy");
+    fs::create_dir(outer.join("cache")).unwrap();
+    host::link_folder(&other, &outer.join("cache/link")).unwrap();
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": outer })).await;
+    assert!(!outer.exists());
+    assert_eq!(fs::read_to_string(other.join("notes")).unwrap(), "only copy");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn new_files_count_whatever_git_was_told_to_say_of_them() {
     let folder = Folder::new();
     let path = repository(&folder);

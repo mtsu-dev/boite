@@ -389,6 +389,10 @@ export const fr: Translation = {
     'project-folder': "Le dossier {folder} du projet {name} n'existe pas.",
     'worktree-gone': "{path} n'est plus un worktree de ce projet.",
     'worktree-main': '{path} est le dossier du projet lui-même, pas un worktree à supprimer.',
+    'worktree-nested':
+      "{path} contient un autre worktree ou dépôt ({nested}). Supprimez-le ou déplacez-le d'abord.",
+    'worktree-many-files':
+      '{path} contient plus de {max} fichiers ignorés ou non suivis, trop pour vérifier si un autre dépôt se trouve dedans. Vérifiez-le et supprimez-le à la main.',
     'compact-empty': "Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.",
     'resume-late': "Cette conversation a continué depuis. Il n'y a plus rien à reprendre.",
     'choice-changed':

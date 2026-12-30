@@ -246,6 +246,14 @@ export function worktreeMethods(ctx: FakeContext) {
           field: 'path', expected: 'a worktree no live thread uses'
         });
       }
+      const targetKey = pathKey(target.path);
+      const nested = ctx.worktrees.find((candidate) => candidate.projectId === project.id && candidate !== target && inside(targetKey, pathKey(candidate.path)));
+      if (nested) {
+        throw refused(`${target.path} contains another worktree or repository (${nested.path}). Remove or move it first.`, {
+          says: 'worktree-nested', projectId, path: target.path, nested: nested.path,
+          field: 'path', expected: 'a worktree with no other worktree or repository inside it'
+        });
+      }
       if (force !== true && (entry.dirty || entry.unmerged)) {
         const reasons = [
           ...(entry.dirty ? ['This worktree has uncommitted changes.'] : []),

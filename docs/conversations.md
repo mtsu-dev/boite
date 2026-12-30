@@ -383,7 +383,9 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   (under `.boite/worktrees`) or One shared folder.
 - Show worktrees lists the worktrees still on disk; Remove deletes the folder
   and its branch, and Remove the clean ones clears those with nothing to lose.
-  Cleanup, on the same page, sets what Boite deletes by itself (below).
+  Remove refuses when another worktree or git repository sits inside that
+  folder, even after you confirm. Cleanup, on the same page, sets what Boite
+  deletes by itself (below).
 - When a worktree's folder is deleted by hand or by a script while its branch
   stays, the next message to its conversation, yours or one Boite sends,
   checks the branch out there again with all its commits. Changes that were never committed are gone with
