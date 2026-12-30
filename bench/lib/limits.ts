@@ -30,9 +30,10 @@ export const KNOWN: Record<string, number> = {
   'threads.search (the middle of a word)': 60,
   'threads.search (a rare word)': 60,
   'diagnostics.summary': 35,
-  // Before a person sees anything, with the journal out of memory: 28 to 35 and 28 to 57 on those machines.
-  'start to the first connection': 100,
-  'start, all it asks at once': 120,
+  // Before a person sees anything, with the journal out of memory: medians of 28 to 45 and 28 to 85 on eight machines,
+  // and up to 237 and 851 once where the disk was busy.
+  'start to the first connection': 200,
+  'start, all it asks at once': 250,
 };
 
 /** What `store/tx.rs` says in the log of a change that held the journal over `HOLD`. */

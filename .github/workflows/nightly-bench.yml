@@ -68,8 +68,13 @@ jobs:
       - name: Ask it everything
         if: steps.core.outputs.tag != ''
         run: |
+          # A start reads the journal from the disk, as a person's does. The disk of a runner can hold any write back, so the rest is asked in memory.
+          cp -a "$RUNNER_TEMP/heavy" /dev/shm/heavy
           code=0
-          bun bench/answers.ts "$RUNNER_TEMP/heavy" "$RUNNER_TEMP/boite" --runs 5 --only starts,reads,writes --limits > "$RUNNER_TEMP/said.md" || code=$?
-          cat "$RUNNER_TEMP/said.md"
-          sed -n '/^core: /,$p' "$RUNNER_TEMP/said.md" >> "$GITHUB_STEP_SUMMARY"
+          bun bench/answers.ts "$RUNNER_TEMP/heavy" "$RUNNER_TEMP/boite" --runs 5 --only starts --limits > "$RUNNER_TEMP/starts.md" || code=$?
+          bun bench/answers.ts /dev/shm/heavy "$RUNNER_TEMP/boite" --runs 5 --only reads,writes --limits > "$RUNNER_TEMP/rest.md" || code=$?
+          for said in "$RUNNER_TEMP/starts.md" "$RUNNER_TEMP/rest.md"; do
+            cat "$said"
+            sed -n '/^core: /,$p' "$said" >> "$GITHUB_STEP_SUMMARY"
+          done
           exit $code
