@@ -263,8 +263,8 @@ fn status(app: &App) -> Status {
             // A service is paid for each of them.
             _ if !is_local => 2500,
             Some(Backend::Whistle) => 1000,
-            // It takes two seconds for twelve, and leaves the machine some rest.
-            Some(Backend::Cohere) if config.model == "cohere-transcribe" => 3000,
+            // It takes more than three seconds for twelve, and leaves the machine some rest.
+            Some(Backend::Cohere) if config.model == "cohere-transcribe" => 5000,
             _ => 1500,
         },
         models: Models {

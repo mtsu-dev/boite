@@ -6,8 +6,9 @@ import { SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, type SpeechCatalogueModel, type Spe
 import { invalidParams } from './errors.ts';
 import { sherpaModel, sherpaRuntime } from './speech-artifacts.ts';
 
-/** What this core downloads: Cohere Nano came with the Rust core. */
-const CATALOGUE = SPEECH_CATALOGUE.filter(model => model.id !== 'cohere-nano');
+/** What this core downloads. Cohere Nano came with the Rust core, where it took the place of Cohere Transcribe. */
+const CATALOGUE = SPEECH_CATALOGUE.filter(model => model.id !== 'cohere-nano')
+  .map(model => model.id === 'cohere-transcribe' ? { ...model, legacy: false } : model);
 const CATALOGUE_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/';
 /** large-v3 at f16 is 3.1 GB; nothing whisper.cpp loads on a CPU is bigger. */
 export const CUSTOM_MAX_BYTES = 4 * 1024 ** 3;
@@ -32,6 +33,11 @@ export interface CustomRecord {
 
 export function catalogueEntry(id: string): SpeechCatalogueModel | undefined {
   return CATALOGUE.find(model => model.id === id);
+}
+
+/** Whether an id names a model of this core. */
+export function knowsSpeechModel(id: unknown): id is string {
+  return typeof id === 'string' && (catalogueEntry(id) !== undefined || SPEECH_CUSTOM_ID.test(id));
 }
 
 /** Memory this process may use: a container's limit when it is below the machine's. */

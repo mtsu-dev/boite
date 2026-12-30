@@ -42,8 +42,8 @@ Provisional text replaces the preview and never edits the typed draft.
 The Cohere models, Parakeet, Whistle, Whisper and API mode use separate
 preview transcriptions. Whistle refreshes approximately every second over the
 latest four seconds. Cohere Nano, Parakeet and Whisper refresh every 1.5
-seconds over at most twelve seconds, Cohere Transcribe every 3 seconds, since
-it decodes twelve seconds in about two on four threads; API mode every 2.5 seconds. Only one request runs at a time and silence skips batch previews.
+seconds over at most twelve seconds, Cohere Transcribe every 5 seconds, since
+it takes more than three for twelve on four threads, with the silence added after them; API mode every 2.5 seconds. Only one request runs at a time and silence skips batch previews.
 Finish cancels and drains a batch preview before transcribing the full
 recording. API mode sends these additional requests while recording. A failed
 preview pauses further previews and shows the error; the recording remains
@@ -159,8 +159,9 @@ languages that take more tokens, so `boite speech` adds half as much silence
 after each piece it gives to Cohere. Word errors of Cohere Nano went from 13.2 %
 to 6.4 % on 40 French clips played 1.35 times faster, from 8.2 % to 5.9 % in
 Polish, 16.2 % to 8.5 % in Greek and 8.2 % to 3.7 % in Arabic (24 clips each,
-2026-12-30), and stayed as they were in German, English and Japanese and on
-pieces of 28 seconds. The silence can go with a sherpa-onnx that has
+2026-12-30), and moved by less than a point in German, English and Japanese and
+on pieces of 28 seconds. Cohere Transcribe went from 15.8 % to 6.5 % on 24 of the
+same French clips. The silence can go with a sherpa-onnx that has
 k2-fsa/sherpa-onnx#4481.
 
 [Whistle](https://cactuscompute.com/blog/whistle) supports English, German,

@@ -40,7 +40,7 @@ function settle(ctx: FakeContext): void {
   status.localReady = ctx.speech.modelPath !== '' || status.models.some(model => model.id === ctx.speech.model && model.installed);
   status.engine = ctx.speech.engine;
   status.streaming = ctx.speech.engine === 'local' && !ctx.speech.modelPath && ctx.speech.model === 'nemotron-streaming';
-  status.previewIntervalMs = ctx.speech.engine === 'api' ? 2500 : ctx.speech.model === 'whistle' ? 1000 : ctx.speech.model === 'cohere-transcribe' ? 3000 : 1500;
+  status.previewIntervalMs = ctx.speech.engine === 'api' ? 2500 : ctx.speech.model === 'whistle' ? 1000 : ctx.speech.model === 'cohere-transcribe' ? 5000 : 1500;
   // As the core: a key the provider refused cannot transcribe.
   const usable = (provider: 'groq' | 'openrouter') => (provider === 'groq' ? status.groqKeySet : status.openrouterKeySet) && (provider === 'groq' ? status.groqKeyState : status.openrouterKeyState) !== 'rejected';
   status.ready = ctx.speech.engine === 'local' ? status.localReady : usable(ctx.speech.apiProvider) || (ctx.speech.fallback && usable(ctx.speech.apiProvider === 'groq' ? 'openrouter' : 'groq'));
@@ -142,7 +142,7 @@ export function speechMethods(ctx: FakeContext) {
           .filter(model => model.kind === 'catalogue' || model.id !== params.model)
           .map(model => (model.id === params.model ? { ...model, installed: false } : model));
         if (ctx.speech.model === params.model) {
-          const next = status.models.find(model => model.installed)?.id ?? (params.model.startsWith('custom-') ? SPEECH_DEFAULT_MODEL : params.model);
+          const next = status.models.find(model => model.installed)?.id ?? status.models.find(model => model.id === params.model && !model.legacy)?.id ?? SPEECH_DEFAULT_MODEL;
           if (next !== params.model) activate(ctx, next);
         }
       }

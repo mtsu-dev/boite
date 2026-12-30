@@ -88,7 +88,7 @@ async fn a_process_of_its_own_holds_the_model() {
     // Another model has another process, once this one is gone. Cohere hears half as much silence after the sound.
     let now = configure(&core, json!({ "model": "cohere-transcribe" })).await.unwrap();
     assert!(!runs(parakeet[0]));
-    assert_eq!((heard(&core, dictation(&now, "three")).await, now.preview_interval_ms), ("en 1500".into(), 3000));
+    assert_eq!((heard(&core, dictation(&now, "three")).await, now.preview_interval_ms), ("en 1500".into(), 5000));
     let french = TranscribeParams { app_language: Some("fr".into()), ..dictation(&now, "four") };
     assert_eq!(heard(&core, french.clone()).await, "fr 1500");
     let refused = configure(&core, json!({ "language": "ru" })).await.unwrap_err();

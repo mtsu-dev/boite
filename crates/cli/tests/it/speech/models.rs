@@ -260,7 +260,7 @@ async fn a_model_is_removed_and_the_next_one_used() {
     remove(json!("parakeet-v3")).await;
     assert_eq!(used(&core).await.0, "base-q5_1");
     remove(json!("base-q5_1")).await;
-    assert_eq!(used(&core).await.0, "base-q5_1", "there is no other");
+    assert_eq!(used(&core).await.0, "cohere-nano", "there is no other, and nobody starts with an old one");
     let refused = core.refused::<Uninstall>(json!({ "model": "../mine" })).await.message;
     assert!(refused.contains("must be one of"), "{refused}");
 
