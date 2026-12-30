@@ -1417,10 +1417,13 @@ nightly that has this bench:
 
 A runner shares its machine, and anything can be slow there once. So only the best
 of the repeats counts, answers are judged with the journal in memory, and a change
-has to hold the journal in each repeat. The limits come from five runs on four
-processors with four other programs at work, 39 seconds each: the journal was held
-over 10 ms three times in all, 10.8 at most and never in each repeat. The core from
-before `recover` was made quick held it for 39.5 ms at the best of five starts.
+has to hold the journal in each repeat. The limits come from six hosted machines
+(2026-12-30, about a minute each with the setup). On the four that had the core of
+this change, the journal was held over 10 ms once in all, for 18.9. The core from
+before `recover` was made quick held it for 45.0 and 40.1 ms at the best of five
+starts, and fails. What the bench does not see: the deleted conversations that leave
+the journal after a month, since the core looks for them an hour after one is put
+away.
 
 An answer that is known to be slow has a ceiling of its own in `KNOWN`. Whoever
 makes it quick takes it off that list.

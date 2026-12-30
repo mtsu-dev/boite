@@ -15,23 +15,20 @@ export interface Held { place: string; ms: number; at: number }
 
 /** `store/tx.rs` names a change in the log from here on, so a shorter one is not known. No change was over it in each repeat. */
 export const HOLD = 10;
-/**
- * `router.rs` calls an answer slow from 20 ms on. A runner may take more: on four processors with four other programs
- * at work, the slowest answer that is not below took 16.1 ms at the best of five, and 9.6 with nothing beside it.
- */
-export const ANSWER = 30;
+/** `router.rs` calls an answer slow from here on. The slowest one that is not below took 7.9 ms on six of GitHub's machines. */
+export const ANSWER = 20;
 
 /**
- * The answers that are slower and that nobody has made quick yet, each with what it may take: about 1.8 times the worst
- * best of five on those four processors. One that was made quick leaves this list.
+ * The answers that are slower and that nobody has made quick yet, each with what it may take: about twice what it took on
+ * the slowest of those machines. One that was made quick leaves this list.
  */
 export const KNOWN: Record<string, number> = {
-  'threads.get (5,000 messages, whole parts)': 260,
-  'threads.search (a word said everywhere)': 135,
-  'threads.search (two words)': 125,
-  'threads.search (the middle of a word)': 110,
-  'threads.search (a rare word)': 100,
-  'diagnostics.summary': 55,
+  'threads.get (5,000 messages, whole parts)': 140,
+  'threads.search (a word said everywhere)': 75,
+  'threads.search (two words)': 75,
+  'threads.search (the middle of a word)': 60,
+  'threads.search (a rare word)': 60,
+  'diagnostics.summary': 35,
 };
 
 /** What the made-up journal has nothing for, and what a core says then: it is off there, or is not there. */
