@@ -17,7 +17,7 @@ use crate::{
 };
 use api::{
     TurnId,
-    messages::{Artifact, Document, Part, ToolStatus},
+    messages::{Artifact, Document, Gone, Part, ToolStatus},
     pulls::{LinkedPullRequest, PullState},
     steps::Deed,
 };
@@ -69,7 +69,7 @@ pub fn shows(open: &Conversation, from: Source) -> bool {
     let messages = open.messages.iter().rev().take_while(|message| Some(message.head.turn_id) == last);
     let mut parts =
         messages.flat_map(|message| message.parts.iter().enumerate().rev().map(|part| (message.head.id, part)));
-    let picture = |part: &Part| matches!(part, Part::Artifact(file) if shapes::is_seen(&file.mime_type));
+    let picture = |part: &Part| matches!(part, Part::Artifact(file) if file.outline.gone.is_none() && shapes::is_seen(&file.mime_type));
     let found =
         parts.find(|(message, (index, part))| picture(part) && open.shapes.get(&(*message, *index)) != Some(&None));
     found.is_some_and(|(message, (index, _))| (message, index) == from)
@@ -91,10 +91,11 @@ fn found<'a>(scene: &Scene<'a>, turn: TurnId) -> Vec<Tile<'a>> {
                         }
                         Document::Markdown { .. } | Document::Image { .. } => None,
                     });
-                    // A light copy only says how many lines there are.
+                    // A light copy and an old call only say how many lines there are.
                     let light = || tool::subject(call).map(|path| (path, (call.lines.unwrap_or_default() as usize, 0)));
-                    let light = if call.documents.is_empty() { light() } else { None };
-                    whole.chain(light).for_each(|(path, changed)| add(&mut files, path, changed));
+                    let is_bare = call.documents.is_empty() || call.gone == Some(Gone::Details);
+                    let light = if is_bare { light() } else { None };
+                    whole.filter(|_| !is_bare).chain(light).for_each(|(path, changed)| add(&mut files, path, changed));
                 }
                 Part::Artifact(Artifact { name, .. }) if shows(scene.open, (message.head.id, index)) => {
                     let shown = Picture { message: message.head.id, part: index, document: None, side: 0 };

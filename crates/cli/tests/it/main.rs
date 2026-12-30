@@ -48,6 +48,7 @@ mod gateway;
 #[cfg(unix)]
 mod given;
 mod goals;
+mod gone;
 mod group;
 mod guide;
 mod import;

@@ -61,6 +61,11 @@ pub const SHOW: Text = Text("Show", "Afficher");
 pub const COPY_LINK: Text = Text("Copy link", "Copier le lien");
 /// One that is made wrong, that is too heavy, or of a kind that nothing here draws.
 pub const UNSEEN: Text = Text("This picture cannot be shown here.", "Cette image ne peut pas être affichée ici.");
+/// What a clean-up took away: see `api::messages::Gone`.
+pub const GONE_PICTURE: Text = Text("Boite no longer keeps this picture", "Boite ne garde plus cette image");
+pub const GONE_FILE: Text = Text("Boite no longer keeps this file", "Boite ne garde plus ce fichier");
+pub const GONE_DETAILS: Text =
+    Text("Boite no longer keeps the details of this step", "Boite ne garde plus le détail de cette étape");
 pub const SHOW_IN_FOLDER: Text = Text("Show in folder", "Afficher dans le dossier");
 pub const DOWNLOAD: Text = Text("Download", "Télécharger");
 pub const ON: Text = Text("On {}", "Sur {}");

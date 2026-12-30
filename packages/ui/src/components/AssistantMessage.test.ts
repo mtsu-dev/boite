@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { messageSearchTerms, proofPart, type Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
+import { strings } from '../lib/strings';
 import { findHits, findRanges, paintMessageSearch, unfold } from '../lib/find';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
@@ -178,6 +179,24 @@ test('a line naming a file the turn attached draws its card there, with the line
   message.parts = [{ type: 'text', proof: true, text: '```\ncheck\npassed\n```\n\n![The review](reports/review.pdf)' }];
   flushSync();
   expect(document.querySelectorAll('[data-testid=placed-file] [data-testid=chat-file]')).toHaveLength(1);
+});
+
+test('a line naming a file that is no longer kept says so there, and asks for nothing', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  const clip: Message = { id: 'm-clip', threadId: message.threadId, turnId: message.turnId, role: 'assistant', state: 'complete', createdAt: message.createdAt, parts: [
+    { type: 'artifact', id: 'clip', name: 'demo.mp4', mimeType: 'video/mp4', bytes: 9, source: 'demo.mp4', gone: true },
+  ] };
+  const read = vi.spyOn(store, 'readArtifact');
+  message.state = 'complete';
+  message.parts = [{ type: 'text', text: 'The clip.\n\n![One prompt, two agents](demo.mp4)\n\nDone.' }];
+  mounted = mount(AssistantMessage, { target: document.body, props: { store, threadId: message.threadId, message, signedOut: null, showModel: false, views: [clip] } });
+  flushSync();
+  const placed = document.querySelector('[data-testid=placed-file]')!;
+  expect(placed.querySelector('[data-testid=gone-file]')?.textContent).toContain(strings.chat.gone.file);
+  expect(placed.querySelector('[data-testid=placed-file-caption]')?.textContent).toBe('One prompt, two agents');
+  expect(placed.querySelector('button')).toBeNull();
+  expect(read).not.toHaveBeenCalled();
 });
 
 test('the slices of a long answer in a turn that published a page join into one bubble at their continuous ends', async () => {

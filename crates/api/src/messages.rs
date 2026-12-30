@@ -244,6 +244,8 @@ pub struct Tool {
     pub output_deferred: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub documents_deferred: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub gone: Option<Gone>,
     /// Absent until enough of the input is there to tell.
     #[serde(default, skip_serializing_if = "none")]
     pub deed: Option<Deed>,
@@ -256,6 +258,16 @@ pub struct Tool {
     /// What this call tells of the agents inside the agent, where it names them.
     #[serde(default, skip_serializing_if = "none")]
     pub native_agents: Option<Vec<NativeUpdate>>,
+}
+
+/// What Boite no longer has of a call that ended long ago. Nobody can fetch it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gone {
+    /// The pictures it gave.
+    Pictures,
+    /// Those, what it gave back, and all but the start of each text that it was given.
+    Details,
 }
 
 /// What an agent tells of one that runs inside it.

@@ -194,6 +194,12 @@ describe('turnFileTree', () => {
 });
 
 describe('turnDiffs', () => {
+  it('names the file of a call whose details are gone, without a change nor a new file', () => {
+    const parts = [tool('Edit', { file_path: 'a.ts', old_string: 'the st', new_string: 'the st' }, { gone: 'details', documents: [{ kind: 'diff', path: 'a.ts', oldText: '', newText: '' }] })];
+    expect(turnDiffs(parts)).toEqual([]);
+    expect(turnFiles(parts, CWD).map(({ path, change }) => [path, change])).toEqual([['a.ts', 'changed']]);
+  });
+
   it('lists every diff a finished call drew, in order, and nothing from a failed one', () => {
     const first = { kind: 'diff' as const, path: 'a.ts', oldText: 'a', newText: 'b' };
     const second = { kind: 'diff' as const, path: 'a.ts', oldText: 'b', newText: 'c' };
@@ -225,5 +231,9 @@ test('lines added and removed add up per file, however the agent spelled its pat
     ['b.ts', { added: 1, removed: 0 }],
     ['D:\\elsewhere\\c.ts', { added: 1, removed: 0 }]
   ]);
+  // What a call changed whose details are gone is not known: neither its file nor the whole has a count.
+  const partial = turnLineCounts(diffs, 'C:\\w', ['c:/w/src/a.ts']);
+  expect(partial.total).toBeNull();
+  expect(files.map(file => countsOf(partial.byPath, file)?.added)).toEqual([undefined, 1, 1]);
   expect(countsOf(byPath, { path: 'd.ts', relative: 'd.ts', absolute: null, name: '', folder: '', change: 'changed' })).toBeNull();
 });

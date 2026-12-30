@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     App, disk,
-    error::{Error, Result},
+    error::{Error, Result, refuse},
     messages,
     router::Ctx,
     tickets::{self, Given},
@@ -40,11 +40,14 @@ pub async fn read(ctx: Ctx, ReadParams { part, copy, display, thumb }: ReadParam
             let (place, part) = messages::find(view, part)?;
             Ok((held(view, place)?, part))
         })?;
-        let (Part::Image(Image { mime_type: mime, data, alt: name, .. })
-        | Part::File(File { mime_type: mime, data, name, .. })) = part
+        let (Part::Image(Image { mime_type: mime, data, alt: name, outline })
+        | Part::File(File { mime_type: mime, data, name, outline, .. })) = part
         else {
             return Err(Error::NotFound("There is no file there.".into()));
         };
+        if outline.gone.is_some() {
+            refuse!({ "says": "artifact-gone" }, "This file is no longer on this machine.");
+        }
         let Some(file) = file else { return Ok(Bytes { data, ..Bytes::default() }) };
         let plain = if thumb == Some(true) { THUMB } else { SCREEN };
         let most = copy.preview_max.or((display == Some(true)).then_some(plain));

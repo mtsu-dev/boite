@@ -59,6 +59,9 @@ pub fn routes(routes: &mut Routes) {
     });
 }
 
+/// What an agent reads in the place of what a call gave, once it is [gone](api::messages::Gone).
+pub const GONE: &str = "[Boite no longer keeps the details of this step.]";
+
 /// Where a part is: the place of its message in the journal, then its own in the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Place {
@@ -424,6 +427,9 @@ fn sent_in(db: &Db, message: i64) -> Result<(Vec<Text>, Vec<Attachment>)> {
     let (mut said, mut attachments) = (vec![], vec![]);
     for index in 0..count {
         let (kind, mime_type, data, name) = match read(db, "message = ?1 AND idx = ?2", (message, index))? {
+            // Nobody can be given what is gone.
+            Part::Image(Image { outline: Outline { gone: Some(true), .. }, .. })
+            | Part::File(File { outline: Outline { gone: Some(true), .. }, .. }) => continue,
             Part::Image(Image { mime_type, data, alt, .. }) => (Kind::Image, mime_type, data, alt),
             Part::File(File { mime_type, data, name, .. }) => (Kind::File, mime_type, data, name),
             Part::Text(text) => {
