@@ -190,8 +190,8 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str, pasted: Option<Even
                         if !matches!(changes.1.last(), Some(Event::Ime(ImeEvent::Preedit { .. }))) {
                             now.word = None;
                         }
-                        let is_new = (&now.text, now.held) != (&field.copy.text, field.copy.held);
-                        keys.goes = (is_new && now.word.is_none()).then_some(now.held);
+                        // Nowhere when it only said again what is there.
+                        keys.goes = changes.0.filter(|_| now.word.is_none()).map(|_| now.held);
                         changes
                     };
                     if let Some(at) = at {

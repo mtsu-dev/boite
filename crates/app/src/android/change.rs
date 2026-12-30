@@ -195,6 +195,9 @@ mod tests {
     fn what_the_keyboard_says_again_puts_the_caret_nowhere() {
         let held = Copy { held: (4, 7), ..copy("One two", 7, None) };
         assert_eq!(changes(&held, &held, false), (None, Vec::new()));
+        // The end of a word is news, even if the caret stays within it: egui leaves it after the word.
+        let (at, events) = changes(&copy("Helxlo", 4, Some(0..6)), &copy("Helxlo", 4, None), false);
+        assert_eq!((at, events), (Some((0, 6)), vec![Event::Ime(ImeEvent::Commit("Helxlo".into()))]));
     }
 
     /// A secret is so many points to the keyboard: which one it deleted is known by its caret alone.
