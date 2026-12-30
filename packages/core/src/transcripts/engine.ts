@@ -1,7 +1,7 @@
 /*
  * What applies the transcript storage setting: it reads the provider sessions
- * on disk and the journal, plans the steps a policy takes today, and either
- * reports them (`preview`, which changes nothing) or runs them one at a time.
+ * on disk and the journal, plans the steps a policy takes today, and runs them
+ * one at a time.
  *
  *   an open conversation left idle   its provider sessions are archived and
  *                                    their files removed; the journal keeps it
@@ -26,7 +26,7 @@
 
 import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import type { ArchivedFailure, ArchivedTranscript, TranscriptPolicy, TranscriptPreview, TranscriptProgress } from '@boite/contracts';
+import type { ArchivedFailure, ArchivedTranscript, TranscriptPolicy, TranscriptProgress } from '@boite/contracts';
 import { DEFAULT_THREAD_DELETION_RETENTION_DAYS, TRANSCRIPT_READ_MAX_BYTES, TRANSCRIPT_READ_MAX_RECORDS, transcriptPolicy } from '@boite/contracts';
 import { ownIsolationDir } from '../accounts.ts';
 import type { Core } from '../core.ts';
@@ -38,19 +38,12 @@ import { transcriptJob } from '../transcript-jobs.ts';
 import type { TranscriptReply } from './jobs.ts';
 import { filesOf, idsOf, removeSession, scanSessions, unchanged, type RawSession } from './locate.ts';
 import { readArchive, type TranscriptSource } from './archive.ts';
-import type { ArchiveResult, SessionResult } from './session.ts';
+import type { ArchiveResult } from './session.ts';
 import { TranscriptStore, type ArchivedThread } from './store.ts';
 
 const DAY_MS = 86_400_000;
 /** A pass an hour: nothing here is due to the minute. */
 const PASS_MS = 3_600_000;
-/** What a preview may read to measure how much compaction keeps. */
-const SAMPLE_FILES = 6;
-const SAMPLE_FILE_MAX = 32 << 20;
-const SAMPLE_BYTES = 64 << 20;
-/** How long a scan of the disk and a measured ratio answer the next previews. */
-const SCAN_FRESH_MS = 60_000;
-const RATIO_FRESH_MS = PASS_MS;
 /** Statuses under which no agent holds the thread's session. */
 const QUIET = new Set(['idle', 'error']);
 
@@ -70,22 +63,12 @@ interface ThreadInfo {
 }
 
 type Step =
-  | { kind: 'compact-live'; threadId: string; sessions: RawSession[]; bytes: number }
-  | { kind: 'compact-deleted'; rootId: string; deletedAt: number; threads: { id: string; sessions: RawSession[] }[]; bytes: number; keepImages: boolean; images: { count: number; bytes: number } }
-  | { kind: 'erase-deleted'; rootId: string; deletedAt: number; threadIds: string[]; sessions: RawSession[]; bytes: number }
-  | { kind: 'erase-archived'; threadId: string; bytes: number }
-  | { kind: 'leftover'; raw: RawSession; thread: ArchivedThread; erase: boolean; keepImages: boolean; bytes: number }
-  | { kind: 'images'; threadId: string; bytes: number; count: number };
-
-interface Plan {
-  steps: Step[];
-  /** Every provider session on disk, and those no thread names in directories Boite made. */
-  rawBytes: number;
-  raws: RawSession[];
-  unlinked: RawSession[];
-  /** Blobs several conversations hold, gone once these steps ran. */
-  shared: { images: { count: number; bytes: number }; others: number };
-}
+  | { kind: 'compact-live'; threadId: string; sessions: RawSession[] }
+  | { kind: 'compact-deleted'; rootId: string; deletedAt: number; threads: { id: string; sessions: RawSession[] }[]; keepImages: boolean }
+  | { kind: 'erase-deleted'; rootId: string; deletedAt: number; threadIds: string[]; sessions: RawSession[] }
+  | { kind: 'erase-archived'; threadId: string }
+  | { kind: 'leftover'; raw: RawSession; thread: ArchivedThread; erase: boolean; keepImages: boolean }
+  | { kind: 'images'; threadId: string };
 
 const idle = (): TranscriptProgress => ({ running: false, compacted: 0, erased: 0, freedBytes: 0, remaining: 0, lastError: null, finishedAt: null });
 const due = (days: number | null, since: number, now: number): boolean => days !== null && now - since >= days * DAY_MS;
@@ -99,8 +82,6 @@ export class Transcripts {
   #progress = idle();
   #pass: Promise<void> | null = null;
   #stopped = false;
-  #scan: { at: number; raws: Map<string, RawSession> } | null = null;
-  #ratio: { at: number; value: number | null } | null = null;
   /** The policy the pass under way was planned for; null when it follows none. */
   #planned: string | null = null;
 
@@ -113,7 +94,9 @@ export class Transcripts {
   policy(): TranscriptPolicy | null {
     const settings = this.#core.settings.get();
     if (settings.transcriptStorage === undefined) return null;
-    return transcriptPolicy(settings.transcriptStorage, settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS);
+    const policy = transcriptPolicy(settings.transcriptStorage, settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS);
+    // As long as the trash itself is left alone.
+    return this.#core.settings.erasesAfter(policy.deletedEraseDays ?? 0) ? policy : { ...policy, deletedEraseDays: null };
   }
 
   progress(): TranscriptProgress { return { ...this.#progress }; }
@@ -161,11 +144,9 @@ export class Transcripts {
     return [...roots.values()];
   }
 
-  async #sessions(fresh: boolean): Promise<Map<string, RawSession>> {
-    if (!fresh && this.#scan !== null && Date.now() - this.#scan.at < SCAN_FRESH_MS) return this.#scan.raws;
+  async #sessions(): Promise<Map<string, RawSession>> {
     const raws = new Map<string, RawSession>();
     for (const root of this.#roots()) await scanSessions(root.dir, root.source, root.own, raws);
-    this.#scan = { at: Date.now(), raws };
     return raws;
   }
 
@@ -176,8 +157,8 @@ export class Transcripts {
     return new Map(rows.map(row => [row.id, { ...row, incognito: row.incognito === 1, deletedAt: row.rootId === null ? null : row.deletedAt ?? row.updatedAt }]));
   }
 
-  async #plan(policy: TranscriptPolicy, now: number, fresh: boolean): Promise<Plan> {
-    const raws = await this.#sessions(fresh);
+  async #plan(policy: TranscriptPolicy, now: number): Promise<Step[]> {
+    const raws = await this.#sessions();
     const { named } = await transcriptJob<Extract<TranscriptReply, { named: unknown }>>({ named: this.#core.journal.db.filename }, this.#core.journal.db);
     const threads = this.#threads();
     const owners = new Map<string, { thread: ThreadInfo; accountId: string | null }[]>();
@@ -192,11 +173,9 @@ export class Transcripts {
       if (dir !== null) for (const accountId of root.accounts) rootOf.set(accountId, dir);
     }
     const steps: Step[] = [];
-    const unlinked: RawSession[] = [];
     const live = new Map<string, RawSession[]>();
     const deleted = new Map<string, RawSession[]>();
     const idleBefore = policy.idleCompactDays === null ? null : now - policy.idleCompactDays * DAY_MS;
-    let rawBytes = 0;
     // An id two accounts hold is two sessions: each goes to the conversations that ran it under its account. When
     // the journal cannot say which account one of them used, the id is left alone, and so is every conversation
     // naming it: none leaves the journal while a session of its own may still be on disk, unarchived.
@@ -210,7 +189,6 @@ export class Transcripts {
       }
     }
     for (const raw of raws.values()) {
-      rawBytes += raw.bytes;
       const shared = holders.get(raw.id)!.size > 1;
       const named = owners.get(raw.id);
       if (shared && named?.some(owner => unsure.has(owner.thread.rootId ?? owner.thread.id))) continue;
@@ -226,10 +204,8 @@ export class Transcripts {
         if (owner !== null && owner.deletedAt !== null && !threads.has(owner.id)) {
           // Only what the mode asks: a conversation erased under an earlier mode does not take its late files with it.
           const erase = due(policy.deletedEraseDays, owner.deletedAt, now);
-          if (erase || due(policy.deletedCompactDays, owner.deletedAt, now)) steps.push({ kind: 'leftover', raw, thread: owner, erase, keepImages: !owner.imagesErased && !due(policy.imagesEraseDays, owner.deletedAt, now), bytes: raw.bytes });
+          if (erase || due(policy.deletedCompactDays, owner.deletedAt, now)) steps.push({ kind: 'leftover', raw, thread: owner, erase, keepImages: !owner.imagesErased && !due(policy.imagesEraseDays, owner.deletedAt, now) });
         }
-        // A file whose id a conversation names, here or under another account, is never taken for an unnamed one.
-        else if (raw.own && named === undefined) unlinked.push(raw);
         continue;
       }
       const open = naming.filter(thread => thread.rootId === null);
@@ -239,7 +215,7 @@ export class Transcripts {
         live.set(open[0]!.id, [...(live.get(open[0]!.id) ?? []), raw]);
       }
     }
-    for (const [threadId, sessions] of live) steps.push({ kind: 'compact-live', threadId, sessions, bytes: sessions.reduce((sum, raw) => sum + raw.bytes, 0) });
+    for (const [threadId, sessions] of live) steps.push({ kind: 'compact-live', threadId, sessions });
 
     const families = new Map<string, ThreadInfo[]>();
     for (const thread of threads.values()) if (thread.rootId !== null) families.set(thread.rootId, [...(families.get(thread.rootId) ?? []), thread]);
@@ -247,17 +223,11 @@ export class Transcripts {
       if (unsure.has(rootId)) continue;
       const deletedAt = members[0]!.deletedAt!;
       const sessions = members.flatMap(thread => deleted.get(thread.id) ?? []);
-      const bytes = sessions.reduce((sum, raw) => sum + raw.bytes, 0);
       if (due(policy.deletedEraseDays, deletedAt, now)) {
-        const archived = members.reduce((sum, thread) => { const held = this.store.threadBytes(thread.id); return sum + held.records + held.images + held.others; }, 0);
-        steps.push({ kind: 'erase-deleted', rootId, deletedAt, threadIds: members.map(thread => thread.id), sessions, bytes: bytes + archived });
+        steps.push({ kind: 'erase-deleted', rootId, deletedAt, threadIds: members.map(thread => thread.id), sessions });
       } else if (due(policy.deletedCompactDays, deletedAt, now)) {
-        const keepImages = !due(policy.imagesEraseDays, deletedAt, now);
-        // The images an earlier pass stored for it leave with this one when their delay is up.
-        const images = { count: 0, bytes: 0 };
-        if (!keepImages) for (const thread of members) { const held = this.store.threadBytes(thread.id); images.count += held.imageCount; images.bytes += held.images; }
         steps.push({
-          kind: 'compact-deleted', rootId, deletedAt, bytes, keepImages, images,
+          kind: 'compact-deleted', rootId, deletedAt, keepImages: !due(policy.imagesEraseDays, deletedAt, now),
           threads: members.map(thread => ({ id: thread.id, sessions: deleted.get(thread.id) ?? [] })),
         });
       }
@@ -265,69 +235,11 @@ export class Transcripts {
     for (const thread of this.store.deleted()) {
       // A family still in the journal is handled above, with its rows.
       if (threads.has(thread.id)) continue;
-      const held = this.store.threadBytes(thread.id);
-      if (due(policy.deletedEraseDays, thread.deletedAt, now)) steps.push({ kind: 'erase-archived', threadId: thread.id, bytes: held.records + held.images + held.others });
+      if (due(policy.deletedEraseDays, thread.deletedAt, now)) steps.push({ kind: 'erase-archived', threadId: thread.id });
       // An image two conversations share goes with the second of them: each drops its hold when its own delay is up.
-      else if (thread.imagesErasedAt === null && held.imageRefs > 0 && due(policy.imagesEraseDays, thread.deletedAt, now)) steps.push({ kind: 'images', threadId: thread.id, bytes: held.images, count: held.imageCount });
+      else if (thread.imagesErasedAt === null && due(policy.imagesEraseDays, thread.deletedAt, now) && this.store.threadBytes(thread.id).imageRefs > 0) steps.push({ kind: 'images', threadId: thread.id });
     }
-    // An image several conversations hold goes once the last of them lets go of it: counted here when this plan
-    // takes every hold, since no step alone accounts for it.
-    const erased = steps.flatMap(step => step.kind === 'erase-archived' ? [step.threadId] : step.kind === 'erase-deleted' ? step.threadIds : []);
-    const faded = steps.flatMap(step => step.kind === 'images' ? [step.threadId] : step.kind === 'compact-deleted' && !step.keepImages ? step.threads.map(thread => thread.id) : []);
-    return { steps, rawBytes, raws: [...raws.values()], unlinked, shared: this.store.sharedBlobs(erased, faded) };
-  }
-
-  /** The share of its bytes a provider session keeps once archived, measured on some of this machine's own. */
-  async #keptRatio(raws: readonly RawSession[]): Promise<number | null> {
-    if (this.#ratio !== null && Date.now() - this.#ratio.at < RATIO_FRESH_MS) return this.#ratio.value;
-    const fit = raws.filter(raw => raw.bytes > 0 && raw.bytes <= SAMPLE_FILE_MAX).sort((a, b) => b.bytes - a.bytes);
-    const stride = Math.max(1, Math.floor(fit.length / SAMPLE_FILES));
-    let read = 0;
-    let kept = 0;
-    let budget = SAMPLE_BYTES;
-    for (let index = 0; index < fit.length && budget > 0 && !this.#stopped; index += stride) {
-      const raw = fit[index]!;
-      if (raw.bytes > budget) continue;
-      budget -= raw.bytes;
-      try {
-        const { session } = await this.#measure(raw);
-        read += session.rawBytes;
-        kept += session.bytes + session.blobs.reduce((sum, blob) => sum + blob.stored, 0);
-      } catch { /* A file that went or cannot be read is no sample. */ }
-    }
-    const value = read === 0 ? null : Math.min(1, kept / read);
-    this.#ratio = { at: Date.now(), value };
-    return value;
-  }
-
-  #measure(raw: RawSession): Promise<{ session: SessionResult }> {
-    return transcriptJob({ transcript: { source: raw.source, files: raw.files, toolResults: raw.toolResults, out: null, blobs: null, keepBlobs: true } });
-  }
-
-  /** What `policy` would do right now. Reads the disk and the journal, writes nothing. */
-  async preview(policy: TranscriptPolicy): Promise<TranscriptPreview> {
-    const plan = await this.#plan(policy, Date.now(), false);
-    const compact = { threads: 0, bytes: 0 };
-    const erase = { threads: 0, bytes: 0 };
-    const images = { count: 0, bytes: 0 };
-    for (const step of plan.steps) {
-      if (step.kind === 'compact-live') { compact.threads += 1; compact.bytes += step.bytes; }
-      else if (step.kind === 'compact-deleted') { compact.threads += step.threads.length; compact.bytes += step.bytes; images.count += step.images.count; images.bytes += step.images.bytes; }
-      else if (step.kind === 'erase-deleted') { erase.threads += step.threadIds.length; erase.bytes += step.bytes; }
-      else if (step.kind === 'erase-archived') { erase.threads += 1; erase.bytes += step.bytes; }
-      else if (step.kind === 'leftover') { (step.erase ? erase : compact).bytes += step.bytes; }
-      else { images.count += step.count; images.bytes += step.bytes; }
-    }
-    images.count += plan.shared.images.count;
-    images.bytes += plan.shared.images.bytes;
-    erase.bytes += plan.shared.others;
-    const keptRatio = await this.#keptRatio(plan.raws);
-    const archiveBytes = this.store.totalBytes();
-    return {
-      policy, totalBytes: plan.rawBytes + archiveBytes, archiveBytes, compact, erase, images, keptRatio,
-      freedBytes: Math.round(erase.bytes + images.bytes + (keptRatio === null ? 0 : compact.bytes * (1 - keptRatio))),
-      unlinked: { sessions: plan.unlinked.length, bytes: plan.unlinked.reduce((sum, raw) => sum + raw.bytes, 0) },
-    };
+    return steps;
   }
 
   // -- applying ---------------------------------------------------------------
@@ -337,35 +249,10 @@ export class Transcripts {
     return this.#exclusive(async () => {
       const policy = this.policy();
       if (policy === null) return;
-      const plan = await this.#plan(policy, Date.now(), true);
+      const steps = await this.#plan(policy, Date.now());
       this.#planned = JSON.stringify(policy);
-      try { await this.#apply(plan.steps); } finally { this.#planned = null; }
+      try { await this.#apply(steps); } finally { this.#planned = null; }
     });
-  }
-
-  /**
-   * Archives the provider sessions no thread names, left alone for `days`, in
-   * the directories Boite made for its accounts. They are never erased: each
-   * is filed under `session:<id>` and stays readable.
-   */
-  compactUnlinked(days: number): TranscriptProgress {
-    if (!Number.isInteger(days) || days < 0) throw refused('days must be a whole number of days, 0 or more', { field: 'days' });
-    void this.#exclusive(async () => {
-      const before = Date.now() - days * DAY_MS;
-      // The delays do not matter here: only the sessions no thread names are read from the plan.
-      const plan = await this.#plan({ idleCompactDays: null, deletedCompactDays: null, deletedEraseDays: null, imagesEraseDays: null }, Date.now(), true);
-      const sessions = plan.unlinked.filter(raw => raw.modifiedAt <= before);
-      this.#progress = { ...idle(), running: true, remaining: sessions.length };
-      for (const raw of sessions) {
-        if (this.#halted()) break;
-        await this.#step(async () => await this.#archiveSession(`session:${raw.id}`, raw, true, {
-          id: `session:${raw.id}`, title: raw.folder ?? raw.id, projectPath: raw.folder, provider: raw.source, model: null,
-          createdAt: null, updatedAt: Math.round(raw.modifiedAt), deletedAt: null,
-        }) ?? 0);
-      }
-    });
-    // The pass starts after this answer: the caller is told it runs, not what the pass before it left.
-    return this.#progress.running || this.#halted() ? this.progress() : { ...idle(), running: true };
   }
 
   #halted(): boolean { return this.#stopped || this.#core.stopping || this.#core.journal.isClosed(); }
@@ -471,7 +358,6 @@ export class Transcripts {
       return await removeSession(raw, () => this.#current() && !this.#halted());
     } finally {
       this.#core.imports.removing.delete(raw.id);
-      this.#scan = null;
     }
   }
 

@@ -157,8 +157,13 @@ impl Line {
         Self { is_of_windows: true, ..self }
     }
 
-    pub const fn says(self, says: &'static [Text], signs: Signs) -> Self {
-        Self { says, signs: Some(signs), ..self }
+    /// What each of its choices does. An older core that does not have the setting has no such line.
+    pub const fn says(self, says: &'static [Text]) -> Self {
+        Self { says, ..self }
+    }
+
+    pub const fn signs(self, signs: Signs) -> Self {
+        Self { signs: Some(signs), ..self }
     }
 
     pub const fn under(self, said: Text) -> Self {
@@ -271,6 +276,7 @@ impl Line {
             && !(self.is_of_program && cfg!(target_arch = "wasm32"))
             && self.feature.is_none_or(|feature| is_on(store.features.get(feature)))
             && self.under_key.is_none_or(|key| is_on(Some(kept(store, key))))
+            && (self.says.is_empty() || !store.has_settings() || !kept(store, self.key).is_null())
             && self.tried.is_none_or(|one| {
                 kept(store, "window.experiments").as_array().is_some_and(|tried| tried.iter().any(|name| name == one))
             })

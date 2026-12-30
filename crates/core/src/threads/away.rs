@@ -3,7 +3,12 @@
 //! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
 //! stays in place until [its time has come](super::tidy): here, or in the journal of the Boite before this one.
 
-use super::{family, left_with, new::created, row, shown, tidy};
+use super::{
+    family, left_with,
+    new::created,
+    row, shown,
+    tidy::{self, DAY},
+};
 use crate::{
     agent::{self, door},
     artifacts::previews,
@@ -14,6 +19,7 @@ use crate::{
     moves, panel_apps, plugins, protected, pulls,
     router::Ctx,
     secrets,
+    settings::{settings, storage},
     store::{Tx, View},
     team::{self, far},
     terminals, tickets, transcripts, turns, usage, windows, workflows, worktrees,
@@ -243,7 +249,6 @@ pub(super) fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         tx.then(move |app| incognito::erase(app, cwd));
     } else {
         tx.emit(&DeletionsUpdated {});
-        transcripts::deleted(tx)?;
     }
     Ok(())
 }
@@ -304,8 +309,13 @@ pub fn erase_incognito(tx: &mut Tx) -> Result<()> {
 }
 
 pub fn deleted(view: &View, _: Empty) -> Result<Json<Vec<DeletedThread>>> {
+    let days = settings(view)?.thread_deletion_retention_days.0;
+    let turned = storage::turned(view)?;
     let rows = view.all("SELECT data, at FROM trash WHERE id = root ORDER BY at DESC, rowid DESC", [], |row| {
-        Ok(merge(&shown(row.get_ref(0)?.as_str()?, None), &format!(r#"{{"deletedAt":{}}}"#, row.get::<_, i64>(1)?)))
+        let at: Time = row.get(1)?;
+        let erased = (days > 0).then(|| at.max(turned) + DAY * days);
+        let times = json!({ "deletedAt": at, "erasedAt": erased });
+        Ok(merge(&shown(row.get_ref(0)?.as_str()?, None), &times.to_string()))
     })?;
     Ok(Json::list(rows))
 }

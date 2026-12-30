@@ -206,9 +206,6 @@ test('an archive that is gone is an error the caller gets, and reading the index
   const blob = { sha256: 'ab'.repeat(32), bytes: 10, stored: 8, mime: 'image/png', ext: 'png' };
   const archive = { bytes: 1, recordBytes: 1, records: 1, sha256: 'x', firstAt: null, lastAt: null, models: [], failures: [], blobs: [blob], counts: {} };
   for (const id of ['t1', 't2']) store.putSession(id, { id: 's', file: `sessions/${id}/s.jsonl.zst`, source: 'claude', rawBytes: 1 }, { ...archive, sha256: id }, 3);
-  // Neither alone frees it, both together do: a preview counts it once.
-  expect(store.sharedBlobs([], ['t1'])).toEqual({ images: { count: 0, bytes: 0 }, others: 0 });
-  expect(store.sharedBlobs(['t2'], ['t1'])).toEqual({ images: { count: 1, bytes: 8 }, others: 0 });
   // The same records archived again: the copy just verified takes the place of the file the index names, damaged or gone.
   const held = join(scratch, 'transcripts', 'sessions', 't1', 's.jsonl.zst');
   mkdirSync(join(held, '..'), { recursive: true });
@@ -299,8 +296,6 @@ test('an agent reads the archive from its own thread and decides nothing about i
   expect(accessRefusal('transcripts.read', agent, { threadId: 'thr_1', conversation: 'thr_2' })).toBeNull();
   expect(accessRefusal('transcripts.list', agent, { threadId: 'thr_1' })).toBeNull();
   expect(accessRefusal('transcripts.failures', agent, { threadId: 'thr_1' })).toBeNull();
-  expect(accessRefusal('transcripts.preview', agent, { threadId: 'thr_1' })).not.toBeNull();
-  expect(accessRefusal('transcripts.compactUnlinked', agent, { threadId: 'thr_1', days: 0 })).not.toBeNull();
 });
 
 // -- the pass, on a core -------------------------------------------------------
@@ -370,23 +365,6 @@ test('with no mode picked nothing is compacted, whatever the age', async () => {
   expect(harness.core.journal.getThread(threadId)).not.toBeNull();
 });
 
-test('a preview says what a mode would take and changes nothing', async () => {
-  await core();
-  const { threadId, file } = await importedThread();
-  age(threadId, file, 40);
-  const preview = await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.storage });
-  expect(preview.compact.threads).toBe(1);
-  expect(preview.compact.bytes).toBeGreaterThan(0);
-  expect(preview.erase).toEqual({ threads: 0, bytes: 0 });
-  expect(preview.keptRatio).toBeGreaterThan(0);
-  expect(preview.freedBytes).toBe(Math.round(preview.compact.bytes * (1 - preview.keptRatio!)));
-  expect(preview.totalBytes).toBe(preview.compact.bytes);
-  // Classic leaves an open conversation alone.
-  expect((await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.classic })).compact.threads).toBe(0);
-  expect(existsSync(file)).toBe(true);
-  expect(existsSync(join(harness.dataDir, 'transcripts'))).toBe(false);
-});
-
 test('Storage archives an idle conversation and removes its provider files; the app keeps it whole', async () => {
   await core();
   const { threadId, file, side } = await importedThread();
@@ -454,6 +432,10 @@ test('Classic compacts a deleted conversation after 7 days, keeps its usage, and
 
   // Delete mode erases what is compacted 7 days after the deletion; the turns stay in the index.
   await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
+  await harness.core.transcripts.run();
+  // From a mode that keeps everything, it waits as long as it lets the trash be: this may be a mistake.
+  expect((await client.call('transcripts.list', {})).length).toBe(1);
+  harness.core.journal.setSetting('thirty-days', Date.now() - 8 * DAY);
   await harness.core.transcripts.run();
   expect(await client.call('transcripts.list', {})).toEqual([]);
   expect((await client.call('transcripts.read', { conversation: threadId })).records).toEqual([]);
@@ -546,7 +528,6 @@ test('what was noted of a deleted conversation as it was about to go says nothin
   journal.db.query('UPDATE turns SET execution = NULL, checkpoint = NULL WHERE thread_id = ?').run(threadId);
   await transcripts.run();
   expect([transcripts.progress().lastError, existsSync(file)]).toEqual([null, true]);
-  expect((await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.delete })).unlinked.sessions).toBe(1);
 });
 
 test('a restored conversation is not compacted, and a session another thread names keeps its files', async () => {
@@ -559,31 +540,6 @@ test('a restored conversation is not compacted, and a session another thread nam
   expect(harness.core.journal.getThread(threadId)).not.toBeNull();
   expect(existsSync(file)).toBe(true);
   expect(await client.call('transcripts.list', {})).toEqual([]);
-});
-
-test('sessions no thread names are archived on request only, and never erased', async () => {
-  await core();
-  const { threadId, file } = await importedThread();
-  const stray = join(file, '..', '7c1d2e3f-2222-4aaa-8bbb-0123456789ab.jsonl');
-  writeFileSync(stray, claudeSessionFixture('/elsewhere', { sessionId: '7c1d2e3f-2222-4aaa-8bbb-0123456789ab' }));
-  utimesSync(stray, (Date.now() - 10 * DAY) / 1000, (Date.now() - 10 * DAY) / 1000);
-  await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
-  const preview = await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.delete });
-  expect(preview.unlinked.sessions).toBe(1);
-  await harness.core.transcripts.run();
-  expect(existsSync(stray)).toBe(true);
-
-  // The answer says the pass runs, though it starts after it.
-  expect((await client.call('transcripts.compactUnlinked', { days: 7 })).running).toBe(true);
-  await harness.core.transcripts.run();
-  expect(existsSync(stray)).toBe(false);
-  expect(existsSync(file)).toBe(true);
-  expect(harness.core.journal.getThread(threadId)).not.toBeNull();
-  const listed = await client.call('transcripts.list', {});
-  expect(listed.map(item => item.threadId)).toEqual(['session:7c1d2e3f-2222-4aaa-8bbb-0123456789ab']);
-  // Nothing of a mode erases it: it is no deleted conversation.
-  await harness.core.transcripts.run();
-  expect((await client.call('transcripts.list', {})).length).toBe(1);
 });
 
 test('a file the archive does not read stays in its folder, and a session written during the pass keeps the family in the journal', async () => {
@@ -668,7 +624,7 @@ test('a removal stopped midway answers the bytes that went, and a new deletion d
   let days = 7;
   const engine = new Transcripts({
     dataDir: scratch,
-    settings: { get: () => ({ transcriptStorage: { mode: 'custom' }, threadDeletionRetentionDays: days }) },
+    settings: { get: () => ({ transcriptStorage: { mode: 'custom' }, threadDeletionRetentionDays: days }), erasesAfter: () => true },
     bus: { onCommitted: (handler: typeof changed) => { changed = handler; return () => undefined; } },
   } as unknown as Core);
   let passes = 0;
@@ -682,7 +638,7 @@ test('a removal stopped midway answers the bytes that went, and a new deletion d
   await stop();
 });
 
-test('the images a deleted conversation had stored count in the preview and in what its pass freed', async () => {
+test('the images a deleted conversation had stored count in what its pass freed', async () => {
   const delays = { idleCompactDays: null, deletedCompactDays: 0, deletedEraseDays: null, imagesEraseDays: 0 };
   await core();
   const engine = harness.core.transcripts;
@@ -706,9 +662,6 @@ test('the images a deleted conversation had stored count in the preview and in w
     writeFileSync(path, Buffer.alloc(blob.stored));
   }
   const before = engine.store.totalBytes();
-  const preview = await engine.preview(delays);
-  expect(preview.images).toEqual({ count: 2, bytes: 48 });
-  expect(preview.freedBytes).toBe(48);
   // Applying the setting starts the pass; the run after it only waits for its end.
   const ended: { freedBytes: number; lastError: string | null }[] = [];
   const off = harness.core.bus.onAny((name, payload) => {
@@ -774,8 +727,6 @@ test('a session id two accounts hold goes to the conversation of its account, an
   db.exec('PRAGMA foreign_keys = OFF');
   db.query('UPDATE threads SET account_id = ? WHERE id = ?').run('gone', threadId);
   db.query("UPDATE turns SET execution = json_set(execution, '$.accountId', 'gone') WHERE thread_id = ? AND json_valid(execution)").run(threadId);
-  await harness.core.transcripts.run();
-  harness.core.transcripts.compactUnlinked(0);
   await harness.core.transcripts.run();
   expect(harness.core.transcripts.progress().lastError).toBeNull();
   expect([existsSync(twin), existsSync(file)]).toEqual([true, true]);
@@ -887,7 +838,6 @@ test('a session written to as its conversation is erased is still erased by the 
   expect([wrote, harness.core.transcripts.progress().lastError]).toEqual([true, null]);
   expect(await client.call('threads.deleted', {})).toEqual([]);
   expect(existsSync(file)).toBe(false);
-  expect((await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.delete })).unlinked.sessions).toBe(0);
 });
 
 test('the cap on a tool output is in bytes, cut between characters', () => {
@@ -968,7 +918,6 @@ test('the tool results a stopped removal left are still erased once the mode is 
   await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
   await harness.core.transcripts.run();
   expect([harness.core.transcripts.progress().lastError, existsSync(output), existsSync(side)]).toEqual([null, false, false]);
-  expect((await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.delete })).unlinked.sessions).toBe(0);
 });
 
 test('a subagent rollout a stopped removal left is still its conversation\'s once the mode is applied again', async () => {
@@ -1002,8 +951,6 @@ test('a subagent rollout a stopped removal left is still its conversation\'s onc
   await harness.core.transcripts.run();
   harness.core.settings.get = get;
   expect([applied, existsSync(parent), existsSync(child)]).toEqual([true, false, true]);
-  // Alone on disk, the rollout is scanned under its own id: it is not taken for a session nobody names.
-  expect((await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS.delete })).unlinked.sessions).toBe(0);
   await client.call('settings.set', { transcriptStorage: { mode: 'delete' } });
   await harness.core.transcripts.run();
   expect([harness.core.transcripts.progress().lastError, existsSync(child)]).toEqual([null, false]);
@@ -1026,8 +973,6 @@ for (const mode of ['classic', 'storage'] as const) {
       await client.call('threads.remove', { threadId });
       harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(at, threadId);
     } else harness.core.journal.db.query('UPDATE threads SET updated_at = ? WHERE id = ?').run(at, threadId);
-    const before = await client.call('transcripts.preview', { policy: TRANSCRIPT_PRESETS[mode] });
-    expect(before.totalBytes).toBeGreaterThanOrEqual(marker.length);
     await client.call('settings.set', { transcriptStorage: { mode } });
     await harness.core.transcripts.run();
     expect([harness.core.transcripts.progress().lastError, existsSync(output)]).toEqual([null, false]);
@@ -1037,7 +982,7 @@ for (const mode of ['classic', 'storage'] as const) {
   });
 }
 
-test('a title repeated on a new line of a Claude session is kept once, with its time, and compactUnlinked names a missing delay', async () => {
+test('a title repeated on a new line of a Claude session is kept once, with its time', async () => {
   const file = join(scratch, 'titles.jsonl');
   const title = (uuid: string, timestamp: string, aiTitle: string) => ({ type: 'ai-title', sessionId: 's', uuid, parentUuid: null, timestamp, aiTitle });
   writeFileSync(file, jsonl([
@@ -1050,6 +995,4 @@ test('a title repeated on a new line of a Claude session is kept once, with its 
   expect((await records(out)).filter(entry => entry.k === 'ai-title').map(entry => [entry.t, entry.aiTitle])).toEqual([
     ['2026-09-10T08:00:00.000Z', 'Disk check'], ['2026-09-10T08:00:09.000Z', 'Disk cleanup'],
   ]);
-  await core();
-  expect(String((await rejection((client.call as (method: string) => Promise<unknown>)('transcripts.compactUnlinked'))).reason)).toContain('days must be a whole number of days');
 });

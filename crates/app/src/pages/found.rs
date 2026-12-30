@@ -2,7 +2,7 @@
 
 use super::{
     FAMILIES, NOTHING, Page, accounts, archived, brain, browser, diagnostics, hooks, instructions, keyboard, limits,
-    lines::CARDS, machines, mcp, names, reach, secrets, sights, table::Line, telemetry, transcripts, usage,
+    lines::CARDS, machines, mcp, names, reach, secrets, sights, table::Line, telemetry, usage,
 };
 use crate::{
     app::{Order, View},
@@ -19,7 +19,7 @@ use egui::{CornerRadius, Id, Key, Sense, pos2, vec2};
 use std::collections::HashSet;
 
 /// The cards that are not of the table, and what is in them: the page, its name and the card it is in.
-pub(super) const PLACES: [(Page, Text, Text); 29] = [
+pub(super) const PLACES: [(Page, Text, Text); 28] = [
     (Page::Machines, CONNECT, CONNECT),
     (Page::Machines, machines::ADD, CONNECT),
     (Page::Machines, sights::SEEN, sights::SEEN),
@@ -44,7 +44,6 @@ pub(super) const PLACES: [(Page, Text, Text); 29] = [
     (Page::General, telemetry::TITLE, telemetry::TITLE),
     (Page::General, telemetry::BASIC, telemetry::TITLE),
     (Page::General, telemetry::ENHANCED, telemetry::TITLE),
-    (Page::General, transcripts::TITLE, transcripts::TITLE),
     (Page::Resources, MEMORY, MEMORY),
     (Page::Diagnostics, STATUS, STATUS),
     (Page::Diagnostics, diagnostics::REPORT, STATUS),
@@ -52,14 +51,15 @@ pub(super) const PLACES: [(Page, Text, Text); 29] = [
 ];
 
 /// The cards that an agent points at, by the names it has for them, and the line or the card that each leads to.
-const SECTIONS: [(&str, &str); 35] = [
+const SECTIONS: [(&str, &str); 36] = [
     ("thread-list", "window.display.group_working"),
     ("conversations", "asyncQuestions"),
     ("agent-replies", "asyncQuestions"),
     ("notifications", "window.notices.on"),
-    ("archived", "threadDoneRetentionDays"),
+    ("conversation-storage", "conversationStorage"),
+    ("archived", "conversationStorage"),
     ("thread-retention", archived::DELETED.0),
-    ("transcripts", transcripts::TITLE.0),
+    ("transcripts", "conversationStorage"),
     ("worktrees", "worktreeStorage"),
     ("app", "window.stays"),
     ("discord-presence", "discordPresence"),
@@ -118,7 +118,6 @@ impl Place {
         };
         let found = CARDS.iter().find_map(|card| Some((card, card.lines.iter().find(|line| is_it(card.page, line))?)));
         match key {
-            "transcriptStorage" => Self::at(transcripts::TITLE.0),
             ALONE_KEY => Self::at(ALONE_KEY),
             _ => found.map(|(card, line)| Self { page: card.page, card: card.title, goal: Some(line.key) }),
         }
@@ -262,8 +261,6 @@ fn find(view: &View, sought: &str) -> Vec<Found> {
         lines.for_each(|line| look(card.page, line.name, &[line.about], card.title, Some(line.key)));
     }
     for (page, name, card) in PLACES {
-        // A phone has it beside the archive.
-        let page = if is_phone && card.0 == transcripts::TITLE.0 { Page::Archived } else { page };
         look(page, name, &[], Some(card), Some(card.0));
     }
     all.sort_by_key(|(is_other, _)| *is_other);
@@ -282,6 +279,7 @@ mod tests {
         let way = |key: &str| Place::of(key).unwrap().trail(Words::of("en"));
         assert_eq!(way("shortAnswers"), "Conversations › Agent replies");
         assert_eq!(way("storageCleanup"), "Worktrees");
+        assert_eq!(way("conversationStorage"), "Archived conversations");
         assert_eq!(way("autoInstallUpdates"), "Machines and updates › Updates");
         assert_eq!(way("experiment.work-details"), "Experiments");
         let named = |page, section| Place::named(page, section).trail(Words::of("en"));

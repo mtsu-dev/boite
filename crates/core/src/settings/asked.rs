@@ -5,10 +5,11 @@
 //! is not what it was when the agent asked. It may be one of [another machine](there) of the group.
 
 use super::{
-    apps, check, experiments, settings,
+    apps, check, experiments, settings, storage,
     there::{self, BUILDS, Stand},
 };
 use crate::{
+    App,
     asks::{self, Draw},
     builds,
     error::{Error, Result, refuse},
@@ -21,7 +22,7 @@ use crate::{
 use api::{
     ThreadId,
     plugins::InspectParams,
-    questions::{QuestionAnswer, QuestionOption},
+    questions::{Question, QuestionAnswer, QuestionOption},
     settings::{AppSeen, PluginAsk, Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
     team::Machine,
 };
@@ -31,14 +32,12 @@ use std::sync::Arc;
 
 /// The settings an agent may read and ask about: the page and the card of each, and whether a person changes it only
 /// there, beside what it says of itself. No credential, no account and no browser profile: those are no agent's to read.
-const ASKABLE: [(&str, &str, &str, bool); 43] = [
+const ASKABLE: [(&str, &str, &str, bool); 41] = [
     ("asyncQuestions", "general", "conversations", false),
     ("shortAnswers", "general", "conversations", false),
     ("toolSummaries", "general", "conversations", false),
     ("titleModel", "general", "conversations", false),
-    ("threadDoneRetentionDays", "general", "archived", true),
-    ("threadDeletionRetentionDays", "general", "archived", true),
-    ("transcriptStorage", "general", "transcripts", true),
+    ("conversationStorage", "general", "conversation-storage", true),
     ("worktreeStorage", "general", "worktrees", true),
     ("storageCleanup", "general", "worktrees", true),
     ("focusGuard", "general", "quiet", true),
@@ -347,6 +346,21 @@ pub fn changed(tx: &mut Tx) -> Result<()> {
         // A card stays right when the fleet went since.
         let is_one = ASKABLE.iter().any(|(key, ..)| *key == name) && experiments::runs(&name);
         is_one.then(|| value(&values, &name))
+    })
+}
+
+/// The choice of [how long conversations stay](storage) came with this version: what waits about the settings that it took
+/// the place of asks for nothing any more.
+pub fn start(app: &'static App) -> Result<()> {
+    app.write(|tx| {
+        let is_older = |card: &Question| {
+            let about = card.setting.as_ref();
+            about.is_some_and(
+                |about| matches!(about, SettingAsk::Change { key, .. } if storage::OLDER.contains(&&**key)),
+            )
+        };
+        let older = asks::questions(tx, None)?.into_iter().filter(is_older);
+        older.map(|card| card.id).try_for_each(|id| asks::take_back(tx, id))
     })
 }
 

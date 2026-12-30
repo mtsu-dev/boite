@@ -4,17 +4,12 @@ use crate::{
     AGENT, Audience, Empty, OWNER, ThreadId, Time,
     call::{events, methods},
     none,
-    settings::TranscriptPolicy,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 methods! {
-    /// What a mode would do now. Nothing changes.
-    Preview = "transcripts.preview" (PreviewParams) -> Forecast, OWNER;
     Read = "transcripts.progress" (Empty) -> Progress, OWNER;
-    /// Packs the files that no conversation names, once nobody has written to them for `days`.
-    CompactUnlinked = "transcripts.compactUnlinked" (UnlinkedParams) -> Progress, OWNER;
     /// What is packed, the last that moved first.
     List = "transcripts.list" (ListParams) -> Vec<Packed>, AGENT;
     /// What went wrong in it, the last first.
@@ -25,66 +20,6 @@ methods! {
 
 events! {
     Progress = "transcripts.progress", |_| Audience::Everyone, OWNER;
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PreviewParams {
-    pub policy: TranscriptPolicy,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct UnlinkedParams {
-    /// 0 or more.
-    #[serde(default)]
-    pub days: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Forecast {
-    pub policy: TranscriptPolicy,
-    /// The files of the agents, and what is packed.
-    pub total_bytes: u64,
-    pub archive_bytes: u64,
-    pub compact: Step,
-    pub erase: Step,
-    pub images: Images,
-    /// A guess, for what is packed.
-    pub freed_bytes: u64,
-    /// How much of a file its pack weighs, in a sample of those of this machine.
-    pub kept_ratio: Option<f64>,
-    /// What no conversation names.
-    pub unlinked: Unlinked,
-    /// What of it would be packed now if that were done by itself, the folders of the person's own logins included. An older core
-    /// does not say.
-    #[serde(default)]
-    pub automatic: Automatic,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Step {
-    pub threads: u32,
-    pub bytes: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Images {
-    pub count: u32,
-    pub bytes: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Unlinked {
-    pub sessions: u32,
-    pub bytes: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Automatic {
-    pub sessions: u32,
-    /// A guess, as every weight of a pack.
-    pub freed_bytes: u64,
 }
 
 /// The work under way, or the last there was since the core started.
@@ -114,7 +49,7 @@ pub struct ListParams {
     pub limit: Option<usize>,
 }
 
-/// A conversation, or a file that no conversation named.
+/// A conversation, or a file that no conversation named: an older version packed those too.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Packed {
