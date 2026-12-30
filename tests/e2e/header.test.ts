@@ -164,11 +164,12 @@ test('header layout', async () => {
   await page.settleAnimations();
   await capture('message-preview.png');
   // A held button reads them on its way, and its release goes there: to a message outside the mounted virtual window.
-  const [target, message] = await page.evaluate<[number, string]>(`(() => {
+  const outside = await page.evaluate<[number, string][]>(`(() => {
     const prompts = window.__boiteTest.workspace.active.openThread.messages.filter(message => message.role === 'user').map(message => message.id);
-    const outside = prompts.flatMap((id, index) => document.querySelector('[data-mid="' + id + '"]') ? [] : [[index, id]]);
-    return outside[Math.floor(outside.length / 2)];
+    return prompts.flatMap((id, index) => document.querySelector('[data-mid="' + id + '"]') ? [] : [[index, id]]);
   })()`);
+  expect(outside.length).toBeGreaterThan(0);
+  const [target, message] = outside[Math.floor(outside.length / 2)]!;
   const scrolled = await page.evaluate<number>(`document.querySelector('${id('timeline')}').scrollTop`);
   const press = { button: 'left', buttons: 1, clickCount: 1 };
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...await place(count - 1), ...press });
@@ -188,6 +189,8 @@ test('header layout', async () => {
   await page.waitFor(`!document.querySelector('${id('message-preview')}')`);
   expect(await page.evaluate(`${rail}.dataset.activeMessage`)).toBe(message);
   await capture('message-navigation.png');
+  // Near the top an earlier page may land by itself, and every number moves with it: it lands before the next press.
+  await page.waitFor(`document.querySelector('${id('outline-earlier')}')?.disabled === false`);
   // Released beside the rail, it goes nowhere.
   const first = await page.evaluate<{ x: number; y: number }>(`(() => { const r = ${rail}.getBoundingClientRect(); return { x: r.left + 12, y: r.top }; })()`);
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...first, ...press });
@@ -199,7 +202,6 @@ test('header layout', async () => {
   // The keyboard goes along them too, and Escape gives it back.
   const key = (name: string, code: number) => page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code });
   await page.evaluate(`document.querySelector('${id('outline-strip')}').focus({preventScroll:true})`);
-  // Near the top an earlier page may land by itself, and every number moves with it.
   const held = `Number(${rail}.dataset.messageCount)`;
   await page.waitFor(`${said} === window.__boiteTest.workspace.active.openThread.messages.filter(message => message.role === 'user').findIndex(message => message.id === '${message}') + 1`);
   for (const [name, code, prompt] of [['Home', 36, '1'], ['ArrowDown', 40, '2'], ['End', 35, held]] as const) {

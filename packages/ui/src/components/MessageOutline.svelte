@@ -178,7 +178,7 @@
   p { margin: 0; line-height: 1.5; color: var(--color-foreground); overflow-wrap: anywhere; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   /* A finger's width, flush with the screen edge; the timeline keeps its text clear of it. */
   @media (pointer: coarse) {
-    .outline { left: 0; width: var(--touch-target); }
+    .outline { left: 0; width: var(--touch-target); min-height: var(--touch-target); }
     .older { height: var(--touch-target); min-height: var(--touch-target); }
   }
 </style>
