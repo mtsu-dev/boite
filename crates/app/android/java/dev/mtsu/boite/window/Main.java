@@ -27,12 +27,12 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLConnection;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.FutureTask;
@@ -329,7 +329,7 @@ public final class Main extends NativeActivity {
         try {
             there = all.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, about);
             try (OutputStream to = all.openOutputStream(there)) {
-                Files.copy(Path.of(path), to);
+                Files.copy(new File(path).toPath(), to);
             }
             about.clear();
             about.put(MediaStore.MediaColumns.IS_PENDING, 0);

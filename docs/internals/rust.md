@@ -1749,11 +1749,13 @@ A link of `http` is taken for a machine on a network of one's own alone, whateve
 name leads to. The key of the phone goes there in clear at each connection, also to
 whoever has the same address on another network: `https` is the way for a phone that
 leaves the house. A machine that no longer answers is tried again with `Reconnect`,
-which also takes another link: its address may have changed.
+which also takes another link: its address may have changed. What let the phone in to
+the machine before stays aside until the one of the link lets it in (`ways.rs`).
 
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), notifications, a reader of the screen, dictation other than that of the
-keyboard. The tests of `change.rs` run on a computer. The rest is seen on an emulator.
+keyboard. Nor does a letter held with `Ctrl` reach the terminal. The tests of
+`change.rs` and `ways.rs` run on a computer. The rest is seen on an emulator.
 
 ## Phones and tablets
 

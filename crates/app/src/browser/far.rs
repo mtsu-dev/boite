@@ -205,8 +205,11 @@ impl Way {
             Err(Away::Refused) => {
                 granted();
                 page::lose(token.as_deref());
-                // What was written here and not sent stays: this device may be let in again.
-                vault::OWN.into_iter().for_each(|own| forget(home, own));
+                // What was written here and not sent stays: this device may be let in again. A link that is worth
+                // nothing says nothing of the machine before.
+                if token.is_some() {
+                    vault::OWN.into_iter().for_each(|own| forget(home, own));
+                }
                 // The other machines let it in for this one, and what they said is no more to be read here either.
                 page::cores().iter().for_each(|core| forget(home, core));
             }
@@ -243,11 +246,15 @@ async fn open(origin: &str, hello: &Hello) -> Result<Found, Away> {
 /// Until the other side answers no more. Nobody tells a page that its way there broke: a phone slept, or went to another
 /// network.
 pub async fn is_cut(client: Client) {
+    let origin = browser::origin();
     loop {
         let is_back = select! {
             () = page::is_back() => true,
             () = tasks::sleep(QUIET) => false,
         };
+        if browser::origin() != origin {
+            return;
+        }
         if page::is_hidden() {
             continue;
         }

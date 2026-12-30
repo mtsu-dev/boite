@@ -12,17 +12,15 @@ pub mod pairing;
 pub mod pasting;
 #[path = "../browser/screen.rs"]
 pub mod screen;
+mod ways;
 
 pub use java::{copied, copies, follow};
 pub use keys::{hears as laid, says};
 pub use page::{downloads, keep_as as keep, kept, typed};
+use ways::{ORIGIN, TOKEN};
 
 use egui::Rect;
 use std::sync::Mutex;
-
-const TOKEN: &str = "token";
-/// The core that this phone is of.
-const ORIGIN: &str = "origin";
 
 /// As `https://name:port`, or nothing before a link gave one.
 pub fn origin() -> String {

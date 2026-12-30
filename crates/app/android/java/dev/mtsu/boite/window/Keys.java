@@ -275,7 +275,8 @@ final class Keys extends View {
                 return true;
             } else if ((asked == android.R.id.copy || asked == android.R.id.cut) && from < to && kind != SECRET) {
                 main.clips(text.subSequence(from, to).toString());
-                return asked == android.R.id.copy || commitText("", 1);
+                // A word that is being written would go in the place of what is selected.
+                return asked == android.R.id.copy || finishComposingText() && commitText("", 1);
             }
             return false;
         }
@@ -286,6 +287,8 @@ final class Keys extends View {
             if (event.getAction() != KeyEvent.ACTION_DOWN) {
                 return true;
             }
+            // What the key writes comes after the word, and not in its place.
+            finishComposingText();
             int from = Selection.getSelectionStart(text);
             int to = Selection.getSelectionEnd(text);
             int letter = event.getUnicodeChar();
@@ -297,7 +300,6 @@ final class Keys extends View {
                     if (from != to) {
                         return commitText("", 1);
                     } else if (from > 0) {
-                        finishComposingText();
                         return deleteSurroundingTextInCodePoints(1, 0);
                     }
                     break;
@@ -309,7 +311,6 @@ final class Keys extends View {
                         return commitText(new String(Character.toChars(letter)), 1);
                     }
             }
-            finishComposingText();
             Main.pressed(event.getKeyCode(), serial);
             return true;
         }

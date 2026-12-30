@@ -115,7 +115,18 @@ pub fn asks(shows: bool) {
 
 /// Whether there is something behind it to go back to.
 pub fn may_leave() -> bool {
+    #[cfg(target_os = "android")]
+    if super::page::has_before() {
+        return true;
+    }
     ASKED.get() && super::token().is_some()
+}
+
+/// The person goes back there.
+pub fn leaves() {
+    #[cfg(target_os = "android")]
+    super::page::goes_back();
+    asks(false);
 }
 
 /// Whether the machine that this page is of does not let it in.
@@ -216,14 +227,15 @@ pub fn show(ui: &mut Ui, set: &Setter, trouble: Option<Text>) {
         if may_leave() {
             ui.add_space(8.0);
             if does(ui, (icon::CLOSE, CLOSE), Look::Outline).0 {
-                asks(false);
+                leaves();
             }
         }
         // What the browser gives comes without waking the window.
         ui.ctx().request_repaint_after_secs(0.2);
         let mut pairs = pairs.borrow_mut();
-        let Pairs { link, is_wrong } = &mut *pairs;
-        if let Some(link) = link {
+        let Pairs { link: field, is_wrong } = &mut *pairs;
+        let mut went = false;
+        if let Some(link) = field {
             ui.add_space(16.0);
             let place = lay(ui, FINGER).shrink2(vec2(PAD, 0.0));
             ui.painter().rect(place, RADIUS_LG, theme.background, Theme::hairline(theme.edge), StrokeKind::Inside);
@@ -247,8 +259,12 @@ pub fn show(ui: &mut Ui, set: &Setter, trouble: Option<Text>) {
                 button(ui, set, place, (words.say(LINK_FROM), words.say(CONNECT)), Look::Primary)
             });
             if entered || goes.inner {
-                *is_wrong = !pairs_with(link);
+                went = pairs_with(link);
+                *is_wrong = !went;
             }
+        }
+        if went {
+            *field = None;
         }
         if let Some(trouble) = is_wrong.then_some(NO_LINK).or(trouble) {
             ui.add_space(12.0);
@@ -331,11 +347,13 @@ fn scans(ctx: egui::Context, looks: &str, pairs: Rc<RefCell<Pairs>>) {
 impl Pairs {
     /// Goes to the machine of the link that was copied, or else leaves a field to write it in.
     fn takes(&mut self, ctx: &egui::Context, given: &str) {
-        if given.is_empty() || !pairs_with(given) {
-            self.is_wrong = !given.is_empty();
-            self.link.get_or_insert_default();
-            ctx.memory_mut(|memory| memory.request_focus(Id::unique("pairing link")));
+        if !given.is_empty() && pairs_with(given) {
+            (self.link, self.is_wrong) = (None, false);
+            return;
         }
+        self.is_wrong = !given.is_empty();
+        self.link.get_or_insert_default();
+        ctx.memory_mut(|memory| memory.request_focus(Id::unique("pairing link")));
     }
 }
 

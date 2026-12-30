@@ -1,7 +1,7 @@
 //! Where the window begins on a phone, what it keeps there, and what the system tells it: that it is put away, what the
 //! bars and the keyboard take of the screen, and the step back.
 
-use super::{ORIGIN, TOKEN, java, keys};
+use super::{ORIGIN, TOKEN, java, keys, ways};
 use crate::{App, Desk, Words, kept::On, notices::system};
 use eframe::NativeOptions;
 use egui::{Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, Ui, UiBuilder, epaint::MarginF32};
@@ -145,9 +145,39 @@ pub fn grant() -> Option<(String, String)> {
     kept(GRANT)?.split_once(' ').map(|(grant, secret)| (grant.into(), secret.into()))
 }
 
-pub fn grants(grant: &str) {
+/// Changes several of them at once.
+fn turns(change: impl FnOnce(&mut BTreeMap<String, String>)) {
+    let Ok(mut kept) = KEPT.lock() else { return };
+    change(&mut kept.all);
+    if let Err(error) = kept.write() {
+        say(&format!("this phone keeps nothing: {error}"));
+    }
+}
+
+/// Goes to the machine of a link with what lets it in there.
+pub fn goes_to(origin: &str, grant: &str) {
     let secret = api::random::<32>("non_");
-    keep_as(GRANT, Some(&format!("{grant} {}", String::from_utf8_lossy(&secret))));
+    turns(|all| {
+        ways::goes_to(all, origin);
+        all.insert(GRANT.into(), format!("{grant} {}", String::from_utf8_lossy(&secret)));
+    });
+    looks();
+}
+
+/// Whether another machine let this phone in before the one of the last link, which did not yet.
+pub fn has_before() -> bool {
+    KEPT.lock().is_ok_and(|kept| ways::has_before(&kept.all))
+}
+
+/// Leaves that link, for the machine before.
+pub fn goes_back() {
+    if has_before() {
+        turns(|all| {
+            all.remove(GRANT);
+            ways::goes_back(all);
+        });
+        looks();
+    }
 }
 
 /// Lets go of this one: the core answered. A newer link may have come meanwhile.
@@ -201,8 +231,11 @@ pub fn cores() -> Vec<String> {
     kept.all.keys().filter_map(|name| Some(name.strip_prefix(TOKEN)?.strip_prefix('.')?.into())).collect()
 }
 
-/// Keeps what lets this phone in from now on.
+/// Keeps what lets this phone in from now on. There is no way back to the machine before.
 pub fn keep(token: &str) {
+    if has_before() {
+        turns(ways::stays);
+    }
     keep_as(TOKEN, Some(token));
 }
 
@@ -224,14 +257,6 @@ pub fn keep_of(core: &str, key: &str) {
 
 pub fn drop(core: &str) {
     keep_as(&of(core), None);
-}
-
-/// Forgets the machine that this phone was of, for another one.
-pub fn lets_go() {
-    cores().iter().for_each(|core| drop(core));
-    keep_as(TOKEN, None);
-    keep_as(GRANT, None);
-    keep_as(ORIGIN, None);
 }
 
 /// Hears what is taken of each side, in pixels, and whether the keyboard is there or on its way.

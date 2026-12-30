@@ -140,6 +140,9 @@ mod vault;
 mod voice;
 mod waiting;
 mod wave;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/ways.rs"]
+mod ways;
 pub mod web;
 mod welcome;
 mod wheel;

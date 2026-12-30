@@ -1,6 +1,6 @@
 //! How a phone is given the link of a machine. It has no reader of codes of its own yet: the link is pasted.
 
-use super::{ORIGIN, keep, page};
+use super::page;
 use percent_encoding::percent_decode_str;
 use std::net::IpAddr;
 
@@ -17,12 +17,7 @@ pub fn copied(then: impl FnOnce(String) + 'static) {
 /// Goes to the machine of a link, or says that it is none.
 pub fn pairs(link: &str) -> bool {
     let Some((origin, grant)) = read(link) else { return false };
-    if origin != super::origin() {
-        page::lets_go();
-        keep(ORIGIN, Some(&origin));
-    }
-    page::grants(&grant);
-    page::looks();
+    page::goes_to(&origin, &grant);
     true
 }
 
