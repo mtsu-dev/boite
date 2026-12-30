@@ -261,5 +261,5 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     let (typed, files) = messages::prompt_of(tx, turn.id)?;
     let (wordless, earlier) = (typed.trim().is_empty(), attachments.len() - files.len());
     let attachments = for_agent(tx.app, tx, attachments)?;
-    Ok(Command::Prompt(Prompt { text, attachments, earlier, wordless, added: None }))
+    Ok(Command::Prompt(Prompt { text, attachments, earlier, wordless, ..Prompt::default() }))
 }

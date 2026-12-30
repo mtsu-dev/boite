@@ -279,26 +279,46 @@ fn request_of(item: &Queued, thread: impl Display) -> String {
     turns::request_in(thread, item.request.as_ref().map_or(&item.id, |request| &request.id))
 }
 
-/// The first prompts join a turn whose agent takes additions, if they were written for what it runs on. What does not
-/// waits for its end, and says there why it cannot leave. With an agent that `says` when it takes them, they wait here
-/// [until then](given).
-pub fn join(tx: &mut Tx, turn: TurnId, says: bool) -> Result<()> {
-    let turn = tx.get::<Turn>(turn)?;
-    let mut record = find(tx, key_of(turn.thread_id))?;
+/// The prompts that can join a running turn right now.
+fn ready_to_join(tx: &Tx, turn: &Turn) -> Result<Option<(api::composer::Record, Vec<Queued>)>> {
+    let record = find(tx, key_of(turn.thread_id))?;
     if head(record.value.as_ref()).is_none() {
-        return Ok(());
+        return Ok(None);
     }
     let queued = record.value.as_ref().map_or(&[][..], |value| &value.input.queued);
     let queued = given::untold(tx, turn.thread_id, queued)?;
-    let Some(first) = queued.first() else { return Ok(()) };
+    let Some(first) = queued.first() else { return Ok(None) };
     let waits = first.request.is_some() || first.after_compaction.is_some() || Typed::read(&first.text).is_some();
     let thread = tx.get::<Thread>(turn.thread_id)?;
     // What a person chose since is for the next one, be it the same again.
     let is_other = turn.execution.selection_version != thread.selection_version;
     let is_away = thread.status != ThreadStatus::Running || is_put_away(tx, thread.project_id)?;
     if waits || is_other || is_away || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
-        return Ok(());
+        return Ok(None);
     }
+    Ok(Some((record, queued)))
+}
+
+/// Whether a queued prompt is ready to join a running turn once its agent listens.
+pub fn may_join(tx: &Tx, turn: TurnId) -> Result<bool> {
+    let turn = tx.get::<Turn>(turn)?;
+    let Some((_, queued)) = ready_to_join(tx, &turn)? else { return Ok(false) };
+    let Some(first) = queued.first() else { return Ok(false) };
+    let batch = match batch(tx, first, &queued) {
+        Ok(batch) => batch,
+        Err(Error::Internal(error)) => return Err(Error::Internal(error)),
+        Err(_) => return Ok(false),
+    };
+    Ok(!batch.attachments.iter().any(|file| file.kind == Kind::Image) || turns::sees(tx, &turn)?)
+}
+
+/// The first prompts join a turn whose agent takes additions, if they were written for what it runs on. What does not
+/// waits for its end, and says there why it cannot leave. With an agent that `says` when it takes them, they wait here
+/// [until then](given).
+pub fn join(tx: &mut Tx, turn: TurnId, says: bool) -> Result<()> {
+    let turn = tx.get::<Turn>(turn)?;
+    let Some((mut record, queued)) = ready_to_join(tx, &turn)? else { return Ok(()) };
+    let Some(first) = queued.first() else { return Ok(()) };
     let Batch { count, prompt, mut attachments, references, from } = batch(tx, first, &queued)?;
     place_all(tx, &mut attachments)?;
     let said = if says {

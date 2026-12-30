@@ -42,6 +42,7 @@ impl Claude {
             let asked = Asked { tool, input, answers: vec![], is_helper };
             asked.next(id, out);
             self.asks.insert(id.into(), asked);
+            self.check_room(out);
             return;
         }
         if self.turn.as_ref().is_none_or(|turn| turn.interrupted) {
@@ -68,6 +69,7 @@ impl Claude {
         let about = About::Permission { tool: tool.clone(), input: input.clone(), description, path };
         out.event(Event::Ask(Box::new(Ask { id: id.into(), about })));
         self.asks.insert(id.into(), Asked { tool, input, answers: vec![], is_helper });
+        self.check_room(out);
     }
 
     pub(super) fn answer(&mut self, ask: &str, reply: Reply, out: &mut Out) {
@@ -86,6 +88,7 @@ impl Claude {
                 }
             }
         }
+        self.check_room(out);
     }
 
     pub(super) fn withdrawn(&mut self, id: &str, out: &mut Out) {
@@ -95,6 +98,10 @@ impl Claude {
         if let Some(turn) = &mut self.turn {
             turn.held.take_if(|held| held.is(id));
         }
+        if let Some(waiting) = &mut self.gate {
+            waiting.retain(|held| held != id);
+        }
+        self.check_room(out);
     }
 }
 
