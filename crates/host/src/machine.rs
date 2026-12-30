@@ -53,4 +53,3 @@ pub struct Gpus {
     /// How much of the busiest part of one each process that was asked about takes, where the system says.
     pub shares: Option<HashMap<u32, f64>>,
 }
-
