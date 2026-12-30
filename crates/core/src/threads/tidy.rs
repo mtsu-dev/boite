@@ -11,7 +11,7 @@ use crate::{
     App, agent, checkpoints,
     error::{Result, log},
     messages,
-    settings::settings,
+    settings::{settings, storage},
     store::{Db, Document, Tx},
     timers::{self, Timer},
     transcripts::{self, Owned},
@@ -23,7 +23,7 @@ use rusqlite::ToSql;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub(super) const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const LOOK: Duration = Duration::from_secs(60 * 60);
 /// How many turns are forgotten in one change.
 const TURNS: i64 = 200;
@@ -46,12 +46,11 @@ enum Old {
 
 impl Old {
     /// Those whose time has come, or only `one` if its has. The settings count in days, and 0 is never. An archived one
-    /// keeps what its turns changed a week. Once the person chose how old conversations are [kept](transcripts), a
-    /// deleted one leaves that way.
+    /// keeps what its turns changed a week.
     fn due(self, app: &App, db: &Db, one: Option<ThreadId>) -> Result<Vec<ThreadId>> {
         let settings = settings(db)?;
         // Which files of an agent another conversation goes on from is known once all of them are here.
-        let keeps = settings.transcript_storage.is_some() || !app.coming.is_empty();
+        let keeps = !app.coming.is_empty();
         // One is found by its id. Of all of them, only those that kept something are opened.
         let by = if one.is_some() { "" } else { "INDEXED BY threads_placed" };
         let archived = format!(
@@ -70,8 +69,12 @@ impl Old {
         if days == 0 {
             return Ok(vec![]);
         }
+        let since = Time::now() - DAY * days;
+        if matches!(self, Self::Deleted) && storage::turned(db)? > since {
+            return Ok(vec![]);
+        }
         let which = if one.is_some() { " AND id = ?2" } else { "" };
-        let params: [&dyn ToSql; 2] = [&(Time::now() - DAY * days), &one];
+        let params: [&dyn ToSql; 2] = [&since, &one];
         let params = &params[..1 + usize::from(one.is_some())];
         db.all(&format!("SELECT id FROM {rows} <= ?1{which}"), params, |row| row.get(0))
     }
@@ -145,12 +148,6 @@ pub fn tidy(app: &'static App) -> Result<usize> {
 fn step<T>(app: &'static App, change: impl FnOnce(&mut Tx) -> Result<T>) -> Option<T> {
     let done = app.write_aside(change)?;
     done.inspect_err(|error| log!("threads: one that was put away long ago stays an hour more: {error:?}")).ok()
-}
-
-/// A conversation goes for good: only what it used is remembered.
-pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    take_out(tx, thread, vec![])?;
-    hasten(tx)
 }
 
 /// Nobody can ask any more for what a rewind took `out_of` a conversation, and holds under `id`. What it used counts there

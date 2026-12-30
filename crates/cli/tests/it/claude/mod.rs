@@ -436,3 +436,38 @@ async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
     assert_eq!(sessions.len(), 1, "{sessions:?}");
     scene.core.stop().await;
 }
+
+#[tokio::test]
+async fn a_message_moves_a_long_command_to_the_background_and_wakes_when_it_ends() {
+    let script = [
+        vec![bash("touch started && until [ -e go ]; do sleep 0.05; done && echo finished > done")],
+        vec![Say::Text("I heard.")],
+        vec![Say::Text("Awake.")],
+    ];
+    let Some(mut scene) = scene(script).await else { return };
+    scene.choose(json!({ "permissionMode": "bypassPermissions" })).await;
+    let thread = scene.thread.id;
+    let turn = scene.core.prompt(thread, "do the work").await;
+    let project = scene.folder.path().join("project");
+    crate::core::soon("starts", async || project.join("started").exists()).await;
+    // Queue via the UI composer path while the command is still blocked on `go`.
+    let put = json!({
+        "section": "inputs", "id": thread, "expectedRevision": 0,
+        "value": { "input": { "text": "", "attachments": [],
+            "queued": [{ "id": "also", "text": "and wave", "attachments": [] }], "paused": false } }
+    });
+    assert!(scene.core.ask::<api::composer::Put>(put).await.accepted);
+    // Claude reads the queued message and finishes the turn without waiting for `go`.
+    scene.core.hear::<PartChanged>(|event| event.part.text().contains("I heard.")).await;
+    assert!(!project.join("done").exists(), "the command was still running in the background");
+    assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Done);
+    assert!(scene.stage.asked().iter().any(|req| told(req).contains("and wave")));
+    assert!(scene.core.row(thread).await.background_work.is_some(), "thread stays busy while background command runs");
+    // Letting the backgrounded command finish wakes the agent.
+    fs::write(project.join("go"), "").unwrap();
+    let wake = scene.core.next_end(thread).await;
+    assert_eq!(wake.status, TurnStatus::Done);
+    assert!(project.join("done").exists());
+    scene.core.rests(thread).await;
+    scene.core.stop().await;
+}

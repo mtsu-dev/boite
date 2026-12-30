@@ -65,6 +65,7 @@ Usage: boite <command>, or boite help for those of agents and their owner
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
     --take-identity     and as the machine it was, for its phones and its group: that one must not run any more
     --channel <name>    as stable, or as dev beside the one of every day
+    --version           says which one it is, and starts nothing
   core pair           a link that lets a phone or a browser in, once; --owner lets in a computer of yours
   core accounts       who the agents are signed in as; --refresh looks again, --json is for a script
   core group <what>   status, create <name>, invite, join (reads the invitation on its input) or leave
@@ -89,10 +90,15 @@ fn main() -> ExitCode {
     let own = args.strip_prefix(&["core"]).or(is_core.then_some(&args[..]));
     // What follows another word of `boite-core`, `cli` or `desktop-run`, is for the program that it names.
     let is_ours = |word: &&str| word.starts_with('-') || matches!(*word, "pair" | "accounts" | "group" | "tailscale");
-    if own
-        .is_some_and(|own| own.first().is_some_and(is_ours) && own.iter().any(|word| matches!(*word, "--help" | "-h")))
-    {
+    let asks = |flags: [&str; 2]| {
+        own.is_some_and(|own| own.first().is_some_and(is_ours) && own.iter().any(|word| flags.contains(word)))
+    };
+    if asks(["--help", "-h"]) {
         println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if asks(["--version", "-V"]) || matches!(args[..], ["--version" | "-V"]) {
+        println!("{}", *update::VERSION);
         return ExitCode::SUCCESS;
     }
     if let Some(code) = own.and_then(owner::run) {

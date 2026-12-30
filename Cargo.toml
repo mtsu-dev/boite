@@ -71,6 +71,8 @@ zstd = { version = "0.14", default-features = false, features = ["arrays"] }
 # Without the shell of its own, which a page of a browser cannot compile (vendor/alacritty_terminal/Cargo.toml).
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
 epaint = { path = "vendor/epaint" }
+# With a way to hide a window under Wayland (vendor/winit/Cargo.toml).
+winit = { path = "vendor/winit" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

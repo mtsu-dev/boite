@@ -96,11 +96,6 @@ pub fn wake(tx: &mut Tx, id: ThreadId) -> Result<()> {
     Ok(())
 }
 
-/// Has what was said in a conversation come before that is packed. Once its journal is gone, it goes without.
-pub fn complete(app: &App, id: ThreadId) -> Result<()> {
-    if app.dir.join(JOURNAL).exists() { app.coming.wait(&id.to_string()) } else { Ok(()) }
-}
-
 pub fn is_deleted(db: &Db, id: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>("SELECT 1 FROM trash WHERE id = ?1", [id])?.is_some())
 }

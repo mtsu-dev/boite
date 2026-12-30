@@ -136,6 +136,86 @@ async fn two_writers_keep_what_each_of_them_wrote() {
     core.stop().await;
 }
 
+/// It took the place of three settings, which older apps and older cores still know.
+#[tokio::test]
+async fn how_long_conversations_stay_is_one_choice() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let names = ["conversationStorage", "threadDoneRetentionDays", "threadDeletionRetentionDays"];
+    let choice = |settings: &Value| names.map(|name| settings[name].clone());
+    let in_journal = || {
+        let sql = "SELECT data FROM documents WHERE id = 'settings'";
+        let kept = folder.journal().query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
+        let mut kept = serde_json::from_str::<Value>(&kept).unwrap();
+        kept.as_object_mut().unwrap().remove("shortAnswers");
+        kept
+    };
+    let month = [json!("thirty-days"), json!(30), json!(30)];
+    assert_eq!(choice(&told(&core.ask::<Get>(json!({})).await)), month);
+
+    let older = json!({ "threadDoneRetentionDays": 3, "transcriptStorage": { "mode": "storage" } });
+    let settings = set(&core, older.clone()).await.unwrap();
+    assert_eq!(choice(&told(&settings)), [json!("persistent"), json!(0), json!(0)], "nothing was erased by itself");
+    assert_eq!(in_journal(), older, "nobody chose yet");
+    let settings = set(&core, json!({ "conversationStorage": "thirty-days" })).await.unwrap();
+    assert_eq!(choice(&told(&settings)), month);
+    let kept = in_journal();
+    assert_eq!(choice(&kept), month, "an older core does the same with this journal");
+    let days = |name: &str| kept["transcriptStorage"]["custom"][name].clone();
+    assert_eq!([days("idleCompactDays"), days("deletedEraseDays")], [json!(30), json!(30)]);
+    set(&core, json!({ "threadDeletionRetentionDays": 2 })).await.unwrap();
+    assert_eq!(in_journal(), kept, "an older app has no say in it any more");
+
+    set(&core, json!({ "syncOverrides": [] })).await.unwrap();
+    let patch = json!({ "conversationStorage": "persistent", "threadDoneRetentionDays": 3 });
+    let params = settings::FollowParams { patch: serde_json::from_value(patch).unwrap() };
+    assert_eq!(core.call::<Follow>(params).await.thread_done_retention_days.0, 0);
+    core.stop().await;
+}
+
+/// Its own files said to keep everything, which the machine that it follows never heard of.
+#[tokio::test]
+async fn a_machine_that_kept_everything_does_not_erase_it_because_another_does() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let follow = async || {
+        let patch = json!({ "conversationStorage": "thirty-days", "shortAnswers": false });
+        let params = settings::FollowParams { patch: serde_json::from_value(patch).unwrap() };
+        told(&core.call::<Follow>(params).await)
+    };
+    let own = |settings: &Value| settings["syncOverrides"].clone();
+    let name = "conversationStorage";
+    let settings = set(&core, json!({ "transcriptStorage": { "mode": "storage" } })).await.unwrap();
+    assert_eq!(own(&told(&settings)), json!([name]));
+    let settings = follow().await;
+    assert_eq!((&settings[name], &settings["shortAnswers"]), (&json!("persistent"), &json!(false)));
+
+    let settings = told(&set(&core, json!({ name: "persistent" })).await.unwrap());
+    assert_eq!(own(&settings), json!([name]), "a choice made here stays here");
+    assert_eq!(follow().await[name], "persistent");
+
+    // Given back to the machine that it follows.
+    set(&core, json!({ "syncOverrides": [] })).await.unwrap();
+    assert_eq!(follow().await[name], "thirty-days");
+    core.stop().await;
+}
+
+/// The same from before anybody chose, where what was found for it would come back by itself.
+#[tokio::test]
+async fn what_was_found_for_a_machine_can_be_given_back() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    set(&core, json!({ "syncOverrides": ["focusGuard"] })).await.unwrap();
+    let settings = told(&set(&core, json!({ "threadDoneRetentionDays": 0 })).await.unwrap());
+    let found = [&settings["conversationStorage"], &settings["syncOverrides"]];
+    assert_eq!(found, [&json!("persistent"), &json!(["focusGuard"])], "to keep another setting is no choice");
+    set(&core, json!({ "transcriptStorage": { "mode": "storage" } })).await.unwrap();
+    let settings = told(&set(&core, json!({ "syncOverrides": ["shortAnswers"] })).await.unwrap());
+    assert_eq!(settings["conversationStorage"], "persistent", "it stays as it is until the other machine says");
+    assert_eq!(settings["syncOverrides"], json!(["shortAnswers"]));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn phones_have_the_experiments_of_the_desktop_app() {
     let folder = Folder::new();

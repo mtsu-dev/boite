@@ -375,6 +375,10 @@ export class FakeContext {
   readonly imagePreviews = new FakeImagePreviews();
   readonly attachmentUrls = new FakeAttachmentUrls();
   private storedSettings!: Settings;
+  /** How long conversations stay was chosen here, and is no longer read from the older settings. */
+  storageChosen = false;
+  /** When this core last turned from keeping everything to thirty days: nothing in the trash is erased for as long after it. */
+  storageTurned = 0;
 
   /** As in the core, policy values are read over the saved choices, never saved over them. */
   get settings(): Settings {
@@ -690,7 +694,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { fleet: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, sharedUploads: true, chunkedUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, deviceProjects: true, deviceAgentSettings: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, archivedThreads: true, unlinkedSessions: true, resumeAfterAbsence: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { fleet: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, sharedUploads: true, chunkedUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, deviceProjects: true, deviceAgentSettings: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, archivedThreads: true, resumeAfterAbsence: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,

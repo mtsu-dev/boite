@@ -6,7 +6,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -113,24 +113,7 @@ fn hash(mut from: impl Read) -> io::Result<Vec<u8>> {
     Ok(hash.finalize().to_vec())
 }
 
-/// Takes the images out of a pack. Their place stays, with what kind they were.
-pub fn strip(pack: &Path) -> Result<()> {
-    let lines = BufReader::new(zstd::Decoder::new(File::open(pack)?)?).lines();
-    let copy = |out: &mut dyn Write| {
-        for line in lines {
-            let line = line?;
-            // One that is no JSON holds no image that anything would find.
-            let stripped = serde_json::from_str(&line).map(|mut value: Value| {
-                blank(&mut value);
-                value.to_string()
-            });
-            writeln!(out, "{}", stripped.unwrap_or(line))?;
-        }
-        Ok(())
-    };
-    write(pack, copy, |_| Ok(())).map(drop)
-}
-
+/// Takes the images out of what an agent wrote. Their place stays, with what kind they were.
 pub fn blank(value: &mut Value) {
     match value {
         Value::String(text) if text.starts_with("data:image/") => {

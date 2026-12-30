@@ -74,8 +74,9 @@ impl App {
             Heard::Limit(alert) => self.notices.limit(on, &alert),
             Heard::Pressed((seat, to)) => {
                 self.hub.pressed = Some((Ok(seat), to, Instant::now()));
-                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
+                // The person comes for that one: another that is open stays unread.
+                self.hidden &= (self.hub.seat, self.shown) == (seat, to);
+                self.appear(ctx);
                 self.follow_press();
             }
             #[cfg(target_arch = "wasm32")]

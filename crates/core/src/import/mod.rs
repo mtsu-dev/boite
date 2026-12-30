@@ -45,7 +45,7 @@ pub use coming::{Coming, holds, is_coming};
 pub use machine::keys;
 pub use marks::{IN_PARTS, is_beside};
 pub use since::{Kind, Since};
-pub use trash::{complete, wake};
+pub use trash::wake;
 
 use crate::{
     App, announcements,

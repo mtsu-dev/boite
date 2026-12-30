@@ -9,7 +9,7 @@ beforeAll(async () => { port = await freePort(); server = await startUi(port); }
 afterAll(async () => { await server?.close(); }, 30_000);
 
 for (const width of [1280, 390]) {
-  test(`done retention defaults to three days and saves validated settings at ${width}px`, async () => {
+  test(`how long conversations stay is one choice, thirty days until it is made, at ${width}px`, async () => {
     const page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width, height: 900 } });
     try {
       await page.waitFor(`globalThis.__boiteTest?.workspace.active.openThread`);
@@ -35,26 +35,26 @@ for (const width of [1280, 390]) {
       };
       await enterGeneral();
       if (phone) await openArchive();
-      await page.waitFor(`document.querySelector('[data-testid=done-retention-days]')`);
-      expect(await page.evaluate(`document.querySelector('[data-testid=done-retention-days]').value`)).toBe('3');
-      await page.evaluate(`document.querySelector('[data-testid=done-retention-days]').scrollIntoView({block:'center'})`);
-      await page.settleAnimations();
-      await page.screenshot(join(import.meta.dir, '.artifacts', `done-retention-${width}.png`));
-      expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
-      await page.choose('[data-testid=done-retention-days]', '0.5');
-      // A value out of range is refused where it stands: the field says so and nothing is sent.
-      expect(await page.evaluate(`document.querySelector('[data-testid=done-retention-days]').getAttribute('aria-invalid')`)).toBe('true');
-      expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.settings.threadDoneRetentionDays ?? 3`)).toBe(3);
-      // A valid value saves when the field changes, with no Save button.
-      await page.choose('[data-testid=done-retention-days]', '7');
-      await page.waitFor(`globalThis.__boiteTest.workspace.active.settings.threadDoneRetentionDays === 7`);
+      const pressed = (choice: string) => page.evaluate(`document.querySelector('[data-testid=conversation-storage-${choice}]').getAttribute('aria-pressed')`);
+      const chosen = (choice: string) => page.waitFor(`globalThis.__boiteTest.workspace.active.settings.conversationStorage === '${choice}'`);
+      const shot = async (name: string) => {
+        await page.evaluate(`document.querySelector('[data-testid=conversation-storage]').scrollIntoView({block:'center'})`);
+        await page.settleAnimations();
+        await page.screenshot(join(import.meta.dir, '.artifacts', `conversation-storage-${name}-${width}.png`));
+        expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
+      };
+      await page.waitFor(`document.querySelector('[data-testid=conversation-storage]')`);
+      expect(await pressed('thirty-days')).toBe('true');
+      await shot('thirty-days');
       if (!phone) await openArchive();
       const doneAt = await page.evaluate<number>(`globalThis.__boiteTest.workspace.active.client.call('threads.get', {threadId: ${JSON.stringify(threadId)}}).then(t => t.doneAt)`);
       // The day in plain words, the exact time in its tooltip (ArchivedThreads).
-      expect(await page.evaluate(`document.querySelector('[data-testid=done-expires]').textContent.includes(new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(${doneAt + 7 * 86_400_000}))`)).toBe(true);
+      expect(await page.evaluate(`document.querySelector('[data-testid=done-expires]').textContent.includes(new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(${doneAt + 30 * 86_400_000}))`)).toBe(true);
       if (!phone) await enterGeneral();
-      await page.choose('[data-testid=done-retention-days]', '0');
-      await page.waitFor(`globalThis.__boiteTest.workspace.active.settings.threadDoneRetentionDays === 0`);
+      await page.click('[data-testid=conversation-storage-persistent]');
+      await chosen('persistent');
+      expect(await pressed('persistent')).toBe('true');
+      await shot('persistent');
       if (!phone) await openArchive();
       expect(await page.evaluate(`document.querySelector('[data-testid=done-expires]')`)).toBeNull();
       await page.click(`[data-thread-id="${threadId}"] [data-testid=archived-restore]`);

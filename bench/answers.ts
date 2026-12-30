@@ -176,7 +176,7 @@ async function questions({ client }: Side): Promise<Ask[]> {
     ['agents.runtime.get', { agentId: mochi }], ['agents.brain.get', { agentId: mochi }], ['agents.domains.list', { agentId: mochi }], ['agents.notebooks.list', { agentId: mochi }],
     ['incidents.list', { projectId }], ['projects.icon', { projectId }], ['projects.files', { projectId, query: '' }], ['worktrees.list', { projectId }], ['files.list', { threadId: id }], ['git.status', { threadId: id }],
     ['contacts.get', {}], ['sessions.list', {}], ['announcements.list', {}], ['push.status', {}], ['mcp.list', {}], ['plugins.list', {}], ['plugins.ui', {}], ['quotas.list', {}], ['secrets.list', { threadId: id }],
-    ['resources.list', {}], ['core.logs', { since: 0, limit: 200 }], ['diagnostics.summary', {}], ['transcripts.preview', { policy: { idleCompactDays: 30, deletedCompactDays: 7, deletedEraseDays: 30, imagesEraseDays: 30 } } as never],
+    ['resources.list', {}], ['core.logs', { since: 0, limit: 200 }], ['diagnostics.summary', {}],
   ];
 }
 

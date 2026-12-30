@@ -377,7 +377,7 @@ pub fn add_unsaid(
     let typed = prompt.clone();
     let parts = added(tx, turn, prompt, &typed, attachments.clone(), references)?;
     let text = parts.into_iter().filter_map(|part| if let Part::Text(text) = part { Some(text.text) } else { None });
-    tell_added(tx, turn.thread_id, text.collect(), attachments, mark)
+    tell_added(tx, turn.thread_id, text.collect(), attachments, mark, true)
 }
 
 /// Says in a turn what a person added to it. Its agent has it already, or is told next.
@@ -406,14 +406,23 @@ pub fn say_added(
 
 /// Has the agent hear in its turn what a person says in this message.
 fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
+    let is_user = messages::head(tx, message)?.role == Role::User;
     let (text, attachments) = messages::said(tx, message)?;
-    tell_added(tx, thread, text, attachments, message)
+    tell_added(tx, thread, text, attachments, message, is_user)
 }
 
-fn tell_added(tx: &mut Tx, thread: ThreadId, text: String, files: Vec<Attachment>, mark: i64) -> Result<()> {
+fn tell_added(
+    tx: &mut Tx,
+    thread: ThreadId,
+    text: String,
+    files: Vec<Attachment>,
+    mark: i64,
+    is_user: bool,
+) -> Result<()> {
     let text = messages::expanded(tx, thread, text)?;
     let attachments = for_agent(tx.app, tx, files)?;
-    tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(mark), ..Prompt::default() }))
+    let prompt = Prompt { text, attachments, added: Some(mark), is_user, ..Prompt::default() };
+    tell(tx, thread, &Command::Steer(prompt))
 }
 
 /// Among what an agent has yet to be told, the word that is for its process: once its turn is over, that goes with all

@@ -7,16 +7,13 @@ use crate::{
     },
     server::Counts,
 };
-use libc::{
-    CTL_KERN, KERN_PROCARGS2, PROC_PIDTBSDINFO, RUSAGE_INFO_V4, SZOMB, c_char, c_int, c_void, proc_bsdinfo,
-    rusage_info_v4,
-};
+use libc::{CTL_KERN, KERN_PROCARGS2, PROC_PIDTBSDINFO, RUSAGE_INFO_V4, SZOMB, proc_bsdinfo, rusage_info_v4};
 use rustix::process::{Pid, getpid};
 use std::{
-    ffi::{CString, OsString},
+    ffi::OsString,
     mem::zeroed,
-    os::unix::ffi::{OsStrExt, OsStringExt},
-    path::{Path, PathBuf},
+    os::unix::ffi::OsStringExt,
+    path::PathBuf,
     ptr::{from_mut, null_mut},
     sync::LazyLock,
     time::Duration,
@@ -156,28 +153,6 @@ fn busy(used: &rusage_info_v4) -> Duration {
     });
     let ticks = used.ri_user_time + used.ri_system_time + used.ri_child_user_time + used.ri_child_system_time;
     Duration::from_nanos((u128::from(ticks) * u128::from(PACE.numer) / u128::from(PACE.denom.max(1))) as u64)
-}
-
-/// Whether a program has this file open, this one included.
-pub fn is_open(file: &Path) -> bool {
-    const ALL: u32 = 1;
-    /// Those that only wait to hear of a change have no use for what is in it.
-    const BUT_WATCHERS: u32 = 2;
-    unsafe extern "C" {
-        fn proc_listpidspath(
-            kind: u32,
-            of: u32,
-            path: *const c_char,
-            how: u32,
-            pids: *mut c_void,
-            size: c_int,
-        ) -> c_int;
-    }
-    let Ok(path) = CString::new(file.as_os_str().as_bytes()) else { return false };
-    let mut pids = [0_i32; 16];
-    let size = size_of_val(&pids) as c_int;
-    // SAFETY: the path ends in a zero, and the system writes no more than the size it is given.
-    unsafe { proc_listpidspath(ALL, 0, path.as_ptr(), BUT_WATCHERS, pids.as_mut_ptr().cast(), size) > 0 }
 }
 
 /// The words a process was started with, and its variables where the system tells them.

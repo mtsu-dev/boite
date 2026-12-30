@@ -11,20 +11,32 @@ mod shade;
 #[cfg(target_os = "linux")]
 #[path = "desk/tray.rs"]
 mod tray;
+#[cfg(target_os = "linux")]
+#[path = "desk/wayland.rs"]
+mod wayland;
 
 use super::{Core, STUCK, Window, program};
-use app::{App, Desk, Words, desk::login};
+use app::{
+    App, Desk, Words,
+    desk::{Wish, login},
+};
 use egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::Value;
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     fs::File,
     io::{BufRead, BufReader, Read, Write, stdin},
     net::{TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{Receiver, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::{Receiver, channel},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -85,18 +97,25 @@ impl Folder {
         self.start_with(does, &[])
     }
 
-    fn start_with(&self, does: &str, env: &[(&str, &str)]) -> Start {
-        let mut child = Command::new(env::current_exe().unwrap())
-            .args(["--exact", "desk::a_start", "--ignored", "--nocapture"])
-            .env("BOITE_TEST_START", does)
-            .env("BOITE_CORE", program().unwrap())
+    /// A program that finds this folder for its home and its data.
+    fn runs(&self, name: impl AsRef<OsStr>) -> Command {
+        let mut runs = Command::new(name);
+        runs.env("BOITE_CORE", program().unwrap())
             .env("BOITE_DATA_DIR", self.data())
             .env("BOITE_HOST_AGENTS", "0")
             .env("BOITE_ECHO", "1")
             .env("HOME", &self.0)
             .env("USERPROFILE", &self.0)
             .env_remove("XDG_CONFIG_HOME")
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS");
+        runs
+    }
+
+    fn start_with(&self, does: &str, env: &[(&str, &str)]) -> Start {
+        let mut child = self
+            .runs(env::current_exe().unwrap())
+            .args(["--exact", "desk::a_start", "--ignored", "--nocapture"])
+            .env("BOITE_TEST_START", does)
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -210,6 +229,39 @@ fn a_start() {
             is(false);
             login::set(true).unwrap();
             is(true);
+            #[cfg(target_os = "linux")]
+            {
+                let units = PathBuf::from(env::var_os("HOME").unwrap()).join(".config/systemd/user");
+                let folder = units.join("app-com.boite.two@autostart.service.d");
+                let unit = folder.join("00-boite.conf");
+                let has = |it| {
+                    let policy = fs::read_to_string(&unit).is_ok_and(|text| text.contains("OOMPolicy=continue"));
+                    assert_eq!(policy, it);
+                };
+                has(true);
+                // One that was told to start by an earlier Boite has it too.
+                fs::remove_dir_all(&folder).unwrap();
+                login::keep();
+                has(true);
+                // Not again where a person took it out, and what they wrote there is theirs.
+                fs::remove_file(&unit).unwrap();
+                login::keep();
+                has(false);
+                fs::write(&unit, "[Service]\n").unwrap();
+                login::set(false).unwrap();
+                assert!(unit.exists());
+                fs::remove_file(&unit).unwrap();
+                login::set(true).unwrap();
+                has(true);
+                login::set(false).unwrap();
+                login::keep();
+                assert!(!folder.exists());
+                // Where it cannot be written, the switch does what it says all the same.
+                fs::remove_dir(&units).unwrap();
+                fs::write(&units, "").unwrap();
+                login::set(true).unwrap();
+                is(true);
+            }
             login::set(false).unwrap();
             is(false);
             login::set(false).unwrap();
@@ -277,6 +329,30 @@ fn said(window: &Window, part: &str) -> String {
     let node = window.harness.query_all_by_label_contains(part).next().unwrap();
     let node = egui_kittest::kittest::NodeT::accesskit_node(&node);
     node.value().or_else(|| node.label()).unwrap()
+}
+
+/// Under Wayland nothing is drawn of one that waits, so that its first frame is the one it was asked for.
+#[test]
+fn one_that_starts_by_itself_hides_with_its_first_frame_unless_it_was_asked_for_by_then() {
+    for asked in [false, true] {
+        let folder = Folder::new(if asked { "asked" } else { "alone" });
+        let (desk, hid) = (Desk { alone: true, ..Desk::plain(folder.data()) }, Arc::new(AtomicBool::new(false)));
+        let hides = hid.clone();
+        let harness = Harness::<App>::builder().build_eframe(|cc| {
+            let hides = move |ui: &mut egui::Ui| {
+                let does = ui.ctx().viewport(|window| window.commands.contains(&ViewportCommand::Visible(false)));
+                hides.fetch_or(does, Relaxed);
+            };
+            cc.egui_ctx.on_end_pass("hides", Arc::new(hides));
+            let app = App::on(&cc.egui_ctx, desk, Words::of("en")).unwrap();
+            if asked {
+                app.wished(Wish::Show);
+            }
+            app
+        });
+        assert_eq!(hid.load(Relaxed), !asked, "asked for: {asked}");
+        drop(harness);
+    }
 }
 
 #[test]

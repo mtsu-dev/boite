@@ -314,10 +314,10 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   field.value = 'connections';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Browser profiles')));
-  // A setting inside a card is found by its own label: the retention of done threads sits in the deleted conversations card.
-  field.value = 'delete done conversations';
+  // A setting inside a card is found by its own label: how long conversations stay is on the page of the archived ones.
+  field.value = 'keep conversations';
   field.dispatchEvent(new Event('input', { bubbles: true }));
-  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Delete done conversations after')));
+  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Keep conversations')));
   // The Discord rich presence is found in General by its switch's words, no longer under Experiments.
   field.value = 'show in discord';
   field.dispatchEvent(new Event('input', { bubbles: true }));

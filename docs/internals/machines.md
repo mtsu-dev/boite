@@ -402,6 +402,14 @@ copies the settings machine's value at once when that machine is connected in
 this window, at its next connection otherwise. Only a change made on that machine
 marks it; the copy itself never does.
 
+`conversationStorage` has one more case. A machine that kept everything through
+its mode for the files of agents, which was never copied, holds the choice as its
+own until somebody gives it back, so another machine's 30 days never reach what
+it kept (`crates/core/src/settings/storage.rs`). A follower whose core is older
+than the choice gets the two delays it knows instead, but never a shorter one
+for its trash: it has no 30 days of grace, and would erase that very day
+(`settings-sync.ts`).
+
 Every settings page that belongs to one machine (General, Keyboard, Voice,
 Providers, Plugins, Brain, Limits, System, Diagnostics and Experiments) has
 a machine picker in its header, inside the phrase that says what the page
