@@ -58,6 +58,9 @@ const INSET: Vec2 = vec2(16.0, 56.0);
 /// How wide the reason of a failure is in a pill without its box.
 const REASON: f32 = 260.0;
 
+/// A button that ends the pill: its icon, its name and what it asks for.
+type Offer = (char, Text, Order);
+
 /// The button that begins and ends it, and the one that listens again.
 pub(super) fn dictate() -> Id {
     Id::unique("dictate")
@@ -238,7 +241,7 @@ impl Dictation {
         ui: &Ui,
         set: &Setter,
         place: Rect,
-        (reason, holds, does): (Option<Arc<Galley>>, bool, Option<(char, Text, Order)>),
+        (reason, holds, does): (Option<Arc<Galley>>, bool, Option<Offer>),
         orders: &mut Vec<Order>,
     ) {
         let (theme, words, speaks) = (set.theme, set.words, self.stage == Stage::Speaking);
