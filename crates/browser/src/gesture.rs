@@ -54,13 +54,11 @@ impl Tab {
                 self.mouse("mouseWheel", left, top, json!({ "deltaX": x, "deltaY": y })).await?;
             }
             Gesture::Viewport { width, height, fit, follow } => {
-                // The panel of a viewer changes by itself. It does not undo what somebody chose.
-                if !(*follow == Some(true) && self.page().sizing == Sizing::Pinned) {
-                    self.resize(Some((*width, *height)), if fit.is_some() { Sizing::Fit } else { Sizing::Pinned })
-                        .await?;
-                }
+                let sizing = if fit.is_some() { Sizing::Fit } else { Sizing::Pinned };
+                // The panel of a viewer changes by itself.
+                self.resize(Some((*width, *height)), sizing, *follow == Some(true)).await?;
             }
-            Gesture::ResetViewport => self.resize(None, Sizing::Pinned).await?,
+            Gesture::ResetViewport => self.resize(None, Sizing::Pinned, false).await?,
             Gesture::Navigate { url } => drop(self.leave_for(url).await?),
             // A button of theirs that has nowhere to go says nothing.
             Gesture::History { direction } => drop(self.travel(*direction).await),

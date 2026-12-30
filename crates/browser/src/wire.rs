@@ -174,6 +174,15 @@ impl Session {
         self.ask::<Value>(method, params).await.map(drop)
     }
 
+    /// The same, but it leaves now and not once somebody waits for it: for orders that have to come one after the other.
+    pub fn order_now(&self, method: &'static str, params: Value) -> impl Future<Output = Result<()>> + use<> {
+        let answer = timeout(PATIENCE, self.send(method, params));
+        async move {
+            let answer = answer.await.with_context(|| format!("the browser does not answer ({method})"))?;
+            answer.context("the browser is gone")?.map(drop)
+        }
+    }
+
     /// The same, for an order that the browser refuses while a page passes from one process to another.
     pub async fn insist(&self, method: &str, params: Value) -> Result<()> {
         let end = Instant::now() + PASSES_WITHIN;

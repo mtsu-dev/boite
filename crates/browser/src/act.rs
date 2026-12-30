@@ -168,9 +168,9 @@ async fn perform(tab: &Arc<Tab>, action: &Action) -> Result<Done> {
         Action::Wait(wait) => tab.wait(wait).await?,
         Action::Resize { .. } | Action::Preset { .. } | Action::ResetViewport => {
             match action {
-                Action::Resize { width, height } => tab.resize(Some((*width, *height)), Sizing::Pinned).await?,
+                Action::Resize { width, height } => tab.resize(Some((*width, *height)), Sizing::Pinned, false).await?,
                 Action::Preset { preset, orientation } => {
-                    tab.resize(Some(preset.size(*orientation)), Sizing::Pinned).await?;
+                    tab.resize(Some(preset.size(*orientation)), Sizing::Pinned, false).await?;
                 }
                 _ => tab.give_back().await?,
             }
