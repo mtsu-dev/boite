@@ -74,6 +74,25 @@ export type DrawnRow = { element: HTMLElement; machineId: string; threadId: Thre
 /** A project of the sidebar as drawn: its card when it has one, and its conversation rows on screen, in order. */
 export type DrawnProject = { key: string; machineId: string; projectId: string; header: HTMLElement | null; rows: DrawnRow[] };
 
+/**
+ * What of the list to bring into view for a thread: a row of it that is in view already, which the user may have just
+ * clicked, else its first row, else the stack of the mochi that keeps it folded (MochiStack.svelte), else its row folded
+ * away with its project.
+ */
+export function rowToShow(root: Element, threadId: ThreadId, machineId?: string): HTMLElement | null {
+  const on = machineId === undefined ? '' : `[data-machine-id="${CSS.escape(machineId)}"]`;
+  const rows = [...root.querySelectorAll<HTMLElement>(`[data-testid=thread-row]${on}[data-thread-id="${CSS.escape(threadId)}"]`)];
+  const stacks = rows.flatMap(row => row.closest('[data-testid=sidebar-mochi-card]')?.querySelector<HTMLElement>('[data-testid=sidebar-mochi-stack]') ?? []);
+  const live = rows.filter(row => liveIn(root, row));
+  return live.find(inView) ?? live[0] ?? stacks.find(stack => liveIn(root, stack)) ?? rows[0] ?? null;
+}
+
+/** Whether the list shows any of it where it is scrolled to now. */
+function inView(row: HTMLElement): boolean {
+  const list = row.closest('.scroll')?.getBoundingClientRect(), own = row.getBoundingClientRect();
+  return list !== undefined && own.bottom > list.top && own.top < list.bottom;
+}
+
 function sidebarRoot(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-region=sidebar]');
 }

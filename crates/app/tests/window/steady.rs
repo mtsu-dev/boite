@@ -8,11 +8,8 @@ use super::{
 };
 use api::{ThreadId, accounts, mochis::Open, projects, threads, turns};
 use app::App;
-use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, accesskit::Role, vec2};
-use egui_kittest::{
-    Harness,
-    kittest::{NodeT, Queryable},
-};
+use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 
 const HOUR: &str = "/slow 60000\nThis takes an hour";
@@ -24,12 +21,6 @@ const BUSY: &str = "1 conversation or mochi at work";
 /// Where the first of this name is in the list.
 fn place(window: &Harness<App>, name: &str) -> Option<Rect> {
     places(window, &[name.into()]).first().map(|(_, place)| *place)
-}
-
-/// What the button of this name says, which tells how it is.
-fn label(window: &Harness<App>, name: &str) -> Option<String> {
-    let mut all = window.query_all_by_role(Role::Button).filter_map(|one| one.accesskit_node().label());
-    all.find(|label| label.split(',').next() == Some(name))
 }
 
 /// How many of this name the list has.
@@ -167,11 +158,13 @@ fn a_mochi_with_nothing_more_in_hand_stays_under_the_pointer() {
     let shed = core.threads().into_iter().find(|thread| thread.title == "The shed").unwrap().id;
     core.puts_on_desk(ids[4], shed, true);
     let mut window = core.window();
+    let stack = "Ash: 1 conversation";
+    window.waits_for(stack, true);
     let at = window.rests_on("Ash");
-    let before = label(&window.harness, "Ash");
     core.puts_on_desk(ids[4], shed, false);
-    window.until("nothing in hand", |window| label(window, "Ash") != before);
-    window.wait();
+    // What comes after that is there: the list had that news.
+    core.adds("site", "The yard");
+    window.waits_for("The yard", true);
     window.has_still("Ash", at);
     window.points_away();
     window.waits_for("Ash", false);
@@ -359,7 +352,7 @@ fn what_an_open_mochi_had_in_hand_stays_under_the_pointer() {
         core.puts_on_desk(mochi, id, true);
     }
     let mut window = core.window();
-    window.press("Basil");
+    window.press("Basil: 2 conversations");
     window.until("both under it", |window| ["The kitchen", "The shed"].iter().all(|name| count(window, name) == 2));
     window.lets_time_go();
     // It is there twice, and the first one is that of the mochi.
@@ -373,6 +366,31 @@ fn what_an_open_mochi_had_in_hand_stays_under_the_pointer() {
     window.has_still("The shed", next);
     window.points_away();
     window.until("one of it", |window| count(window, "The kitchen") == 1);
+}
+
+#[test]
+fn the_line_of_what_a_mochi_has_in_hand_stays_under_the_pointer_when_the_last_is_over() {
+    let Some(core) = keeps("steady-last", SORTED) else { return };
+    let mochi = core.mochi("Basil", None);
+    core.mochis_rest();
+    let kitchen = core.conversation("The kitchen", "Hello");
+    core.rests(kitchen);
+    core.puts_on_desk(mochi, kitchen, true);
+    let stack = "Basil: 1 conversation";
+    let mut window = core.window();
+    let at = window.rests_on(stack);
+    core.puts_on_desk(mochi, kitchen, false);
+    // What comes after that is there: the list had that news.
+    core.adds("site", "The yard");
+    window.waits_for("The yard", true);
+    window.has_still(stack, at);
+    // It is there as long as the list is under the pointer, wherever that goes.
+    window.rests_on("The yard");
+    core.adds("site", "The barn");
+    window.waits_for("The barn", true);
+    window.has_still(stack, at);
+    window.points_away();
+    window.waits_for(stack, false);
 }
 
 #[test]
@@ -393,6 +411,24 @@ fn a_subagent_that_ends_stays_under_the_pointer() {
     window.has_still("Station", at);
     window.points_away();
     window.waits_for("Station", false);
+}
+
+#[test]
+fn a_subagent_is_under_each_mochi_that_has_its_conversation() {
+    let Some(core) = keeps("steady-crews", PLAIN) else { return };
+    let names = ["Olive", "Basil"];
+    let mochis = names.map(|name| core.mochi(name, None));
+    core.mochis_rest();
+    let bikes = core.conversation(
+        "Count the bikes",
+        "/run boite delegate spawn [sleep:60000] Counted. --title Station\nI wait for it",
+    );
+    mochis.into_iter().for_each(|mochi| core.puts_on_desk(mochi, bikes, true));
+    let mut window = core.window();
+    window.click("1 subagent at work");
+    window.waits_for("Station", true);
+    names.iter().for_each(|name| window.press(&format!("{name}: 1 conversation")));
+    window.until("one in each place", |window| count(window, "Station") == 3);
 }
 
 #[test]

@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from 'vitest';
-import { drawnProjects, drawnRows, stepAround } from './sidebar-rows.svelte';
+import { afterEach, expect, test, vi } from 'vitest';
+import { drawnProjects, drawnRows, rowToShow, stepAround } from './sidebar-rows.svelte';
 import { collapseMs, collapseRow } from './row-collapse';
 import { listAbsent } from './list-absent';
 
@@ -41,6 +41,33 @@ test('a folded section stays mounted inert: its projects and rows are out of the
     </aside>`;
   expect(drawnRows().map(row => row.threadId)).toEqual(['t3']);
   expect(drawnProjects().map(project => [project.projectId, project.rows.length])).toEqual([['p1', 0], ['p3', 1]]);
+});
+
+test('a thread comes into view at its first row on screen, else at the stack of the mochi that keeps it folded', () => {
+  const list = (unfolded: boolean, mochis = '') => {
+    document.body.innerHTML = `
+      <div data-testid="sidebar-mochi-card" ${mochis}><button data-testid="sidebar-mochi-stack"></button>
+        <div ${unfolded ? '' : 'inert'}><button id="under" data-testid="thread-row" data-machine-id="m" data-thread-id="both"></button>
+          <button data-testid="thread-row" data-machine-id="m" data-thread-id="alone"></button></div></div>
+      <button id="own" data-testid="thread-row" data-machine-id="m" data-thread-id="both"></button>
+      <div inert><button id="folded" data-testid="thread-row" data-machine-id="m" data-thread-id="project"></button></div>`;
+  };
+  const shown = (id: string, machine?: string) => { const row = rowToShow(document.body, id as never, machine); return row?.id || row?.dataset.testid; };
+  list(false);
+  expect(['both', 'alone', 'project', 'gone'].map(id => shown(id, 'm'))).toEqual(['own', 'sidebar-mochi-stack', 'folded', undefined]);
+  expect(shown('both', 'other')).toBeUndefined();
+  list(true);
+  expect(shown('both')).toBe('under');
+  // The one that the user clicked further down is in view: the list does not go up to the mochi's.
+  const at = (selector: string, top: number, height: number) => {
+    vi.spyOn(document.querySelector(selector)!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 300, height));
+  };
+  document.body.innerHTML = `<div class="scroll">${document.body.innerHTML}</div>`;
+  at('.scroll', 40, 600); at('#under', -200, 34); at('#own', 300, 34);
+  expect(shown('both')).toBe('own');
+  // The whole category folded away holds nothing to show.
+  list(false, 'inert');
+  expect(shown('both')).toBe('own');
 });
 
 afterEach(() => { delete document.documentElement.dataset['motion']; document.documentElement.style.removeProperty('--dur-3'); });

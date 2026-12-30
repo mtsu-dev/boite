@@ -96,7 +96,7 @@ impl Sidebar {
                 let here = (view.machines, &listing.crews);
                 self.listing.find(|row| place(row) == under, self.mochis.in_hand(), here)
             });
-            self.mochis.read(view, &machines, &listing.crews, kept);
+            self.mochis.read(view, &machines, &listing.crews, (still, kept));
             self.listing = if still { listing.held(&self.listing, kept) } else { listing };
             self.known = if from.1.only.is_some() || from.2.is_some() {
                 let all = Display { only: None, ..from.1 };

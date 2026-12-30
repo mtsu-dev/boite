@@ -23,6 +23,8 @@ use std::{
 pub(super) const SORTED: &str = r#"{ "display": { "group_working": true, "group_idle": true, "own_order": true } }"#;
 /// As wide as the list is.
 const WIDE: f32 = 312.0;
+/// The line that folds what Basil has in hand.
+const STACK: &str = "Basil: 1 conversation";
 
 /// `count` names that begin with this.
 fn named(name: &str, count: usize) -> impl Iterator<Item = String> {
@@ -317,7 +319,7 @@ fn projects_that_all_rest_stay_where_they_are() {
 }
 
 #[test]
-fn a_mochi_opens_under_the_hand_and_nothing_else_moves() {
+fn a_mochi_opens_and_nothing_moves_until_a_person_unfolds_what_it_has() {
     let Some(core) = keeps("clicks-mochi", SORTED) else { return };
     let mochis = ["Olive", "Basil", "Mira", "Nox", "Ink", "Ash"];
     let ids = mochis.map(|name| core.mochi(name, None));
@@ -329,27 +331,51 @@ fn a_mochi_opens_under_the_hand_and_nothing_else_moves() {
     let titles = ["site", "The kitchen", "The shed"];
     let names: Vec<_> = mochis.into_iter().chain(titles).map(String::from).collect();
     let mut window = core.window();
-    // What a mochi has in hand stands in its project too: its card is not opened for it.
-    window.opens_still(&names, "The kitchen");
-    window.opens_still(&names, "The shed");
-    // Its own click opens its card, under the hand.
-    window.wait();
-    let above = |window: &Window, name: &str| {
-        let mut all = places(&window.harness, &names);
-        all.truncate(all.iter().position(|(own, _)| own == name).unwrap() + 1);
-        all
-    };
-    for name in ["Basil", "Olive"] {
-        let before = above(&window, name);
-        window.press(name);
-        window.wait();
-        assert_eq!(above(&window, name), before, "{name} went from under the pointer");
-        window.points_away();
-        assert_eq!(above(&window, name), before, "{name} moved once the pointer was away");
+    // What a mochi has in hand stands in its project too, and stays folded under the mochi whichever of them is opened.
+    for name in ["The kitchen", "The shed", "Basil", "Olive"] {
+        window.opens_still(&names, name);
     }
-    let twice = places(&window.harness, &names).iter().filter(|(name, _)| name == "The kitchen").count();
-    assert_eq!(twice, 2, "what Basil has in hand is not under it");
+    let count =
+        |window: &Window| places(&window.harness, &names).iter().filter(|(name, _)| name == "The kitchen").count();
+    assert_eq!(count(&window), 1);
+    let place = |window: &Window| places(&window.harness, &[STACK.into()]).pop().expect("what Basil has in hand").1;
+    let before = place(&window);
+    window.press(STACK);
+    window.wait();
+    assert_eq!((count(&window), place(&window)), (2, before), "it is not unfolded under the hand");
     window.opens_still(&names, "The shed");
+    window.press(STACK);
+    window.wait();
+    assert_eq!((count(&window), place(&window)), (1, before));
+}
+
+#[test]
+fn what_a_mochi_has_in_hand_is_told_in_one_line() {
+    let Some(core) = keeps("clicks-stack", SORTED) else { return };
+    let basil = core.mochi("Basil", None);
+    core.mochis_rest();
+    let rests = core.conversation("Rests", "/say Painted.");
+    core.rests(rests);
+    let bakes = core.conversation("Bakes", "/slow 60000\nThis takes an hour");
+    core.asks("Asks");
+    for id in [rests, bakes, core.titled("Asks").id] {
+        core.puts_on_desk(basil, id, true);
+    }
+    let stack = "Basil: 3 conversations, Needs you 1, Working 1";
+    let mut window = core.window();
+    window.press(stack);
+    // What needs the person comes first, then what is at work, whichever was given first.
+    let names = ["Rests", "Bakes", "Asks", "site"].map(String::from);
+    let under = |window: &Harness<App>| {
+        places(window, &names).into_iter().map(|(name, _)| name).take_while(|name| name != "site").collect::<Vec<_>>()
+    };
+    window.until("all under it", |window| under(window) == ["Asks", "Bakes", "Rests"]);
+    drop(window);
+    // It is as the person left it in the next window.
+    let mut window = core.window();
+    window.until("all under it still", |window| under(window).len() == 3);
+    window.press(stack);
+    window.until("none under it", |window| under(window).is_empty());
 }
 
 #[test]
@@ -376,6 +402,31 @@ fn mochis_that_are_read_leave_the_list_where_it_is() {
 }
 
 #[test]
+fn a_failure_that_is_read_keeps_its_place_under_a_mochi() {
+    let Some(core) = keeps("clicks-read", SORTED) else { return };
+    let basil = core.mochi("Basil", None);
+    core.mochis_rest();
+    let bakes = core.conversation("Bakes", "/slow 60000\nThis takes an hour");
+    let breaks = core.conversation("Breaks", "/fail The oven is cold");
+    core.rests(breaks);
+    for id in [bakes, breaks] {
+        core.puts_on_desk(basil, id, true);
+    }
+    let names = ["Bakes", "Breaks", "site"].map(String::from);
+    let under = |window: &Harness<App>| {
+        places(window, &names).into_iter().map(|(name, _)| name).take_while(|name| name != "site").collect::<Vec<_>>()
+    };
+    let mut window = core.window();
+    window.press("Basil: 2 conversations, Failed 1, Working 1");
+    window.until("both under it", |window| under(window) == ["Breaks", "Bakes"]);
+    window.opens_still(&names, "Breaks");
+    window.see("Basil: 2 conversations, Working 1");
+    // It is put in its place once nobody uses the window.
+    window.is_left();
+    assert_eq!(under(&window.harness), ["Bakes", "Breaks"]);
+}
+
+#[test]
 fn what_is_opened_under_a_mochi_is_not_added_to_its_project() {
     let Some(core) = keeps("clicks-under", SORTED) else { return };
     let ids = ["Basil", "Olive"].map(|name| core.mochi(name, None));
@@ -395,8 +446,8 @@ fn what_is_opened_under_a_mochi_is_not_added_to_its_project() {
     let mut window = core.window();
     window.click("Inactive · 1");
     window.gone("Garden 0");
-    for (mochi, name) in [("Basil", "Bakes"), ("Olive", "Garden 0")] {
-        window.press(mochi);
+    for (stack, name) in [("Basil: 1 conversation, Working 1", "Bakes"), ("Olive: 1 conversation", "Garden 0")] {
+        window.press(stack);
         window.until(name, |window| places(window, &names).iter().any(|(own, _)| own == name));
         window.wait();
         assert_eq!(count(&window, name), 1, "{name} is folded in its project");
@@ -429,7 +480,7 @@ fn a_mochi_whose_replies_are_read_keeps_its_height() {
 }
 
 #[test]
-fn what_a_mochi_has_in_hand_is_under_it_where_its_project_is_folded() {
+fn what_a_mochi_has_in_hand_is_not_unfolded_where_its_project_is_folded() {
     let Some(core) = keeps("clicks-hand", SORTED) else { return };
     let basil = core.mochi("Basil", None);
     core.mochis_rest();
@@ -449,8 +500,11 @@ fn what_a_mochi_has_in_hand_is_under_it_where_its_project_is_folded() {
         |window: &Window| places(&window.harness, &names).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
     assert_eq!(listed(&window), ["Basil", "site"], "the project is folded");
     window.goes_back();
+    assert_eq!(listed(&window), ["Basil", "site"]);
+    window.press(STACK);
+    window.wait();
     assert_eq!(listed(&window), ["Basil", "The kitchen", "site"]);
-    // It is still what the person reads when the list is put in order.
+    // The person unfolded it: it is so when the list is put in order.
     window.is_left();
     assert_eq!(listed(&window), ["Basil", "The kitchen", "site"]);
 }
