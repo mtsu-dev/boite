@@ -464,3 +464,36 @@ fn a_file_copy_gate_holds_the_grace_window_until_freed() {
     let sent: Vec<Value> = out.stdin.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
     assert_eq!(bg_request(&sent).map(|(_, tool)| tool), Some("b1".into()));
 }
+
+#[test]
+fn frees_calls_does_not_allow_held_hooks_after_interrupt_or_turn_end() {
+    let pre_tool = |id: &str| {
+        json!({
+            "type": "control_request",
+            "request_id": id,
+            "request": { "subtype": "hook_callback", "callback_id": "PreToolUse", "input": {} }
+        })
+    };
+
+    // Interrupted turn: frees_calls must drop the gate without answering PreToolUse.
+    let mut talk = begun();
+    talk.0.holds_calls();
+    talk.reads(bash("b1", json!({ "command": "echo hi > out.txt" })));
+    talk.reads([pre_tool("hook-int")]);
+    talk.0.command(Command::Interrupt, &mut Out::default());
+    let mut out = Out::default();
+    talk.0.frees_calls(&mut out);
+    assert!(!talk.0.is_holding());
+    assert!(out.stdin.is_empty(), "interrupted turn must not release held PreToolUse hook: {}", out.stdin);
+
+    // Ended turn: frees_calls must not send a stale control_response.
+    let mut talk = begun();
+    talk.0.holds_calls();
+    talk.reads(bash("b1", json!({ "command": "echo hi > out.txt" })));
+    talk.reads([pre_tool("hook-end")]);
+    talk.reads([json!({ "type": "result", "subtype": "success", "is_error": false })]);
+    let mut out = Out::default();
+    talk.0.frees_calls(&mut out);
+    assert!(!talk.0.is_holding());
+    assert!(out.stdin.is_empty(), "ended turn must not send stale PreToolUse response: {}", out.stdin);
+}

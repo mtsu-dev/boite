@@ -239,6 +239,9 @@ impl Claude {
     fn end(&mut self, outcome: Outcome, out: &mut Out) {
         if let Some(turn) = self.turn.take() {
             self.asks.clear();
+            if let Some(waiting) = &mut self.gate {
+                waiting.clear();
+            }
             self.task_tools.retain(|id, _| self.background.iter().any(|task| task.id == *id));
             // Nobody knows what it may do from here on.
             self.is_spent |= self.is_changing_mode();
@@ -365,7 +368,12 @@ impl Codec for Claude {
     }
 
     fn frees_calls(&mut self, out: &mut Out) {
-        self.opens(out);
+        let live = self.turn.as_ref().is_some_and(|turn| !turn.interrupted && !turn.swaps && turn.held.is_none());
+        if live {
+            self.opens(out);
+        } else {
+            self.gate = None;
+        }
         self.check_room(out);
     }
 

@@ -98,6 +98,9 @@ impl Claude {
         if let Some(turn) = &mut self.turn {
             turn.held.take_if(|held| held.is(id));
         }
+        if let Some(waiting) = &mut self.gate {
+            waiting.retain(|held| held != id);
+        }
         self.check_room(out);
     }
 }
