@@ -387,7 +387,7 @@ async fn serve(
                 let (at, mut next, mut waits) = (agent.digested + FRAME, Some(output), false);
                 while let Some(output) = next {
                     // One that waits for an answer waits no longer than it has to.
-                    waits |= asks(&output);
+                    waits |= asks(&output) || agent.line.starts_with(ASKS);
                     agent.hear(output).await?;
                     next = match agent.child.try_next() {
                         None if !waits && agent.exit.is_none() => timeout_at(at, agent.child.next()).await.ok(),
@@ -407,10 +407,13 @@ async fn serve(
     if ends_them(app) { agent.last_count().await } else { agent.leave().await }
 }
 
+/// How a line begins with which an agent asks something of this core.
+const ASKS: &[u8] = b"{\"type\":\"control_request\"";
+
 /// Whether an agent asks something of this core in what it wrote, and does nothing until it is answered.
 fn asks(output: &Output) -> bool {
     let Output::Wrote { bytes, .. } = output else { return false };
-    bytes.split(|byte| *byte == b'\n').any(|line| line.starts_with(b"{\"type\":\"control_request\""))
+    bytes.split(|byte| *byte == b'\n').any(|line| line.starts_with(ASKS))
 }
 
 #[cfg(test)]

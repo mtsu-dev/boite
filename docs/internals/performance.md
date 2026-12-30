@@ -1615,6 +1615,25 @@ typing started.
 With 3,000 files and a machine at rest both are the same: 180 [198] and
 195 [212] for a new conversation with Claude, 65 and 63 for the next message.
 
+Measured on 2026-12-30 on a shared Linux machine with 14 processors and a load of
+23 to 41, the same way with 3,000 files: the prompt told after the copy, and
+ahead of it. For `slow git` each call of git took 45 ms more, which puts the copy
+at 119 ms. On a Windows PC in daily use it took 213 ms (median of 24 turns).
+
+```sh
+bun bench/first-word.ts <before> <after> --agents claude --cases next,calls --files 3000 --runs 7
+```
+
+| Claude, `next` | After the copy | Ahead of it |
+| --- | ---: | ---: |
+| The prompt is told, slow git | 121 [176] | 12 [17] |
+| The model is asked, slow git | 318 [483] | 167 [211] |
+| The prompt is told | 36 [74] | 23 [53] |
+| The model is asked | 275 [451] | 257 [389] |
+
+What one command of an answer costs (`calls`) stays within the noise: 53 [213]
+and 59 [83], then 44 [52] and 35 [49] at a lower load.
+
 Sending a 68-byte PNG and a 256 KiB text file reduced the serialized
 `turns.start` request from 349,909 to 385 bytes. The earlier upload requests
 totaled 349,916 bytes, bringing combined request bytes to 350,301. Both paths

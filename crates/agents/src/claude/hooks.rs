@@ -16,9 +16,9 @@ pub(super) struct Hook {
 
 /// A call that may change a file is about to run, all the calls of an answer ended, it sums up its conversation, or it is
 /// about to end its answer. The first may wait for the [copy of the files](super::gate), however long this core is away
-/// meanwhile. The next two may wait for a [copy of the conversation](super::steps), which has 300 s.
+/// meanwhile: the program goes on without an answer that comes too late. The next two may wait for a [copy of the conversation](super::steps), which has 300 s.
 pub(super) const OURS: [Hook; 4] = [
-    Hook { event: gate::EVENT, timeout: 330, about: Some(gate::CHANGES) },
+    Hook { event: gate::EVENT, timeout: 86_400, about: Some(gate::CHANGES) },
     Hook { event: "PostToolBatch", timeout: 330, about: None },
     Hook { event: "PreCompact", timeout: 330, about: None },
     Hook { event: "Stop", timeout: 60, about: None },

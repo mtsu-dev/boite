@@ -188,6 +188,13 @@ impl Core {
         Self::alone(command.args(["core", "--port", "0"]), folder, []);
         let mut process = command.stdout(Stdio::null()).stderr(folder.1.open()).spawn().unwrap();
         sleep(after).await;
+        Self::fell(folder);
+        process.wait().await.unwrap();
+    }
+
+    /// Kills at once all that was started for a folder.
+    #[cfg(target_os = "linux")]
+    pub fn fell(folder: &Folder) {
         let of_it = format!("BOITE_DATA_DIR={}\0", folder.data().display());
         let is_of_it = |pid: &String| {
             fs::read(format!("/proc/{pid}/environ"))
@@ -201,7 +208,6 @@ impl Core {
             }
             std::process::Command::new("kill").arg("-9").args(all).status().unwrap();
         }
-        process.wait().await.unwrap();
     }
 
     /// Where the core of a folder is, and the token of its owner.

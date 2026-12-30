@@ -31,7 +31,18 @@ async fn slow(script: impl IntoIterator<Item = Line>) -> Option<Slow> {
     let (folder, stage) = set([first].into_iter().chain(script)).await?;
     let (project, held) = (repository(&folder), folder.path().join("held"));
     let git = sh(&host::locate("git").unwrap());
-    let waits = format!("case \"$*\" in *--modified*) while [ -e '{}' ]; do sleep 0.02; done;; esac", sh(&held));
+    let [is_held, counted, made] =
+        [&held, &folder.path().join("counted"), &project.join("made.txt")].map(|path| sh(path));
+    // While they are counted, the third copy waits for a call.
+    let waits = format!(
+        "case \"$*\" in *--modified*)
+           while [ -e '{is_held}' ]; do sleep 0.02; done
+           if [ -e '{counted}' ]; then
+             echo >> '{counted}'
+             while [ $(wc -l < '{counted}') -gt 2 ] && [ ! -e '{made}' ]; do sleep 0.02; done
+           fi;;
+         esac"
+    );
     self::script(&folder.path().join("bin/git"), &format!("{waits}\nexec '{git}' \"$@\""));
     let mut core = Core::start_with(&folder, env(&folder, &stage, "")).await;
     core.keep_agents().await;
@@ -165,6 +176,32 @@ async fn a_turn_ends_before_its_copy_is_made() {
     let (back, ()) = join!(slow.back(1), slow.copies_after(Duration::from_millis(300)));
     assert_eq!(back, 1, "the four turns go back together");
     assert!(!slow.project.join("made.txt").exists());
+    slow.core.stop().await;
+}
+
+/// The turn that goes on as the core starts has one copy: another would have what its calls did since.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_turn_that_goes_on_after_a_power_cut_goes_back_whole() {
+    let script =
+        [vec![Say::Wait(Duration::from_secs(60))], vec![bash("echo two > made.txt")], vec![Say::Text("Done.")]];
+    let Some(slow) = slow(script).await else { return };
+    slow.core.prompt(slow.thread, "make a file").await;
+    soon("the model has the prompt", async || slow.stage.asked().len() > 1).await;
+    let copies = "SELECT count(*) FROM checkpoints";
+    let is_copied = async || slow.folder.journal().query_row(copies, [], |row| row.get::<_, u32>(0)).unwrap() > 1;
+    soon("its files are copied", is_copied).await;
+    slow.core.crash().await;
+    Core::fell(&slow.folder);
+    // The first copy is of what the turn left, the second is for the one that goes on.
+    fs::write(slow.folder.path().join("counted"), "").unwrap();
+    let core = Core::start_with(&slow.folder, env(&slow.folder, &slow.stage, "")).await;
+    let made = slow.project.join("made.txt");
+    let slow = Slow { core, ..slow };
+    soon("the file is made", async || made.exists()).await;
+    slow.core.rests(slow.thread).await;
+    assert_eq!(slow.back(1).await, 1);
+    assert!(!made.exists(), "the copy was made after the call");
     slow.core.stop().await;
 }
 

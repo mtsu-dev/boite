@@ -21,20 +21,23 @@ use crate::{
     providers::dsh,
     pulls,
     server::Ending,
-    store::Tx,
+    store::{Db, Tx},
     team,
     timers::{self, Timer},
     workflows,
 };
 use api::{
-    ThreadId, Time,
+    ThreadId, Time, TurnId,
     threads::{BackgroundEnd, BackgroundRecord, Thread},
     turns::{HoldReason, QueueHold, Retry, Turn},
 };
 use futures_util::future::join_all;
 use host::Status;
 use serde_json::json;
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tokio::time::timeout;
 
 /// The document a core leaves when it was told to end: whether somebody closed it, or the next one goes on.
@@ -97,6 +100,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         Ok((told, old))
     })?;
     expect(app)?;
+    let left = app.read(unready)?;
     let mut survivors: HashMap<_, _> = survivors.into_iter().map(|status| (status.child, status)).collect();
     let rows = app.read(|view| {
         view.all("SELECT id, data FROM runs", [], |row| Ok((row.get::<_, ThreadId>(0)?, row.get::<_, String>(1)?)))
@@ -153,17 +157,22 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     }
     // Nobody knows them any more.
     survivors.into_keys().for_each(|child| app.host.discard(child));
-    let (told, held) = app.read(|view| {
+    let (told, still) = app.read(|view| {
         let told = view.all("SELECT DISTINCT thread FROM commands", [], |row| row.get(0))?;
-        // One that went ahead of its copy may have been told, and even be over.
-        let held = "SELECT thread, held FROM commands WHERE held IS NOT NULL
-                    UNION SELECT substr(documents.id, 9), value FROM documents, json_each(data)
-                           WHERE documents.id GLOB 'copying/*'";
-        Ok((told, view.all(held, [], |row| Ok((row.get(0)?, row.get(1)?)))?))
+        Ok((told, unready(view)?))
     })?;
     told.into_iter().for_each(|thread| wake(app, thread));
-    held.into_iter().for_each(|(thread, turn)| prepare(app, thread, turn));
+    // Those that began meanwhile are prepared already: a second copy would have what their calls did since the first.
+    left.intersection(&still).for_each(|(thread, turn)| prepare(app, *thread, *turn));
     Ok(())
+}
+
+/// The turns that miss their folder or the copy of its files. One that went ahead of its copy may even be over.
+fn unready(db: &Db) -> Result<HashSet<(ThreadId, TurnId)>> {
+    let sql = "SELECT thread, held FROM commands WHERE held IS NOT NULL
+               UNION SELECT substr(documents.id, 9), value FROM documents, json_each(data)
+                      WHERE documents.id GLOB 'copying/*'";
+    Ok(db.all(sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?.into_iter().collect())
 }
 
 /// Starts another agent for a turn whose own may never have begun: the journal knows one before the host does, and
