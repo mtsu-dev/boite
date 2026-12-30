@@ -115,7 +115,8 @@ fn next(db: &Db, age: Age, until: Time) -> Result<Option<(Turns, Time)>> {
 /// Those of a conversation that others of their time were gone through with.
 fn turns_of(db: &Db, thread: ThreadId) -> Result<Turns> {
     let through = Through::read(db)?;
-    let sql = "SELECT id, finished FROM turns WHERE thread = ?1 AND finished IS NOT NULL ORDER BY queued";
+    let sql =
+        "SELECT id, finished FROM turns WHERE thread = ?1 AND finished IS NOT NULL AND id IS NOT NULL ORDER BY queued";
     let turns = db.all(sql, [thread], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(turns.into_iter().filter_map(|(turn, ended)| Some((turn, through.age(ended)?))).collect())
 }
@@ -160,7 +161,7 @@ impl Pass {
         }
         self.logged += change.bytes;
         if self.logged > LOG {
-            self.app.store.flush()?;
+            self.app.store.tidy()?;
             self.logged = 0;
         }
         Ok(true)

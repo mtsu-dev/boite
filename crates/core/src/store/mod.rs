@@ -136,9 +136,14 @@ impl Store {
         idle.map_or_else(|| Db::open(&self.path, "PRAGMA query_only = ON; PRAGMA cache_size = -2000;"), Ok)
     }
 
-    /// Moves what was committed into the file right now, for whoever writes more in a row than the log should hold, and
-    /// gives the disk back what it erased before there is so much of it that this takes for ever.
+    /// Moves what was committed into the file right now, for whoever writes more in a row than the log should hold.
     pub fn flush(&self) -> Result<()> {
+        if self.wrote.get().is_some() { Db::open(&self.path, "")?.checkpoint() } else { Ok(()) }
+    }
+
+    /// The same for whoever erases as much, while nobody waits for it: it also gives the disk back what was erased, before
+    /// there is so much of it that this takes for ever.
+    pub fn tidy(&self) -> Result<()> {
         if self.wrote.get().is_some() { Db::open(&self.path, LOG)?.tidy() } else { Ok(()) }
     }
 
@@ -418,8 +423,11 @@ mod tests {
         let whole = bytes();
         writer.0.execute("DELETE FROM documents", []).unwrap();
         drop(writer);
-        store.keep().unwrap();
+        // Kept, without the thread that does the same.
+        store.wrote.set(mpsc::sync_channel(1).0).unwrap();
         store.flush().unwrap();
+        assert_eq!(bytes(), whole, "somebody may wait for a flush");
+        store.tidy().unwrap();
         assert!(whole > 3 * SPARE * 4096 / 2 && bytes() < SPARE * 4096 * 11 / 10, "from {whole} to {}", bytes());
         drop(store);
         remove(&folder);
