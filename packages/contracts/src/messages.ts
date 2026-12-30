@@ -254,7 +254,7 @@ export type MessagePart =
       /**
        * What Boite no longer has of a call that ended long ago; nobody can fetch it.
        * `pictures`: the pictures it gave. `details`: those, its output, the text of
-       * its documents, and all but the start of each text in `input`.
+       * its documents, and all but the start of each text in `input`; a path stays whole.
        */
       gone?: 'pictures' | 'details';
       /** What the call is for, by its tool or by the command it runs. Only the core in Rust says it, like `lines`. */

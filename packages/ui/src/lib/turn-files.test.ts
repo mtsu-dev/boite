@@ -37,6 +37,15 @@ test('active file summaries ignore unfinished calls, reuse diffs across text del
   expect(read().diffs[0]?.newText).toBe('whole');
 });
 
+test('a turn read before the details of a call went away is read again after', () => {
+  const edit = tool('Edit', { file_path: 'a.ts' }, { documents: [{ kind: 'diff', path: 'a.ts', oldText: 'old', newText: 'new' }] }) as Extract<MessagePart, { type: 'tool' }>;
+  const answer = { id: 'answer', role: 'assistant', turnId: 'turn', parts: [edit] } as Message;
+  const cache = new TurnFileCache();
+  expect(cache.read('turn', calls(answer), '/repo')).toMatchObject({ gone: [], diffs: [{ path: 'a.ts' }] });
+  edit.gone = 'details';
+  expect(cache.read('turn', calls(answer), '/repo')).toMatchObject({ gone: ['a.ts'], diffs: [], files: [{ path: 'a.ts' }] });
+});
+
 test('a finished turn refreshes hydrated and restored fields while text deltas keep its identity', () => {
   const edit = tool('Edit', { file_path: 'a.ts' }, { documentsDeferred: true,
     documents: [{ kind: 'diff', path: 'a.ts', oldText: '', newText: '' }] }) as Extract<MessagePart, { type: 'tool' }>;

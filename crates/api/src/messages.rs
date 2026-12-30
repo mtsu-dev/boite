@@ -266,7 +266,7 @@ pub struct Tool {
 pub enum Gone {
     /// The pictures it gave.
     Pictures,
-    /// Those, what it gave back, and all but the start of each text that it was given.
+    /// Those, what it gave back, and all but the start of each text that it was given. A path stays whole.
     Details,
 }
 
