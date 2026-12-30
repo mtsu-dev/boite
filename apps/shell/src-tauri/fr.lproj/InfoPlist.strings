@@ -1,0 +1,5 @@
+"NSMicrophoneUsageDescription" = "Boite n'utilise le micro que pendant que vous dictez un message.";
+"NSDocumentsFolderUsageDescription" = "Boite garde vos brouillons dans Documents, et vos agents y travaillent dans les projets que vous ouvrez.";
+"NSDesktopFolderUsageDescription" = "Vos agents et vos terminaux travaillent dans les projets que vous ouvrez sur le Bureau.";
+"NSDownloadsFolderUsageDescription" = "Vos agents et vos terminaux travaillent dans les projets que vous ouvrez dans Téléchargements.";
+"NSLocalNetworkUsageDescription" = "Boite rejoint vos autres ordinateurs et téléphones sur ce réseau, quand vous les connectez.";

@@ -66,7 +66,9 @@ pub fn command(app: &App, path: OsString) -> Result<Env> {
     let folder = named.or_else(|| app.program.parent().map(Into::into));
     let path = join_paths(folder.into_iter().chain(split_paths(&path)))?;
     let text = |value: &OsStr| Some(value.to_string_lossy().into_owned());
-    Ok(vec![("PATH".into(), text(&path)), (env::CORE.into(), text(app.program.as_os_str()))])
+    let mut own = vec![("PATH".into(), text(&path)), (env::CORE.into(), text(app.program.as_os_str()))];
+    own.extend(host::hushed().map(|(name, value)| (name.into(), value.map(Into::into))));
+    Ok(own)
 }
 
 /// The program of an agent for the host. The echo is this very program, and the host starts what it runs itself: no

@@ -132,23 +132,40 @@ impl Words {
     pub fn kept(&self, text: &str) -> String {
         kept(self.french, text)
     }
+
+    /// The same with the code that the core says beside it, and what it names.
+    pub fn said(&self, text: &str, data: Option<&Value>) -> String {
+        coded(self.french, data).unwrap_or_else(|| self.kept(text))
+    }
+}
+
+/// What the code in there says.
+fn coded(french: bool, data: Option<&Value>) -> Option<String> {
+    let code = |key: &str| KNOWN.codes.get(data?.get(key)?.as_str()?);
+    let said = code("says").or_else(|| code("reason"))?;
+    Some(fill(said[usize::from(french)], |name| written(data?.get(name)?)).trim().into())
 }
 
 /// Why the core refused something.
 pub fn refusal(french: bool, problem: &Problem) -> String {
     let data = problem.data.as_ref();
-    let code = |key: &str| KNOWN.codes.get(data?.get(key)?.as_str()?);
-    if let Some(said) = code("says").or_else(|| code("reason")) {
-        let filled = fill(said[usize::from(french)], |name| written(data?.get(name)?));
-        return filled.trim().into();
-    }
-    known(french, &problem.message, data).unwrap_or_else(|| kept(french, &problem.message))
+    let coded = coded(french, data).or_else(|| known(french, &problem.message, data));
+    coded.unwrap_or_else(|| kept(french, &problem.message))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_code_beside_a_sentence_says_it() {
+        let data = json!({ "says": "limits-command", "name": "OpenCode Go", "command": "opencode2 auth login" });
+        let words = Words::of("fr-FR");
+        let said = "OpenCode Go n'est pas connecté à un abonnement. Lancez opencode2 auth login, puis actualisez.";
+        assert_eq!(words.said("Connect OpenCode Go.", Some(&data)), said);
+        assert_eq!(words.said("Connect OpenCode Go.", None), "Connect OpenCode Go.");
+    }
 
     #[test]
     fn a_kept_sentence_is_said_with_what_stands_in_it() {

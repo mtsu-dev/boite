@@ -54,6 +54,23 @@ pub const AWAKE: &[&[&str]] = &[
     &["systemd-inhibit", "--what=idle", "--who=Boite", "--why=Agents are working", "--mode=block"],
 ];
 
+/// The program to start for `git`.
+pub fn git() -> PathBuf {
+    "git".into()
+}
+
+/// The developer tools of a system that installs them apart, as only macOS does.
+pub fn has_tools() -> bool {
+    true
+}
+
+/// And only there does a program that needs them ask for them in a window.
+pub fn hush_tools() {}
+
+pub fn hushed() -> Option<(&'static str, Option<&'static str>)> {
+    None
+}
+
 /// Whether what happens on the disk of a folder all goes through this system, which tells of nothing else.
 pub fn is_heard(folder: &Path) -> bool {
     let Ok(disk) = rustix::fs::statfs(folder) else { return false };

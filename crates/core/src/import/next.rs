@@ -292,6 +292,7 @@ impl Old {
     /// with.
     fn came_in(&self, tx: &mut Tx, id: ThreadId, turns: &[Turn]) -> Result<()> {
         self.turns_in(tx, turns)?;
+        messages::came_late(tx, id)?;
         let (here, was_away) = (tx.find::<Thread>(id)?, matches!(came(tx, id)?, Some(ASLEEP | WORDS)));
         let is_away = here.is_none() && is_known(tx, id)?;
         if here.is_some() && was_away {

@@ -70,6 +70,8 @@ pub fn spec(app: &App, size: Size, thread: Option<ThreadId>) -> Result<(Spec, Sh
     let looks = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
     let mut env = around(app, thread)?;
     env.extend(looks.map(|(name, value)| (name.into(), Some(value.into()))));
+    // A person who types `git` on a Mac without it is told by the system how to get it.
+    env.extend(host::hushed().map(|(name, _)| (name.into(), None)));
     let (program, terminal) = (program.to_string_lossy().into_owned(), Some(size));
     let spec = Spec { program, args, env, terminal, left: Left::GoesOn, ..Spec::default() };
     Ok((spec, Shell { name, kind, integrated }))
@@ -82,7 +84,11 @@ pub fn after(app: &App, size: Size, first: Vec<String>) -> Result<(Spec, Shell)>
         ShellKind::Posix => {
             let quoted = |word: &String| format!("'{}'", word.replace('\'', r"'\''"));
             let own: Vec<_> = iter::once(&spec.program).chain(&spec.args).map(quoted).collect();
-            let both = format!("\"$@\"\nexec {}", own.join(" "));
+            // What runs first is no person, and opens no window of the system for want of git. The shell after it may.
+            let (mut both, hushed) = (String::from("\"$@\"\n"), host::hushed());
+            spec.env.extend(hushed.map(|(name, value)| (name.into(), value.map(Into::into))));
+            both.extend(hushed.map(|(name, _)| format!("unset {name}\n")));
+            both.extend(["exec ", &own.join(" ")]);
             spec.args = ["-c".into(), both, "sign-in".into()].into_iter().chain(first).collect();
             spec.program = "/bin/sh".into();
         }
