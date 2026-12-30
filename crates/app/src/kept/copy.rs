@@ -105,7 +105,7 @@ impl Store {
     /// Nothing of the machine before shows, nor is written down as of this one, once the window is of another.
     #[cfg(any(test, target_os = "android"))]
     pub fn begins_elsewhere(&mut self) {
-        self.open = None;
+        (self.open, self.copied) = (None, Copied::default());
         self.requests.clear();
         self.lists_nothing();
     }

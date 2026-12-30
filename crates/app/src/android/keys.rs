@@ -190,7 +190,8 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str, pasted: Option<Even
                         if !matches!(changes.1.last(), Some(Event::Ime(ImeEvent::Preedit { .. }))) {
                             now.word = None;
                         }
-                        keys.goes = now.word.is_none().then_some(now.held);
+                        let is_new = (&now.text, now.held) != (&field.copy.text, field.copy.held);
+                        keys.goes = (is_new && now.word.is_none()).then_some(now.held);
                         changes
                     };
                     if let Some(at) = at {
@@ -383,7 +384,11 @@ pub fn rest(ctx: &Context) {
         // Only a field that was pressed or that changed is there. The one before may be, if its last letter came with
         // the press on this one.
         let said = output.events.iter().filter(|event| event.widget_info().role == Role::TextInput);
-        let said = said.max_by_key(|event| !matches!(event, OutputEvent::ValueChanged(_)));
+        let is_pressed = |event: &OutputEvent| {
+            use OutputEvent::{Clicked, DoubleClicked, FocusGained, TripleClicked};
+            matches!(event, Clicked(_) | DoubleClicked(_) | TripleClicked(_) | FocusGained(_))
+        };
+        let said = said.max_by_key(|event| is_pressed(event));
         let said = said.and_then(|event| event.widget_info().current_text_value.clone());
         // The keyboard is opened here, and not by winit.
         (output.ime.take(), said)

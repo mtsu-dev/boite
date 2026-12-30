@@ -39,8 +39,9 @@ fn writes(events: &mut Vec<Event>, text: String) {
 /// gives a new line to what is offered over the box.
 pub fn changes(was: &Copy, now: &Copy, offers: bool) -> (Option<(usize, usize)>, Vec<Event>) {
     if was.word.is_none() && was.text == now.text {
-        // A word that the keyboard takes up again changes nothing yet: egui would select it.
-        return (Some(now.held), Vec::new());
+        // A word that the keyboard takes up again changes nothing yet: egui would select it. Nor does what it only says
+        // again, while a finger may still be selecting from the right to the left.
+        return ((was.held != now.held).then_some(now.held), Vec::new());
     }
     let same = |(one, other): &(&char, &char)| one == other;
     // What was written or deleted ends at the caret, or after it: of the same letters in a row, it is not the last one.
@@ -187,6 +188,13 @@ mod tests {
         assert_eq!(changes(&was, &now, false), (Some((3, 3)), Vec::new()));
         let (at, events) = changes(&was, &copy("Hullo", 5, Some(0..5)), false);
         assert_eq!((at, events.len()), (Some((0, 5)), 1));
+    }
+
+    /// It may be selected from the right to the left, which the keyboard knows nothing of.
+    #[test]
+    fn what_the_keyboard_says_again_puts_the_caret_nowhere() {
+        let held = Copy { held: (4, 7), ..copy("One two", 7, None) };
+        assert_eq!(changes(&held, &held, false), (None, Vec::new()));
     }
 
     /// A secret is so many points to the keyboard: which one it deleted is known by its caret alone.
