@@ -3,6 +3,7 @@
 
 use crate::{
     app::Order,
+    dialogs,
     link::Link,
     menu,
     sheet::Setter,
@@ -19,10 +20,7 @@ use api::{
     threads::Thread,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use egui::{Ui, containers::menu::SubMenu};
-use rfd::AsyncFileDialog;
-use std::fs;
-use tokio::runtime::Runtime;
+use egui::Ui;
 
 const COPY: Text = Text("Copy Markdown", "Copier le Markdown");
 const SAVE: Text = Text("Markdown (.md)", "Markdown (.md)");
@@ -98,7 +96,7 @@ impl Export {
 /// The line of the menu of a conversation.
 pub fn choose(ui: &mut Ui, set: &Setter, thread: ThreadId, orders: &mut Vec<Order>) {
     let line = menu::more(ui, set, icon::DOWNLOAD, set.words.say(EXPORT));
-    SubMenu::new().show(ui, &line, |ui| {
+    menu::further(ui, set, &line, |ui| {
         for (mark, name, to) in [(icon::COPY, COPY, To::Clipboard), (icon::FILE_TEXT, SAVE, To::File)] {
             if menu::item(ui, set, mark, set.words.say(name)) {
                 orders.push(Order::Export(thread, to));
@@ -109,13 +107,10 @@ pub fn choose(ui: &mut Ui, set: &Setter, thread: ThreadId, orders: &mut Vec<Orde
 
 /// Has the person choose where the file goes, in the window their system has for it.
 pub fn save(link: &Link, title: &str, text: String) {
-    let file = AsyncFileDialog::new().set_file_name(name(title)).save_file();
-    link.aside(move || {
-        let chosen = Runtime::new().map(|runtime| runtime.block_on(file)).ok().flatten();
-        match chosen.map(|file| fs::write(file.path(), text)) {
-            Some(Err(problem)) => News::Refused(problem.to_string()),
-            Some(Ok(())) | None => News::Done,
-        }
+    let file = dialogs::place(name(title));
+    link.later(move || async move {
+        let Some(file) = file.await else { return News::Done };
+        file.write(text.as_bytes()).await.map_or_else(|problem| News::Refused(problem.to_string()), |()| News::Done)
     });
 }
 

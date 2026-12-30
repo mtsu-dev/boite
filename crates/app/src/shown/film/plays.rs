@@ -1,7 +1,9 @@
 //! The thread of a film that is open: it reads a few pictures ahead of the one that shows, and waits.
+//! `browser/film.rs` has the browser do so.
 
 use super::reel::{Head, Reel, open};
-use egui::{ColorImage, Context, mutex::Mutex};
+use crate::tasks;
+use egui::{ColorImage, Context, Rect, TextureId, Ui, mutex::Mutex};
 use std::{
     collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -10,7 +12,6 @@ use std::{
         Arc,
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
-    thread,
 };
 
 /// So many pictures wait to be shown: each is as heavy as its place is large.
@@ -72,7 +73,7 @@ impl Plays {
         let (asks, asked) = channel();
         let now = Arc::new(Mutex::new(Now { waits: true, ..Now::default() }));
         let (shared, ctx) = (now.clone(), ctx.clone());
-        thread::spawn(move || {
+        let films = move || {
             let reads = AssertUnwindSafe(|| run(&open, most, from, &asked, &shared, &ctx));
             // What reads a film may fail on one that is made wrong.
             let told = catch_unwind(reads).unwrap_or_else(|_| Err("It is made wrong.".into()));
@@ -82,7 +83,10 @@ impl Plays {
                 drop(now);
                 ctx.request_repaint();
             }
-        });
+        };
+        if let Err(why) = tasks::apart("film", films) {
+            now.lock().why = Some(why.to_string());
+        }
         Self { asks, now, is_fresh: true }
     }
 
@@ -94,6 +98,14 @@ impl Plays {
     pub fn why(&self) -> Option<String> {
         self.now.lock().why.clone()
     }
+
+    /// Its file stays as long as it is open.
+    pub const fn is_lost(&self) -> bool {
+        false
+    }
+
+    /// Each picture is given to its texture as it is due.
+    pub const fn fills(&self, _: &Ui, _: Rect, _: TextureId) {}
 
     pub fn to(&mut self, second: f64) {
         let place = self.leaves();
@@ -209,7 +221,10 @@ fn run(
 mod tests {
     use super::*;
     use crate::shown::film::reel::Frame;
-    use std::time::{Duration, Instant};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
 
     /// A film of two seconds, of which nothing can be read past the first one, and nothing at all after that.
     struct Made(f64, bool);

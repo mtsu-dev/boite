@@ -21,7 +21,7 @@ use api::{
     announcements::{List, Listed, ListedNote, MarkRead, MarkReadParams, State},
 };
 use chrono::{Local, NaiveDate, NaiveTime};
-use egui::{Id, Rect, pos2, vec2};
+use egui::{Id, Rect, Response, pos2, vec2};
 use std::collections::HashSet;
 
 const TITLE: Text = Text("News from Boite", "Nouvelles de Boite");
@@ -140,6 +140,16 @@ pub(super) fn show(form: &mut Form) {
     form.ui.data_mut(|data| data.insert_temp(kept, hand));
 }
 
+/// A button at the end of the head, without its word where there is no room for all of them.
+fn end(form: &mut Form, right: &mut f32, middle: f32, (sign, name, whole): (char, Text, bool)) -> Response {
+    let (set, name) = (form.view.set, form.view.set.words.say(name));
+    if whole {
+        return form.end(right, middle, (Some(sign), name), Look::Bare);
+    }
+    *right -= 40.0;
+    menu::small(form.ui, set, Id::unique(("news", name)), pos2(*right + 22.0, middle), sign, name)
+}
+
 /// Its name, and the ways to and from what came before.
 fn head(form: &mut Form, state: &State, hand: &mut Hand) {
     let (view, theme, words) = (form.view, form.view.set.theme, form.view.set.words);
@@ -152,6 +162,7 @@ fn head(form: &mut Form, state: &State, hand: &mut Hand) {
     });
     let name = view.set.line(name, Theme::text(Face::Title, TEXT_META, theme.foreground), 260.0);
     let (mut right, middle) = (place.right(), place.center().y);
+    let left = place.left() + 10.0 + name.size().x;
     form.read(pos2(place.left() + 10.0, middle - name.size().y / 2.0), name, theme.foreground);
     if hand.place != Place::News {
         if form.end(&mut right, middle, (Some(icon::ARROW_LEFT), words.say(RETURN)), Look::Bare).clicked() {
@@ -159,14 +170,14 @@ fn head(form: &mut Form, state: &State, hand: &mut Hand) {
         }
         return;
     }
+    let wide = |name| view.set.line(words.say(name), Theme::text(Face::Text, TEXT_META, theme.muted), 260.0).size().x;
+    let whole = right - left > wide(HISTORY) + wide(READ) + 86.0;
     if state.versions.as_ref().is_some_and(|versions| !versions.is_empty())
-        && form.end(&mut right, middle, (Some(icon::HISTORY), words.say(HISTORY)), Look::Bare).clicked()
+        && end(form, &mut right, middle, (icon::HISTORY, HISTORY, whole)).clicked()
     {
         hand.place = Place::Versions;
     }
-    if unread(view.store) > 0
-        && form.end(&mut right, middle, (Some(icon::CHECK), words.say(READ)), Look::Bare).clicked()
-    {
+    if unread(view.store) > 0 && end(form, &mut right, middle, (icon::CHECKS, READ, whole)).clicked() {
         let items = state.items.iter().filter(|item| !item.read).map(|item| item.item.id.clone());
         let ids = items.chain(new(state).map(|note| id(&note.note.version))).collect();
         form.orders.push(read(ids, None));

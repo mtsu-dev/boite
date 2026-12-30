@@ -41,7 +41,7 @@ chevron-left eye shield-exclamation-point activity
  folder-archive message-square-dashed loader-circle grip-vertical folder-x cloud-off radar pencil-line
  message-circle volume-x panel-right file-image target repeat rotate-cw shield-question-mark
  lamp-desk sun
- timer hourglass ruler timer-off clock-fading""".split()
+ timer hourglass ruler timer-off clock-fading clipboard-paste scan-line""".split()
 LOGOS = "claude codex opencode pi grok vibe muse dsh".split()
 # A pull request whose checks fail says it with the exclamation mark of the wave, in the place of its second branch.
 OURS = {"pull-request-failed": [["circle", {"cx": "6", "cy": "6", "r": "3"}], ["path", {"d": "M6 9v12"}],

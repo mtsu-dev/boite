@@ -24,7 +24,7 @@ pub(super) struct Stays {
     /// What was on screen in the last frame, and its project.
     last: Option<(Seat, Shown, Option<ProjectId>)>,
     /// The projects that are cards of the list. They stay cards when nothing goes on there any more.
-    pub projects: HashSet<ProjectId>,
+    pub projects: HashSet<(Seat, ProjectId)>,
     /// The conversations that were on screen, which are not folded for being at work or at rest.
     pub rows: HashSet<(Seat, ThreadId)>,
     /// The projects where how many are at work has its own line, as others there needed the person.
@@ -122,13 +122,13 @@ impl Sidebar {
         }
         let in_place = self.stays.in_place;
         if let Some(project) = view.store.here {
-            let is_it = |card: &&Card| card.project == Some(project);
+            let is_it = |card: &&Card| card.seat == view.seat && card.project == Some(project);
             // One at rest wakes only where its part of the list is folded, and would not show it.
             let is_folded = |card: &Card| !self.open.contains(&card.part.unwrap_or(Part::Idle));
             let wakes = || self.listing.idle.iter().find(is_it).is_none_or(is_folded);
             let is_card = || self.listing.cards.iter().any(|card| is_it(&card));
             if in_place && is_card() || !in_place && wakes() {
-                self.stays.projects.insert(project);
+                self.stays.projects.insert((view.seat, project));
             }
             // Those that need the person are fewer once it is read.
             let card = self.listing.cards.iter().find(is_it);
@@ -178,12 +178,13 @@ impl Sidebar {
         };
         let waits = self.listing.woken && self.machines(view).into_iter().any(is_awaited);
         let heard = |card: &&Card| !waits && view.machines.store(card.seat).is_some_and(|store| store.heard[2]);
-        let cards = self.listing.cards.iter().filter(heard).filter_map(|card| card.project);
+        let known = |card: &Card| Some((card.seat, card.project?));
+        let cards = self.listing.cards.iter().filter(heard).filter_map(known);
         self.stays.projects.extend(cards);
         // One at rest that is in view stays there. One that is not waits for the pointer to go, to be a card.
         let part = |card: &Card| if card.rows.is_empty() { Part::Bare } else { Part::Idle };
         let idle = self.listing.idle.iter().filter(|card| self.open.contains(&part(card)));
-        idle.filter_map(|card| card.project).for_each(|project| {
+        idle.filter_map(known).for_each(|project| {
             self.stays.projects.remove(&project);
         });
     }

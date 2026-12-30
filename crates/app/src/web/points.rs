@@ -277,6 +277,16 @@ impl Points {
         self.text = whole.into();
     }
 
+    /// The same when both had what is `known`: a pin of it that either let go of since is gone.
+    pub fn since(&mut self, mut more: Vec<PreviewReference>, whole: &str, known: &[PreviewReference]) {
+        let has = |all: &[PreviewReference], one: &PreviewReference| all.iter().any(|other| other.id == one.id);
+        let stays = |one: &PreviewReference| !is_pin(one) || !has(known, one);
+        let own = self.all.clone();
+        self.all.retain(|one| stays(one) || has(&more, one));
+        more.retain(|one| stays(one) || has(&own, one));
+        self.before(more, whole);
+    }
+
     /// Follows a text that was put together with another one, and takes what that one names. What it had before, `known`,
     /// and that is no more here was taken out here.
     pub fn join(

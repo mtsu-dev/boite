@@ -27,7 +27,7 @@ use api::{
     accounts::{Quota, QuotaStatus, Quotas, Window},
 };
 use chrono::Datelike;
-use egui::{Color32, Galley, Id, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Galley, Id, Rect, Response, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use pace::{Pace, Verdict};
 use reads::State;
 use std::sync::Arc;
@@ -41,6 +41,7 @@ const TEXT_LEAD: f32 = 20.0;
 pub const PACED: f32 = 18.0;
 pub const TITLE: Text = Text("Account limits", "Limites des comptes");
 pub const AGAIN: Text = Text("Refresh quotas", "Actualiser les quotas");
+pub const OF_THESE: Text = Text("Account limits for {}", "Limites des comptes de {}");
 const PAGE: Text = Text("Limits page", "Page des limites");
 pub const EMPTY: Text = Text(
     "Connect a provider to see its subscription limits.",
@@ -205,6 +206,50 @@ pub fn whole_list(ui: &mut Ui, view: &View, size: Vec2, orders: &mut Vec<Order>)
         // The way to the page stands at the foot, however few they are.
         ui.add_space((most - (ui.cursor().top() - top)).max(0.0));
     });
+}
+
+/// All of it as a page of a phone.
+pub fn page(ui: &mut Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
+    ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("limits"), |ui| {
+        ui.set_clip_rect(place);
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+            let line = |ui: &mut Ui| ui.allocate_exact_size(vec2(place.width(), 48.0), Sense::hover()).0;
+            let head = line(ui);
+            let said = words.fill(OF_THESE, view.machines.name(view.seat));
+            let read = ui.interact(head.with_max_x(head.right() - 48.0), Id::unique("limits of"), Sense::hover());
+            read.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
+            let said = set.line(said, Theme::text(Face::Text, 13.0, theme.muted), head.width() - 56.0);
+            ui.painter().galley(pos2(head.left() + 4.0, head.center().y - said.size().y / 2.0), said, theme.muted);
+            if view.store.limits.is_busy() {
+                crate::sheet::spinner(ui, pos2(head.right() - 22.0, head.center().y), 7.0, theme.accent_text);
+            } else {
+                let again = pos2(head.right() - 22.0, head.center().y);
+                if crate::phone::button(ui, set, "refresh", again, (icon::REFRESH, words.say(AGAIN))).clicked() {
+                    orders.push(reads::refresh());
+                }
+            }
+            let used = used(view).map(|account| account.to_string());
+            list(ui, view, &shown(view.store), (used.as_deref(), place.width() + 16.0), orders);
+            ui.add_space(8.0);
+            let foot = line(ui);
+            let pressed = press(ui, Id::unique("limits page"), foot, words.say(PAGE), Look::Bare, theme);
+            let name = set.line(words.say(PAGE), Theme::text(Face::Text, 14.0, theme.muted), f32::INFINITY);
+            ui.painter().galley(pos2(foot.left() + 12.0, foot.center().y - name.size().y / 2.0), name, theme.muted);
+            let sign = set.icon(icon::CHEVRON_RIGHT, 16.0, theme.muted);
+            ui.painter().galley(pos2(foot.right() - 28.0, foot.center().y - sign.size().y / 2.0), sign, theme.muted);
+            if pressed.clicked() {
+                orders.push(Order::Setting(Page::Limits, None));
+            }
+        });
+    });
+}
+
+/// How the account goes that has the least left.
+pub fn worst(store: &Store) -> Option<Tone> {
+    let ready = shown(store).into_iter().filter(|quota| quota.status == QuotaStatus::Ready && quota.error.is_none());
+    ready.filter_map(|quota| Some(Tone::shown(first(quota)?, State::Read))).max()
 }
 
 fn list(ui: &mut Ui, view: &View, shown: &[&Quota], (used, wide): (Option<&str>, f32), orders: &mut Vec<Order>) {

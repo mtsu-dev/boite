@@ -7,6 +7,7 @@ use super::{
     http::ask,
     program,
     record::{Record, Starting, is_held, is_left},
+    release,
     update::stop::Gate,
 };
 use anyhow::Result;
@@ -59,11 +60,6 @@ struct Health {
     pid: u32,
     #[serde(default)]
     version: String,
-}
-
-/// The release this window came with.
-pub(super) fn release() -> &'static str {
-    option_env!("BOITE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 impl Finder {

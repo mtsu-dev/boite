@@ -2,25 +2,23 @@
 
 use crate::{
     desk::away::Away,
+    kept::talks,
     link::Link,
     store::{News, Store},
+    vault,
 };
 use api::{Time, accounts::Account, projects::Category, projects::Project, providers::Provider, threads::Thread};
 use egui::Context;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
 };
 
 const FILE: &str = "list.json";
-const NEW: &str = "list.new.json";
 /// How long after the machine said what it has that is written, and how seldom after that, in seconds.
 const SOON: f64 = 1.0;
 const SELDOM: f64 = 60.0;
-/// One at a time writes in a folder.
-static WRITES: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,8 +53,8 @@ impl Copied {
 
 impl Copy {
     /// Nothing when there is none, or none that this build can read.
-    pub fn read(folder: &Path) -> Option<Self> {
-        serde_json::from_slice(&fs::read(folder.join(FILE)).ok()?).ok()
+    pub async fn read(folder: &Path) -> Option<Self> {
+        serde_json::from_slice(&vault::read(&folder.join(FILE)).await.ok()??).ok()
     }
 
     fn of(store: &Store) -> Self {
@@ -71,25 +69,17 @@ impl Copy {
         }
     }
 
-    /// All of it or nothing, for this user alone.
-    fn write(&self, folder: &Path) -> io::Result<()> {
-        let _one = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
-        fs::create_dir_all(folder)?;
-        let new = folder.join(NEW);
-        let _ = fs::remove_file(&new);
-        let mut file = fs::OpenOptions::new();
-        file.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
-        io::Write::write_all(&mut file.open(&new)?, &serde_json::to_vec(self)?)?;
-        fs::rename(new, folder.join(FILE))
+    async fn write(&self, folder: &Path) -> io::Result<()> {
+        vault::write(&folder.join(FILE), serde_json::to_vec(self)?).await
     }
 }
 
 /// What a machine that left, or turned this one away, said is kept no more.
 pub fn forget(folder: &Path) {
-    let _one = WRITES.lock().unwrap_or_else(PoisonError::into_inner);
-    let _ = fs::remove_file(folder.join(FILE));
+    vault::forget(&folder.join(FILE));
+    if vault::TALKS {
+        vault::forget(&folder.join(talks::FOLDER));
+    }
 }
 
 impl Store {
@@ -129,10 +119,10 @@ impl Store {
         (self.copied.due, self.copied.of, self.copied.whole) = (Some(now + SELDOM), self.version, !self.connected);
         let Some(folder) = folder() else { return };
         let copy = Copy::of(self);
-        link.aside(move || {
+        link.later(move || async move {
             // Without it the list is empty while that machine is away, and nothing else.
-            let _ = copy.write(&folder);
-            News::Done
+            let _ = copy.write(&folder).await;
+            News::Inside
         });
     }
 }
@@ -142,6 +132,7 @@ mod tests {
     use super::*;
     use api::{AccountId, ThreadId};
     use serde_json::json;
+    use std::fs;
 
     fn thread(title: &str, incognito: bool) -> Thread {
         serde_json::from_value(json!({
@@ -154,22 +145,24 @@ mod tests {
 
     #[test]
     fn a_copy_stands_until_the_machine_answers_and_leaves_out_what_is_private() {
+        let run = tokio::runtime::Runtime::new().unwrap();
+        let read = |folder: &Path| run.block_on(Copy::read(folder));
         let folder = std::env::temp_dir().join(format!("boite-copy-{}", ThreadId::new()));
         let known = vec![thread("Said", false), thread("Private", true)];
         let store = Store { threads: known.into(), listed: true, ..Store::default() };
-        Copy::of(&store).write(&folder).unwrap();
+        run.block_on(Copy::of(&store).write(&folder)).unwrap();
         let mut store = Store::default();
-        store.stand(Copy::read(&folder).unwrap());
+        store.stand(read(&folder).unwrap());
         assert_eq!(store.threads.iter().map(|thread| &*thread.title).collect::<Vec<_>>(), ["Said"]);
         assert!(store.copied.at.is_some() && !store.is_heard());
         store.unstand();
         assert!(store.threads.iter().next().is_none() && !store.listed);
         // One that answered already is not covered by what it had.
         store.connected = true;
-        store.stand(Copy::read(&folder).unwrap());
+        store.stand(read(&folder).unwrap());
         assert!(store.copied.at.is_none());
         forget(&folder);
-        assert!(Copy::read(&folder).is_none());
+        assert!(read(&folder).is_none());
         fs::remove_dir_all(folder).unwrap();
     }
 }

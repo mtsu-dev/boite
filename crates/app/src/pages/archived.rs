@@ -62,6 +62,8 @@ pub fn asks() -> Vec<Ask> {
     });
     vec![
         archived,
+        // On a phone, what the conversations hold is under them.
+        Ask::learn::<api::transcripts::Read>(Empty {}),
         Ask::of::<Deleted>(Empty {}, |answer| News::Learned(Fact::record::<Deleted, Vec<DeletedThread>>(answer))),
     ]
 }

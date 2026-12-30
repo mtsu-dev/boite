@@ -20,7 +20,7 @@ use api::{
     ProjectId,
     projects::{Archive, ArchiveParams, Project, ProjectParams, Remove},
 };
-use egui::{Color32, Id, Popup, Rect, Sense, Ui, containers::menu::SubMenu, pos2, vec2};
+use egui::{Color32, Id, Popup, Rect, Sense, Ui, pos2, vec2};
 
 const NEW_IN: Text = Text("New conversation in {}", "Nouvelle conversation dans {}");
 const BACK_AND_NEW: Text = Text("Restore {} and start a conversation", "Restaurer {} et démarrer une conversation");
@@ -99,7 +99,7 @@ pub(super) fn head(
         }
         let more =
             menu::slight(ui, set, id.with("more"), at, (icon::MORE, 13.0), &words.fill(ACTIONS_OF, &project.name));
-        menu::under(&more, |ui| actions(ui, view, (project, open), orders));
+        menu::about(&more, &project.name, |ui| actions(ui, view, (project, open), orders));
     }
     asked
 }
@@ -150,7 +150,7 @@ fn shelved(ui: &mut Ui, view: &View, project: &Project, place: Rect, orders: &mu
         }
         let more =
             menu::slight(ui, set, id.with("more"), at, (icon::MORE, 13.0), &words.fill(ACTIONS_OF, &project.name));
-        menu::under(&more, |ui| choices(ui, view, project, orders));
+        menu::about(&more, &project.name, |ui| choices(ui, view, project, orders));
     }
 }
 
@@ -227,7 +227,7 @@ fn choices(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Order>)
     }
     menu::copies(ui, set, (icon::COPY, words.say(COPY_PATH)), &project.path, orders);
     let remove = menu::grave(ui, set, words.say(REMOVE), (Some(words.say(REMOVED)), false));
-    SubMenu::new().show(ui, &remove, |ui| {
+    menu::further(ui, set, &remove, |ui| {
         if menu::item(ui, set, icon::TRASH, &words.fill(REMOVE_IT, &project.name)) {
             orders.push(Order::tell::<Remove>(ProjectParams { project_id: project.id }));
         }

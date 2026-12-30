@@ -5,10 +5,11 @@ use crate::{
     app::{Order, View},
     card::tile,
     home::DRAFTS,
+    phone::BUTTON,
     search::Sought,
     sheet::{Look, press},
     texts::{PROJECT, Text},
-    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_MD, TEXT_META, TEXT_READING, Theme, icon},
 };
 use api::projects::Project;
 use egui::{
@@ -38,6 +39,8 @@ pub struct Sentence<'a> {
     project: Option<&'a Project>,
     /// Each part, and its place from the middle of the top.
     parts: Vec<(Part, Arc<Galley>, Rect)>,
+    /// What is read aloud, where the sentence is the title of the page.
+    said: Option<String>,
     folder: Option<Arc<Galley>>,
     pub size: Vec2,
 }
@@ -70,7 +73,7 @@ impl<'a> Sentence<'a> {
             let machine = format!("{} {}", words.say(ON_MACHINE), view.machines.name(view.seat));
             parts.push((Part::Words, set.line(machine, title(), room)));
         }
-        let (parts, mut size) = wrapped(parts, room);
+        let (parts, mut size) = wrapped(parts, room, (GAP, PAD));
         let folder = project.map(|project| {
             let mut folder = LayoutJob::default();
             let said = if isolated { IN_WORKTREE } else { IN };
@@ -85,16 +88,36 @@ impl<'a> Sentence<'a> {
             size.y += UNDER + folder.size().y;
             folder
         });
-        Self { project, parts, folder, size }
+        let said = Some(format!("{} {}", words.say(START), words.say(IN)));
+        Self { project, parts, said, folder, size }
+    }
+
+    /// The project and its machine alone, as a phone has them under the title of the page.
+    pub fn short(view: &View, project: Option<&'a Project>, room: f32) -> Self {
+        let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+        let strong = || Theme::text(Face::Title, TEXT_READING, theme.foreground);
+        let name = project.map_or(words.say(DRAFTS), |project| &project.name);
+        let mut name = LayoutJob::single_section(name.into(), strong());
+        (name.wrap.max_width, name.wrap.max_rows) = (room - NAME - END, 2);
+        let name = set.job(name);
+        let pad = ((BUTTON - name.size().y) / 2.0).max(PAD);
+        let mut parts = vec![(Part::Project, name)];
+        if !view.store.machine.is_empty() {
+            let machine = format!("{} {}", words.say(ON_MACHINE), view.machines.name(view.seat));
+            parts.push((Part::Words, set.line(machine, strong(), room)));
+        }
+        let (parts, size) = wrapped(parts, room, (GAP, pad));
+        Self { project, parts, said: None, folder: None, size }
     }
 
     /// Draws it under that point, and gives its place.
     pub fn show(self, ui: &Ui, view: &View, top: Pos2, orders: &mut Vec<Order>) -> Rect {
-        let (theme, words) = (view.set.theme, view.set.words);
+        let theme = view.set.theme;
         let place = Rect::from_min_size(top - vec2(self.size.x / 2.0, 0.0), self.size);
-        let read = ui.interact(place, Id::unique("sentence"), Sense::hover());
-        let said = format!("{} {}", words.say(START), words.say(IN));
-        read.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &said));
+        if let Some(said) = &self.said {
+            let read = ui.interact(place, Id::unique("sentence"), Sense::hover());
+            read.widget_info(|| WidgetInfo::labeled(Role::Heading, true, said));
+        }
         for (part, galley, at) in self.parts {
             let at = at.translate(top.to_vec2());
             if part == Part::Words {
@@ -111,29 +134,33 @@ impl<'a> Sentence<'a> {
 }
 
 /// Puts the parts on lines, each line in the middle, and each part in the middle of its line.
-fn wrapped(parts: Vec<(Part, Arc<Galley>)>, room: f32) -> (Vec<(Part, Arc<Galley>, Rect)>, Vec2) {
+fn wrapped(
+    parts: Vec<(Part, Arc<Galley>)>,
+    room: f32,
+    (gap, pad): (f32, f32),
+) -> (Vec<(Part, Arc<Galley>, Rect)>, Vec2) {
     let around = |(part, galley): (Part, Arc<Galley>)| {
-        let more = if part == Part::Project { vec2(NAME + END, 2.0 * PAD) } else { Vec2::ZERO };
+        let more = if part == Part::Project { vec2(NAME + END, 2.0 * pad) } else { Vec2::ZERO };
         let size = galley.size() + more;
         (part, galley, size)
     };
     let mut lines: Vec<(Vec<_>, Vec2)> = Vec::new();
     for (part, galley, size) in parts.into_iter().map(around) {
-        match lines.last_mut().filter(|(_, line)| line.x + GAP + size.x <= room) {
+        match lines.last_mut().filter(|(_, line)| line.x + gap + size.x <= room) {
             Some((line, wide)) => {
                 line.push((part, galley, size));
-                *wide = vec2(wide.x + GAP + size.x, wide.y.max(size.y));
+                *wide = vec2(wide.x + gap + size.x, wide.y.max(size.y));
             }
             None => lines.push((vec![(part, galley, size)], size)),
         }
     }
     let (mut placed, mut whole) = (Vec::new(), Vec2::ZERO);
     for (line, size) in lines {
-        whole.y += if whole.y > 0.0 { GAP } else { 0.0 };
+        whole.y += if whole.y > 0.0 { gap } else { 0.0 };
         let mut left = -size.x / 2.0;
         for (part, galley, own) in line {
             placed.push((part, galley, Rect::from_min_size(pos2(left, whole.y + (size.y - own.y) / 2.0), own)));
-            left += own.x + GAP;
+            left += own.x + gap;
         }
         whole = vec2(whole.x.max(size.x), whole.y + size.y);
     }
@@ -164,7 +191,7 @@ fn button(
         let mark = set.icon(icon::FOLDER_OPEN, 15.0, theme.foreground);
         ui.painter().galley(sign - mark.size() / 2.0, mark, theme.foreground);
     }
-    ui.painter().galley(place.min + vec2(NAME, PAD), name, theme.foreground);
+    ui.painter().galley(pos2(place.left() + NAME, place.center().y - name.size().y / 2.0), name, theme.foreground);
     let chevron = set.icon(icon::CHEVRON_DOWN, 14.0, theme.foreground);
     let at = pos2(place.right() - 20.0, place.center().y);
     ui.painter().galley(at - chevron.size() / 2.0, chevron, theme.foreground);

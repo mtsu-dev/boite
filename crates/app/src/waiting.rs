@@ -87,6 +87,7 @@ struct Bubble<'a> {
     name: String,
     said: Option<Arc<Galley>>,
     pictures: Vec<&'a Named>,
+    written: &'a Written,
     /// How many files are no picture, and how many pins of designs.
     files: usize,
     pins: usize,
@@ -94,7 +95,7 @@ struct Bubble<'a> {
 }
 
 impl<'a> Bubble<'a> {
-    fn of(view: &View, item: &'a Queued, width: f32) -> Self {
+    fn of(view: &View, written: &'a Written, item: &'a Queued, width: f32) -> Self {
         let words = view.set.words;
         let references = points::read(&item.more);
         let pins = references.iter().filter(|one| points::is_pin(one)).count();
@@ -123,7 +124,7 @@ impl<'a> Bubble<'a> {
             add(vec2(COUNT * (usize::from(files > 0) + usize::from(pins > 0)) as f32, 20.0));
         }
         let name = format!("{}: {text}", words.say(CHANGE));
-        Self { item, text, name, said, pictures, files, pins, size: size + PAD * 2.0 }
+        Self { item, text, name, said, pictures, written, files, pins, size: size + PAD * 2.0 }
     }
 
     fn draw(&self, ui: &Ui, view: &View, place: Rect, is_free: bool, orders: &mut Vec<Order>) {
@@ -169,7 +170,9 @@ impl<'a> Bubble<'a> {
         for (nth, file) in self.pictures[..shown].iter().enumerate() {
             let place = Rect::from_min_size(from + vec2(nth as f32 * (TILE.x + GAP), 0.0), TILE);
             let kept = Stored { asset: file.asset_id.clone(), whole: false };
-            if ui.is_rect_visible(place) && kept.paint(ui, place, RADIUS_MD) {
+            if let Some(file) = self.written.owes(&file.asset_id) {
+                file.paint(ui, place);
+            } else if ui.is_rect_visible(place) && kept.paint(ui, place, RADIUS_MD) {
                 orders.push(Order::FetchKept(kept));
             }
             ui.painter().rect_stroke(place, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
@@ -201,13 +204,13 @@ pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &m
         return 0.0;
     }
     let bottom = below.top() - 8.0;
-    let last = Rect::from_min_max(pos2(below.left(), bottom - FOOT), pos2(below.right(), bottom));
-    foot(ui, view, (written, is_kept), last, orders);
-    let bubbles: Vec<_> = waits.into_iter().map(|item| Bubble::of(view, item, below.width() * SHARE)).collect();
+    let note = foot(ui, view, (written, is_kept), below.with_max_y(bottom), orders);
+    let bubbles: Vec<_> =
+        waits.into_iter().map(|item| Bubble::of(view, written, item, below.width() * SHARE)).collect();
     let whole = bubbles.iter().map(|bubble| bubble.size.y + STATE + GAP).sum::<f32>();
     // Past its share of the window the list scrolls: the conversation still shows over it.
     let tall = whole.min(ui.ctx().content_rect().height() * MOST);
-    let bottom = bottom - FOOT;
+    let bottom = bottom - note;
     let room = Rect::from_min_max(pos2(below.left(), bottom - tall), pos2(below.right(), bottom));
     ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("waits"), |ui| {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -233,14 +236,16 @@ pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &m
     below.top() - room.top()
 }
 
-/// When they go, and what has them go now.
-fn foot(ui: &Ui, view: &View, (written, is_kept): (&Written, bool), place: Rect, orders: &mut Vec<Order>) {
+/// When they go, and what has them go now, at the end of that place. Says how tall it is.
+fn foot(ui: &Ui, view: &View, (written, is_kept): (&Written, bool), within: Rect, orders: &mut Vec<Order>) -> f32 {
+    let place = within.with_min_y(within.bottom() - FOOT);
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let failed = written.queued.iter().any(|item| failure(item).is_some());
     let (name, hint, wish) =
         if failed { (SEND_AGAIN, AGAIN_HINT, Wish::Again) } else { (SEND_NOW, NOW_HINT, Wish::Now) };
     let name = (words.say(name), words.say(hint));
-    let left = if written.queued.is_empty() {
+    let is_away = !view.store.connected;
+    let left = if is_away || written.queued.is_empty() {
         place.right() - 8.0
     } else {
         word(ui, view, place.right_center(), name, || orders.push(Order::Waiting(wish)))
@@ -251,8 +256,11 @@ fn foot(ui: &Ui, view: &View, (written, is_kept): (&Written, bool), place: Rect,
         () if view.shown.thread().is_some() => words.say(KEPT).into(),
         () => words.fill(STARTS, view.machines.name(view.seat)),
     };
-    let said = set.line(said, Theme::text(Face::Text, TEXT_META, theme.muted), place.width());
-    say(ui, Id::unique("waits-foot"), pos2(left - 4.0, place.center().y), said, theme.muted);
+    // A phone has it on two lines.
+    let said = set.text(said, Theme::text(Face::Text, TEXT_META, theme.muted), left - 4.0 - place.left());
+    let tall = said.size().y.max(20.0) + 10.0;
+    say(ui, Id::unique("waits-foot"), pos2(left - 4.0, place.bottom() - tall / 2.0), said, theme.muted);
+    tall
 }
 
 /// Words that end at a point.

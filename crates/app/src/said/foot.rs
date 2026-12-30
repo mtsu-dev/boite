@@ -9,10 +9,10 @@ use super::{
 };
 use crate::{
     app::Order,
-    edits,
+    edits, phone,
     sheet::{Act, Sheet, Sign, meta},
     store::{Message, Store},
-    texts::{COPY, EFFORT, FORK_HERE, Text},
+    texts::{COPY, EFFORT, FORK_HERE, FORK_WORKTREE, Text},
     theme::icon,
     tiles::tiles,
     words::Words,
@@ -28,7 +28,6 @@ use egui::{Align2, Pos2, Rect, Vec2, pos2, vec2};
 
 const AGAIN: Text = Text("Retry this answer", "Relancer cette réponse");
 const FORK: Text = Text("Fork from here", "Bifurquer depuis ici");
-const FORK_WORKTREE: Text = Text("Fork into a new worktree", "Bifurquer dans un nouveau worktree");
 /// Between two things of the foot.
 pub(super) const DOT: &str = "  ·  ";
 const TOKENS: [Text; 2] = [Text("{} token", "{} jeton"), Text("{} tokens", "{} jetons")];
@@ -152,10 +151,10 @@ impl Foot<'_> {
         }
     }
 
-    /// Whether it says something at rest.
+    /// Whether it says something at rest. On a phone it always does: its tools show.
     fn stays(&self) -> bool {
         let is_cut = self.turn.is_some_and(|turn| is_cut(turn.status));
-        is_cut || self.opens() || is_news(self.under)
+        is_cut || self.opens() || is_news(self.under) || phone::is_on(self.scene.set.ctx)
     }
 
     /// How long a turn worked and what can be done with its answer. An old one that did it with no step, and well, says
@@ -186,7 +185,7 @@ impl Foot<'_> {
         left = self.tools(pos2(left + 31.0, at.y), &mut more);
         self.facts(pos2(left - 8.0, at.y), end, &mut more);
         sheet.place(&line, Vec2::ZERO);
-        sheet.aside(Rect::from_min_size(Pos2::ZERO, vec2(width, at.y + 14.0)), more);
+        super::beside(self.scene.set, sheet, vec2(width, at.y + 14.0), more);
     }
 
     /// How long it worked, and when it was cut if it was. Says where that ends.
@@ -239,9 +238,11 @@ impl Foot<'_> {
         let tells = self.turn.and_then(|turn| does(icon::INFO, &details(self.scene, turn), Act::Tells));
         let copy = copy.filter(|_| !answer.is_empty());
         let mut left = at.x;
+        // A phone has no room for it beside the one that begins again: the menu of the conversation forks its last one.
+        let fork = fork.filter(|_| !(is_last && phone::is_on(set.ctx)));
         for (mark, name, act) in [copy, again.filter(|_| is_last), fork, tells].into_iter().flatten() {
             sheet.tool(set, pos2(left, at.y), mark, name, act);
-            left += 32.0;
+            left += super::step(set);
         }
         left
     }

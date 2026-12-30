@@ -141,7 +141,14 @@ mod tests {
 
     fn notice(title: &str, body: &str) -> Errand {
         let [id, press] = ["one", "Open"].map(String::from);
-        Errand::Show(Notice { id, title: title.into(), body: body.into(), press, to: (HOME, Shown::Nothing) })
+        Errand::Show(Notice {
+            id,
+            title: title.into(),
+            body: body.into(),
+            press,
+            to: (HOME, Shown::Nothing),
+            machine: None,
+        })
     }
 
     /// Has these done where the service comes at this look. Gives what was shown, and how often there was none.

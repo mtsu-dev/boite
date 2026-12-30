@@ -59,8 +59,12 @@ impl Form<'_> {
         let badged = if tile.says.is_empty() { 0.0 } else { badge.size().x + 22.0 };
         let ink = theme.foreground;
         let room = self.in_tile() - end - badged - self.tips();
+        // Where the name has no room before them, its word and its `i` are under it.
+        let is_under = room < 120.0;
+        let room = if is_under { self.in_tile() - end } else { room };
         let name = set.text(tile.name, Theme::text(Face::Text, TEXT_BODY, ink), room);
-        let head = name.size().y.max(SIGN);
+        let marks = if is_under { 26.0 } else { 0.0 };
+        let head = (name.size().y + marks).max(SIGN);
         let below = if under > 0.0 { under + 12.0 } else { 0.0 };
         let room = self.more(2.0 * OVER + head + below + APART);
         let rect = room.with_max_y(room.bottom() - APART);
@@ -75,18 +79,21 @@ impl Form<'_> {
         let drawn = set.icon(tile.sign, 18.0, if is_lit { ink } else { theme.muted });
         self.ui.painter().galley(sign.center() - drawn.size() / 2.0, drawn, ink);
         let left = sign.right() + AFTER;
-        let after = pos2(left + name.size().x, middle);
-        self.read(pos2(left, middle - name.size().y / 2.0), name, ink);
+        let top = middle - (name.size().y + marks) / 2.0;
+        // The `i` has air before it, that nothing needs at the start of a line.
+        let under = pos2(left - 7.0, top + name.size().y + 15.0);
+        let after = if is_under { under } else { pos2(left + name.size().x, middle) };
+        self.read(pos2(left, top), name, ink);
         let tips = self.tip(after, tile.name);
         if badged > 0.0 {
-            let at = pos2(after.x + tips + 8.0, middle - badge.size().y / 2.0);
+            let at = pos2(after.x + tips + 8.0, after.y - badge.size().y / 2.0);
             let ground = Rect::from_min_size(at, badge.size()).expand2(vec2(7.0, 1.0)).translate(vec2(7.0, 0.0));
             self.ui.painter().rect_filled(ground, RADIUS_SM, theme.active);
             self.read(ground.center() - badge.size() / 2.0, badge, ink);
         }
         let turned = tile.on.is_some_and(|on| {
             let center = pos2(rect.right() - SIDE - SWITCH / 2.0, middle);
-            switch(self.ui, set, center, tile.name, on) || (under == 0.0 && whole.clicked())
+            switch(self.ui, set, center, tile.name, on) || (below == 0.0 && whole.clicked())
         });
         let place = Rect::from_min_max(pos2(left, rect.top() + OVER + head + 12.0), rect.right_bottom());
         (place.with_max_x(rect.right() - SIDE), turned)

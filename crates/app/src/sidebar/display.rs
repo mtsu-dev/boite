@@ -8,6 +8,7 @@ use crate::{
     menu,
     order::Display,
     pages::{Page, roster},
+    phone,
     sheet::{Look, Setter, press},
     store::Store,
     texts::{ADD_PROJECT, ALL_MACHINES, ALL_PROJECTS, PROJECTS, Text, VIEW},
@@ -15,8 +16,8 @@ use crate::{
 };
 use api::{ProjectId, projects::Project};
 use egui::{
-    Id, Popup, PopupCloseBehavior, Rect, Response, Role, Sense, Stroke, StrokeKind, TextFormat, Ui, WidgetInfo,
-    containers::menu::SubMenu, pos2, vec2,
+    Id, Popup, PopupCloseBehavior, Rect, Response, Role, Sense, Stroke, StrokeKind, TextFormat, Ui, WidgetInfo, pos2,
+    vec2,
 };
 
 const RECENT: Text = Text("Recent", "Récent");
@@ -42,6 +43,8 @@ const TALL: f32 = 628.0;
 /// A line, then the hair that parts it from the next one.
 const LINE: f32 = 32.0;
 const HAIR: f32 = 1.0;
+/// How much taller a line is for a finger.
+const FINGER: f32 = 12.0;
 /// Where the text of a line begins, and where that of one with a sign does.
 const LEFT: f32 = 10.0;
 const INSET: f32 = 36.0;
@@ -56,8 +59,8 @@ impl Sidebar {
         let menu = Popup::menu(button).at_position(pos2(left, button.rect.bottom() + 7.0));
         // It stays while a person tries what it offers.
         let menu = menu.close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-        menu.show(|ui| {
-            ui.set_width(WIDE);
+        menu::staged(menu, |ui| {
+            ui.set_width(menu::wide(ui, WIDE));
             ui.spacing_mut().item_spacing.y = 0.0;
             let most = TALL.min(ui.ctx().content_rect().height() - 80.0);
             menu::tall(ui, most).show(ui, |ui| self.choices(ui, view, orders));
@@ -116,7 +119,7 @@ impl Sidebar {
         let project = view.project().and_then(|id| view.store.project(id)).filter(|project| project.repository);
         if let Some(project) = project {
             let after = after(ui, set, project);
-            SubMenu::new().show(ui, &after, |ui| {
+            menu::further(ui, set, &after, |ui| {
                 menu::head(ui, set, &project.name);
                 card::after_work(ui, set, project, orders);
             });
@@ -162,7 +165,7 @@ fn filter(ui: &mut Ui, view: &View, (machines, only): (&[(Seat, &Store)], &mut O
     label(ui, set, words.say(FILTER));
     let name = one.unwrap_or(words.say(ALL_PROJECTS));
     let by = line(ui, set, (Some(icon::FOLDER), name), (Some(icon::CHEVRON_DOWN), false));
-    SubMenu::new().show(ui, &by, |ui| {
+    menu::further(ui, set, &by, |ui| {
         menu::tall(ui, 320.0).show(ui, |ui| {
             if menu::choice(ui, set, one.is_none(), words.say(ALL_PROJECTS), None) {
                 *only = None;
@@ -190,7 +193,7 @@ fn folds(ui: &mut Ui, set: &Setter, display: &mut Display, has_idle: bool) {
         let (name, theme) = (set.words.say(name), set.theme);
         let said = set.line(name, Theme::text(Face::Text, TEXT_BODY, theme.foreground), WIDE);
         let about = TextFormat { line_height: Some(15.5), ..Theme::text(Face::Text, LABEL, theme.muted) };
-        let about = set.text(set.words.say(says), about, WIDE - 58.0);
+        let about = set.text(set.words.say(says), about, menu::wide(ui, WIDE) - 58.0);
         let place = room(ui, 30.0 + about.size().y);
         let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
         pressed.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *on, name));
@@ -237,7 +240,7 @@ fn label(ui: &mut Ui, set: &Setter, name: &str) {
 }
 
 fn rule(ui: &mut Ui, set: &Setter) {
-    let place = ui.allocate_response(vec2(WIDE, 12.0), Sense::hover()).rect;
+    let place = ui.allocate_response(vec2(menu::wide(ui, WIDE), 12.0), Sense::hover()).rect;
     ui.painter().hline(place.x_range(), place.top() + 5.5, Theme::hairline(set.theme.border));
 }
 
@@ -249,7 +252,7 @@ fn choice(ui: &mut Ui, set: &Setter, on: bool, (sign, name): (Option<char>, &str
 }
 
 fn line(ui: &mut Ui, set: &Setter, (sign, name): (Option<char>, &str), (end, lit): (Option<char>, bool)) -> Response {
-    let (theme, place) = (set.theme, room(ui, LINE));
+    let (theme, place) = (set.theme, room(ui, LINE + if phone::is_on(ui.ctx()) { FINGER } else { 0.0 }));
     if lit {
         ui.painter().rect_filled(place, RADIUS_MD, theme.active);
     }
@@ -268,7 +271,7 @@ fn line(ui: &mut Ui, set: &Setter, (sign, name): (Option<char>, &str), (end, lit
 }
 
 fn room(ui: &mut Ui, tall: f32) -> Rect {
-    let place = ui.allocate_response(vec2(WIDE, tall + HAIR), Sense::hover()).rect;
+    let place = ui.allocate_response(vec2(menu::wide(ui, WIDE), tall + HAIR), Sense::hover()).rect;
     place.with_max_y(place.bottom() - HAIR)
 }
 

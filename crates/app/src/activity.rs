@@ -11,7 +11,7 @@ use crate::{
     menu,
     naming::Named,
     order::{Row, State},
-    people,
+    people, phone,
     sheet::{Look, Sheet, press},
     store::Request,
     texts::{ANSWER, DONE, FAILED, NEW_CONVERSATION, PERMISSION, QUESTION, SHOW_ALL, SKIP, Text},
@@ -87,6 +87,12 @@ pub fn show<'a>(
         let asked = people::waits(view.machines);
         if needs.is_empty() && ended.is_empty() && asked == 0 && !news::has(view.store) {
             return empty(form, page);
+        }
+        if needs.is_empty() && ended.is_empty() && asked == 0 && phone::is_on(form.ui.ctx()) {
+            let place = form.ui.allocate_space(vec2(form.ui.available_width(), 196.0)).1;
+            let said = set.line(words.say(EMPTY), Theme::text(Face::Title, 16.0, set.theme.foreground), COLUMN);
+            form.ui.painter().galley(place.center() - said.size() / 2.0, said, set.theme.foreground);
+            return news::show(form);
         }
         head(form, needs.len() + asked, needs.iter().chain(&ended));
         let mut hold = Hold::of(form.ui, page);

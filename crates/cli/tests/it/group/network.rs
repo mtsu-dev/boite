@@ -13,6 +13,8 @@ use api::{
     group::{Create, GetTicket, Invite, Join, JoinParams, Leave, MachineParams, NameParams, TicketParams},
     talk::{Check, ListContacts, Read},
 };
+#[cfg(windows)]
+use api::{devices::FirewallStatus, group::Get};
 use client::Client;
 use futures_util::future::join_all;
 use host::network::{Leads, addresses};
@@ -58,6 +60,27 @@ async fn a_group_opens_the_network_of_the_home_for_as_long_as_it_lasts() {
     let there = group.cores.iter().find(|machine| machine.core_id != group.own).unwrap();
     assert_eq!(there.addresses, [&*core.url]);
     assert!(!answers(&home.replace(home.rsplit(':').next().unwrap(), core.url.rsplit(':').next().unwrap())));
+}
+
+/// Another machine sends away whoever it let in by an address that this one names no more.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_group_names_its_addresses_once_the_firewall_was_asked() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let made = core.call::<Create>(NameParams { name: "Home".into() }).await.cores.remove(0).addresses;
+    // Asking what the firewall says takes seconds there, and asks it again.
+    let firewall = core.call::<FirewallStatus>(Empty {}).await;
+    let now = core.call::<Get>(Empty {}).await.unwrap().cores.remove(0).addresses;
+    assert_eq!(now, made, "{firewall:?}");
+    let is_open = made.iter().any(|address| !address.contains("127.0.0.1"));
+    assert_eq!(is_open, !firewall.allowed.is_empty(), "{made:?}, {firewall:?}");
+    if !is_open {
+        eprintln!(
+            "NOT TESTED, the firewall of this computer lets nobody in: a group that names more than the loopback"
+        );
+    }
+    core.stop().await;
 }
 
 #[tokio::test]

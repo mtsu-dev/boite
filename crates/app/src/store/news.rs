@@ -8,6 +8,7 @@ use crate::{
     back::Prompt,
     composer::cold,
     desk::away::Away,
+    drafts,
     export::Export,
     facts::{Fact, Mark},
     imports,
@@ -134,6 +135,10 @@ pub enum News {
     /// The core took what was chosen for a conversation, or says why not.
     Chosen(ThreadId, Option<String>),
     Opened(Box<Conversation>),
+    /// The same as it was when the machine last said it, until that says it again.
+    Stood(Box<Conversation>),
+    /// What the window before this one had in its boxes, and the core has yet to hear of.
+    Held(Vec<drafts::Held>),
     /// What was said before this message, and before which there is more. Or why it did not come.
     Older(ThreadId, MessageId, Result<Older, Option<String>>),
     Turn(Box<Turn>),
@@ -144,7 +149,7 @@ pub enum News {
     /// The same, for a prompt that is sent again as it was.
     Again(Box<Conversation>, Prompt, Vec<Attachment>),
     /// A prompt was taken out for this one, which goes in its place, or was not.
-    Replaced(ThreadId, MessageId, Box<Queued>, Result<Box<Conversation>, String>),
+    Replaced(ThreadId, MessageId, Box<Queued>, Result<Box<Conversation>, (bool, String)>),
     /// The team of a conversation changed, and who is in it.
     Stirred(ThreadId),
     Team(ThreadId, Box<Team>),

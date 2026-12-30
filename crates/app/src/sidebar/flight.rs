@@ -195,7 +195,7 @@ impl Sidebar {
     }
 
     fn shows(&mut self, ui: &Ui, view: &View, at: Pos2) {
-        let side = self.kept.side();
+        let side = self.side();
         let Some(held) = &self.held else { return };
         let Some(began) = held.since else { return };
         ui.set_cursor_icon(CursorIcon::Grabbing);

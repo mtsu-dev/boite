@@ -262,7 +262,7 @@ and blocks nothing.
 
 ### The checks of the Rust core
 
-The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
+The [Rust core](rust.md) is what the builds pack, and three workflows look at it:
 
 - `rust.yml` tests the program itself. A pull request that changes `crates/`,
   `vendor/`, `.cargo/`, `Cargo.*`, the workflow or its scripts runs all of it on
@@ -282,6 +282,10 @@ The [Rust core](rust.md) is what the builds pack, and two workflows look at it:
   The release candidate leaves out the tests of the native window
   (`crates/app/`), which only [a Nightly
   packs](releasing.md#which-window-is-packed).
+- `page.yml` builds [the window as a page](rust.md#the-window-as-a-page). A pull
+  request runs it when it changes `crates/app/page/`, since `rust.yml` already has
+  the compiler read the rest for a browser. The nightly calls it first, and its
+  desktop packages and server image wait for what it made.
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
   package, the server images, `Bundle size`, and the E2E shards and the stress

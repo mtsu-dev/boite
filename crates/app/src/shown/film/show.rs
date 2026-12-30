@@ -3,6 +3,7 @@
 use super::{Film, Films, Head, LIGHT, Stands, Told, UNREAD, Which, Wish, shared};
 use crate::{
     app::Order,
+    phone,
     sheet::{Look, Setter, meta, press, spinner},
     shown::sound::{clock, loud, slide},
     texts::{PAUSE, RETRY, Text},
@@ -12,11 +13,8 @@ use egui::{
     Align2, Color32, CornerRadius, Id, Pos2, Rect, Response, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo,
     epaint::RectShape, pos2, vec2,
 };
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, sync::Arc};
+use web_time::{Duration, Instant};
 
 const PLAY: Text = Text("Play", "Lire");
 const LOOK: Text = Text("View {} at full size", "Voir {} en grand");
@@ -62,7 +60,9 @@ pub fn inline(
     if rect.width().min(rect.height()) > 80.0 {
         let corner = Rect::from_min_size(pos2(rect.right() - 40.0, rect.top() + 10.0), Vec2::splat(30.0));
         let name = set.words.fill(LOOK, &told.name);
-        let is_seen = ui.rect_contains_pointer(rect) || ui.memory(|memory| memory.has_focus(id.with("large")));
+        // No finger points at a thing before it presses it.
+        let is_near = ui.rect_contains_pointer(rect) || !film.is_on && phone::is_on(ui.ctx());
+        let is_seen = is_near || ui.memory(|memory| memory.has_focus(id.with("large")));
         if is_seen {
             let line = Theme::hairline(set.theme.border);
             ui.painter().rect(corner, RADIUS_SM, set.theme.surface_2, line, StrokeKind::Inside);
@@ -98,6 +98,9 @@ fn picture(ui: &Ui, rect: Rect, film: &Film, head: Option<&Result<Head, String>>
     // Less than a point is no margin.
     let fills = (place.size() - rect.size()).abs().max_elem() < 1.0;
     let (place, corners) = if fills { (rect, corners) } else { (place, CornerRadius::ZERO) };
+    if let Some(plays) = &film.plays {
+        plays.fills(ui, place, texture.id());
+    }
     let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
     ui.painter().add(RectShape::filled(place, corners, INK).with_texture(texture.id(), whole));
 }

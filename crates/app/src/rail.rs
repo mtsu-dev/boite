@@ -70,6 +70,10 @@ impl Rail {
         first: usize,
         orders: &mut Vec<Order>,
     ) -> Option<usize> {
+        // Its room is under a pointer, at the edge that a finger pulls to go back.
+        if crate::phone::is_on(ui.ctx()) {
+            return None;
+        }
         let prompts = open.messages.iter().enumerate().filter(|(_, message)| message.head.role == Role::User);
         let prompts: Vec<(usize, &Message)> = prompts.collect();
         let (first_one, last_one) = (prompts.first()?.1.head.id, prompts.last()?.1.head.id);

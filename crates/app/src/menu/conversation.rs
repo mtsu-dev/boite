@@ -6,9 +6,10 @@ use crate::{
     export, habits,
     naming::Named,
     panel::{Surface, Wish},
+    phone,
     store::Store,
     tabs,
-    texts::{COPY_PATH, CREW_OF, FIND_HERE, FORK_HERE, OPEN, RENAME, Text},
+    texts::{COPY_PATH, CREW_OF, FIND_HERE, FORK_HERE, FORK_WORKTREE, OPEN, RENAME, Text},
     theme::icon,
 };
 use api::{
@@ -93,11 +94,15 @@ fn tools(ui: &mut Ui, view: &View, (thread, in_list): (&Thread, bool), orders: &
     if last.is_some() && item(ui, set, icon::SEARCH, words.say(FIND_HERE)) {
         orders.push(Order::FindHere);
     }
-    if let Some(last) = last
-        && item(ui, set, icon::FORK, words.say(FORK_HERE))
-    {
-        let point = PointParams { thread_id, message_id: last.head.id };
-        orders.push(Order::fork::<Fork>(ForkParams { point, worktree: false }));
+    if let Some(last) = last {
+        let point = || PointParams { thread_id, message_id: last.head.id };
+        if item(ui, set, icon::FORK, words.say(FORK_HERE)) {
+            orders.push(Order::fork::<Fork>(ForkParams { point: point(), worktree: false }));
+        }
+        // The last answer has no button for it on a phone.
+        if phone::is_on(set.ctx) && item(ui, set, icon::BRANCH, words.say(FORK_WORKTREE)) {
+            orders.push(Order::fork::<Fork>(ForkParams { point: point(), worktree: true }));
+        }
     }
     let has_crew = view.store.threads.iter().any(|other| other.parent_thread_id == Some(thread_id));
     if has_crew && item(ui, set, icon::BOT, words.say(CREW_OF)) {

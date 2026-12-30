@@ -107,11 +107,22 @@ jobs:
           overwrite: true
           retention-days: 30
 
+  # The window as a page of the web, which the packages below serve beside the interface. Without it, a nightly is
+  # still one: it goes on when the page could not be built.
+  page:
+    name: Window page
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/page.yml
+    with:
+      optional: true
+      ref: ${{ needs.prepare.outputs.sha }}
+
   # Built once per platform and tested as installed; the Rust tests already
   # passed in the commit's CI.
   desktop:
     name: Desktop
-    needs: prepare
+    needs: [prepare, page]
     if: needs.prepare.outputs.changed == 'true'
     uses: ./.github/workflows/desktop.yml
     secrets:
@@ -177,7 +188,7 @@ jobs:
 
   image:
     name: Server image
-    needs: prepare
+    needs: [prepare, page]
     if: needs.prepare.outputs.changed == 'true'
     uses: ./.github/workflows/server.yml
     permissions:

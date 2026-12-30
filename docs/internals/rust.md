@@ -1657,6 +1657,37 @@ starts no desktop.
 - The tests bring a `codex` and a package of their own (`cli/tests/it/computer/`):
   no ChatGPT app has run with this core.
 
+## The window as a page
+
+`crates/app` is compiled for a browser too. A nightly packs that page beside
+`packages/ui`, and the core serves it at `/window.html`. `/` stays the Svelte
+interface: a person goes to the other one by its address, and a phone that
+installs it from there opens on it.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version <that of Cargo.lock>
+bun crates/app/page/build.ts --quick   # packages/ui/public; without --quick as small as it is published
+bun run build:ui                       # packages/ui/dist, with the page in it
+```
+
+There is one source. What differs by system is behind one name in two folders:
+`src/desk/` for the window of a computer, `src/browser/` for the page, where files
+go to the storage of the browser, a socket is the browser's and a dialog is the
+page's. `page/window.html` holds the canvas, the text area that the keyboard of a
+phone writes in, and the hidden copy that a screen reader reads.
+
+Under 720 points of width, or on a phone on its side, the page has the layout of a
+phone (`src/phone.rs`): one page at a time, a bar at the foot, menus that come from
+below. The window of a computer never has it, however narrow.
+
+What the page keeps on a device is sealed with a key that the browser does not give
+out (`src/browser/vault.rs`). A browser has that over HTTPS alone:
+without it, what was not sent goes with the page.
+
+`rust.yml` runs Clippy on the page. The window tests run on a computer: a change of
+the phone layout is seen in a browser.
+
 ## Phones and tablets
 
 `core/src/mobiles/` works the devices of this machine through the tools of

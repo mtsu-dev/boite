@@ -1,5 +1,6 @@
 //! What reads the pictures of a film, with what each system has for it.
 
+pub use super::Head;
 use std::path::Path;
 #[cfg(not(windows))]
 use std::time::Duration;
@@ -9,14 +10,6 @@ use std::time::Duration;
 const PATIENCE: Duration = Duration::from_secs(20);
 #[cfg(any(not(windows), test))]
 const SLOW: &str = "This film gave no picture for 20 seconds.";
-
-/// A film as it says itself, once it is opened.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Head {
-    /// As it is seen: turned, and with square points.
-    pub size: [u32; 2],
-    pub seconds: f64,
-}
 
 /// One picture of it.
 pub struct Frame {

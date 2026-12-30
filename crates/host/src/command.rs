@@ -279,7 +279,8 @@ mod tests {
     #[tokio::test]
     async fn a_script_that_names_no_shell_runs() {
         let said = part("runs_a_script").output().await.unwrap();
-        assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stdout));
+        let told = [said.stdout, said.stderr].concat();
+        assert!(said.status.success(), "{}", String::from_utf8_lossy(&told));
     }
 
     #[cfg(unix)]

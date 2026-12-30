@@ -71,7 +71,7 @@ fn folder(core: &Path) -> Option<PathBuf> {
 fn take_out(core: &Path, parts: &Path, image: &Path, out: &Path) -> io::Result<PathBuf> {
     let about = fs::metadata(image)?;
     let changed = about.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let folder = out.join(format!("{}-{:x}-{changed:x}", super::finder::release(), about.len()));
+    let folder = out.join(format!("{}-{:x}-{changed:x}", super::release(), about.len()));
     if !folder.join(name(core)).is_file() {
         fs::create_dir_all(out)?;
         let half = out.join(format!(".{}", std::process::id()));

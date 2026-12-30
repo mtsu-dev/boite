@@ -1,7 +1,7 @@
 //! What waits for a person, and what they are told of it.
 
 use super::{Core, STUCK, Window};
-use api::questions;
+use api::{questions, threads, trash};
 use app::{
     App,
     notices::{Errand, Heard, Hears, Notice},
@@ -205,6 +205,27 @@ fn a_person_is_told_of_what_happens_elsewhere() {
 }
 
 #[test]
+fn a_press_waits_until_what_it_leads_to_is_known() {
+    let Some(core) = Core::paced("early-press", 0) else { return };
+    core.rests(core.conversation("In front", "Hello"));
+    let desk = Desk::default();
+    let mut window = core.window_of(|app| desk.put(app));
+    window.click("In front");
+    window.see("Hello");
+    let id = core.conversation("Elsewhere", "/say Bread is ready");
+    window.until("the end of a turn", |_| !desk.told().is_empty());
+    core.rests(id);
+    core.call::<threads::Remove>(json!({ "threadId": id }));
+    window.gone("Elsewhere");
+    // A phone hears the press before what its core said while it slept.
+    desk.hears(Heard::Pressed(desk.shown()[0].to));
+    window.wait();
+    window.see("Hello");
+    core.call::<trash::Restore>(json!({ "threadId": id }));
+    window.see("Bread is ready");
+}
+
+#[test]
 fn a_person_chooses_what_they_are_told_of() {
     let Some(core) = Core::paced("kinds", 0) else { return };
     let desk = Desk::default();
@@ -261,7 +282,7 @@ fn a_person_takes_back_what_they_did() {
         thread
     });
     let away = |id| {
-        let all = core.does::<api::threads::List>(json!({ "includeArchived": true })).read().unwrap();
+        let all = core.does::<threads::List>(json!({ "includeArchived": true })).read().unwrap();
         all.iter().any(|thread| thread.id == id && thread.archived)
     };
     let mut window = core.window();

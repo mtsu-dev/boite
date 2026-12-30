@@ -21,6 +21,16 @@ fn noisy(width: u32, height: u32, square: u32, seen: u8) -> DynamicImage {
     .into()
 }
 
+/// It waited for the pictures of others, and a window that closed meanwhile left nothing of it.
+#[test]
+fn a_file_that_is_no_picture_does_not_wait_for_those_that_are() {
+    let held: Vec<_> = LANES.iter().map(|lane| lane.lock()).collect();
+    let (says, made) = std::sync::mpsc::channel();
+    std::thread::spawn(move || says.send(alone(b"The plan").is_none()));
+    assert_eq!(made.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+    drop(held);
+}
+
 fn sides(bytes: &[u8]) -> (u32, u32) {
     image::load_from_memory(bytes).unwrap().dimensions()
 }

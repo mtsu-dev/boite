@@ -15,7 +15,8 @@ mod landing;
 mod line;
 pub mod machines;
 mod made;
-mod mochis;
+pub mod mochis;
+mod narrow;
 mod numbers;
 mod parts;
 mod pieces;
@@ -34,6 +35,7 @@ use crate::{
     menu::{Later, Leaving},
     naming::Naming,
     order::{Card, Listing, Part, Row},
+    phone::{self, Place},
     phrases::Counted,
     pinned,
     popover::list_ends,
@@ -110,6 +112,7 @@ pub struct Sidebar {
     /// The projects where all is at work, when those are a part of the list.
     busy: HashSet<ProjectId>,
     made: Option<Made>,
+    narrow: Option<narrow::Narrow>,
     stays: Stays,
     /// What each card showed when the pointer came over the list.
     before: HashMap<(Seat, ProjectId), Before>,
@@ -199,13 +202,21 @@ impl Sidebar {
         let parts = std::mem::take(&mut self.listing.parts);
         let known = std::mem::take(&mut self.known);
         list_ends(ui, area.right());
-        foot::show(ui, view, (area.with_min_y(area.bottom() - foot::TALL), self), &known, orders);
+        // A phone has its own foot, under every list, and its mochis are one of those.
+        let place = self.place();
+        let (lists, crowds) = (place != Some(Place::Mochis), place.is_none_or(|place| place == Place::Mochis));
+        let mut area = area;
+        if place.is_none() {
+            foot::show(ui, view, (area.with_min_y(area.bottom() - foot::TALL), self), &known, orders);
+            area.max.y -= foot::TALL + OVER_FOOT;
+        }
         self.known = known;
-        let mut area = area.with_max_y(area.bottom() - foot::TALL - OVER_FOOT);
-        if view.store.pinned {
+        if view.store.pinned && lists {
             area = pinned::show(ui, view, area, orders);
         }
-        area = self.chips(ui, view, area);
+        if lists {
+            area = self.chips(ui, view, area);
+        }
         self.place = Some(area);
         let layout = self.layout(&cards, &idle);
         let held = self.made.is_some_and(|made| made.4);
@@ -235,25 +246,34 @@ impl Sidebar {
                 let by = if by < -0.5 { by } else { by.clamp(0.0, 1.0) };
                 let least = held.then(|| area.bottom() + by);
                 self.scrolls(ui, area);
-                ui.add_space(over);
+                let air = if place.is_some() { 10.0 } else { 0.0 };
+                ui.add_space(air + over);
                 let top = ui.cursor().top();
                 self.slide.begin(ui.ctx(), (layout, top), held && !presses);
                 self.anchor.begin(Sight { top, range: area.y_range(), pointer, held, folds });
                 let machines: Vec<_> = self.machines(view).into_iter().map(|(seat, _)| seat).collect();
-                for seat in &machines {
+                for seat in machines.iter().filter(|_| lists) {
                     view.on(*seat, orders, |view, orders| {
                         unlisted(ui, view, self.kept.display.done, orders);
                         self.anchor.around(ui, ("drafts", *seat), |ui| drafts::loose(ui, view, orders));
                     });
                 }
-                self.mochis(ui, view, &machines, orders);
+                if crowds {
+                    self.mochis(ui, view, &machines, orders);
+                }
+                if !lists {
+                    return top;
+                }
                 self.anchor.around(ui, "incidents", |ui| incidents::entry(ui, view, orders));
                 if self.display().categories {
                     self.groups(ui, view, &cards, orders);
                 } else {
                     self.cards(ui, view, (&cards, !idle.is_empty()), orders);
                 }
-                self.at_foot(ui, view, (area.height(), top, least), (&idle, &parts), orders);
+                // A phone has the projects at rest right under the others.
+                let is_under = phone::is_on(ui.ctx()) && !self.display().recent;
+                let room = if is_under { 0.0 } else { area.height() - air };
+                self.at_foot(ui, view, (room, top, least), (&idle, &parts), orders);
                 // The mochis are looked at only where no project is in sight.
                 let mochis = std::mem::take(&mut self.mochis.spots);
                 mochis.iter().for_each(|spot| self.anchor.meets(spot));

@@ -9,6 +9,7 @@ use crate::{
     files::{File, Given},
     link,
     naming::same,
+    phone,
     sending::{Heard, Place},
     store::News,
     texts::Text,
@@ -231,7 +232,7 @@ impl App {
     }
 
     /// Creates the conversation of a draft, whose prompt follows it. One of no project has the folder of those first.
-    pub(super) fn begin(&mut self, shown: Shown, prompt: Queued) {
+    pub(super) fn begin(&mut self, ctx: &Context, shown: Shown, prompt: Queued) {
         let shown = self.composer.drafts.named(shown);
         let written = self.composer.drafts.of(shown);
         let chosen = written.choice.clone().or_else(|| choices::first(&self.store));
@@ -244,10 +245,15 @@ impl App {
             return;
         };
         (self.store.mode, self.sidebar.kept.mode) = (Some(choice.permission_mode), Some(choice.permission_mode));
-        if !self.store.connected && !shown.is_private() {
-            // The core sends it by itself, once it hears of it.
+        let follows = !written.is_free();
+        if (!self.store.connected || written.is_owing() || follows) && !shown.is_private() {
+            // The core sends it by itself, once it hears of it and has its files, after what waits there already.
             written.choice = Some(choice);
-            written.send(prompt, false);
+            written.send_held(prompt);
+            // The page shows what waits and goes on with its conversation. A phone has no other.
+            if follows || phone::is_on(ctx) {
+                return;
+            }
             return self.visit(self.vacant(Shown::draft_of(shown.draft().flatten())));
         }
         written.hold(&prompt);

@@ -2,7 +2,7 @@
 
 use super::{Machines, Seat, Shown};
 use crate::{sheet::Setter, store::Store};
-use api::{ProjectId, projects::ProjectKind, threads::Thread};
+use api::{ProjectId, ThreadId, projects::ProjectKind, threads::Thread};
 
 /// What a surface is drawn from.
 #[derive(Clone, Copy)]
@@ -19,6 +19,11 @@ impl<'a> View<'a> {
     /// The conversation on screen.
     pub fn thread(&self) -> Option<&'a Thread> {
         self.store.thread(self.shown.thread()?)
+    }
+
+    /// The conversation that began the one in view, where its line is.
+    pub fn parent(&self) -> Option<ThreadId> {
+        self.thread()?.parent_thread_id.filter(|parent| self.store.thread(*parent).is_some())
     }
 
     /// The project in view.

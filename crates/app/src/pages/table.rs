@@ -4,6 +4,7 @@ use super::{Page, halves, policy, which};
 use crate::{
     app::{Order, View},
     form::{Field, Form, Signs},
+    phone,
     store::Store,
     texts::Text,
 };
@@ -50,6 +51,10 @@ pub struct Line {
     feature: Option<&'static str>,
     /// It is there while something can be put behind the window.
     is_of_glass: bool,
+    /// A phone has it elsewhere, or no use for it.
+    is_wide: bool,
+    /// It is about the installed program, which the page of a browser is not.
+    is_of_program: bool,
     /// Only a machine of Windows does it: another says so, and the line can only be read.
     is_of_windows: bool,
     /// Drawn before its name.
@@ -101,6 +106,8 @@ pub const fn line(key: &'static str, control: Control, name: Text, about: Option
         tried: None,
         feature: None,
         is_of_glass: false,
+        is_wide: false,
+        is_of_program: false,
         is_of_windows: false,
         sign: None,
         stage: None,
@@ -136,6 +143,14 @@ impl Line {
 
     pub const fn of_glass(self) -> Self {
         Self { is_of_glass: true, ..self }
+    }
+
+    pub const fn wide(self) -> Self {
+        Self { is_wide: true, ..self }
+    }
+
+    pub const fn program(self) -> Self {
+        Self { is_of_program: true, ..self }
     }
 
     pub const fn windows(self) -> Self {
@@ -207,12 +222,16 @@ pub fn one(form: &mut Form, key: &str, sign: Option<char>) {
 impl Card {
     /// Draws its lines, and brings into view the one a person came for.
     pub fn show(&self, form: &mut Form, goal: &mut Option<&'static str>) {
-        let words = form.view.set.words;
-        let title = self.title.map_or("", |title| words.say(title));
+        let (view, words) = (form.view, form.view.set.words);
+        if !self.lines.iter().any(|line| line.is_there(&view)) {
+            return;
+        }
+        // The head of a page on a phone may have said it.
+        let is_said = |title: &Text| phone::is_on(view.set.ctx) && title.0 == self.page.name().0;
+        let title = self.title.filter(|title| !is_said(title)).map_or("", |title| words.say(title));
         if let Tips::Title(about) = self.tips {
             form.explain(about.map(|about| ("", words.say(about))));
-            let store = form.view.store;
-            let lines = self.lines.iter().filter(|line| !line.is_written && line.is_there(store));
+            let lines = self.lines.iter().filter(|line| !line.is_written && line.is_there(&view));
             form.explain(lines.filter_map(|line| Some((words.say(line.name), words.say(line.about?)))));
         }
         form.card(title, |form| {
@@ -220,7 +239,7 @@ impl Card {
                 which::applies(form, self.page, self.lines.iter().all(|line| line.key.starts_with("window.")));
             }
             let halves: Vec<_> = self.lines.iter().filter(|line| line.is_half).collect();
-            for line in self.lines.iter().filter(|line| line.is_there(form.view.store)) {
+            for line in self.lines.iter().filter(|line| line.is_there(&view)) {
                 if line.is_half {
                     // The first draws them all, and what comes of them.
                     if halves.first().is_some_and(|first| first.key == line.key) {
@@ -244,9 +263,12 @@ impl Card {
 }
 
 impl Line {
-    pub fn is_there(&self, store: &Store) -> bool {
+    pub fn is_there(&self, view: &View) -> bool {
+        let store = view.store;
         let is_on = |value: Option<&Value>| value == Some(&Value::Bool(true));
         (!self.is_of_glass || !store.materials.is_empty())
+            && !(self.is_wide && phone::is_on(view.set.ctx))
+            && !(self.is_of_program && cfg!(target_arch = "wasm32"))
             && self.feature.is_none_or(|feature| is_on(store.features.get(feature)))
             && self.under_key.is_none_or(|key| is_on(Some(kept(store, key))))
             && self.tried.is_none_or(|one| {
@@ -395,7 +417,7 @@ mod tests {
 
     #[test]
     fn the_general_page_has_the_order_of_the_web() {
-        let general = CARDS.iter().filter(|card| card.page == Page::General);
+        let general = CARDS.iter().filter(|card| card.page.at(false) == Page::General);
         let titles: Vec<_> = general.filter_map(|card| card.title.map(|title| title.0)).collect();
         assert_eq!(
             titles,

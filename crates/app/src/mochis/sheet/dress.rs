@@ -4,6 +4,7 @@
 use super::beside;
 use crate::{
     app::Order,
+    dialogs,
     faces::{self, Mood},
     facts::{Fact, Mark},
     form::{Form, button, button_wide},
@@ -28,9 +29,8 @@ use egui::{
     pos2, vec2,
 };
 use image::{ImageFormat, imageops::FilterType};
-use rfd::AsyncFileDialog;
-use std::{collections::HashMap, fs, io::Cursor, time::Instant};
-use tokio::runtime::Runtime;
+use std::{collections::HashMap, io::Cursor};
+use web_time::Instant;
 
 const STYLE: Text = Text("Style", "Style");
 const SHUFFLE: Text = Text("Shuffle", "Mélanger");
@@ -240,13 +240,10 @@ fn name(words: &Words, part: Option<Part>, nth: u8) -> String {
 /// Has the person choose a picture, in the window their system has for it, and brings it to the core.
 pub fn choose(link: &Link, words: &'static Words, mark: Mark) {
     // It is made here, since some systems only show one from the thread of the window.
-    let chosen = AsyncFileDialog::new().add_filter("PNG, JPEG, WebP, GIF", &["png", "jpg", "jpeg", "webp", "gif"]);
-    let chosen = chosen.pick_file();
-    link.aside(move || {
-        let Some(file) = Runtime::new().ok().and_then(|runtime| runtime.block_on(chosen)) else {
-            return News::Done;
-        };
-        let Some(data_url) = fs::read(file.path()).ok().and_then(|bytes| shrunk(&bytes)) else {
+    let chosen = dialogs::picture(&["png", "jpg", "jpeg", "webp", "gif"]);
+    link.later(move || async move {
+        let Some(bytes) = chosen.await else { return News::Done };
+        let Some(data_url) = bytes.and_then(|bytes| shrunk(&bytes)) else {
             return News::Refused(words.say(UNREADABLE).into());
         };
         let has = move |picture| News::Learned(Fact::of::<PutPicture>(Ok(picture)).to(mark));

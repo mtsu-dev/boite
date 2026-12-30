@@ -10,7 +10,7 @@ use crate::{
     app::Order,
     form::{CONTROL, Field, Form, TEXT_HEAD, button, button_wide, sure_sign, sure_sign_wide},
     sheet::{COPIED, IS_COPIED, Look, Setter, icon_button},
-    texts::{BROWSER, CLOSE, CONNECT, COPY_LINK, ENTER, Text},
+    texts::{BROWSER, CLOSE, CONNECT, COPY_LINK, ENTER, LINK_FROM, Text},
     theme::{Face, TEXT_META, Theme, icon},
     times::local,
     updates,
@@ -69,7 +69,6 @@ const EXPIRED: Text = Text(
     "Ce lien a expiré à {} et n'ajoute plus d'appareil. Créez-en un nouveau.",
 );
 const RENEW: Text = Text("New link", "Nouveau lien");
-const JOIN: Text = Text("Link from another machine", "Lien d'une autre machine");
 const JOIN_HINT: Text = Text(
     "On a machine of the group, open Settings, Machines and updates, Add a device, copy the link and paste it here. This machine joins that group, and its phones come along.",
     "Sur une machine du groupe, ouvrez Réglages, Machines et mises à jour, Ajouter un appareil, copiez le lien et collez-le ici. Cette machine rejoint ce groupe avec ses téléphones.",
@@ -155,7 +154,7 @@ pub fn show(form: &mut Form, kept: &mut Machines) {
         if is_alone {
             join(form);
         } else {
-            form.part("link", true, |form| form.forget(words.say(JOIN)));
+            form.part("link", true, |form| form.forget(words.say(LINK_FROM)));
         }
         if group.is_some_and(|group| group.cores.len() > 1) && form.sure("", words.say(LEAVE)) {
             form.orders.push(Order::change::<Leave>(Empty {}));
@@ -307,7 +306,7 @@ fn add(form: &mut Form, is_alone: bool, waits: &mut Waits) {
 fn join(form: &mut Form) {
     let (words, set) = (form.view.set.words, form.view.set);
     let held = policy::lock(&form.view, &[Rule::NetworkGroups]);
-    let (name, does) = (words.say(JOIN), words.say(ENTER));
+    let (name, does) = (words.say(LINK_FROM), words.say(ENTER));
     form.part("link", held.is_none(), |form| {
         form.about(words.say(JOIN_HINT));
         form.lock(held);

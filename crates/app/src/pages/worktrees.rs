@@ -4,6 +4,7 @@ use super::table;
 use crate::{
     app::Order,
     ask::Ask,
+    dialogs,
     facts::Mark,
     form::{Field, Form, button, button_wide, hand, keep},
     runs,
@@ -18,14 +19,12 @@ use api::{
     worktrees::{List, Remove, RemoveParams, Worktree},
 };
 use egui::{Id, vec2};
-use rfd::AsyncFileDialog;
 use serde_json::json;
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
-use tokio::runtime::Runtime;
 
 const IN_PROJECT: Text = Text("In each project", "Dans chaque projet");
 const SHARED: Text = Text("One shared folder", "Un dossier commun");
@@ -115,10 +114,10 @@ pub fn place(form: &mut Form, name: &'static str) {
 pub fn choose(found: &Found) -> Order {
     let found = found.clone();
     Order::Ask(Ask::by("choose a folder", move |link| {
-        let (found, dialog) = (found.clone(), AsyncFileDialog::new().pick_folder());
-        link.aside(move || {
-            let folder = Runtime::new().ok().and_then(|runtime| runtime.block_on(dialog));
-            *found.lock().unwrap_or_else(PoisonError::into_inner) = folder.map(|folder| folder.path().into());
+        let (found, chosen) = (found.clone(), dialogs::folder());
+        link.later(move || async move {
+            let folder = chosen.await;
+            *found.lock().unwrap_or_else(PoisonError::into_inner) = folder;
             News::Done
         });
     }))

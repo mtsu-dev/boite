@@ -44,7 +44,8 @@ pub(super) fn arrange(
             bottom += size;
             next += 1;
         }
-        let short = view - bottom;
+        // Less than what anybody sees is a sum that did not come out even.
+        let short = if (view - bottom).abs() < 0.01 { 0.0 } else { view - bottom };
         if next == count && short >= 0.0 && !(item == 0 && top >= 0.0) {
             if short > 0.0 && !is_from_end {
                 (item, top, is_from_end) = (last, view - height(last), true);
@@ -115,6 +116,14 @@ mod tests {
                 assert!(moved > 0.0 || last == 3 && short.abs() < 0.001, "it is {short} from the end");
             }
         }
+    }
+
+    #[test]
+    fn a_sum_that_is_a_hair_too_long_is_still_the_end() {
+        let heights = [332.449, 24.203_186, 198.653_46, 95.411, 88.974_525, 47.387_833, 30.0];
+        let mut place = Place::End;
+        arrange(&mut place, 0.0, heights.len(), 520.0, |item| heights[item]);
+        assert_eq!(place, Place::End);
     }
 
     #[test]

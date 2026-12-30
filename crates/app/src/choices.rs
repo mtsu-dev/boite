@@ -212,7 +212,7 @@ pub fn show(
         effort::card(ui, view, button, model, choice, orders);
     }
     if let Some(button) = pressed.last() {
-        chip::card(ui, button, 6, |ui| {
+        chip::card(ui, button, words.say(PERMISSION), 6, |ui| {
             for one in MODES {
                 if permission(ui, view, one, one == mode) {
                     orders.push(Order::Choose(Choice { permission_mode: one, ..choice.clone() }));
@@ -226,12 +226,12 @@ pub fn show(
 
 /// One way to answer what an agent asks, with what the agent then does.
 fn permission(ui: &mut Ui, view: &View, mode: PermissionMode, on: bool) -> bool {
-    const WIDE: f32 = 388.0;
+    let wide = menu::wide(ui, 388.0);
     let (set, theme) = (view.set, view.set.theme);
     let (sign, name, line) = told(mode);
     let name = set.words.say(name);
-    let line = set.text(set.words.say(line), Theme::text(Face::Text, TEXT_META, theme.subtle), 300.0);
-    let place = ui.allocate_response(vec2(WIDE, 43.0 + line.size().y), Sense::hover()).rect;
+    let line = set.text(set.words.say(line), Theme::text(Face::Text, TEXT_META, theme.subtle), wide - 88.0);
+    let place = ui.allocate_response(vec2(wide, 43.0 + line.size().y), Sense::hover()).rect;
     if on {
         ui.painter().rect_filled(place, RADIUS_SM, theme.hover);
     }
@@ -240,7 +240,7 @@ fn permission(ui: &mut Ui, view: &View, mode: PermissionMode, on: bool) -> bool 
     pressed.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
     let icon = set.icon(sign, 16.0, theme.muted);
     ui.painter().galley(pos2(place.left() + 12.0, place.center().y - 8.0), icon, Color32::PLACEHOLDER);
-    let title = set.line(name, Theme::text(Face::Title, TEXT_BODY, theme.foreground), WIDE);
+    let title = set.line(name, Theme::text(Face::Title, TEXT_BODY, theme.foreground), wide);
     ui.painter().galley(pos2(place.left() + 41.0, place.top() + 9.5), title, theme.foreground);
     ui.painter().galley(pos2(place.left() + 41.0, place.top() + 33.0), line, theme.subtle);
     if on {

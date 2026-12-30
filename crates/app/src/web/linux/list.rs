@@ -4,7 +4,7 @@
 use crate::{
     menu,
     sheet::Setter,
-    texts::{COPY, COPY_LINK, Text},
+    texts::{COPY, COPY_LINK, PASTE, Text},
     web::ground,
 };
 use egui::{Context, Id, Popup, PopupCloseBehavior, PopupKind, Rect, ScrollArea, Ui, vec2};
@@ -12,7 +12,6 @@ use page::{Act, Line};
 
 const TAB: Text = Text("Open link in new tab", "Ouvrir le lien dans un nouvel onglet");
 const CUT: Text = Text("Cut", "Couper");
-const PASTE: Text = Text("Paste", "Coller");
 const ALL: Text = Text("Select all", "Tout sélectionner");
 const TALLEST: f32 = 420.0;
 

@@ -19,7 +19,7 @@ use egui::{
     Align2, Color32, ColorImage, Id, Pos2, Rect, Role, Sense, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
     pos2, vec2,
 };
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 const FOOT: f32 = 30.0;
 /// The widest picture the core is asked for.

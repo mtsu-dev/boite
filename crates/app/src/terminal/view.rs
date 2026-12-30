@@ -143,7 +143,7 @@ impl Screen<'_, '_> {
         let room = Rect::from_min_max(self.place.min + vec2(before, ABOVE), self.place.max);
         self.fit(room.size(), cell);
         if let Some(until) = self.live.settle() {
-            ctx.request_repaint_after(until - std::time::Instant::now());
+            ctx.request_repaint_after(until - web_time::Instant::now());
         }
         if self.live.state == State::Open {
             let early = std::mem::take(&mut self.look.early);

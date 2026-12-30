@@ -22,7 +22,10 @@ use std::{
 const PAGE: u32 = 30;
 
 /// What the core says of them. The number tells an answer from one to an older question.
-#[expect(clippy::large_enum_variant, reason = "it is boxed whole where it travels")]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(clippy::large_enum_variant, reason = "it is boxed whole where it travels")
+)]
 pub enum Said {
     All(ProjectId, u64, Result<Vec<View>, String>),
     One(String, Result<View, String>),

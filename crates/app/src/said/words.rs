@@ -152,6 +152,7 @@ pub(super) fn plan(scene: &Scene, message: &Message, index: usize, text: &str, l
     for (mark, names, act) in tools {
         right = aside.word(set, (right, middle), Some(mark), names, act) - 2.0;
     }
-    sheet.aside(Rect::from_min_size(Pos2::ZERO, sheet.size), aside);
+    let size = sheet.size;
+    super::beside(set, &mut sheet, size, aside);
     sheet
 }

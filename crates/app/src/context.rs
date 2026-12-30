@@ -54,12 +54,10 @@ pub fn show(
     orders: &mut Vec<Order>,
 ) -> f32 {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let read = measured(thread).and_then(|read| Some((read.tokens, limit(view, thread, read)?)));
-    let used = read.map(|(tokens, limit)| (tokens as f32 / limit as f32).clamp(0.0, 1.0));
-    let left = used.map(|used| ((1.0 - used) * 100.0).round() as u32);
+    let used = used(view, thread);
+    let left = used.map(percent_left);
     let spent = left.is_some_and(|left| left <= SPENT);
-    // One that was put away comes back when there is next to nothing left.
-    if !spent && !view.store.shows(Control::Context) {
+    if !is_shown(view, thread) {
         return end.x;
     }
     let ink = if spent { theme.foreground } else { theme.muted };
@@ -117,6 +115,22 @@ pub fn show(
         button.on_hover_text(name);
     }
     place.left()
+}
+
+/// Whether the ring is there: one that was put away comes back when there is next to nothing left.
+pub fn is_shown(view: &View, thread: &Thread) -> bool {
+    view.store.shows(Control::Context) || used(view, thread).is_some_and(|used| percent_left(used) <= SPENT)
+}
+
+/// How much of what it can hold is used, from 0 to 1.
+fn used(view: &View, thread: &Thread) -> Option<f32> {
+    let read = measured(thread)?;
+    let limit = limit(view, thread, read)?;
+    Some((read.tokens as f32 / limit as f32).clamp(0.0, 1.0))
+}
+
+fn percent_left(used: f32) -> u32 {
+    ((1.0 - used) * 100.0).round() as u32
 }
 
 /// How full it is, unless a summary took its place that no answer has measured yet.

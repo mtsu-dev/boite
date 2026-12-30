@@ -4,13 +4,13 @@
 use crate::{
     backdrop::Chance,
     shown::sound::{Out, Reading, stretch},
+    tasks,
 };
 use std::{
     collections::VecDeque,
     sync::mpsc::{Sender, channel},
-    thread,
-    time::{SystemTime, UNIX_EPOCH},
 };
+use web_time::{SystemTime, UNIX_EPOCH};
 
 const CRACKS: usize = 6;
 const LOUD: f32 = 0.35;
@@ -23,7 +23,7 @@ pub struct Crack(Sender<()>);
 impl Crack {
     pub fn new() -> Self {
         let (asks, asked) = channel();
-        thread::spawn(move || {
+        let noise = move || {
             let (rate, all) = whole();
             let mut out = Out::open();
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -41,7 +41,8 @@ impl Crack {
                 out.pass();
                 out.ahead.lock().mix(sound, LOUD);
             }
-        });
+        };
+        let _ = tasks::apart("cracks", noise);
         Self(asks)
     }
 

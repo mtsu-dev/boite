@@ -40,6 +40,7 @@ pub use graph::{Goes, ink, phases};
 use layout::Tabs;
 pub use layout::{Layout, Wish};
 pub use page::dropped;
+pub use strip::front;
 use switcher::Switcher;
 pub use unsent::Asides;
 
@@ -279,14 +280,14 @@ impl Asks<'_> {
         self.link.try_ask::<M>(params, move |answer| heard(read(answer.map_err(|problem| problem.message))));
     }
 
-    /// Does what takes a while on this machine.
-    fn aside<P: Pane, T: Send + 'static>(
+    /// Does what waits for somebody or something else.
+    fn later<P: Pane, T: Send + 'static, F: Future<Output = T>>(
         &self,
-        job: impl FnOnce() -> T + Send + 'static,
+        job: impl FnOnce() -> F + crate::tasks::Goes,
         then: impl FnOnce(&mut P, T, &Asks) + Send + 'static,
     ) {
         let heard = self.heard(then);
-        self.link.aside(move || heard(job()));
+        self.link.later(move || async move { heard(job().await) });
     }
 
     fn heard<P: Pane, T: Send + 'static>(

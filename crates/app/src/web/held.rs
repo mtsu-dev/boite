@@ -10,12 +10,8 @@ use crate::{sheet::Setter, texts::Text};
 use api::{ThreadId, references::PreviewReference};
 use egui::{Context, Rect};
 use serde_json::json;
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
-use winit::raw_window_handle::HasWindowHandle;
+use std::{path::PathBuf, sync::Arc};
+use web_time::{Duration, Instant};
 
 /// A page that says nothing for so long did not open. The system does not always say so.
 const SILENT: Duration = Duration::from_secs(30);
@@ -98,7 +94,7 @@ impl Webs {
     pub fn tend(
         &mut self,
         ctx: &Context,
-        window: &impl HasWindowHandle,
+        window: &impl native::HasWindowHandle,
         sites: &[Site],
         tell: impl Fn(String, Event) + Clone + Send + 'static,
     ) {
@@ -194,7 +190,7 @@ impl Webs {
 
     fn open(
         &mut self,
-        window: &impl HasWindowHandle,
+        window: &impl native::HasWindowHandle,
         stand: &Stand,
         tell: impl Fn(String, Event) + Clone + Send + 'static,
     ) {
@@ -249,7 +245,7 @@ impl Webs {
     fn ends(
         &mut self,
         ctx: &Context,
-        window: &impl HasWindowHandle,
+        window: &impl native::HasWindowHandle,
         tell: &(impl Fn(String, Event) + Clone + Send + 'static),
     ) {
         for gone in &mut self.gone {

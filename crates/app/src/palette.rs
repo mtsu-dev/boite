@@ -6,6 +6,7 @@ use crate::{
     card::tile,
     cut,
     order::State,
+    phone,
     portraits::Portrait,
     search::Sought,
     sheet::{Look, Setter, press},
@@ -26,12 +27,17 @@ const MOVE_ON: Text = Text("Move", "Naviguer");
 const ENTER: Text = Text("Enter", "Entrée");
 const ESCAPE: Text = Text("Esc", "Échap");
 const RESULTS: Text = Text("Back to results", "Retour aux résultats");
+const SHORT: Text = Text("Search all", "Tout rechercher");
 const NOTHING: Text = Text("Nothing matches.", "Rien ne correspond.");
 const MORE: [Text; 2] = [Text("1 more", "1 de plus"), Text("{} more", "{} de plus")];
 const TYPE: Text = Text("Type a name to find the others", "Tapez un nom pour trouver les autres");
 const WIDE: f32 = 558.0;
+/// The air beside it in a window with no room for that, and under it on a phone.
+const AIR: f32 = 16.0;
 const HEAD: f32 = 52.0;
 const TALL: f32 = 428.0;
+/// How far under the top of the window it is.
+const TOP: f32 = 120.0;
 const FOOT: f32 = 38.0;
 const GROUP: f32 = 32.0;
 /// How many lines a page goes over.
@@ -53,6 +59,9 @@ pub struct Palette {
     none: bool,
     /// The pictures of mochis that are still to be asked for.
     asks: Vec<(Seat, String)>,
+    /// How wide it is, and whether it is for a finger: taller lines, no keys to name, a cross to close it.
+    wide: f32,
+    phone: bool,
 }
 
 /// One thing to take, and what it gives.
@@ -121,8 +130,13 @@ impl Line<'_> {
         Id::unique(("line", self.title, format!("{:?}", self.order)))
     }
 
-    fn height(&self) -> f32 {
-        if self.about.is_empty() { 32.0 } else { 48.0 }
+    fn height(&self, phone: bool) -> f32 {
+        match (self.about.is_empty(), phone) {
+            (true, false) => 32.0,
+            (true, true) => 44.0,
+            (false, false) => 48.0,
+            (false, true) => 56.0,
+        }
     }
 }
 
@@ -143,13 +157,17 @@ impl Palette {
     ) -> bool {
         let id = Id::unique("palette");
         let frame = Frame::popup(ui.style()).corner_radius(RADIUS_LG).inner_margin(Margin::ZERO);
-        let area = Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, 120.0));
+        let area = Modal::default_area(id).anchor(Align2::CENTER_TOP, vec2(0.0, TOP));
+        let window = ui.ctx().content_rect().size();
+        self.phone = phone::is_on(ui.ctx());
+        self.wide = WIDE.min(window.x - 2.0 * AIR - 2.0);
+        let mut closes = false;
         let shown = Modal::new(id).area(area).frame(frame).show(ui.ctx(), |ui| {
             let key = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
             let (up, down, enter) = (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter));
             let (over, under) = (key(Key::PageUp), key(Key::PageDown));
             let (first, last) = (key(Key::Home), key(Key::End));
-            self.field(ui, set, hint, orders);
+            closes = self.field(ui, set, hint, orders);
             let mut lines = find(self.written.trim());
             // What the person has now is where they begin.
             let now = lines.iter().find(|line| line.on).filter(|_| self.chosen.is_none() && self.written.is_empty());
@@ -169,16 +187,20 @@ impl Palette {
                 };
                 self.chosen = lines.get(self.at).map(Line::id);
             }
-            let pressed = self.list(ui, set, &lines, moved || begins);
+            let under = if self.missed.is_some() { FOOT + AIR } else { AIR };
+            let tall = if self.phone { (window.y - TOP - HEAD - under).max(2.0 * GROUP) } else { TALL };
+            let pressed = self.list(ui, set, &lines, (tall, moved || begins));
             if let Some((said, again)) = &self.missed {
-                self.again = missed(ui, set, said, *again);
+                self.again = missed(ui, set, self.wide, (said, *again));
             }
-            foot(ui, set, lines.get(self.at).filter(|_| !self.none).map_or(OPEN, |line| line.goes));
+            if !self.phone {
+                foot(ui, set, self.wide, lines.get(self.at).filter(|_| !self.none).map_or(OPEN, |line| line.goes));
+            }
             let taken = pressed.or((enter && !self.none).then_some(self.at)).filter(|at| *at < lines.len());
             taken.map(|at| orders.push(lines.swap_remove(at).order)).is_some()
         });
         orders.extend(self.asks.drain(..).map(|(seat, name)| Order::Portrait(name).on(seat)));
-        !(shown.inner || shown.should_close())
+        !(shown.inner || closes || shown.should_close())
     }
 
     /// Where the line that was chosen is now. The first is taken while none is, or when it is gone.
@@ -191,9 +213,9 @@ impl Palette {
         lines.iter().position(is_there).unwrap_or(0)
     }
 
-    fn field(&mut self, ui: &mut Ui, set: &Setter, hint: &str, orders: &mut Vec<Order>) {
+    fn field(&mut self, ui: &mut Ui, set: &Setter, hint: &str, orders: &mut Vec<Order>) -> bool {
         let theme = set.theme;
-        let place = ui.allocate_response(vec2(WIDE, HEAD), Sense::hover()).rect;
+        let place = ui.allocate_response(vec2(self.wide, HEAD), Sense::hover()).rect;
         let mark = if self.within.is_some() { icon::ARROW_LEFT } else { icon::SEARCH };
         let mark = set.icon(mark, 16.0, theme.muted);
         let mut left = place.left() + 44.0;
@@ -209,7 +231,16 @@ impl Palette {
         }
         ui.painter().galley(pos2(place.left() + 27.0, place.center().y) - mark.size() / 2.0, mark, theme.muted);
         ui.painter().hline(place.x_range(), place.bottom(), Theme::hairline(theme.border));
-        let inside = Rect::from_min_max(pos2(left, place.top() + 16.0), place.max - vec2(18.0, 12.0));
+        let mut inside = Rect::from_min_max(pos2(left, place.top() + 16.0), place.max - vec2(18.0, 12.0));
+        let mut closes = false;
+        if self.phone {
+            let middle = pos2(place.right() - 46.0, place.center().y);
+            closes = phone::button(ui, set, "palette close", middle, (icon::CLOSE, set.words.say(CLOSE))).clicked();
+            inside.max.x = middle.x - 22.0;
+        }
+        // The whole of it has no room there, and is still what the field is called.
+        let whole = hint;
+        let hint = if self.phone && self.within.is_none() { set.words.say(SHORT) } else { hint };
         let edit = TextEdit::singleline(&mut self.written).id(Id::unique("palette field")).frame(Frame::NONE);
         let edit = edit.margin(Margin::ZERO).font(FontId::proportional(TEXT_TITLE)).text_color(theme.foreground);
         let hint = RichText::new(hint).color(theme.suggestion).size(TEXT_TITLE);
@@ -220,14 +251,19 @@ impl Palette {
         if !field.has_focus() {
             field.request_focus();
         }
+        if self.phone {
+            ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(whole));
+        }
+        closes
     }
 
-    fn list(&mut self, ui: &mut Ui, set: &Setter, lines: &[Line], moved: bool) -> Option<usize> {
+    fn list(&mut self, ui: &mut Ui, set: &Setter, lines: &[Line], (tall, moved): (f32, bool)) -> Option<usize> {
         let mut pressed = None;
-        ScrollArea::vertical().max_height(TALL).show(ui, |ui| {
+        let wide = self.wide - 12.0;
+        ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
             Frame::NONE.inner_margin(Margin::symmetric(6, 4)).show(ui, |ui| {
                 if self.none {
-                    let place = ui.allocate_response(vec2(WIDE - 12.0, 48.0), Sense::hover()).rect;
+                    let place = ui.allocate_response(vec2(wide, 48.0), Sense::hover()).rect;
                     let said = Theme::text(Face::Text, TEXT_BODY, set.theme.muted);
                     let said = set.line(set.words.say(NOTHING), said, place.width());
                     ui.painter().galley(place.center() - said.size() / 2.0, said, set.theme.muted);
@@ -237,7 +273,7 @@ impl Palette {
                     if line.group != group {
                         group = line.group;
                         let tall = if group.is_empty() { 9.0 } else { GROUP };
-                        let place = ui.allocate_response(vec2(WIDE - 12.0, tall), Sense::hover()).rect;
+                        let place = ui.allocate_response(vec2(wide, tall), Sense::hover()).rect;
                         if group.is_empty() {
                             let line = Theme::hairline(set.theme.border);
                             ui.painter().hline(place.x_range(), place.center().y, line);
@@ -249,7 +285,7 @@ impl Palette {
                         ui.painter().galley(corner, said, set.theme.muted);
                         self.beside(ui, set, place.with_min_x(right + 8.0), line);
                     }
-                    let place = ui.allocate_response(vec2(WIDE - 12.0, line.height()), Sense::hover()).rect;
+                    let place = ui.allocate_response(vec2(wide, line.height(self.phone)), Sense::hover()).rect;
                     if number == self.at && moved && !self.none {
                         ui.scroll_to_rect(place, None);
                     }
@@ -325,7 +361,7 @@ impl Palette {
         let marked = line.on || !matches!(line.state, State::Rests | State::New);
         let mut right = if marked { end.x - 14.0 } else { end.x + 6.0 };
         let format = Theme::text(Face::Text, TEXT_META, theme.muted);
-        let last = Some(&line.last).filter(|last| !last.is_empty());
+        let last = Some(&line.last).filter(|last| !last.is_empty() && !(line.keys && self.phone));
         let last = last.map(|last| set.line(last, format.clone(), 160.0));
         let looked = (&*self.written, theme.accent_soft);
         let end = Some(line.end).filter(|end| !end.is_empty()).map(|end| found(set, end, looked, format, 160.0));
@@ -385,9 +421,9 @@ fn found(set: &Setter, text: &str, looked: (&str, Color32), format: TextFormat, 
 }
 
 /// What could not be looked through. Says whether a person wants it tried again.
-fn missed(ui: &mut Ui, set: &Setter, said: &str, again: bool) -> bool {
+fn missed(ui: &mut Ui, set: &Setter, wide: f32, (said, again): (&str, bool)) -> bool {
     let theme = set.theme;
-    let place = ui.allocate_response(vec2(WIDE, FOOT), Sense::hover()).rect;
+    let place = ui.allocate_response(vec2(wide, FOOT), Sense::hover()).rect;
     ui.painter().hline(place.x_range(), place.top(), Theme::hairline(theme.border));
     let (mut right, middle) = (place.right() - 18.0, place.center().y);
     let mut pressed = false;
@@ -409,9 +445,9 @@ fn missed(ui: &mut Ui, set: &Setter, said: &str, again: bool) -> bool {
 }
 
 /// The keys that work here.
-fn foot(ui: &mut Ui, set: &Setter, goes: Text) {
+fn foot(ui: &mut Ui, set: &Setter, wide: f32, goes: Text) {
     let (theme, words) = (set.theme, set.words);
-    let place = ui.allocate_response(vec2(WIDE, FOOT), Sense::hover()).rect;
+    let place = ui.allocate_response(vec2(wide, FOOT), Sense::hover()).rect;
     ui.painter().hline(place.x_range(), place.top(), Theme::hairline(theme.border));
     let mut left = place.left() + 18.0;
     let up = icon::ARROW_UP.to_string();

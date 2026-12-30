@@ -1,13 +1,12 @@
 //! What is asked again until there is something to draw: the window sleeps meanwhile.
 
 use super::{Link, asked};
-use crate::store::News;
+use crate::{store::News, tasks::sleep};
 use api::{Method, Problem};
 use std::time::Duration;
 use tokio::{
     select,
     sync::oneshot::{Sender, channel},
-    time::sleep,
 };
 
 /// Ends the asking once it is let go.
@@ -26,7 +25,7 @@ impl Link {
     ) -> Again {
         let (held, mut gone) = channel();
         let (asks, french, news) = (self.asks.clone(), self.french.clone(), self.told.clone());
-        self.runtime.spawn(async move {
+        self.tasks.spawn(async move {
             let mut next = first;
             loop {
                 select! {

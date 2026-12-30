@@ -9,7 +9,7 @@ use egui::{Context, Rect, Ui};
 #[cfg(windows)]
 use sight::Sight;
 use std::{cell::Cell, path::PathBuf, time::Duration};
-use winit::raw_window_handle::HasWindowHandle;
+pub use winit::raw_window_handle::HasWindowHandle;
 use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 #[cfg(windows)]
 use wry::{WebViewBuilderExtWindows, WebViewExtWindows};

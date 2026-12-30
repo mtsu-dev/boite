@@ -360,6 +360,7 @@ fn member(
         outcome,
         time,
         tokens,
+        tools: usize::from(is_active && stop.is_some()),
     };
     // It opens where it works, which this window does not show.
     let open = there.is_none().then_some(Order::Show(Shown::Thread(thread.id)));
@@ -511,6 +512,7 @@ fn workflow(rows: &Rows, view: &View, (thread, run): (ThreadId, &Run)) -> Row {
         Some(Span::Lasted(time)) => Some(&**time),
         Some(Span::Since(_)) | None => None,
     };
+    let tools = tools(words, thread, run);
     let end = [Some(words.goes(run.status)), lasted].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let looks = Looks {
         sign: None,
@@ -521,6 +523,7 @@ fn workflow(rows: &Rows, view: &View, (thread, run): (ThreadId, &Run)) -> Row {
         outcome,
         time,
         tokens: None,
+        tools: tools.len(),
     };
     Row {
         key: format!("run {}", run.id),
@@ -528,7 +531,7 @@ fn workflow(rows: &Rows, view: &View, (thread, run): (ThreadId, &Run)) -> Row {
         under,
         end,
         order: Some(Order::Panel(Wish::Flip(format!("{RUN}{}", run.id)))),
-        tools: tools(words, thread, run),
+        tools,
         tip: words
             .fill(RUN_TIP, words.moment(run.created_at))
             .replace("{name}", &run.name)

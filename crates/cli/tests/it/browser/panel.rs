@@ -8,7 +8,7 @@ use api::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{pin::pin, time::Duration};
 use tokio::{
     net::TcpStream as Tcp,
     time::{sleep, timeout},
@@ -243,6 +243,29 @@ async fn a_page_at_rest_is_shown_at_each_size_it_is_given() {
         act(&core, thread, json!({ "kind": "reset-viewport" })).await.unwrap();
         panel.until(|page| (page.width, page.sizing) == (500, browser::Sizing::Free)).await;
     }
+    core.stop().await;
+}
+
+/// Its page is opened again in another browser, which takes a while.
+#[tokio::test]
+async fn a_size_chosen_while_a_tab_changes_its_profile_is_the_one_it_has() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let thread = core.thread(&folder).await.id;
+    act(&core, thread, json!({ "kind": "open", "url": format!("{}/slow", serve()) })).await.unwrap();
+    let panel = Panel::open(&core, thread, 640).await;
+    let (mut width, moves) = (400, json!({ "kind": "profile-switch", "profile": "private" }));
+    {
+        let mut moves = pin!(act(&core, thread, moves));
+        while timeout(Duration::from_millis(20), &mut moves).await.map(Result::unwrap).is_err() {
+            width += 1;
+            panel.input(json!({ "kind": "viewport", "width": width, "height": 700 })).await;
+        }
+    }
+    let mut panel = Panel::open(&core, thread, 640).await;
+    panel.until(|page| (page.width, page.sizing) == (width, browser::Sizing::Pinned)).await;
+    let seen = act(&core, thread, json!({ "kind": "evaluate", "expression": "innerWidth" })).await.unwrap().value;
+    assert_eq!(seen, Some(json!(width)));
     core.stop().await;
 }
 

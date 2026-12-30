@@ -3,7 +3,7 @@
 use super::{Panel, Surface, Tabs, Wish, frame::LAUNCHER, site};
 use crate::{
     app::{Order, View},
-    menu,
+    menu, phone,
     sheet::{Look, Setter, icon_button, ink, press},
     texts::{CLOSE, CLOSE_NAMED, MENTION, REFRESH, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
@@ -54,6 +54,12 @@ pub(super) struct Strip {
 impl Strip {
     /// Shares the top of the panel between the tabs and the line of the surface in front.
     pub fn new(view: &View, ctx: &Context, top: Rect, tabs: &Tabs, has_head: bool) -> Self {
+        if phone::is_on(ctx) {
+            // The door in the head of a phone names what is in front and leads to the others: there are no tabs.
+            let (start, end) = (top.with_max_y(top.top()), top.with_max_y(top.top() + phone::HEAD));
+            let head = has_head.then(|| end.shrink2(vec2(12.0, 7.0)));
+            return Self { all: if has_head { end } else { start }, tabs: start, head };
+        }
         let line = Rect::from_min_max(top.min + vec2(9.0, 7.0), pos2(top.right() - 9.0, top.top() + 39.0));
         let ends = line.right() - 3.0 * BUTTON;
         let is_file = matches!(tabs.front(), Some(Surface::File(_)));
@@ -80,6 +86,11 @@ fn wide(view: &View, ctx: &Context, tabs: &Tabs, nth: usize) -> f32 {
     if nth == tabs.at { label(view, ctx, &tabs.surfaces[nth]).1.size().x + AROUND } else { TAB }
 }
 
+/// The sign and the name of what is in front, which the door of a phone has.
+pub fn front(view: &View, ctx: &Context, tabs: Option<&Tabs>) -> Option<(char, String)> {
+    tabs.and_then(Tabs::front).map(|surface| site::named(ctx, surface, view))
+}
+
 /// The sign of a tab, its name as it is drawn, and all of that name.
 fn label(view: &View, ctx: &Context, surface: &Surface) -> (char, Arc<Galley>, String) {
     let (mark, name) = site::named(ctx, surface, view);
@@ -98,6 +109,15 @@ impl Panel {
         orders: &mut Vec<Order>,
     ) -> Id {
         let (set, words) = (view.set, view.set.words);
+        if phone::is_on(ui.ctx()) {
+            if let Some(door) = ui.ctx().read_response(phone::door()) {
+                self.switcher.show(&door, view, tabs, orders);
+            }
+            if place.head.is_some() {
+                ui.painter().hline(place.all.x_range(), place.all.bottom() - 0.5, Theme::hairline(set.theme.border));
+            }
+            return phone::door();
+        }
         let (middle, plus) = (place.tabs.center().y, Id::unique("one more panel"));
         let grow =
             if self.grown { (icon::SHRINK, words.say(RESTORE_PANEL)) } else { (icon::LARGER, words.say(GROW_PANEL)) };

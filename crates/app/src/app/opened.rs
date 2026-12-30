@@ -58,7 +58,7 @@ impl App {
         thread: ThreadId,
         message: MessageId,
         prompt: Queued,
-        answer: Result<Box<Conversation>, String>,
+        answer: Result<Box<Conversation>, (bool, String)>,
     ) {
         let written = self.composer.drafts.of(Shown::Thread(thread));
         match answer {
@@ -68,8 +68,8 @@ impl App {
                     self.timeline.go_to_end();
                 }
             }
-            Err(reason) => {
-                written.not_replaced(message, prompt);
+            Err((is_gone, reason)) => {
+                written.not_replaced((!is_gone).then_some(message), prompt);
                 self.store.problems.say(reason);
             }
         }

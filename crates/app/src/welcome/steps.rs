@@ -10,13 +10,14 @@ use crate::{
     form::Form,
     habits::Profile,
     pages::table,
+    phone,
     sheet::{Look, press},
     texts::Text,
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{Id, Rect, Role, Sense, StrokeKind, TextFormat, WidgetInfo, pos2, vec2};
 
-type Step = (Text, fn(&mut Welcome, &mut Form));
+pub type Step = (Text, fn(&mut Welcome, &mut Form));
 
 pub const STEPS: [Step; 6] = [
     (Text("Boite runs your agents", "Boite fait tourner vos agents"), welcome),
@@ -26,6 +27,10 @@ pub const STEPS: [Step; 6] = [
     (Text("Step away. Keep the conversation.", "Éloignez-vous. Gardez la conversation."), reach),
     (Text("Agents that do not interrupt you", "Des agents qui ne vous coupent pas"), quiet),
 ];
+
+/// Those of a phone, which runs no agent: it follows the conversations of a computer.
+pub const PHONE: [Step; 2] =
+    [STEPS[0], (Text("Your computer does the work", "Votre ordinateur fait le travail"), reach_by_phone)];
 
 const TASKS: Text = Text(
     "One conversation per task. The agents keep working while you do something else.",
@@ -46,6 +51,14 @@ const LEFT: Text = Text(
 const MACHINES: Text = Text(
     "Drive a Boite running on a server or another computer from this app.",
     "Pilotez depuis cette application une Boite qui tourne sur un serveur ou un autre ordinateur.",
+);
+const FOLLOWS: Text = Text(
+    "This phone shows the conversations of your computer. The agents run there and keep going when you put the phone away.",
+    "Ce téléphone affiche les conversations de votre ordinateur. Les agents tournent là-bas et continuent quand vous rangez le téléphone.",
+);
+const IN_SETTINGS: Text = Text(
+    "Notifications and the home screen app are in Settings.",
+    "Les notifications et l'application sur l'écran d'accueil sont dans les Réglages.",
 );
 const DEMO: Text = Text("What it does", "Ce qu'elle fait");
 
@@ -105,7 +118,8 @@ const PARTS: [(Text, Text, Scene); 3] = [
 fn welcome(_: &mut Welcome, form: &mut Form) {
     let words = form.view.set.words;
     lead(form, words.say(TASKS));
-    if let Some(keys) = form.view.store.chords.label("palette", words.french) {
+    let keys = form.view.store.chords.label("palette", words.french).filter(|_| !phone::is_on(form.view.set.ctx));
+    if let Some(keys) = keys {
         lead(form, &words.fill(SEARCHES, keys));
     }
     scenes::show(form, Scene::Tasks);
@@ -219,6 +233,13 @@ fn reach(_: &mut Welcome, form: &mut Form) {
     lead(form, words.say(scenes::REACH));
     scenes::show(form, Scene::Reach);
     detail(form, words.say(MACHINES));
+}
+
+fn reach_by_phone(_: &mut Welcome, form: &mut Form) {
+    let words = form.view.set.words;
+    lead(form, words.say(FOLLOWS));
+    scenes::show(form, Scene::Reach);
+    detail(form, words.say(IN_SETTINGS));
 }
 
 fn quiet(_: &mut Welcome, form: &mut Form) {

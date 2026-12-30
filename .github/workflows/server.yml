@@ -75,6 +75,13 @@ jobs:
           pattern: version-note
           merge-multiple: true
           path: packages/core/src/announcements
+      # The window as a page of the web, where a nightly built it (page.yml): the interface's build packs it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.defer-manifest
+        with:
+          pattern: window-page
+          merge-multiple: true
+          path: packages/ui/public
       - uses: ./.github/actions/server-image
         with:
           arch: ${{ matrix.arch }}

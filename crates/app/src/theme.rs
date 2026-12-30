@@ -422,6 +422,10 @@ impl Theme {
                 style.interaction.selectable_labels = false;
                 style.spacing.menu_margin = 5.into();
                 style.interaction.tooltip_delay = 0.38;
+                if crate::over::is_touched() {
+                    // A finger that comes down beside a button of 30 points means it.
+                    style.interaction.interact_radius = 8.0;
+                }
                 style.animation_time = crate::motion::SLIDE;
                 // A stripe of 6 points, 2 off the edge, as wide at rest as under the pointer.
                 let bar = &mut style.spacing.scroll;
