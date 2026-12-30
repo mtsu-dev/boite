@@ -29,8 +29,10 @@ pub enum Listed<'a> {
     Here(&'a str),
     Them(&'a shared::View, &'a Open),
     Thread(&'a Open, &'a SharedThread),
-    Says(Text),
-    Refused(&'a str),
+    /// What is said of the conversations of one that is shared, by its name.
+    Says(&'a str, Text),
+    /// The same, and of all of them with no name.
+    Refused(&'a str, &'a str),
 }
 
 impl Listed<'_> {
@@ -42,7 +44,7 @@ impl Listed<'_> {
             Self::Thread(open, thread) => {
                 Id::unique(("shared conversation", &open.scope.shared_project_id, thread.place.thread_id.as_str()))
             }
-            Self::Says(_) | Self::Refused(_) => Id::unique("shared says"),
+            Self::Says(of, _) | Self::Refused(of, _) => Id::unique(("shared says", of)),
         }
     }
 }
@@ -88,16 +90,17 @@ pub fn under<'a>(view: &View<'a>, project: ProjectId) -> Vec<Listed<'a>> {
         lines.push(Listed::Them(one, open));
         let before = lines.len();
         lines.extend(open.theirs().map(|thread| Listed::Thread(open, thread)));
+        let of = &*one.shared.id;
         let is_there = one.connection == Connection::Connected;
         match &open.refused {
-            Some(why) => lines.push(Listed::Refused(why)),
-            None if !is_there || open.is_partial => lines.push(Listed::Says(OFFLINE)),
-            None if open.threads.is_some() && lines.len() == before => lines.push(Listed::Says(NO_THREADS)),
+            Some(why) => lines.push(Listed::Refused(of, why)),
+            None if !is_there || open.is_partial => lines.push(Listed::Says(of, OFFLINE)),
+            None if open.threads.is_some() && lines.len() == before => lines.push(Listed::Says(of, NO_THREADS)),
             None => {}
         }
     }
     let refused = view.store.people.shares.of(project).and_then(|known| known.refused.as_deref());
-    lines.extend(refused.map(Listed::Refused));
+    lines.extend(refused.map(|why| Listed::Refused("", why)));
     lines
 }
 
@@ -145,8 +148,8 @@ pub fn line(ui: &mut Ui, view: &View, line: &Listed, place: Rect) {
                 over::open(ui.ctx(), Over::Thread(open.scope.clone(), Box::new((*thread).clone())));
             }
         }
-        Listed::Says(text) => drop(says(words.say(*text), theme.subtle, 10.0, place.width() - 20.0)),
-        Listed::Refused(why) => {
+        Listed::Says(_, text) => drop(says(words.say(*text), theme.subtle, 10.0, place.width() - 20.0)),
+        Listed::Refused(_, why) => {
             says(why, theme.danger, 10.0, place.width() - 20.0).on_hover_text(*why);
         }
     }

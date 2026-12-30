@@ -288,7 +288,9 @@ mod tests {
     #[ignore = "it is what the test above starts"]
     async fn runs_a_script() {
         let script = env::temp_dir().join(format!("boite-bare-{}", process::id()));
-        fs::write(&script, "echo \"$1\"\n").unwrap();
+        // By another program: one that a test starts meanwhile would hold what this one writes, and it could not run.
+        let writes = ["-c", "echo 'echo \"$1\"' > \"$0\""];
+        assert!(process::Command::new("sh").args(writes).arg(&script).status().unwrap().success());
         crate::make_program(&script).unwrap();
         let mut command = Command::new(&script);
         command.arg("here");

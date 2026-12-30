@@ -780,10 +780,11 @@ the row is written every two seconds while an answer grows.
   `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
   mode and no `always` allows it: a person does, on its card. The end of the turn
   refuses it.
-- The card of a setting that an agent suggests (`app/src/asks/setting.rs`) says its
-  name and where it is in the words of the pages (`pages/names.rs`,
-  `pages/found.rs`), so a setting without a line there has no name on its card
-  either. It sets the value as the page does, and the core answers the card.
+- The card of a setting that an agent suggests is in the app
+  (`crates/app/src/asks/setting.rs`). It says its name and where it is in the words
+  of the pages (`names.rs` and `found.rs` in `crates/app/src/pages/`), so a setting
+  without a line there has no name on its card either. It sets the value as the page
+  does, and the core answers the card.
 - An answer goes to the command that waits for it (`boite ask --wait`,
   `asks/wait.rs`) or to the agent as a message, never to both. The command takes its
   place in the change that asks. What it did not take when it ends, because its time

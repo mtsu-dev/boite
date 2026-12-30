@@ -178,13 +178,30 @@ fn a_workflow_is_followed_step_by_step_from_the_keyboard() {
     let mut window = beside(&core, "Plan the tour");
     window.until("the workflow", |window| window.query_by_role_and_label(Role::Button, "Tour").is_some());
     window.harness.get_by_role_and_label(Role::Button, "Tour").focus();
-    window.harness.step();
+    // The arrows are its own from the next frame on, and what heads a part is a row like the others.
+    window.harness.run_steps(2);
+    window.key(Modifiers::NONE, Key::ArrowUp);
+    window.until("the part it is in", |window| is_on(window, "Active"));
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.until("the workflow again", |window| is_on(window, "Tour"));
     window.key(Modifiers::NONE, Key::Enter);
     window.until("the keyboard in it", |window| is_on(window, "Back to the subagents"));
     window.see("Waiting after Count.");
-    window.press("Tell, ");
+    let is_in = |window: &egui_kittest::Harness<app::App>, step: &str| {
+        let mut buttons = window.query_all_by_role(Role::Button).map(|button| button.accesskit_node());
+        buttons.any(|button| button.is_focused() && button.label().is_some_and(|name| name.starts_with(step)))
+    };
+    let is_first =
+        |button: &egui_kittest::Node| button.accesskit_node().label().is_some_and(|name| name.starts_with("Count, "));
+    window.harness.query_all_by_role(Role::Button).find(is_first).unwrap().focus();
+    window.harness.step();
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.until("the next step", |window| is_in(window, "Tell, "));
+    window.key(Modifiers::NONE, Key::Enter);
     window.see("Not started yet.");
-    window.click("Back to the graph");
+    window.until("the keyboard on the way back", |window| is_on(window, "Back to the graph"));
+    window.key(Modifiers::NONE, Key::Enter);
+    window.until("the keyboard back in it", |window| is_in(window, "Tell, "));
     window.click("Continue");
     window.gone("Continue");
     window.press("Tell, ");

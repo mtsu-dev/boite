@@ -303,8 +303,8 @@ fn left(view: Rect) -> egui::Rangef {
 fn all(open: &Conversation, here: &[(usize, &Message)]) -> Vec<(MessageId, String)> {
     // Once all is known here, what the core named may be gone since.
     let named = open.prompts.as_deref().filter(|_| open.before.is_some()).unwrap_or_default();
-    let first = here.first().map(|(_, message)| message.head.id);
-    let before = named.iter().take_while(|prompt| Some(prompt.id) != first);
+    let is_here = |id: MessageId| here.iter().any(|(_, message)| message.head.id == id);
+    let before = named.iter().take_while(|prompt| !is_here(prompt.id));
     let before = before.map(|prompt| (prompt.id, prompt.text.clone()));
     before.chain(here.iter().map(|(_, message)| (message.head.id, said(message)))).collect()
 }

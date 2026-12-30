@@ -3,7 +3,7 @@
 
 use super::{Core, STUCK, Window};
 use api::composer::{List, Put, Record};
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Key, Modifiers, accesskit::Role, vec2};
 use egui_kittest::kittest::{By, Queryable};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -55,6 +55,8 @@ fn what_a_person_pointed_at_goes_with_its_name() {
     assert!(core.does::<Put>(written).accepted);
 
     let mut window = core.window();
+    // Tall enough for the prompts to stay in sight over their answers.
+    window.harness.set_size(vec2(1280.0, 1400.0));
     window.click("Change the shop");
     holds(&mut window, "Make @Buy now bigger");
     window.harness.get_by_role(Role::MultilineTextInput).type_text(" please");

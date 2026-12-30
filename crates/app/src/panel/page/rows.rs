@@ -7,7 +7,7 @@ use crate::{
     markdown,
     panel::Wish,
     phone,
-    sheet::{Look, Sheet, meta},
+    sheet::{Look, Sheet, meta, whole},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{
@@ -36,8 +36,9 @@ impl Rows<'_> {
         open
     }
 
-    /// The same, whose first thing is its button: the arrows go through it.
-    pub fn pressed(&mut self, name: &str, sheet: Sheet) {
+    /// The same, whose first button is its own: the arrows go through it.
+    pub fn pressed(&mut self, name: &str, mut sheet: Sheet) {
+        sheet.first(whole());
         self.add(name, sheet.size.y, None, Some(sheet)).breaks = true;
     }
 
@@ -59,6 +60,7 @@ impl Rows<'_> {
         let middle = top + 15.0;
         let flip = Order::Panel(Wish::Flip(name.into()));
         sheet.press(Rect::from_min_size(pos2(6.0, top), vec2(self.wide - 12.0, 30.0)), name, Look::Bare, flip);
+        sheet.known(whole());
         let chevron = if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT };
         sheet.mark(Align2::CENTER_CENTER, pos2(20.0, middle), set.icon(chevron, 16.0, theme.muted));
         let title = set.line(name, Theme::text(Face::Title, TEXT_META, theme.muted), self.wide - 80.0);
