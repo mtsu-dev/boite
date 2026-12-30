@@ -2,6 +2,8 @@
 //! was written there and not sent.
 
 use super::{App, HOME, Seat, Shown};
+#[cfg(target_os = "android")]
+use crate::browser;
 use crate::{
     composer::Composer,
     desk::far,
@@ -23,6 +25,9 @@ use std::{sync::mpsc, thread, time::Duration};
 const DISK: Duration = Duration::from_secs(20);
 /// What was written and not sent.
 const UNSENT: &str = "unsent.json";
+/// Which machine a phone is of, among what it keeps.
+#[cfg(target_os = "android")]
+const CORE: &str = "core";
 /// The same in the app of before, for this computer beside the rest and for another one in its folder.
 const OLD: &str = "window-unsaved.json";
 
@@ -33,7 +38,13 @@ pub(super) fn folder(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf>
 
 /// Where what was written there and not sent is. The core of this computer ends too, and what waited for it stays.
 pub(super) fn unsent(home: &Path, (seat, core): (Seat, &str)) -> Option<PathBuf> {
-    Some(far::folder(home, if seat == HOME { "home" } else { core })?.join(UNSENT))
+    // A phone may go to another machine, which is not to have what was written for the one before.
+    #[cfg(target_os = "android")]
+    let own = browser::kept(CORE);
+    #[cfg(not(target_os = "android"))]
+    let own = None::<String>;
+    let own = own.as_deref().unwrap_or("home");
+    Some(far::folder(home, if seat == HOME { own } else { core })?.join(UNSENT))
 }
 
 /// Reads its list, and what was written there.
@@ -44,9 +55,19 @@ pub(super) fn recall(link: &Link, home: &Path, of: (Seat, &str), drafts: &Drafts
         });
     }
     let Some(file) = unsent(home, of) else { return };
-    let old = if of.0 == HOME { home.join(OLD) } else { file.with_file_name(OLD) };
+    reads(link, file, of.0, home, drafts);
+}
+
+/// Reads what was written there and not sent.
+fn reads(link: &Link, file: PathBuf, seat: Seat, home: &Path, drafts: &Drafts) {
+    let old = if seat == HOME { home.join(OLD) } else { file.with_file_name(OLD) };
     let left = drafts.left();
-    link.later(move || async move { News::Held(left.read(&file, Some(&old)).await) });
+    link.later(move || async move {
+        {
+            let held = left.read(&file, Some(&old)).await;
+            News::Held(file, held)
+        }
+    });
 }
 
 impl Composer {
@@ -85,6 +106,30 @@ impl Composer {
             keep.write(&file).await;
             News::Inside
         });
+    }
+}
+
+#[cfg(target_os = "android")]
+impl App {
+    /// The machine that the phone is of answered. What was written for another one stays in the folder of that one, for
+    /// when the phone is of it again, and what waited there for this one is taken up.
+    pub(super) fn is_of(&mut self) {
+        let had = browser::kept(CORE);
+        if self.hub.seat != HOME || had.as_ref() == Some(&self.store.core) {
+            return;
+        }
+        let of = (HOME, "");
+        let before = unsent(&self.folder, of).filter(|_| had.is_some());
+        browser::keep(CORE, Some(&self.store.core));
+        let Some(now) = unsent(&self.folder, of) else { return };
+        if before.is_some() {
+            self.composer.drafts.leave();
+            self.composer.hold_last(&self.link, before);
+            self.composer.drafts.begins_elsewhere();
+        } else {
+            self.composer.drafts.writes_again();
+        }
+        reads(&self.link, now, HOME, &self.folder, &self.composer.drafts);
     }
 }
 

@@ -334,7 +334,9 @@ pub fn hears(input: &mut RawInput, own: &str) {
 fn pastes(input: &mut RawInput) {
     thread_local!(static HOLDS: Cell<bool> = const { Cell::new(false) });
     let Ok(mut pastes) = super::PASTES.lock() else { return };
-    let place = pastes.0;
+    // It is said as a page has it, whatever the size of the window is set to.
+    let zoom = CTX.get().map_or(1.0, Context::zoom_factor);
+    let place = pastes.0 / zoom;
     let is_on =
         |event: &Event| matches!(event, Event::PointerButton { pos, pressed: true, .. } if place.contains(*pos));
     if place != Rect::ZERO && place.is_positive() && input.events.iter().any(is_on) {
@@ -342,9 +344,13 @@ fn pastes(input: &mut RawInput) {
     }
     if HOLDS.get() {
         input.events.retain(|event| {
-            if matches!(event, Event::PointerButton { pressed: false, .. }) {
-                HOLDS.set(false);
-                pastes.1 = true;
+            match event {
+                Event::PointerButton { pos, pressed: false, .. } if HOLDS.replace(false) => {
+                    pastes.1 |= place.contains(*pos);
+                }
+                // The system took the finger for itself.
+                Event::PointerGone => HOLDS.set(false),
+                _ => {}
             }
             !matches!(
                 event,

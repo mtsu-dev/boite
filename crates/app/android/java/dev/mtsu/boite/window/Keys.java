@@ -52,7 +52,8 @@ final class Keys extends View {
         boolean more = heard != null && had == kind && !typed.equals(heard);
         if (more) {
             boolean same = now.equals(heard);
-            now = same ? typed : Main.both(heard, now, typed);
+            String both = same ? typed : Main.both(heard, now, typed);
+            now = both == null ? typed : both;
             from = same ? Selection.getSelectionStart(text) : now.length();
             to = same ? Selection.getSelectionEnd(text) : now.length();
         }
@@ -63,6 +64,8 @@ final class Keys extends View {
             if (had != NONE && bars != null) {
                 bars.hide(WindowInsets.Type.ime());
             }
+            // It may be a secret.
+            text.clear();
             return;
         }
         boolean same = TextUtils.equals(text, now);
@@ -155,7 +158,7 @@ final class Keys extends View {
             int began = getComposingSpanStart(text);
             if (kind == SHELL) {
                 if (began < 0 && text.length() > 0) {
-                    Main.typed(text.toString());
+                    Main.typed(text.toString(), serial);
                     text.clear();
                     keyboard.updateSelection(Keys.this, 0, 0, -1, -1);
                 }
@@ -198,7 +201,8 @@ final class Keys extends View {
 
         @Override
         public boolean setComposingRegion(int from, int to) {
-            return did(super.setComposingRegion(from, to));
+            // The window may have more of a secret than its points, which the keyboard would write over it.
+            return kind == SECRET || did(super.setComposingRegion(from, to));
         }
 
         @Override
@@ -228,7 +232,7 @@ final class Keys extends View {
                 return false;
             }
             for (int at = 0; at < before; at++) {
-                Main.pressed(KeyEvent.KEYCODE_DEL);
+                Main.pressed(KeyEvent.KEYCODE_DEL, serial);
             }
             return true;
         }
@@ -241,7 +245,7 @@ final class Keys extends View {
         @Override
         public boolean performEditorAction(int action) {
             finishComposingText();
-            Main.pressed(KeyEvent.KEYCODE_ENTER);
+            Main.pressed(KeyEvent.KEYCODE_ENTER, serial);
             return true;
         }
 
@@ -254,7 +258,7 @@ final class Keys extends View {
             } else if (asked == android.R.id.paste || asked == android.R.id.pasteAsPlainText) {
                 // What is pasted comes after the word, and not in its place.
                 finishComposingText();
-                Main.pasted(main.clip());
+                Main.pasted(main.clip(), serial);
                 return true;
             } else if ((asked == android.R.id.copy || asked == android.R.id.cut) && from < to && kind != SECRET) {
                 main.clips(text.subSequence(from, to).toString());
@@ -287,12 +291,13 @@ final class Keys extends View {
                 case KeyEvent.KEYCODE_FORWARD_DEL:
                     return from == to ? deleteSurroundingTextInCodePoints(0, 1) : commitText("", 1);
                 default:
-                    if (letter != 0 && !event.isCtrlPressed()) {
+                    // An accent that waits for its letter is less than nothing.
+                    if (letter > 0 && !event.isCtrlPressed()) {
                         return commitText(new String(Character.toChars(letter)), 1);
                     }
             }
             finishComposingText();
-            Main.pressed(event.getKeyCode());
+            Main.pressed(event.getKeyCode(), serial);
             return true;
         }
 

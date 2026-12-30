@@ -1727,7 +1727,7 @@ The script needs a JDK and an SDK with its NDK, build tools and a platform of 35
 later in `ANDROID_HOME`, and no Gradle. It asks for Android 13.
 
 `src/android/` has under the same names what `src/browser/` has for a page, and the
-two share the rest: links that pair, far machines, the camera, the layout of a phone.
+two share the rest: the page that pairs, far machines, the layout of a phone.
 `#[cfg(afar)]` (`build.rs`) is on for both: what only shows cores of elsewhere. The
 Java in `android/java/` is what the system gives to nobody else:
 
@@ -1740,7 +1740,9 @@ Java in `android/java/` is what the system gives to nobody else:
   what the keyboard did to an older one is left.
 
 What the phone keeps, its keys among it, is in the folder of the application, which
-no other one reads, and in no backup (`page.rs`).
+no other one reads, and goes to no backup and to no other phone (`page.rs`). What was
+written and not sent is kept by machine: a phone that is paired with another one gives
+that one nothing of it, and has it again with the first.
 
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), notifications, a reader of the screen, dictation other than that of the

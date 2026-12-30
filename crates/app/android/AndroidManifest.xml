@@ -7,13 +7,14 @@
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/stays"
         android:enableOnBackInvokedCallback="true"
         android:extractNativeLibs="false"
         android:icon="@mipmap/ic_launcher"
         android:label="Boite Rust">
         <activity
             android:name="dev.mtsu.boite.window.Main"
-            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Window">

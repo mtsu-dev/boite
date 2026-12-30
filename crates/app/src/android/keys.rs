@@ -50,10 +50,10 @@ pub enum Came {
         word: Option<Range<usize>>,
         serial: i32,
     },
-    Pressed(i32),
+    Pressed(i32, i32),
     /// In a shell.
-    Typed(String),
-    Pasted(String),
+    Typed(String, i32),
+    Pasted(String, i32),
 }
 
 static CAME: Mutex<VecDeque<Came>> = Mutex::new(VecDeque::new());
@@ -80,6 +80,8 @@ struct Field {
 struct Keys {
     field: Option<Field>,
     serial: i32,
+    /// The number of the first text that this field was given: a key of an older one was for another field.
+    since: i32,
     /// The box of a message in this frame, and whether something is offered over it.
     laid: Option<(String, bool)>,
     offers: bool,
@@ -125,6 +127,13 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
         let Ok(mut all) = CAME.lock() else { return };
         let mut had = false;
         while let Some(one) = all.pop_front() {
+            if let Came::Pressed(_, serial) | Came::Typed(_, serial) | Came::Pasted(_, serial) = &one {
+                if serial.wrapping_sub(keys.since) < 0 {
+                    continue;
+                }
+                // It moves the caret from where the keyboard left it.
+                keys.goes = None;
+            }
             match one {
                 Came::Written { serial, .. } if serial != keys.serial => continue,
                 // Where it goes is said before a frame, once.
@@ -162,12 +171,12 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
                     input.events.extend(events);
                     field.copy = now;
                 }
-                Came::Pressed(code) => {
+                Came::Pressed(code, _) => {
                     if let Some((_, key)) = KEYS.iter().find(|(known, _)| *known == code) {
                         press(&mut input.events, *key, Modifiers::NONE);
                     }
                 }
-                Came::Typed(text) => {
+                Came::Typed(text, _) => {
                     if keys.field.as_ref().is_none_or(|field| field.kind != SHELL) {
                         continue;
                     }
@@ -180,7 +189,7 @@ pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
                         }
                     }
                 }
-                Came::Pasted(text) => input.events.push(Event::Paste(text)),
+                Came::Pasted(text, _) => input.events.push(Event::Paste(text)),
             }
             had = true;
         }
@@ -196,12 +205,15 @@ impl Keys {
     fn opens(&mut self, field: Option<Field>) {
         self.serial = self.serial.wrapping_add(1);
         (self.goes, self.pressed) = (None, 0);
+        let had = self.field.as_ref().zip(field.as_ref()).filter(|(had, now)| had.id == now.id && had.kind == now.kind);
+        if had.is_none() {
+            self.since = self.serial;
+        }
         match &field {
-            Some(Field { id, kind, copy: Copy { text, held, .. } }) => {
+            Some(Field { kind, copy: Copy { text, held, .. }, .. }) => {
                 let held = (halves(text, held.0), halves(text, held.1));
-                // What was written since is not lost: Java knows it from this one. A secret is not known here.
-                let had = self.field.as_ref().filter(|had| had.id == *id && had.kind == *kind && *kind != SECRET);
-                let had = had.map(|had| had.copy.text.iter().collect::<String>());
+                // What was written since is not lost: Java knows it from this one.
+                let had = had.map(|(had, _)| had.copy.text.iter().collect::<String>());
                 java::field(*kind, (&text.iter().collect::<String>(), had.as_deref()), held, self.serial);
             }
             None => java::field(NONE, ("", None), (0, 0), self.serial),
@@ -277,7 +289,7 @@ impl Keys {
     }
 
     /// Has the keyboard know of the text as it is, unless it knows already.
-    fn agrees(&mut self, ctx: &Context, (id, kind): (Id, i32), (text, mut held): (Vec<char>, (usize, usize))) {
+    fn agrees(&mut self, ctx: &Context, (id, kind): (Id, i32), (mut text, mut held): (Vec<char>, (usize, usize))) {
         let goes = self.goes.take();
         let mut was_word = false;
         if let Some(Field { copy, .. }) = self.field.as_ref().filter(|field| field.id == id && field.kind == kind) {
@@ -294,6 +306,10 @@ impl Keys {
                 return;
             }
             was_word = copy.word.is_some();
+            if same {
+                // The keyboard goes on with the letters of a secret, and not with its points.
+                text.clone_from(&copy.text);
+            }
         }
         if was_word && held.0 != held.1 {
             // egui selects the word that is being written, which the keyboard goes on after.

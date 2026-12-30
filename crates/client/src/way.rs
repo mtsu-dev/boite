@@ -3,7 +3,7 @@
 
 use std::{
     io::{self, ErrorKind, Read, Write},
-    net::TcpStream,
+    net::{TcpStream, ToSocketAddrs},
     sync::Arc,
     time::Duration,
 };
@@ -12,6 +12,9 @@ use tokio_rustls::{
     TlsConnector,
     rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned, crypto::ring, pki_types::ServerName},
 };
+
+/// How long an address may take to answer a thread that waits for it.
+const ANSWERS: Duration = Duration::from_secs(10);
 
 pub trait Speaks: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Speaks for T {}
@@ -60,10 +63,22 @@ pub async fn open(url: &str) -> io::Result<Box<dyn Speaks>> {
     Ok(Box::new(TlsConnector::from(config()?).connect(named(name)?, stream).await?))
 }
 
+/// Connects to the first of the addresses of a machine that answers.
+fn connects(at: &str) -> io::Result<TcpStream> {
+    let mut why = ErrorKind::NotFound.into();
+    for place in at.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&place, ANSWERS) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => why = error,
+        }
+    }
+    Err(why)
+}
+
 /// The same for a thread that waits, and that gives up once nothing came for so long.
 pub fn still(url: &str, silent: Duration) -> io::Result<Box<dyn Still>> {
     let (is_secret, name, at) = parts(url)?;
-    let stream = TcpStream::connect(at)?;
+    let stream = connects(&at)?;
     stream.set_read_timeout(Some(silent))?;
     if !is_secret {
         return Ok(Box::new(stream));

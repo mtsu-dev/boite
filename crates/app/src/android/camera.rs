@@ -55,7 +55,7 @@ fn origin(address: &str) -> Option<(String, &str)> {
         "http" => is_near(host),
         _ => false,
     };
-    let is_one = is_known && !host.is_empty() && !host.contains(['@', ' ']);
+    let is_one = is_known && !host.is_empty() && !host.ends_with(':') && !host.contains(['@', ' ']);
     is_one.then(|| (format!("{scheme}://{}", host.to_ascii_lowercase()), rest))
 }
 

@@ -332,6 +332,14 @@ impl Drafts {
         }
     }
 
+    /// Another machine takes the place of the one that all of this was written for, and hears of nothing of it. The disk
+    /// has it by now, for that one.
+    #[cfg(any(target_os = "android", test))]
+    pub fn begins_elsewhere(&mut self) {
+        let Self { aside, carried, letters, links, .. } = std::mem::take(self);
+        *self = Self { aside, carried, letters, links, ..Self::default() };
+    }
+
     /// The window goes: what the core does not have is due, also what was written in the frame that broke. The disk is to
     /// have it first, since the core may take longer than the window has.
     pub fn leave(&mut self) {

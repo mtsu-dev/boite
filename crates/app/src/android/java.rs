@@ -118,14 +118,17 @@ pub fn saves(file: &Path) -> io::Result<PathBuf> {
     let saved = ask(|env, activity| {
         let (path, name) = (JString::from_str(env, file.to_string_lossy())?, JString::from_str(env, &name)?);
         let given = [JValue::Object(&path), JValue::Object(&name)];
-        env.call_method(activity, jni_str!("saves"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &given)?.z()
+        let about = jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        let saved = env.call_method(activity, jni_str!("saves"), about, &given)?.l()?;
+        if saved.is_null() {
+            return Ok(None);
+        }
+        env.cast_local::<JString>(saved)?.try_to_string(env).map(Some)
     });
     let _ = std::fs::remove_file(file);
-    if saved == Some(true) {
-        Ok(Path::new("Download").join(&*name))
-    } else {
-        Err(io::ErrorKind::PermissionDenied.into())
-    }
+    // The phone gives it another name when it has one of that name already.
+    let saved = saved.flatten().ok_or(io::ErrorKind::PermissionDenied)?;
+    Ok(Path::new("Download").join(saved))
 }
 
 /// How many letters are before a place in a text of Java.
@@ -162,8 +165,8 @@ mod natives {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_dev_mtsu_boite_window_Main_pressed(_: EnvUnowned, _: JClass, key: jint) {
-        keys::came(keys::Came::Pressed(key));
+    extern "system" fn Java_dev_mtsu_boite_window_Main_pressed(_: EnvUnowned, _: JClass, key: jint, serial: jint) {
+        keys::came(keys::Came::Pressed(key, serial));
     }
 
     #[unsafe(no_mangle)]
@@ -171,9 +174,10 @@ mod natives {
         mut env: EnvUnowned<'a>,
         _: JClass<'a>,
         text: JString<'a>,
+        serial: jint,
     ) {
         let hears = env.with_env(|env| -> Result<()> {
-            keys::came(keys::Came::Typed(text.try_to_string(env)?));
+            keys::came(keys::Came::Typed(text.try_to_string(env)?, serial));
             Ok(())
         });
         hears.resolve::<LogErrorAndDefault>();
@@ -200,9 +204,10 @@ mod natives {
         mut env: EnvUnowned<'a>,
         _: JClass<'a>,
         text: JString<'a>,
+        serial: jint,
     ) {
         let hears = env.with_env(|env| -> Result<()> {
-            keys::came(keys::Came::Pasted(text.try_to_string(env)?));
+            keys::came(keys::Came::Pasted(text.try_to_string(env)?, serial));
             Ok(())
         });
         hears.resolve::<LogErrorAndDefault>();

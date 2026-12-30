@@ -1,7 +1,7 @@
 //! What the window does about each piece of news. What there is to know of one is written down by the store, which is
 //! called by name here.
 
-use super::{App, HOME, Order, Shown, keeping, regions::Region, telling};
+use super::{App, HOME, Order, Shown, keeping, regions::Region, standing, telling};
 use crate::{
     desk::{away::Away, update::Updater},
     export::{self, Export, To},
@@ -202,7 +202,10 @@ impl App {
             News::NotOpened(thread, why) => self.not_opened(thread, why),
             News::Elsewhere(thread) => self.found_here(thread),
             News::Stood(open) => self.stood_open(ctx, open),
-            News::Held(held) => {
+            // A phone went to another machine while that was being read: it stays there for the one before.
+            News::Held(file, _)
+                if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
+            News::Held(_, held) => {
                 self.composer.held(&self.link, held);
                 self.shown = self.composer.drafts.named(self.shown);
             }
@@ -357,6 +360,8 @@ impl App {
         self.name_machine(&core);
         self.store.connected(core);
         self.stood();
+        #[cfg(target_os = "android")]
+        self.is_of();
         self.composer.again(&self.link);
         self.panel.again();
         self.drawer.again();

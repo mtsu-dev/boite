@@ -58,12 +58,12 @@ public final class Main extends NativeActivity {
 
     static native void written(String text, int from, int to, int began, int ended, int serial);
 
-    static native void pressed(int key);
+    static native void pressed(int key, int serial);
 
-    static native void pasted(String text);
+    static native void pasted(String text, int serial);
 
     /** What was written in a shell, which has no text of its own. */
-    static native void typed(String text);
+    static native void typed(String text, int serial);
 
     /** What a field has now, with what was written in it since it had what {@code had} says. */
     static native String both(String had, String here, String written);
@@ -216,7 +216,11 @@ public final class Main extends NativeActivity {
     }
 
     void clips(String text) {
-        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Boite", text));
+        try {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Boite", text));
+        } catch (RuntimeException large) {
+            Log.w("boite", "a text was not copied", large);
+        }
     }
 
     /** What was copied, for a press that asks for it. */
@@ -313,8 +317,8 @@ public final class Main extends NativeActivity {
         }
     }
 
-    /** Puts a file among the downloads of the phone. */
-    boolean saves(String path, String name) {
+    /** Puts a file among the downloads of the phone. Gives the name that it has there, or nothing. */
+    String saves(String path, String name) {
         ContentResolver all = getContentResolver();
         String kind = URLConnection.guessContentTypeFromName(name);
         ContentValues about = new ContentValues();
@@ -330,13 +334,13 @@ public final class Main extends NativeActivity {
             about.clear();
             about.put(MediaStore.MediaColumns.IS_PENDING, 0);
             all.update(there, about, null, null);
-            return true;
+            return called(there);
         } catch (IOException | RuntimeException error) {
             Log.w("boite", "a file was not saved", error);
             if (there != null) {
                 all.delete(there, null, null);
             }
-            return false;
+            return null;
         }
     }
 }

@@ -262,7 +262,7 @@ and blocks nothing.
 
 ### The checks of the Rust core
 
-The [Rust core](rust.md) is what the builds pack, and three workflows look at it:
+The [Rust core](rust.md) is what the builds pack, and four workflows look at it:
 
 - `rust.yml` tests the program itself. A pull request that changes `crates/`,
   `vendor/`, `.cargo/`, `Cargo.*`, the workflow or its scripts runs all of it on

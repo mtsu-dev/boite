@@ -23,17 +23,19 @@ if [ -z "$library" ]; then
   bin=$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)
   linker=CARGO_TARGET_$(tr a-z- A-Z_ <<< "$target")_LINKER
   export "$linker=$bin/${target}33-clang" "CC_${target//-/_}=$bin/${target}33-clang" "CXX_${target//-/_}=$bin/${target}33-clang++" "AR_${target//-/_}=$bin/llvm-ar"
+  export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-$root/target}")
   # The code of the window is most of it, and is as fast when it is small.
   (cd "$root" && cargo rustc --locked --release --package boite-app --lib --crate-type cdylib --target "$target" \
     --config 'profile.release.package.boite-app.opt-level="s"')
-  library=${CARGO_TARGET_DIR:-$root/target}/$target/release/libapp.so
+  library=$CARGO_TARGET_DIR/$target/release/libapp.so
 fi
 
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 mkdir -p "$work/lib/$abi" "$work/classes" "$(dirname "$out")"
-# The icon is that of the application of today.
-"$tools/aapt2" compile --dir "$root/apps/mobile/src-tauri/gen/android/app/src/main/res" -o "$work/icons.zip"
+# The icon is that of the application of today. The rest of what that one has there is of its own library.
+icons=$root/apps/mobile/src-tauri/gen/android/app/src/main/res
+"$tools/aapt2" compile "$icons"/{drawable,mipmap-*}/ic_launcher* -o "$work/icons.zip"
 "$tools/aapt2" compile --dir "$here/res" -o "$work/res.zip"
 # Minutes since 2020, as .github/workflows/mobile.yml counts them.
 "$tools/aapt2" link -o "$work/app.apk" -I "$platform" --manifest "$here/AndroidManifest.xml" \
