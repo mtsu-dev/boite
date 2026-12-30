@@ -1732,12 +1732,15 @@ two share the rest: links that pair, far machines, the camera, the layout of a p
 Java in `android/java/` is what the system gives to nobody else:
 
 - `Main` is the activity: the bars, the step back, the network that comes back, the
-  lists of files, the clipboard, and the key that seals what is kept.
+  lists of files and the clipboard.
 - `Keys` is a view that shows nothing and has the text of the field that is written
   in. The keyboard needs the words around the caret to correct them, and egui has no
   copy to give it. `src/android/keys.rs` keeps the two alike and `change.rs` says what
   changed as the events of an input method. Each text that is given has a number:
   what the keyboard did to an older one is left.
+
+What the phone keeps, its keys among it, is in the folder of the application, which
+no other one reads, and in no backup (`page.rs`).
 
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), notifications, a reader of the screen, dictation other than that of the
