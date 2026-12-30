@@ -930,10 +930,9 @@ reset four seconds ahead, then ran a turn; when that turn was slow the reset was
 nothing was planned (`codex.test.ts`). What a test counts down starts after the step it
 follows.
 
-The runner is a virtual machine, and `gpuArgs` recognises one only on Apple Silicon. Its
-shards therefore set `BOITE_BROWSER_GPU=off`, as [the agent browser](browser.md) asks for on
-such a machine: Chromium no longer draws pages at twice their size. No hosted Mac runs the
-core tests with Chrome's own choice of GPU any more.
+`BOITE_BROWSER_GPU=off` brought nothing measurable there: six shards with it ran at 0.85 to
+1.13 times the usual length of their tests, 99 shards without it at 0.83 to 1.18 (tenth to
+ninetieth percentile).
 
 ### The Storage Service of Windows runners
 

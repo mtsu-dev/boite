@@ -343,7 +343,6 @@ jobs:
           [ "$RESULTS" = 'success success' ]
 
   # Intel runners differ twofold in speed: the same shard took 7 to 14 minutes (docs/internals/ci.md#run-modes-and-platforms).
-  # They are virtual machines, which this core cannot tell from a Mac with a graphics card (docs/internals/ci.md#the-intel-mac).
   core-macos-x64-1:
     name: Core tests (macOS x64) 1/3
     needs: changes
@@ -352,7 +351,6 @@ jobs:
     timeout-minutes: 20
     env:
       BOITE_TEST_SHARD: 1/3
-      BOITE_BROWSER_GPU: 'off'
     steps: *core-steps
 
   core-macos-x64-2:
@@ -363,7 +361,6 @@ jobs:
     timeout-minutes: 20
     env:
       BOITE_TEST_SHARD: 2/3
-      BOITE_BROWSER_GPU: 'off'
     steps: *core-steps
 
   core-macos-x64-3:
@@ -374,7 +371,6 @@ jobs:
     timeout-minutes: 20
     env:
       BOITE_TEST_SHARD: 3/3
-      BOITE_BROWSER_GPU: 'off'
     steps: *core-steps
 
   # Keep the required check name and fail unless all three Intel shards pass
