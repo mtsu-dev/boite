@@ -72,7 +72,7 @@ test('a new configuration takes the most accurate model the machine affords, whi
   expect([usableMemory(32 * 1024 ** 3, 4 * 1024 ** 3), usableMemory(16 * 1024 ** 3, 0), usableMemory(8 * 1024 ** 3, 2 ** 53)]).toEqual([4 * 1024 ** 3, 16 * 1024 ** 3, 8 * 1024 ** 3]);
   expect(defaultSpeechModel(usableMemory(32 * 1024 ** 3, 4 * 1024 ** 3), true)).toBe('parakeet-v3');
   expect(harness.core.speech.status().models.filter(model => !model.legacy).map(model => model.id)).toEqual([
-    'cohere-transcribe', 'parakeet-v3', 'nemotron-streaming', 'whistle',
+    'parakeet-v3', 'nemotron-streaming', 'whistle',
   ]);
   harness.core.speech.configure({ ...DEFAULT_SPEECH, model: 'large-v3-turbo-q5_0' });
   expect(harness.core.speech.get().model).toBe('large-v3-turbo-q5_0');

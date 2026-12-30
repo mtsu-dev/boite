@@ -12,7 +12,7 @@ export type SpeechModelTier = 'fast' | 'balanced' | 'accurate' | 'live';
 export type SpeechBackend = 'whisper' | 'whistle' | 'nemotron' | 'parakeet' | 'cohere';
 /** Backends run by the sherpa-onnx runtime, each from a directory of components under speech/. */
 export const SHERPA_BACKENDS: readonly SpeechBackend[] = ['nemotron', 'parakeet', 'cohere'];
-/** Cohere Transcribe does not detect the language: it transcribes one of these, named in advance. */
+/** The Cohere models are told the language: they transcribe one of these, named in advance. */
 export const COHERE_LANGUAGES: readonly string[] = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];
 
 export interface SpeechCatalogueModel {
@@ -33,17 +33,16 @@ export interface SpeechCatalogueModel {
 }
 
 /**
- * Word error rates in French on the Open ASR Leaderboard (2026-11): Cohere
- * Transcribe 4.0 %, Parakeet TDT 0.6B v3 5.3 %, Whisper Large v3 Turbo 6.7 %,
- * Nemotron 3.5 Streaming 9.4 %. On a Ryzen 7 8745HS with four threads and
- * sherpa-onnx 1.13.8, a 5 s French clip decoded in 0.21 s with Parakeet
- * (1.0 GiB resident) and 0.85 s with Cohere (3.4 GiB), against 7.5 s for an
- * 11 s clip with Whisper Large v3 Turbo on eight threads (2026-11-30).
+ * Word error rates in French, on the same 60 FLEURS clips with four threads
+ * and sherpa-onnx 1.13.8 (2026-12-30): Cohere Nano 5.8 %, Parakeet TDT 0.6B v3
+ * 8.1 %. An 11 s clip decoded in 0.55 s with Cohere Nano (0.8 GiB resident),
+ * 0.53 s with Parakeet (1.3 GiB) and 2.2 s with Cohere Transcribe (3.7 GiB).
  * Nemotron stays for text written while the user speaks; Whistle for a small
  * download. The ggml models come from huggingface.co/ggerganov/whisper.cpp.
  */
 export const SPEECH_CATALOGUE: readonly SpeechCatalogueModel[] = [
-  { id: 'cohere-transcribe', file: 'cohere/encoder.int8.onnx.data', name: 'Cohere Transcribe', bytes: 2888052036, sha256: 'bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3', tier: 'accurate', backend: 'cohere' },
+  { id: 'cohere-nano', file: 'cohere-nano/encoder.onnx.data', name: 'Cohere Nano', bytes: 517940087, sha256: '3598ea22525ec29c7a4f59b13833fd98c68efb9df9cb84702de1c848307ddece', tier: 'accurate', backend: 'cohere' },
+  { id: 'cohere-transcribe', file: 'cohere/encoder.int8.onnx.data', name: 'Cohere Transcribe', bytes: 2888052036, sha256: 'bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3', tier: 'accurate', backend: 'cohere', legacy: true },
   { id: 'parakeet-v3', file: 'parakeet/encoder.int8.onnx', name: 'Parakeet v3', bytes: 670576784, sha256: '1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479', tier: 'balanced', backend: 'parakeet' },
   { id: 'nemotron-streaming', file: 'nemotron/encoder.int8.onnx', name: 'Nemotron 3.5 Streaming', bytes: 682215356, sha256: '012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68', tier: 'live', backend: 'nemotron', streaming: true },
   { id: 'whistle', file: 'whistle.cact', name: 'Whistle', bytes: 16919407, sha256: 'b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb', tier: 'fast', backend: 'whistle' },
@@ -52,13 +51,8 @@ export const SPEECH_CATALOGUE: readonly SpeechCatalogueModel[] = [
   { id: 'large-v3-turbo-q5_0', file: 'ggml-large-v3-turbo-q5_0.bin', name: 'Whisper Large v3 Turbo', bytes: 574041195, sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2', tier: 'accurate', legacy: true },
 ];
 
-/** Below this much memory, Cohere's 3.4 GiB would crowd the machine: Parakeet takes 1 GiB. */
-export const SPEECH_COHERE_MIN_MEMORY = 12 * 1024 ** 3;
-
-/** The model a new configuration uses: the most accurate one the machine's memory affords. */
-export function speechDefaultModel(totalMemory: number): string {
-  return totalMemory >= SPEECH_COHERE_MIN_MEMORY ? 'cohere-transcribe' : 'parakeet-v3';
-}
+/** The model a new configuration uses where sherpa-onnx has a build. */
+export const SPEECH_DEFAULT_MODEL = 'cohere-nano';
 
 /** A model added from a link is named by a digest of that link. */
 export const SPEECH_CUSTOM_ID = /^custom-[a-f0-9]{12}$/;

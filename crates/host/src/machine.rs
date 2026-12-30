@@ -1,6 +1,5 @@
 //! The machine as a whole: what it is, and how much of it is taken.
 
-use crate::os::machine::limit;
 pub use crate::os::machine::{disks, gpus, held, label, memory, policy, processor, release, times};
 use std::{collections::HashMap, time::Duration};
 
@@ -55,8 +54,3 @@ pub struct Gpus {
     pub shares: Option<HashMap<u32, f64>>,
 }
 
-/// How much memory the programs of this machine may use together: all of it, or what a container was given.
-pub fn usable_memory() -> Option<u64> {
-    let whole = memory()?.total;
-    Some(limit().map_or(whole, |limit| limit.min(whole)))
-}

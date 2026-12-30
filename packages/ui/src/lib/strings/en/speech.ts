@@ -43,7 +43,7 @@ export const strings = {
     denied: 'Microphone permission was denied. Allow it in your browser or system settings, then try again.',
     noMicrophone: 'No microphone was found. Connect one and try again.', microphoneBusy: 'The microphone is unavailable. Check whether another app is using it.',
     silence: 'No speech was detected. Try again closer to the microphone.', failed: 'Could not record audio. Try again.',
-    model: 'Model', modelHint: 'Cohere Transcribe makes the fewest mistakes. Parakeet is four times faster and needs a third of the memory. Nemotron writes the text while you speak. Whistle is the smallest download. Whisper remains under Advanced for compatibility.',
+    model: 'Model', modelHint: 'Cohere Nano makes the fewest mistakes and is as fast as Parakeet. Parakeet detects the language and knows more of the European ones. Nemotron writes the text while you speak. Whistle is the smallest download. Cohere Transcribe and Whisper remain under Advanced for compatibility.',
     tiers: { fast: 'Small download', balanced: 'Fast and accurate', accurate: 'Most accurate', live: 'Live text' },
     download: 'Download', downloadModel: 'Download {model}', downloading: 'Downloading', remove: 'Remove {model}',
     link: 'Add from a link', linkPlaceholder: 'https://huggingface.co/.../ggml-model.bin',
@@ -59,7 +59,7 @@ export const strings = {
     removeKeyTitle: 'Remove the {provider} key?', removeKeyBody: 'Dictation through {provider} stops until you save a key again.', removeKeyFallback: 'Falling back to the other provider turns off too.',
     removeKey: 'Remove', saveKeys: 'Save keys', keyTooLong: 'A key is at most 512 characters.', keySpaces: 'A key has no spaces or line breaks.',
     fallback: 'Fall back to the other provider', fallbackHint: 'When the first provider fails. Needs both keys. Local never falls back to an API.',
-    language: 'Language', languageHint: 'Empty detects the language. A two-letter code such as en or fr fixes it. Cohere Transcribe cannot detect it: when this is empty, it uses the app\'s language.',
+    language: 'Language', languageHint: 'Empty detects the language. A two-letter code such as en or fr fixes it. The Cohere models cannot detect it: when this is empty, they use the app\'s language.',
     languageAuto: 'Auto', languageInvalid: 'Use a two-letter language code such as en or fr, or leave it empty for Auto.',
     saved: 'Saved', ownerOnly: 'The owner of this machine manages it.', setUpOnComputer: 'Set it up on the computer, in Settings, Voice.',
   }

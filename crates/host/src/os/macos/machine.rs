@@ -68,11 +68,6 @@ pub fn held(_pid: u32) -> Option<Held> {
     None
 }
 
-/// No Mac gives a group of processes less than the whole.
-pub fn limit() -> Option<u64> {
-    None
-}
-
 /// The one it starts from, and what is mounted beside it. The first is there too, as a link.
 pub fn disks() -> Vec<Disk> {
     let mounted = fs::read_dir("/Volumes").into_iter().flatten().flatten().map(|entry| entry.path());
