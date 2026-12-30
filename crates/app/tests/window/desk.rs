@@ -11,6 +11,9 @@ mod shade;
 #[cfg(target_os = "linux")]
 #[path = "desk/tray.rs"]
 mod tray;
+#[cfg(target_os = "linux")]
+#[path = "desk/wayland.rs"]
+mod wayland;
 
 use super::{Core, STUCK, Window, program};
 use app::{
@@ -21,7 +24,9 @@ use egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::Value;
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     fs::File,
     io::{BufRead, BufReader, Read, Write, stdin},
     net::{TcpListener, TcpStream},
@@ -92,18 +97,25 @@ impl Folder {
         self.start_with(does, &[])
     }
 
-    fn start_with(&self, does: &str, env: &[(&str, &str)]) -> Start {
-        let mut child = Command::new(env::current_exe().unwrap())
-            .args(["--exact", "desk::a_start", "--ignored", "--nocapture"])
-            .env("BOITE_TEST_START", does)
-            .env("BOITE_CORE", program().unwrap())
+    /// A program that finds this folder for its home and its data.
+    fn runs(&self, name: impl AsRef<OsStr>) -> Command {
+        let mut runs = Command::new(name);
+        runs.env("BOITE_CORE", program().unwrap())
             .env("BOITE_DATA_DIR", self.data())
             .env("BOITE_HOST_AGENTS", "0")
             .env("BOITE_ECHO", "1")
             .env("HOME", &self.0)
             .env("USERPROFILE", &self.0)
             .env_remove("XDG_CONFIG_HOME")
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS");
+        runs
+    }
+
+    fn start_with(&self, does: &str, env: &[(&str, &str)]) -> Start {
+        let mut child = self
+            .runs(env::current_exe().unwrap())
+            .args(["--exact", "desk::a_start", "--ignored", "--nocapture"])
+            .env("BOITE_TEST_START", does)
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

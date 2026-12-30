@@ -9,14 +9,16 @@ use sctk::reexports::client::backend::ObjectId;
 use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_output::WlOutput;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
-use sctk::reexports::client::{Connection, Proxy, QueueHandle};
+use sctk::reexports::client::{Connection, Dispatch, Proxy, QueueHandle};
+use sctk::reexports::protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
+use sctk::reexports::protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 
 use sctk::compositor::{CompositorHandler, CompositorState};
 use sctk::output::{OutputHandler, OutputState};
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::pointer::ThemedPointer;
 use sctk::seat::SeatState;
-use sctk::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
+use sctk::shell::xdg::window::{Window, WindowConfigure, WindowData, WindowHandler};
 use sctk::shell::xdg::XdgShell;
 use sctk::shell::WaylandSurface;
 use sctk::shm::slot::SlotPool;
@@ -432,4 +434,23 @@ sctk::delegate_output!(WinitState);
 sctk::delegate_registry!(WinitState);
 sctk::delegate_shm!(WinitState);
 sctk::delegate_xdg_shell!(WinitState);
-sctk::delegate_xdg_window!(WinitState);
+// Boite: `delegate_xdg_window!`, but for a window that has gone. The compositor forgot what it sent it before, and to some
+// an answer to that is an error that ends the program.
+sctk::reexports::client::delegate_dispatch!(WinitState: [XdgToplevel: WindowData] => XdgShell);
+
+impl Dispatch<XdgSurface, WindowData> for WinitState {
+    fn event(
+        state: &mut Self,
+        surface: &XdgSurface,
+        event: xdg_surface::Event,
+        data: &WindowData,
+        connection: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        let id = Window::from_xdg_surface(surface).map(|window| super::make_wid(window.wl_surface()));
+        let window = id.and_then(|id| state.windows.get_mut().get(&id));
+        if !window.is_some_and(|window| window.lock().unwrap().is_gone()) {
+            <XdgShell as Dispatch<XdgSurface, WindowData, Self>>::event(state, surface, event, data, connection, queue);
+        }
+    }
+}

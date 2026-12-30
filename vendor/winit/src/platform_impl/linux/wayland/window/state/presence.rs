@@ -55,6 +55,11 @@ impl WindowState {
         !self.visible || matches!(self.presence, Presence::Gone | Presence::Back(_))
     }
 
+    /// Whether what the compositor says of its place is for the one that it was.
+    pub fn is_gone(&self) -> bool {
+        self.presence == Presence::Gone
+    }
+
     pub fn set_app_id(&mut self, app_id: String) {
         self.window.set_app_id(app_id.clone());
         self.app_id = Some(app_id);

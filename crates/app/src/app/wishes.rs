@@ -91,7 +91,7 @@ impl App {
     }
 
     /// Brings the window in front. What is open in it was read by nobody until now.
-    fn appear(&mut self, ctx: &Context) {
+    pub(super) fn appear(&mut self, ctx: &Context) {
         if std::mem::take(&mut self.hidden)
             && let Some(thread) = self.shown.thread()
         {
@@ -164,7 +164,7 @@ impl App {
         if working > 0 || unknown {
             stays();
             self.sure = Some(Sure::close(self.words, working, unknown));
-            show(ctx);
+            self.appear(ctx);
         }
     }
 

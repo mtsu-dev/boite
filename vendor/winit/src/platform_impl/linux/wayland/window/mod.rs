@@ -261,8 +261,8 @@ impl Window {
 
     #[inline]
     pub fn is_visible(&self) -> Option<bool> {
-        // Boite: `None` upstream.
-        Some(self.window_state.lock().unwrap().is_visible())
+        // Boite: but one that was hidden is not. Whoever asks takes the rest as upstream says it, for want of knowing.
+        (!self.window_state.lock().unwrap().is_visible()).then_some(false)
     }
 
     #[inline]

@@ -587,17 +587,19 @@ impl<T: 'static> EventLoop<T> {
         if !leaves {
             return;
         }
-        // What the compositor sent until now is answered first: it forgets that with the picture, and to some an answer
-        // to what they forgot is an error that ends the program. What else came with it is for the next round.
+        // What the compositor sent until now is answered first: it forgets that with the picture.
         let _ = self.roundtrip();
-        if let PlatformActiveEventLoop::Wayland(target) = &self.window_target.p {
-            target.event_loop_awakener.ping();
-        }
         self.with_state(|state| {
             for window in state.windows.get_mut().values() {
                 window.lock().unwrap().leave(now);
             }
         });
+        // What it sent until it had read that is no answer to one that shows again, and goes unanswered. All else that
+        // came is for the next round.
+        let _ = self.roundtrip();
+        if let PlatformActiveEventLoop::Wayland(target) = &self.window_target.p {
+            target.event_loop_awakener.ping();
+        }
     }
 
     #[inline]

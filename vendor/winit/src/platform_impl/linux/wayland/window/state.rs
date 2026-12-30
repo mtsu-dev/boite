@@ -285,10 +285,7 @@ impl WindowState {
         shm: &Shm,
         subcompositor: &Option<Arc<SubcompositorState>>,
     ) -> bool {
-        // Boite: sent before the window left, for the one that it was.
-        if self.presence == Presence::Gone {
-            return false;
-        }
+        // Boite
         let comes_back = self.presence.is_back();
 
         // NOTE: when using fractional scaling or wl_compositor@v6 the scaling
