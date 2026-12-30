@@ -11,7 +11,7 @@ here=$root/crates/app/android
 : "${ANDROID_HOME:?the folder of the Android SDK}"
 newest() { printf '%s\n' "$@" | sort -V | tail -1; }
 tools=$(newest "$ANDROID_HOME"/build-tools/*/) platform=$(newest "$ANDROID_HOME"/platforms/android-[0-9]*/)android.jar
-for tool in javac keytool zip; do
+for tool in bun javac keytool zip; do
   command -v "$tool" > /dev/null || { echo "build.sh: $tool is not there" >&2; exit 2; }
 done
 case $arch in
@@ -36,14 +36,16 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
-mkdir -p "$work/lib/$abi" "$work/classes" "$(dirname "$out")"
+mkdir -p "$work/lib/$abi" "$work/classes" "$work/assets" "$(dirname "$out")"
+bun "$root/crates/app/package/licenses.ts" "$work/assets/licenses.txt" "$arch-linux-android"
+cp "$root/packages/ui/public/theme-licenses.txt" "$work/assets/"
 # The icon is that of the application of today. The rest of what that one has there is of its own library.
 icons=$root/apps/mobile/src-tauri/gen/android/app/src/main/res
 "$tools/aapt2" compile "$icons"/{drawable,mipmap-*}/ic_launcher* -o "$work/icons.zip"
 "$tools/aapt2" compile --dir "$here/res" -o "$work/res.zip"
 # Minutes since 2020, as .github/workflows/mobile.yml counts them.
 version=${BOITE_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)}
-"$tools/aapt2" link -o "$work/app.apk" -I "$platform" --manifest "$here/AndroidManifest.xml" \
+"$tools/aapt2" link -o "$work/app.apk" -A "$work/assets" -I "$platform" --manifest "$here/AndroidManifest.xml" \
   --version-code $((($(date +%s) - 1577836800) / 60)) \
   --version-name "$version" "$work/icons.zip" "$work/res.zip"
 javac -nowarn -Xlint:-options --release 17 -classpath "$platform" -d "$work/classes" "$here"/java/dev/mtsu/boite/window/*.java
