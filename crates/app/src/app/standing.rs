@@ -63,10 +63,8 @@ fn reads(link: &Link, file: PathBuf, seat: Seat, home: &Path, drafts: &Drafts) {
     let old = if seat == HOME { home.join(OLD) } else { file.with_file_name(OLD) };
     let left = drafts.left();
     link.later(move || async move {
-        {
-            let held = left.read(&file, Some(&old)).await;
-            News::Held(file, held)
-        }
+        let held = left.read(&file, Some(&old)).await;
+        News::Held(file, held)
     });
 }
 
