@@ -44,12 +44,12 @@ pub struct Change {
     pub is: String,
 }
 
-/// All that is not the same.
+/// All that is not the same, else what it is.
 pub fn changes(words: &Words, store: &Store, key: &str, was: &Value, is: &Value) -> Vec<Change> {
     let mut reads = Reads { words, store, all: Vec::new() };
     reads.compare("", key, Some(was), is);
     if reads.all.is_empty() {
-        reads.all.push(Change { name: reads.name(key), was: Some(was.to_string()), is: is.to_string() });
+        reads.all.push(Change { name: reads.name(key), was: None, is: reads.value(key, is) });
     }
     reads.all
 }
@@ -273,6 +273,14 @@ mod tests {
             ),
             ("threadDoneRetentionDays", json!(3), json!(0), "Delete done conversations after: 3 -> Never"),
             ("ofANewerBoite", json!(1), json!(2), "ofANewerBoite: 1 -> 2"),
+            // Another window may have changed it since it was asked.
+            ("shortAnswers", json!(false), json!(false), "Short answers: Off"),
+            (
+                "autoCompact",
+                json!({ "tokens": null, "moments": ["cache-expiry"] }),
+                json!({ "moments": ["cache-expiry"] }),
+                "Automatic compaction: Idle moments: Before the prompt cache expires",
+            ),
         ] {
             assert_eq!(told("en", key, was, is), [wanted]);
         }

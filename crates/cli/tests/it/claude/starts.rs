@@ -65,25 +65,33 @@ fn log(folder: &Folder) -> String {
     fs::read_to_string(folder.data().join("logs/core.ndjson")).unwrap_or_default()
 }
 
+/// A prompt goes ahead of the copy. What a command of its own changes is asked of nobody, so that one comes after it.
 #[tokio::test]
-async fn it_starts_while_the_files_are_copied_and_is_told_after_that() {
-    // A copy ends once the agent started, or gives up on it.
-    let git = r#"
-        case "$*" in *write-tree*)
-            tries=0
-            until grep -q start "NOTES" || [ $tries = 250 ]; do tries=$((tries + 1)); sleep 0.02; done
-            echo copied >> "NOTES";;
-        esac
-        exec "GIT" "$@""#;
-    let folder = Folder::new();
-    let (notes_at, real) = (sh(&folder.path().join("notes")), sh(&host::locate("git").unwrap()));
-    fs::write(&notes_at, "").unwrap();
-    script(&folder.path().join("bin/git"), &git.replace("NOTES", &notes_at).replace("GIT", &real));
-    let (folder, mut core) = play(folder, "$((window - 33000))", ":").await;
-    let thread = core.thread_with(&folder, "played").await.id;
-    assert_eq!(core.turn(thread, "hello").await.status, TurnStatus::Done);
-    assert_eq!(notes(&folder)[..3], ["start 233000", "copied", "prompt 233000"]);
-    core.stop().await;
+async fn it_starts_while_the_files_are_copied_and_is_told_a_prompt() {
+    for (said, until, order) in [
+        ("hello", "prompt", ["start 233000", "prompt 233000", "copied"]),
+        ("/tidy", "start", ["start 233000", "copied", "prompt 233000"]),
+    ] {
+        // A copy ends once the agent came that far, or gives up on it.
+        let git = r#"
+            case "$*" in *write-tree*)
+                tries=0
+                until grep -q UNTIL "NOTES" || [ $tries = 250 ]; do tries=$((tries + 1)); sleep 0.02; done
+                echo copied >> "NOTES";;
+            esac
+            exec "GIT" "$@""#;
+        let folder = Folder::new();
+        let (notes_at, real) = (sh(&folder.path().join("notes")), sh(&host::locate("git").unwrap()));
+        fs::write(&notes_at, "").unwrap();
+        let git = git.replace("UNTIL", until).replace("NOTES", &notes_at).replace("GIT", &real);
+        script(&folder.path().join("bin/git"), &git);
+        let (folder, mut core) = play(folder, "$((window - 33000))", ":").await;
+        let thread = core.thread_with(&folder, "played").await.id;
+        assert_eq!(core.turn(thread, said).await.status, TurnStatus::Done);
+        soon("the copy", async || notes(&folder).len() >= 3).await;
+        assert_eq!(notes(&folder)[..3], order, "{said}");
+        core.stop().await;
+    }
 }
 
 #[tokio::test]

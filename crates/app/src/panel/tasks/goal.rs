@@ -1,6 +1,6 @@
 //! What the agent goes on with by itself: its goal and its loop, each over one line on how it stands.
 
-use super::controls;
+use super::{control, controls};
 use crate::{
     app::{Order, View},
     ongoing::{self, BLOCKED, GOAL, LOOP},
@@ -106,8 +106,9 @@ fn one(
     sheet.note(pos2(chip.right() + 6.0, middle - count.size().y / 2.0), count);
     sheet.size.y = middle + 24.0;
     let mut tools = Sheet::default();
-    for (nth, (mark, name, act)) in controls(words, open, kind).into_iter().rev().enumerate() {
-        tools.tool(set, pos2(rows.wide - END - 11.0 - nth as f32 * apart, middle), mark, name, act);
+    for (nth, way) in controls(words, open, kind).into_iter().rev().enumerate() {
+        let at = pos2(rows.wide - END - 11.0 - nth as f32 * apart, middle);
+        control(&mut tools, set, at, way, (open.thread, kind == ActivityKind::Goal));
     }
     sheet.tools(set, Rect::from_min_size(Pos2::ZERO, vec2(rows.wide, sheet.size.y)), tools);
     rows.named(key, sheet);

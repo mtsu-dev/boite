@@ -37,7 +37,7 @@ use api::{
 };
 use due::Due;
 use futures_util::FutureExt;
-use host::{Status, task::Task};
+use host::{Output, Status, task::Task};
 use std::{
     collections::HashMap,
     mem::take,
@@ -50,7 +50,7 @@ use std::{
 };
 use tokio::{
     sync::Notify,
-    time::{Instant, sleep_until},
+    time::{Instant, sleep_until, timeout_at},
 };
 
 /// What an agent writes within this is one change: a screen shows no more.
@@ -384,10 +384,15 @@ async fn serve(
         }
         tokio::select! {
             output = agent.child.next() => {
-                sleep_until(agent.digested + FRAME).await;
-                agent.hear(output).await?;
-                while let Some(output) = agent.child.try_next() {
+                let (at, mut next, mut waits) = (agent.digested + FRAME, Some(output), false);
+                while let Some(output) = next {
+                    // One that waits for an answer waits no longer than it has to.
+                    waits |= asks(&output) || agent.line.starts_with(ASKS);
                     agent.hear(output).await?;
+                    next = match agent.child.try_next() {
+                        None if !waits && agent.exit.is_none() => timeout_at(at, agent.child.next()).await.ok(),
+                        other => other,
+                    };
                 }
                 agent.digest().await?;
             }
@@ -400,6 +405,15 @@ async fn serve(
         bell.notified().await;
     }
     if ends_them(app) { agent.last_count().await } else { agent.leave().await }
+}
+
+/// How a line begins with which an agent asks something of this core.
+const ASKS: &[u8] = b"{\"type\":\"control_request\"";
+
+/// Whether an agent asks something of this core in what it wrote, and does nothing until it is answered.
+fn asks(output: &Output) -> bool {
+    let Output::Wrote { bytes, .. } = output else { return false };
+    bytes.split(|byte| *byte == b'\n').any(|line| line.starts_with(ASKS))
 }
 
 #[cfg(test)]

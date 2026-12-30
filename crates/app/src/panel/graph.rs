@@ -12,7 +12,7 @@ pub use plan::Plan;
 
 use crate::{
     app::{Order, View},
-    sheet::{Setter, Sheet, icon_button, meta},
+    sheet::{Setter, Sheet, icon_button, meta, whole},
     texts::{Text, ZOOM_IN, ZOOM_OUT},
     theme::{Face, TEXT_META, Theme, icon},
 };
@@ -405,9 +405,9 @@ impl Graph {
     }
 }
 
-/// The button of a step, which comes after its ground.
+/// The button of a step.
 fn button(scope: Id, step: usize) -> Id {
-    scope.with(("step", step)).with(1_usize)
+    scope.with(("step", step)).with(whole())
 }
 
 fn faded(ink: Color32, is_still: bool) -> Color32 {
