@@ -182,7 +182,8 @@ async fn what_comes_in_later_is_gone_through_too() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let id = core.thread(&folder).await.id;
-    core.turn(id, "/show diff").await;
+    // More than are read at once.
+    core.turn(id, &["/show diff"; 70].join("\n")).await;
     core.turn(id, "And then?").await;
     core.stop().await;
     ended(&folder, 8 * 24);
@@ -212,18 +213,19 @@ async fn what_comes_in_later_is_gone_through_too() {
         let parts = core.messages(id).await.into_iter().flat_map(|message| message.parts);
         tools(parts.map(|part| part.read().unwrap()).collect()).iter().map(|call| call.gone).collect::<Vec<_>>()
     };
-    for later in [fork, brought] {
-        soon("its old turns are gone through", async || gone(&core, later).await == [Some(Gone::Details)]).await;
+    for (later, calls) in [(fork, 70), (brought, 1)] {
+        let old = vec![Some(Gone::Details); calls];
+        soon("its old turns are gone through", async || gone(&core, later).await == old).await;
     }
-    assert_eq!(gone(&core, id).await, [None], "this one was gone through before");
+    assert_eq!(gone(&core, id).await, [None; 70], "this one was gone through before");
     let late = "SELECT count(*) FROM documents WHERE id LIKE 'late/%'";
     let late = || folder.journal().query_row(late, [], |row| row.get::<_, i64>(0)).unwrap();
     soon("so were they all", async || late() == 0).await;
     assert!(core.unrewind(undone, first).await.is_some());
-    assert_eq!(gone(&core, undone).await, [None]);
+    assert_eq!(gone(&core, undone).await, [None; 70]);
     core.stop().await;
     look_now(&folder);
     let core = Core::start(&folder).await;
-    soon("what was put back too", async || gone(&core, undone).await == [Some(Gone::Details)]).await;
+    soon("what was put back too", async || gone(&core, undone).await == [Some(Gone::Details); 70]).await;
     core.stop().await;
 }

@@ -449,7 +449,7 @@ the document (`schema.sql`).
   at a time, and leaves the journal to others for as long. To give one page back
   SQLite goes through the list of all that are unused: with 1.2 million of them
   that takes 4 ms a page. So whoever erases much gives it back every few MB
-  (`Store::flush`), and the list stays short.
+  (`Store::tidy`), and the list stays short.
 - What the journal costs the disk is what it writes twice: a change goes to the
   log, and the log moves into the file. A page that changes with every step of an
   agent would move there every other second, so the log moves after 30 s, or once
