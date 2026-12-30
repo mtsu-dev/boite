@@ -116,6 +116,29 @@ fn a_conversation_that_is_opened_comes_in_view_and_its_project_stays_over_it() {
 }
 
 #[test]
+fn a_conversation_that_is_opened_comes_in_view_under_its_mochi() {
+    let kept = r#"{ "display": { "own_order": true, "group_idle": false } }"#;
+    let Some(core) = keeps("card-mochi", kept) else { return };
+    let basil = core.mochi("Basil", None);
+    core.mochis_rest();
+    ["Alder", "Birch", "Cedar", "Elm", "Fig", "Hazel", "Juniper", "Maple"].iter().for_each(|name| core.quiet(name, 3));
+    core.puts_on_desk(basil, core.titled("Fig 1").id, true);
+    let mut window = core.window();
+    window.press("Basil: 1 conversation");
+    window.lets("its row under the mochi", |window| window.lists("Fig 1"));
+    // The mochi goes out of sight, and is not drawn.
+    window.harness.event(Event::PointerMoved(pos2(150.0, 400.0)));
+    let (unit, phase) = (egui::MouseWheelUnit::Point, egui::TouchPhase::Move);
+    let (source, modifiers) = (egui::MouseWheelSource::Wheel, Modifiers::NONE);
+    window.harness.event(Event::MouseWheel { unit, delta: vec2(0.0, -9000.0), phase, source, modifiers });
+    window.lets("the end of the list", |window| !window.lists("Basil: 1 conversation"));
+    window.seek("Fig 1");
+    window.wait();
+    window.key(Modifiers::NONE, Key::Enter);
+    window.lets("the mochi that has it", |window| window.lists("Basil: 1 conversation") && window.lists("Fig 1"));
+}
+
+#[test]
 fn projects_at_work_are_a_part_of_their_own() {
     let kept = r#"{ "display": { "group_working": true } }"#;
     let Some(core) = keeps("card-busy", kept) else { return };

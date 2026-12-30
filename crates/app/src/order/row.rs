@@ -28,8 +28,8 @@ pub struct Row {
     pub mochi: Option<MochiId>,
     /// It comes back later, and says when.
     pub asleep: bool,
-    /// It is under the mochi that has it in hand, and in its project as well.
-    pub desk: bool,
+    /// The mochi that it is under, as one that has it in hand. It is in its project as well.
+    pub desk: Option<(Seat, MochiId)>,
     /// Its agent put it in Done before the person read it.
     pub filed: bool,
 }
@@ -62,7 +62,7 @@ impl Row {
             placed: false,
             mochi: None,
             asleep: asleep_until(thread, Time::now()).is_some(),
-            desk: false,
+            desk: None,
             filed: thread.agent_done_at.is_some(),
         }
     }

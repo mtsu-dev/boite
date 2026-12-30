@@ -160,6 +160,8 @@ describe('pi driver', () => {
     const client = await startCore();
     const { projectId, accountId } = await piAccount(client);
     const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, title: 'history', model: 'fake-a/smart' });
+    // A title the user typed: the call that would find one carries the image too, and may come before the count.
+    await client.call('threads.update', { threadId, title: 'history' });
     await client.call('threads.subscribe', { threadId });
     // A real picture, which the carried history keeps as its preview.
     const image: ImageAttachment = { kind: 'image', name: 'dot.png', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' };

@@ -214,7 +214,7 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     window.until("the desk at its place", |window| (885.0..900.0).contains(&edge(window)));
     window.click("Open The kitchen");
     window.see("Painted.");
-    window.press("Olive");
+    window.press("Olive, ");
     window.click("Actions of Olive");
     window.click("Brain");
     window.fill("Add something to follow", "Buy the paint");
@@ -245,7 +245,7 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     // Its desk was put away, and does not come back with it.
     window.press("The kitchen");
     window.gone("Actions of Basil");
-    window.press("Basil");
+    window.click("Basil");
     window.see("Actions of Basil");
     window.wait();
     assert!(window.harness.query_by_label("Hide the panel").is_none());

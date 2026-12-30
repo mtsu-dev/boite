@@ -22,7 +22,7 @@
   import { needsYou } from '../lib/status-order';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { dropKey as threadDropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
-  import { altAlone, sidebarRows } from '../lib/sidebar-rows.svelte';
+  import { altAlone, rowToShow, sidebarRows } from '../lib/sidebar-rows.svelte';
   import { projectMenu, renameProject } from '../lib/project-menu';
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
@@ -109,9 +109,7 @@
       frame = requestAnimationFrame(() => {
         frame = 0;
         if (cancelled || !scrollRoot) return;
-        const row = scrollRoot.querySelector<HTMLElement>(`[data-testid=thread-row][data-machine-id="${CSS.escape(owner)}"][data-thread-id="${CSS.escape(id)}"]`);
-        if (!row) return;
-        row.scrollIntoView?.({ block: 'nearest' });
+        rowToShow(scrollRoot, id, owner)?.scrollIntoView?.({ block: 'nearest' });
       });
     });
     return () => {
@@ -346,7 +344,7 @@
     {#if contactsSide}
       {#if ContactRows}<div class="contact-rows" data-testid="side-contact-rows"><ContactRows {store} /></div>{/if}
     {:else if showRows}
-    {#if !mobile.current}<SidebarMochis {store} /><IncidentsEntry {store} />{/if}
+    {#if !mobile.current}<SidebarMochis {store} {hold} /><IncidentsEntry {store} />{/if}
     {#if groups.length === 0 && !(needsAnAI(store) && !loading)}
       <div class="empty" data-testid="sidebar-empty" role={loading ? 'status' : undefined}>
         {#if loading}<LoaderCircle size={16} class="spinner" aria-hidden="true" /><span class="ui-label">{strings.sidebar.loadingProjects}</span>

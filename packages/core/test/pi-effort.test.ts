@@ -226,7 +226,6 @@ describe('pi driver', () => {
     const endOnState = silent + '-settle';
     process.env['PI_FAKE_SILENT'] = silent;
     process.env['PI_FAKE_END_ON_STATE'] = endOnState;
-    setPiStopDeadlineForTests(250);
     try {
       const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart');
       const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
@@ -237,12 +236,17 @@ describe('pi driver', () => {
       const apply = handle.applySettings!;
       let refusal: unknown;
       handle.applySettings = (change, signal) => apply(change, signal).catch(error => { refusal = error; throw error; });
-      if (unanswered) writeFileSync(silent, 'set_thinking_level');
+      if (unanswered) {
+        writeFileSync(silent, 'set_thinking_level');
+        setPiStopDeadlineForTests(250);
+      }
       await client.call('threads.update', { threadId, effort: 'high' });
       if (unanswered) {
         await waitFor(() => refusal !== undefined);
         expect(fakeLog()).toContain('unanswered effort high');
         rmSync(silent);
+        // The next turn's own effort write takes this deadline too: a slow machine needs the real one.
+        setPiStopDeadlineForTests(null);
       } else await waitFor(() => core.journal.getTurn(started.id)?.execution?.effort === 'high');
       writeFileSync(endOnState, '');
       const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };

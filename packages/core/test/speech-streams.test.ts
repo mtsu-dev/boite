@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect } from '../src/client.ts';
@@ -74,9 +74,21 @@ test('disconnect, configuration changes and session expiry release the decoder r
   expect(await thrown(next.call('speech.streamChunk', { revision, requestId: 'config', sequence: 0, audio: wav() }))).toThrow('settings changed');
   revision = harness.core.speech.status().revision;
   await harness.core.speech.local.native.ensure(harness.core.speech.local.nativeRuntime, join(harness.core.speech.local.root, 'nemotron'), 'nemotron');
-  harness.core.speech.streams.expiresMs = 50;
-  await next.call('speech.streamStart', { revision, requestId: 'expiry' });
-  await Bun.sleep(100);
+  // The session expires once it has started, however long a busy machine takes to start it.
+  const expiresMs = 170_000, timers = spyOn(globalThis, 'setTimeout'), cleared = spyOn(globalThis, 'clearTimeout');
+  harness.core.speech.streams.expiresMs = expiresMs;
+  let armed: { expire: () => void; timer: unknown }[] = [], stopped: unknown[] = [];
+  try {
+    await next.call('speech.streamStart', { revision, requestId: 'expiry' });
+    armed = timers.mock.calls.flatMap(([expire, ms], at) => ms === expiresMs ? [{ expire: expire as () => void, timer: timers.mock.results[at]!.value }] : []);
+    stopped = cleared.mock.calls.map(([timer]) => timer);
+  } finally {
+    timers.mockRestore();
+    cleared.mockRestore();
+  }
+  expect(armed).toHaveLength(1);
+  expect(stopped.includes(armed[0]!.timer)).toBe(false);
+  armed[0]!.expire();
   expect(await thrown(next.call('speech.streamFinish', { revision, requestId: 'expiry', sequence: 0 }))).toThrow('no active stream');
   harness.core.speech.streams.expiresMs = 180_000;
   await next.call('speech.streamStart', { revision, requestId: 'again' });

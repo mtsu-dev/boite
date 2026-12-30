@@ -7,6 +7,7 @@ import { workspace } from '../lib/workspace.svelte';
 import { agentDirectory } from '../lib/agent-directory.svelte';
 import { openAgent } from '../lib/agents.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
+import { mochiStacks } from '../lib/mochi-stacks.svelte';
 import { contextMenu } from '../lib/context-menu.svelte';
 import SidebarMochis from './SidebarMochis.svelte';
 
@@ -130,7 +131,7 @@ test.each([false, true])('a paired device cannot add a mochi (populated: %s)', a
   expect(document.querySelector('[data-testid=sidebar-mochis-add]')).toBeNull();
 });
 
-test("a mochi of the group's other machine keeps its threads folded until the window opens it there, and folds them again once the window leaves it", async () => {
+test("a mochi of the group's other machine keeps its threads stacked while the window opens it there; only a click on the stack unfolds them, and this device remembers it", async () => {
   const home = await machine('home', false);
   const away = await machine('away', true);
   followDesktopOf(home.store);
@@ -142,19 +143,35 @@ test("a mochi of the group's other machine keeps its threads folded until the wi
   const view = mount(SidebarMochis, { target: document.body, props: { get store() { return workspace.active; } } });
   closers.push(() => { void unmount(view); });
   const head = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi][data-machine-id="away"]')].find(item => item.querySelector('.name')?.textContent === 'Nova');
-  await vi.waitFor(() => expect(head()?.closest('[data-testid=sidebar-mochi-card]')?.querySelector('[data-testid=sidebar-mochi-desk]')).toBeTruthy());
-  expect(head()!.getAttribute('aria-expanded')).toBe('false');
-  expect(document.getElementById(head()!.getAttribute('aria-controls')!)!.inert).toBe(true);
+  const stack = () => head()?.closest('[data-testid=sidebar-mochi-card]')?.querySelector<HTMLButtonElement>('[data-testid=sidebar-mochi-stack]');
+  const rows = () => document.getElementById(stack()!.getAttribute('aria-controls')!)!;
+  await vi.waitFor(() => expect(stack()).toBeTruthy());
+  const key = `away:bot:${head()!.dataset['agentId']!}`;
+  closers.push(() => { if (mochiStacks.open.includes(key)) mochiStacks.toggle(key); });
+  expect(stack()!.getAttribute('aria-expanded')).toBe('false');
+  expect(rows().inert).toBe(true);
 
-  // A click on the card shows the Mochis page there, which opens the conversation.
+  // Its conversation on screen leaves the list as it was.
   const novaId = head()!.dataset['agentId']!;
   workspace.showAgents(away.store, novaId);
   await openAgent(away.store, novaId);
-  await vi.waitFor(() => expect(head()!.getAttribute('aria-expanded')).toBe('true'));
-  expect(document.getElementById(head()!.getAttribute('aria-controls')!)!.inert).toBe(false);
+  await vi.waitFor(() => expect(head()!.getAttribute('aria-current')).toBe('page'));
+  expect(stack()!.getAttribute('aria-expanded')).toBe('false');
 
+  stack()!.click();
+  await settle();
+  expect(stack()!.getAttribute('aria-expanded')).toBe('true');
+  expect(rows().inert).toBe(false);
+  expect(JSON.parse(localStorage.getItem('boite.mochis.open')!)).toEqual([key]);
+
+  // Unfolded, it stays so wherever the window goes, until a click folds it.
   workspace.showAgents(home.store);
-  await vi.waitFor(() => expect(head()!.getAttribute('aria-expanded')).toBe('false'));
+  await settle();
+  expect(stack()!.getAttribute('aria-expanded')).toBe('true');
+  stack()!.click();
+  await settle();
+  expect(stack()!.getAttribute('aria-expanded')).toBe('false');
+  expect(JSON.parse(localStorage.getItem('boite.mochis.open')!)).toEqual([]);
 });
 
 /** The demo machine drawn alone in the Mochis category, its cards by name. */

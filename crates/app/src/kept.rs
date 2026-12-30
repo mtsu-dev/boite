@@ -87,6 +87,8 @@ pub struct Kept {
     pub mochis_shut: bool,
     /// The mochis as the person ordered them, each by the key of its core and its own.
     pub mochi_order: Vec<String>,
+    /// Those whose conversations the person unfolded, by the same keys.
+    pub mochis_open: HashSet<String>,
     /// The mochis whose desk was opened once beside their conversation, the last one at the end.
     pub desks: Vec<MochiId>,
     /// Those that are on.
