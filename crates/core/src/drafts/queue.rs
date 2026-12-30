@@ -309,10 +309,7 @@ pub fn may_join(tx: &Tx, turn: TurnId) -> Result<bool> {
         Err(Error::Internal(error)) => return Err(Error::Internal(error)),
         Err(_) => return Ok(false),
     };
-    if batch.attachments.iter().any(|file| file.kind == Kind::Image) && !turns::sees(tx, &turn)? {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(!batch.attachments.iter().any(|file| file.kind == Kind::Image) || turns::sees(tx, &turn)?)
 }
 
 /// The first prompts join a turn whose agent takes additions, if they were written for what it runs on. What does not
