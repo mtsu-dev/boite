@@ -30,7 +30,7 @@ use client::{Client, Events, Told};
 use std::{
     cell::RefCell,
     collections::HashMap,
-    mem::take,
+    mem::{replace, take},
     path::{Path, PathBuf},
     pin::pin,
     sync::{
@@ -313,6 +313,7 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
     };
     // What a page asks meanwhile waits for the core that is being found.
     let mut early = Vec::new();
+    let mut place = finder.place();
     loop {
         let found = tokio::select! {
             found = finder.find(&say) => found,
@@ -321,6 +322,7 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
         match found {
             Ok((client, welcome, events)) => {
                 said.take();
+                goes(&mut place, finder.place(), &mut early, &news);
                 news.tell(News::Connected(Box::new(welcome.core), welcome.principal));
                 let asked = (&mut early, &mut asks);
                 if talk(&client, events, asked, &news, &shells, &mut finder).await.is_none() {
@@ -367,6 +369,15 @@ async fn run(mut finder: Way, mut asks: UnboundedReceiver<Asked>, news: Teller, 
                 }
             }
         }
+    }
+}
+
+/// Refuses what was asked of the machine before, once a link brought this device to another one: that one is told
+/// nothing of it.
+fn goes(place: &mut String, now: String, early: &mut Vec<Ask>, news: &Teller) {
+    let before = replace(place, now);
+    if !before.is_empty() && before != *place {
+        early.drain(..).for_each(|ask| ask.refuse(news));
     }
 }
 
@@ -522,5 +533,19 @@ mod tests {
         let problem = Problem { code: code::INTERNAL, ..away() };
         assert!(strange.sent(Err(problem), &mut waiting, &news).is_none());
         assert!(matches!(heard.try_recv(), Ok(News::Done)), "that one would fail again");
+    }
+
+    /// A message written for a machine that was away went to the one of the link that was opened next.
+    #[test]
+    fn what_was_asked_of_a_machine_is_not_asked_of_the_next_one() {
+        let (tell, heard) = channel();
+        let news = Teller { tell, wake: Arc::new(|| {}) };
+        let asks = || vec![Ask { post: Box::new(|_| Err(away())), then: Some(Box::new(|_| News::Done)) }];
+        let (mut place, mut early) = (String::new(), asks());
+        for (now, stays) in [("https://a", true), ("https://a", true), ("https://b", false)] {
+            goes(&mut place, now.into(), &mut early, &news);
+            assert_eq!((early.len(), heard.try_recv().is_err()), (usize::from(stays), stays), "{now}");
+        }
+        assert_eq!(place, "https://b");
     }
 }

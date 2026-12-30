@@ -237,7 +237,7 @@ final class Keys extends View {
 
         @Override
         public boolean deleteSurroundingText(int before, int after) {
-            if (erases(before)) {
+            if (erases(before, after)) {
                 return true;
             }
             return did(super.deleteSurroundingText(before, after));
@@ -245,19 +245,22 @@ final class Keys extends View {
 
         @Override
         public boolean deleteSurroundingTextInCodePoints(int before, int after) {
-            if (erases(before)) {
+            if (erases(before, after)) {
                 return true;
             }
             return did(super.deleteSurroundingTextInCodePoints(before, after));
         }
 
-        /** What is before the caret of a shell is of its program, which hears the key. */
-        private boolean erases(int before) {
+        /** What is around the caret of a shell is of its program, which hears the key. */
+        private boolean erases(int before, int after) {
             if (kind != SHELL || text.length() > 0) {
                 return false;
             }
             for (int at = 0; at < before; at++) {
                 presses(KeyEvent.KEYCODE_DEL);
+            }
+            for (int at = 0; at < after; at++) {
+                presses(KeyEvent.KEYCODE_FORWARD_DEL);
             }
             return true;
         }

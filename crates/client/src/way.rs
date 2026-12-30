@@ -105,6 +105,7 @@ pub fn still(url: &str, silent: Duration) -> io::Result<Box<dyn Still>> {
     let (is_secret, name, at) = parts(url)?;
     let stream = connects(at, is_secret)?;
     stream.set_read_timeout(Some(silent))?;
+    stream.set_write_timeout(Some(silent))?;
     if !is_secret {
         return Ok(Box::new(stream));
     }

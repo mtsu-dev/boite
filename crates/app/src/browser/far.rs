@@ -160,6 +160,14 @@ impl Way {
         }
     }
 
+    /// Which machine this is the way to: that of a phone changes with the link it is given.
+    pub fn place(&self) -> String {
+        match self {
+            Self::Here(_) => browser::origin(),
+            Self::Far(_) => self.leads(),
+        }
+    }
+
     pub async fn find(&mut self, _: &impl Fn(Away)) -> Result<Found, Away> {
         let home = match self {
             Self::Far(far) => return far.find().await,
