@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
-    sheet::Act,
+    sheet::{Act, Setter, Sheet},
     store::Conversation,
     texts::{PAUSE, RESUME, TAKE_OUT, Text},
     theme::icon,
@@ -29,7 +29,7 @@ use api::{
     todos::{self, Todo, TodoStatus},
 };
 use client::Told;
-use egui::{Rect, Ui, UiBuilder};
+use egui::{Id, Pos2, Rect, Ui, UiBuilder};
 use goal::goals;
 use planned::planned;
 use std::collections::HashMap;
@@ -213,6 +213,20 @@ pub fn controls(words: &Words, open: &Conversation, kind: ActivityKind) -> Vec<(
         undo::give_up(words, open, kind).map(|order| (icon::CLOSE, TAKE_OUT, order)),
     ];
     ways.into_iter().flatten().map(|(mark, name, order)| (mark, words.say(name).into(), Act::Does(order))).collect()
+}
+
+/// The button of one of them there. What stops it, holds it and has it go on is one button.
+pub fn control(
+    sheet: &mut Sheet,
+    set: &Setter,
+    at: Pos2,
+    (mark, name, act): (char, String, Act),
+    of: (ThreadId, bool),
+) {
+    sheet.tool(set, at, mark, name, act);
+    if matches!(mark, icon::SQUARE | icon::PAUSE | icon::PLAY) {
+        sheet.known(Id::unique(("goes on", of)));
+    }
 }
 
 fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashMap<String, String>) {

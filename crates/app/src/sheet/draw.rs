@@ -1,6 +1,6 @@
 //! A sheet on the screen: what is painted, and what can be pressed.
 
-use super::{Act, Look, Piece, Setter, Sheet, Sign, TOOL, ink, part, press, taken};
+use super::{Act, Look, Piece, Setter, Sheet, Sign, TOOL, ink, known::Known, part, press, taken};
 use crate::{
     app::Order,
     card,
@@ -23,37 +23,6 @@ use egui::{
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 pub const IS_COPIED: Text = Text("Copied", "Copié");
-
-/// What the pieces of a sheet are known by, each by its place among those of its kind: a word or a sign that comes before
-/// a button while a person holds it takes nothing from the press.
-#[derive(Default)]
-struct Known {
-    pressed: usize,
-    parts: usize,
-    asides: usize,
-}
-
-impl Known {
-    fn pressed(&mut self, id: Id, number: usize, about: Option<Id>) -> Id {
-        self.pressed += 1;
-        match about {
-            Some(about) => id.with(about),
-            // Whoever gives the keyboard to a row knows its button by this.
-            None if number == 0 => id.with(number),
-            None => id.with(("pressed", self.pressed)),
-        }
-    }
-
-    fn part(&mut self, id: Id) -> Id {
-        self.parts += 1;
-        id.with(("part", self.parts))
-    }
-
-    fn aside(&mut self, id: Id) -> Id {
-        self.asides += 1;
-        id.with(("aside", self.asides))
-    }
-}
 
 impl Sheet {
     pub fn told(&mut self, rect: Rect, name: impl Into<String>, tells: bool) {
@@ -141,7 +110,8 @@ impl Sheet {
         let theme = &Theme::of(ui.ctx());
         let by = origin.to_vec2();
         let mut known = Known::default();
-        for (number, piece) in self.pieces.iter().enumerate() {
+        for piece in &self.pieces {
+            let id = known.of(id, piece);
             match piece {
                 Piece::Fill { rect, corners, fill, edge } => {
                     ui.painter().rect(
@@ -158,15 +128,14 @@ impl Sheet {
                 }
                 Piece::Text { at, galley, ends } => {
                     let right = origin.x + self.size.x.max(at.x + galley.size().x);
-                    lit::text(ui, id.with(number), *at + by, (galley.clone(), *ends), right);
+                    lit::text(ui, id, *at + by, (galley.clone(), *ends), right);
                 }
                 Piece::Code { at, code, ends } => {
                     let seen = ui.is_rect_visible(Rect::from_min_size(*at + by, code.plain.size()));
                     let galley = if seen { code.galley(ui.ctx()) } else { code.plain.clone() };
-                    lit::text(ui, id.with(number), *at + by, (galley, *ends), origin.x + self.size.x);
+                    lit::text(ui, id, *at + by, (galley, *ends), origin.x + self.size.x);
                 }
-                Piece::Press { rect, name, look, order, hint, about } => {
-                    let id = known.pressed(id, number, *about);
+                Piece::Press { rect, name, look, order, hint, .. } => {
                     let pressed = press(ui, id, rect.translate(by), name, *look, theme);
                     if pressed.clicked() {
                         orders.push(order.clone());
@@ -177,12 +146,10 @@ impl Sheet {
                 }
                 Piece::Link { rect, name, target, words } => {
                     let set = Setter { ctx: ui.ctx(), theme, words };
-                    let id = known.pressed(id, number, None);
                     link(ui, &set, id, (rect.translate(by), name), target, orders);
                 }
-                Piece::Tool { center, icon, said, name, act, words, about } => {
+                Piece::Tool { center, icon, said, name, act, words, .. } => {
                     let set = Setter { ctx: ui.ctx(), theme, words };
-                    let id = known.pressed(id, number, *about);
                     tool(ui, &set, id, *center + by, (*icon, *said, name), act, orders);
                 }
                 Piece::Sign { at, sign } => match sign {
@@ -216,26 +183,23 @@ impl Sheet {
                 }
                 Piece::Sound { rect, of, name, words } => {
                     let set = Setter { ctx: ui.ctx(), theme, words };
-                    let id = known.pressed(id, number, None);
                     sound::show(ui, &set, (id, rect.translate(by)), (*of, name), orders);
                 }
                 Piece::Film { rect, film, corners, words } => {
                     let set = Setter { ctx: ui.ctx(), theme, words };
-                    let id = known.pressed(id, number, None);
                     film::inline(ui, &set, (id, rect.translate(by)), film, *corners, orders);
                 }
                 Piece::Live { rect, live } => live.show(ui, rect.translate(by), orders),
                 Piece::Spin { at } => spinner(ui, *at + by, 5.0, theme.accent_text),
                 Piece::Sweep { rect } => sweep(ui, rect.translate(by), theme),
                 Piece::Told { rect, name, tells } => {
-                    let said = ui.interact(rect.translate(by), id.with(number), Sense::hover());
+                    let said = ui.interact(rect.translate(by), id, Sense::hover());
                     said.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
                     if *tells {
                         said.on_hover_text(name);
                     }
                 }
                 Piece::Aside { over, sheet } => {
-                    let id = known.aside(id);
                     let held = ui.memory(egui::Memory::focused).is_some_and(|held| sheet.holds(id, held));
                     let mut aside = part(ui, id.with("aside"), ui.clip_rect());
                     if !held && !ui.rect_contains_pointer(over.translate(by)) {
@@ -245,7 +209,6 @@ impl Sheet {
                 }
                 Piece::Part { at, sheet, begun, .. } => {
                     let place = Rect::from_min_size(*at + by, sheet.size).expand(AROUND);
-                    let id = known.part(id);
                     if ui.is_rect_visible(place) {
                         let mut draw = || sheet.draw(ui, id, *at + by, orders);
                         match begun {
@@ -266,13 +229,14 @@ impl Sheet {
     pub fn read(&self, ui: &Ui, id: Id, origin: Pos2) {
         let by = origin.to_vec2();
         let mut known = Known::default();
-        for (number, piece) in self.pieces.iter().enumerate() {
+        for piece in &self.pieces {
+            let id = known.of(id, piece);
             match piece {
-                Piece::Text { at, galley, ends } => lit::read(ui, id.with(number), *at + by, galley.clone(), *ends),
+                Piece::Text { at, galley, ends } => lit::read(ui, id, *at + by, galley.clone(), *ends),
                 Piece::Code { at, code, ends } => {
-                    lit::read(ui, id.with(number), *at + by, code.plain.clone(), *ends);
+                    lit::read(ui, id, *at + by, code.plain.clone(), *ends);
                 }
-                Piece::Part { at, sheet, .. } => sheet.read(ui, known.part(id), *at + by),
+                Piece::Part { at, sheet, .. } => sheet.read(ui, id, *at + by),
                 _ => {}
             }
         }
@@ -281,11 +245,7 @@ impl Sheet {
     /// Whether one of its buttons has this name of the keyboard.
     fn holds(&self, id: Id, held: Id) -> bool {
         let mut known = Known::default();
-        self.pieces.iter().enumerate().any(|(number, piece)| match piece {
-            Piece::Press { about, .. } | Piece::Tool { about, .. } => known.pressed(id, number, *about) == held,
-            Piece::Link { .. } | Piece::Sound { .. } | Piece::Film { .. } => known.pressed(id, number, None) == held,
-            _ => false,
-        })
+        self.pieces.iter().any(|piece| known.of(id, piece) == held)
     }
 
     /// What parts its last words from those after them, in a copy.
@@ -418,81 +378,5 @@ pub(super) fn tool(
     ui.painter().galley(middle - shown.size() / 2.0, shown, ink);
     if name != said {
         pressed.on_hover_text(name);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::{Event, Modifiers, PointerButton};
-    use egui_kittest::Harness;
-
-    #[test]
-    fn a_word_that_comes_beside_a_pressed_button_takes_nothing_from_it() {
-        let row = |ui: &mut Ui, (words, orders): &mut (usize, Vec<Order>)| {
-            if ui.ctx().cumulative_frame_nr() == 0 {
-                return Theme::install(ui.ctx());
-            }
-            let theme = &Theme::of(ui.ctx());
-            let set = Setter { ctx: ui.ctx(), theme, words: Words::of("en") };
-            let place = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 40.0));
-            let (mut sheet, mut tools) = (Sheet::default(), Sheet::default());
-            for _ in 0..*words {
-                sheet.mark(egui::Align2::LEFT_TOP, Pos2::ZERO, meta(&set, "12 tokens", theme.muted));
-            }
-            sheet.press(place.with_max_x(100.0), "Open", Look::Bare, Order::Write("Open".into()));
-            tools.tool(&set, pos2(200.0, 20.0), theme::icon::CLOSE, "Stop", Act::Does(Order::Write("Stop".into())));
-            sheet.aside(place, tools);
-            sheet.draw(ui, Id::unique("a row"), Pos2::ZERO, orders);
-        };
-        let mut window = Harness::new_ui_state(row, (1, Vec::new()));
-        window.run_steps(3);
-        for (x, does) in [(50.0, "Open"), (200.0, "Stop")] {
-            for pressed in [true, false] {
-                let (pos, button, modifiers) = (pos2(x, 20.0), PointerButton::Primary, Modifiers::NONE);
-                window.event(Event::PointerMoved(pos));
-                window.event(Event::PointerButton { pos, button, pressed, modifiers });
-                window.step();
-                window.state_mut().0 += usize::from(pressed);
-                window.step();
-            }
-            let orders = std::mem::take(&mut window.state_mut().1);
-            assert!(matches!(&*orders, [Order::Write(said)] if **said == *does), "{does}");
-        }
-    }
-
-    #[test]
-    fn a_button_that_comes_under_a_pressed_pointer_is_not_pressed() {
-        let row = |ui: &mut Ui, (both, orders): &mut (bool, Vec<Order>)| {
-            // Its letters are there from the second frame on.
-            if ui.ctx().cumulative_frame_nr() == 0 {
-                return Theme::install(ui.ctx());
-            }
-            let theme = &Theme::of(ui.ctx());
-            let set = Setter { ctx: ui.ctx(), theme, words: Words::of("en") };
-            let (mut sheet, mut right) = (Sheet::default(), 300.0);
-            for name in ["Answer", "Skip"].into_iter().skip(usize::from(!*both)) {
-                right = sheet.button(&set, right, 20.0, name, Look::Outline, Order::Write(name.into())) - 8.0;
-            }
-            sheet.about(Id::unique("a question"));
-            sheet.draw(ui, Id::unique("a card"), Pos2::ZERO, orders);
-        };
-        let pos = pos2(290.0, 20.0);
-        let click = |window: &mut Harness<(bool, Vec<Order>)>, changes: bool| {
-            for pressed in [true, false] {
-                window.event(Event::PointerMoved(pos));
-                let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
-                window.event(Event::PointerButton { pos, button, pressed, modifiers });
-                window.step();
-                window.state_mut().0 ^= changes && pressed;
-                window.step();
-            }
-        };
-        let mut window = Harness::new_ui_state(row, (true, Vec::new()));
-        window.run_steps(3);
-        click(&mut window, true);
-        assert!(window.state().1.is_empty(), "the press was for the button that was there");
-        click(&mut window, false);
-        assert!(matches!(&window.state().1[..], [Order::Write(name)] if name == "Skip"));
     }
 }

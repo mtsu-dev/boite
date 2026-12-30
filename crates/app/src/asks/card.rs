@@ -128,13 +128,32 @@ pub fn arrow(was: &str, is: &str) -> &'static str {
 pub fn short(words: &Words, text: String, lines: usize) -> String {
     let letters = text.char_indices().nth(LETTERS).map(|(end, _)| end);
     let line = text.match_indices('\n').nth(lines - 1).map(|(end, _)| end);
-    match letters.into_iter().chain(line).min() {
+    let cut = letters.into_iter().chain(line).min();
+    // What ends the last line is none of what comes after it.
+    match cut.map(|end| (end, text[end..].strip_prefix('\n').unwrap_or(&text[end..]))) {
         _ if text.is_empty() => words.say(NONE).into(),
-        Some(end) => {
-            let rest = text[end..].chars().count();
+        Some((end, "")) => text[..end].into(),
+        Some((end, rest)) => {
             let more = Text("and {} more characters", "et {} caractères de plus");
-            format!("{}\n{}", &text[..end], words.fill(more, rest))
+            format!("{}\n{}", &text[..end], words.fill(more, rest.chars().count()))
         }
         None => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_text_says_how_much_of_it_is_not_there() {
+        for (text, wanted) in [
+            ("one\ntwo", "one\ntwo"),
+            ("one\ntwo\n", "one\ntwo"),
+            ("one\ntwo\nthree", "one\ntwo\nand 5 more characters"),
+            ("", "None"),
+        ] {
+            assert_eq!(short(Words::of("en"), text.into(), 2), wanted);
+        }
     }
 }
