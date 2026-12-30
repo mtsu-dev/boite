@@ -18,7 +18,7 @@ export const fr: Translation = {
       usageLabel: 'Claude', example: 'Exemple', window: 'Limite de 5 h', used: '24 % utilisés', reset: 'Réinitialisation dans 2 h 10 min', trayHint: "Survolez l'icône Boite pour voir vos limites sans ouvrir l'application.",
       desktop: 'Votre ordinateur', phone: 'Votre téléphone', synced: 'La même conversation', reachHint: "Après un appairage par QR code, suivez vos agents sur votre téléphone. Votre ordinateur continue de les faire tourner.",
       notification: 'Formulaire de contact terminé', quietBody: "Vos agents travaillent sans prendre votre écran ni vos haut-parleurs.",
-      installVoice: 'Installer la dictée locale', downloadVoice: 'Environ 200 Mo. Le son reste sur cet ordinateur.', installingVoice: 'Téléchargement du moteur vocal', cancelVoice: 'Annuler le téléchargement', readyVoice: 'La dictée est prête. Utilisez le micro du champ de message.',
+      installVoice: 'Installer la dictée locale', downloadVoice: 'Environ 530 Mo. Le son reste sur cet ordinateur.', installingVoice: 'Téléchargement du moteur vocal', cancelVoice: 'Annuler le téléchargement', readyVoice: 'La dictée est prête. Utilisez le micro du champ de message.',
     },
     label: 'Prise en main',
     skip: 'Fermer la prise en main',
