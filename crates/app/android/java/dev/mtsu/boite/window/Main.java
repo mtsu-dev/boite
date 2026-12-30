@@ -5,6 +5,8 @@ import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -14,6 +16,7 @@ import android.net.Network;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Process;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.View;
@@ -24,7 +27,12 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URLConnection;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.FutureTask;
@@ -54,6 +62,12 @@ public final class Main extends NativeActivity {
 
     static native void pasted(String text);
 
+    /** What was written in a shell, which has no text of its own. */
+    static native void typed(String text);
+
+    /** What a field has now, with what was written in it since it had what {@code had} says. */
+    static native String both(String had, String here, String written);
+
     /** What is taken of each side, in pixels, and whether the keyboard is there or on its way. */
     private static native void around(int left, int top, int right, int bottom, int typed);
 
@@ -63,6 +77,8 @@ public final class Main extends NativeActivity {
     private static native void leaves();
 
     private static native void returns();
+
+    private static native void reaches();
 
     private static native void back();
 
@@ -115,7 +131,7 @@ public final class Main extends NativeActivity {
                         new ConnectivityManager.NetworkCallback() {
                             @Override
                             public void onAvailable(Network network) {
-                                returns();
+                                reaches();
                             }
                         });
     }
@@ -159,8 +175,8 @@ public final class Main extends NativeActivity {
     // What follows is called from the thread of the window.
 
     /** Has the keyboard write in this field, or in none. */
-    void field(int kind, String text, int from, int to, int serial) {
-        runOnUiThread(() -> keys.field(kind, text, from, to, serial));
+    void field(int kind, String text, String had, int from, int to, int serial) {
+        runOnUiThread(() -> keys.field(kind, text, had, from, to, serial));
     }
 
     /** Leaves the window as the home button does. */
@@ -292,8 +308,35 @@ public final class Main extends NativeActivity {
                 }
             }
             return all.toByteArray();
-        } catch (Exception none) {
+        } catch (Exception | OutOfMemoryError none) {
             return null;
+        }
+    }
+
+    /** Puts a file among the downloads of the phone. */
+    boolean saves(String path, String name) {
+        ContentResolver all = getContentResolver();
+        String kind = URLConnection.guessContentTypeFromName(name);
+        ContentValues about = new ContentValues();
+        about.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        about.put(MediaStore.MediaColumns.MIME_TYPE, kind == null ? "application/octet-stream" : kind);
+        about.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri there = null;
+        try {
+            there = all.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, about);
+            try (OutputStream to = all.openOutputStream(there)) {
+                Files.copy(Path.of(path), to);
+            }
+            about.clear();
+            about.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            all.update(there, about, null, null);
+            return true;
+        } catch (IOException | RuntimeException error) {
+            Log.w("boite", "a file was not saved", error);
+            if (there != null) {
+                all.delete(there, null, null);
+            }
+            return false;
         }
     }
 }

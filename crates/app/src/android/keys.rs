@@ -11,7 +11,7 @@ use super::{
 };
 use crate::composer;
 use egui::{
-    Context, Event, IMEPurpose, Id, Key, Modifiers, OutputCommand, RawInput, Role, output::IMEOutput,
+    Context, Event, IMEPurpose, Id, ImeEvent, Key, Modifiers, OutputCommand, RawInput, Role, output::IMEOutput,
     text_edit::TextEditState,
 };
 use std::{cell::RefCell, collections::VecDeque, ops::Range, sync::Mutex};
@@ -21,6 +21,8 @@ const NONE: i32 = 0;
 const LINE: i32 = 1;
 const LINES: i32 = 2;
 const SECRET: i32 = 3;
+/// A shell, which has no text: what is written goes to its program at once.
+const SHELL: i32 = 4;
 
 /// The keys that are of use to a window and that a keyboard on the screen may have, by the numbers of Android.
 const KEYS: [(i32, Key); 13] = [
@@ -49,6 +51,8 @@ pub enum Came {
         serial: i32,
     },
     Pressed(i32),
+    /// In a shell.
+    Typed(String),
     Pasted(String),
 }
 
@@ -92,13 +96,28 @@ struct Keys {
 
 thread_local!(static ALL: RefCell<Keys> = RefCell::default());
 
+/// Whether all of it was given to the window.
+pub fn is_heard() -> bool {
+    CAME.lock().is_ok_and(|all| all.is_empty())
+}
+
 /// The text of the box of a message, before the keys of this frame.
 pub fn hears(text: &str, offers: bool) {
     ALL.with_borrow_mut(|keys| keys.laid = Some((text.into(), offers)));
 }
 
-/// Has the window hear what the keyboard did since the last frame.
-pub fn gives(ctx: &Context, input: &mut RawInput) {
+/// The text of a field that something else than its keys changed.
+pub fn says(id: Id, text: &str) {
+    ALL.with_borrow_mut(|keys| {
+        if let Some((_, known)) = keys.known.as_mut().filter(|(of, known)| *of == id && known != text) {
+            *known = text.into();
+        }
+    });
+}
+
+/// Has the window hear what the keyboard did since the last frame, given what the box of a message has now: it is empty
+/// once that was sent, whatever the keyboard still has.
+pub fn gives(ctx: &Context, input: &mut RawInput, own: &str) {
     ALL.with_borrow_mut(|keys| {
         let Ok(mut all) = CAME.lock() else { return };
         let mut had = false;
@@ -113,18 +132,49 @@ pub fn gives(ctx: &Context, input: &mut RawInput) {
                 }
                 Came::Written { text, held, word, .. } => {
                     let Some(field) = &mut keys.field else { continue };
-                    let now = Copy { text, held, word };
-                    let (at, events) = changes(&field.copy, &now, keys.offers && field.id == composer::field());
+                    let mut now = Copy { text, held, word };
+                    let is_box = field.id == composer::field();
+                    let had: String = field.copy.text.iter().collect();
+                    let (at, events) = if is_box && had != own {
+                        let written: String = now.text.iter().collect();
+                        let text: Vec<char> = composer::both(&had, own, &written).chars().collect();
+                        let end = |text: &[char]| (text.len(), text.len());
+                        let was = Copy { held: end(&[]), text: own.chars().collect(), word: None };
+                        let then = Copy { held: end(&text), text, word: None };
+                        // The keyboard is given all of it after this frame.
+                        now.word = None;
+                        keys.goes = None;
+                        changes(&was, &then, keys.offers)
+                    } else {
+                        let changes = changes(&field.copy, &now, keys.offers && is_box);
+                        if !matches!(changes.1.last(), Some(Event::Ime(ImeEvent::Preedit { .. }))) {
+                            now.word = None;
+                        }
+                        keys.goes = now.word.is_none().then_some(now.held);
+                        changes
+                    };
                     if let Some(at) = at {
                         put(ctx, field.id, at);
                     }
                     input.events.extend(events);
-                    keys.goes = now.word.is_none().then_some(now.held);
                     field.copy = now;
                 }
                 Came::Pressed(code) => {
                     if let Some((_, key)) = KEYS.iter().find(|(known, _)| *known == code) {
                         press(&mut input.events, *key, Modifiers::NONE);
+                    }
+                }
+                Came::Typed(text) => {
+                    if keys.field.as_ref().is_none_or(|field| field.kind != SHELL) {
+                        continue;
+                    }
+                    for (nth, line) in text.split('\n').enumerate() {
+                        if nth > 0 {
+                            press(&mut input.events, Key::Enter, Modifiers::NONE);
+                        }
+                        if !line.is_empty() {
+                            input.events.push(Event::Text(line.into()));
+                        }
                     }
                 }
                 Came::Pasted(text) => input.events.push(Event::Paste(text)),
@@ -144,11 +194,14 @@ impl Keys {
         self.serial = self.serial.wrapping_add(1);
         (self.goes, self.pressed) = (None, 0);
         match &field {
-            Some(Field { kind, copy: Copy { text, held, .. }, .. }) => {
+            Some(Field { id, kind, copy: Copy { text, held, .. } }) => {
                 let held = (halves(text, held.0), halves(text, held.1));
-                java::field(*kind, &text.iter().collect::<String>(), held, self.serial);
+                // What was written since is not lost: Java knows it from this one. A secret is not known here.
+                let had = self.field.as_ref().filter(|had| had.id == *id && had.kind == *kind && *kind != SECRET);
+                let had = had.map(|had| had.copy.text.iter().collect::<String>());
+                java::field(*kind, (&text.iter().collect::<String>(), had.as_deref()), held, self.serial);
             }
-            None => java::field(NONE, "", (0, 0), self.serial),
+            None => java::field(NONE, ("", None), (0, 0), self.serial),
         }
         self.field = field;
     }
@@ -161,7 +214,9 @@ impl Keys {
         let typed = page::typed();
         let shut = std::mem::replace(&mut self.typed, typed) && !typed;
         self.pressed = if had == self.focused { self.pressed.saturating_sub(1) } else { 0 };
-        let is_there = |id: &Id| ctx.read_response(*id).is_some() && TextEditState::load(ctx, *id).is_some();
+        let is_shell = asked.as_ref().is_some_and(|asked| asked.purpose == IMEPurpose::Terminal);
+        let is_there =
+            |id: &Id| ctx.read_response(*id).is_some() && (is_shell || TextEditState::load(ctx, *id).is_some());
         let Some(id) = self.focused.filter(is_there) else {
             if self.field.is_some() {
                 self.opens(None);
@@ -175,7 +230,13 @@ impl Keys {
         let is_box = id == composer::field();
         let laid = laid.filter(|_| is_box).map(|(text, _)| text);
         let known = self.known.take().filter(|(of, _)| *of == id).map(|(_, text)| text);
-        let Some(text) = said.or(laid).or(known) else { return };
+        let Some(text) = said.or(laid).or(known).or(is_shell.then(String::new)) else {
+            // What is written next is not for the field before it.
+            if !is_open && self.field.is_some() {
+                self.opens(None);
+            }
+            return;
+        };
         self.known = Some((id, text.clone()));
         if !is_open {
             // That of a message has the keys of a computer at any time: here only a press opens the keyboard.
@@ -194,6 +255,7 @@ impl Keys {
         }
         let kind = match (&asked, &self.field) {
             (Some(asked), _) if asked.purpose == IMEPurpose::Password => SECRET,
+            _ if is_shell => SHELL,
             (Some(asked), _) if is_box || asked.rect.height() > asked.cursor_rect.height() * 1.9 => LINES,
             (None, Some(field)) if is_open => field.kind,
             _ => LINE,

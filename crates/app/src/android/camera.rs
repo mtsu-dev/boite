@@ -2,6 +2,7 @@
 
 use super::{ORIGIN, keep, page};
 use percent_encoding::percent_decode_str;
+use std::net::IpAddr;
 
 /// Whether the camera reads the code of a machine here.
 pub const SEES: bool = false;
@@ -48,6 +49,30 @@ fn origin(address: &str) -> Option<(String, &str)> {
     let scheme = scheme.to_ascii_lowercase();
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (host, rest) = rest.split_at(end);
-    let is_one = matches!(&*scheme, "http" | "https") && !host.is_empty() && !host.contains(['@', ' ']);
+    let is_known = match &*scheme {
+        "https" => true,
+        // Nothing of it is a secret on its way: only a network of one's own is trusted with that.
+        "http" => is_near(host),
+        _ => false,
+    };
+    let is_one = is_known && !host.is_empty() && !host.contains(['@', ' ']);
     is_one.then(|| (format!("{scheme}://{}", host.to_ascii_lowercase()), rest))
+}
+
+/// Whether this machine is on a network of the person's own.
+fn is_near(host: &str) -> bool {
+    let is_port = |port: &str| port.bytes().all(|letter| letter.is_ascii_digit());
+    let name = host.rsplit_once(':').filter(|(_, port)| is_port(port)).map_or(host, |(name, _)| name);
+    let name = name.trim_matches(['[', ']']).to_ascii_lowercase();
+    match name.parse::<IpAddr>() {
+        Ok(IpAddr::V4(at)) => {
+            // The last is that of a private network over the internet, which has secrets of its own.
+            let [first, second, ..] = at.octets();
+            at.is_loopback() || at.is_private() || at.is_link_local() || first == 100 && second & 0xc0 == 64
+        }
+        Ok(IpAddr::V6(at)) => at.is_loopback() || at.is_unique_local() || at.is_unicast_link_local(),
+        Err(_) => {
+            !name.contains('.') || [".local", ".lan", ".home.arpa", ".ts.net"].iter().any(|end| name.ends_with(end))
+        }
+    }
 }

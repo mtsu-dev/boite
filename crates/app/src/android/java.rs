@@ -10,10 +10,14 @@ use jni::{
     refs::Global,
     sys::jint,
 };
-use std::sync::Mutex;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 use winit::platform::android::activity::AndroidApp;
 
-static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
+static ACTIVITY: Mutex<Option<Arc<Global<JObject<'static>>>>> = Mutex::new(None);
 
 /// Has what follows be asked of this activity.
 #[expect(unsafe_code, reason = "Android gives its activity as a pointer")]
@@ -23,7 +27,7 @@ pub fn begin(app: &AndroidApp) -> Result<()> {
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
         let activity = env.new_global_ref(&activity)?;
         if let Ok(mut kept) = ACTIVITY.lock() {
-            *kept = Some(activity);
+            *kept = Some(Arc::new(activity));
         }
         Ok(())
     })
@@ -31,17 +35,23 @@ pub fn begin(app: &AndroidApp) -> Result<()> {
 
 /// Nothing when the activity refuses, which leaves the window as it is.
 fn ask<T>(asks: impl FnOnce(&mut Env, &JObject<'static>) -> Result<T>) -> Option<T> {
-    let activity = ACTIVITY.lock().ok()?;
-    let activity = activity.as_ref()?;
-    JavaVM::singleton().ok()?.attach_current_thread(|env| asks(env, activity.as_ref())).ok()
+    // What takes its time holds nobody else.
+    let activity = ACTIVITY.lock().ok()?.clone()?;
+    JavaVM::singleton().ok()?.attach_current_thread(|env| asks(env, (*activity).as_ref())).ok()
 }
 
-/// Has the keyboard write in a field with this text, whose places are in halves of 32 bits as Java counts them.
-pub fn field(kind: jint, text: &str, (from, to): (jint, jint), serial: jint) {
+/// Has the keyboard write in a field with this text, whose places are in halves of 32 bits as Java counts them. `had` is
+/// the text that the window heard of last, when it is the same field.
+pub fn field(kind: jint, (text, had): (&str, Option<&str>), (from, to): (jint, jint), serial: jint) {
     ask(|env, activity| {
         let text = JString::from_str(env, text)?;
-        let given = [JValue::Int(kind), JValue::Object(&text), JValue::Int(from), JValue::Int(to), JValue::Int(serial)];
-        env.call_method(activity, jni_str!("field"), jni_sig!("(ILjava/lang/String;III)V"), &given).map(drop)
+        let had = had.map(|had| JString::from_str(env, had)).transpose()?;
+        let none = JObject::null();
+        let had: &JObject = had.as_ref().map_or(&none, AsRef::as_ref);
+        let places = [JValue::Int(from), JValue::Int(to), JValue::Int(serial)];
+        let given = [&[JValue::Int(kind), JValue::Object(&text), JValue::Object(had)][..], &places].concat();
+        let about = jni_sig!("(ILjava/lang/String;Ljava/lang/String;III)V");
+        env.call_method(activity, jni_str!("field"), about, &given).map(drop)
     });
 }
 
@@ -102,6 +112,22 @@ pub fn chooses(kind: &str, several: bool) {
     });
 }
 
+/// Puts a file of this app among the downloads of the phone, where the person finds it, and says where it is there.
+pub fn saves(file: &Path) -> io::Result<PathBuf> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let saved = ask(|env, activity| {
+        let (path, name) = (JString::from_str(env, file.to_string_lossy())?, JString::from_str(env, &name)?);
+        let given = [JValue::Object(&path), JValue::Object(&name)];
+        env.call_method(activity, jni_str!("saves"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"), &given)?.z()
+    });
+    let _ = std::fs::remove_file(file);
+    if saved == Some(true) {
+        Ok(Path::new("Download").join(&*name))
+    } else {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+}
+
 /// How many letters are before a place in a text of Java.
 fn letters(text: &str, halves: jint) -> usize {
     let mut before = 0;
@@ -138,6 +164,35 @@ mod natives {
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_pressed(_: EnvUnowned, _: JClass, key: jint) {
         keys::came(keys::Came::Pressed(key));
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_typed<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        text: JString<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            keys::came(keys::Came::Typed(text.try_to_string(env)?));
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    /// What a field has once what was written in it meanwhile is there too.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_both<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        had: JString<'a>,
+        here: JString<'a>,
+        written: JString<'a>,
+    ) -> JString<'a> {
+        let both = env.with_env(|env| -> Result<JString<'a>> {
+            let [had, here, written] = [had, here, written].map(|text| text.try_to_string(env));
+            JString::from_str(env, crate::composer::both(&had?, &here?, &written?))
+        });
+        both.resolve::<LogErrorAndDefault>()
     }
 
     #[unsafe(no_mangle)]
@@ -179,6 +234,12 @@ mod natives {
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_returns(_: EnvUnowned, _: JClass) {
         page::returns();
+    }
+
+    /// There is a network again, whether the window is seen or not.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_reaches(_: EnvUnowned, _: JClass) {
+        page::looks();
     }
 
     #[unsafe(no_mangle)]

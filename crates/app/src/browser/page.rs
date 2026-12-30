@@ -153,8 +153,10 @@ pub fn grant() -> Option<(String, String)> {
 }
 
 /// Lets go of it: the core answered.
-pub fn granted() {
-    if let Some(kept) = session() {
+pub fn granted(given: &str) {
+    if grant().is_some_and(|(grant, _)| grant == given)
+        && let Some(kept) = session()
+    {
         let _ = kept.remove_item(GRANT);
     }
 }
@@ -255,7 +257,7 @@ pub fn drop(core: &str) {
 }
 
 /// Says that there is a screen to touch before the first finger comes, or that one would not scroll.
-pub fn hears(input: &mut egui::RawInput) {
+pub fn hears(input: &mut egui::RawInput, _: &str) {
     thread_local!(static SAID: Cell<bool> = const { Cell::new(false) });
     if super::is_touched() && !SAID.replace(true) {
         input.events.push(egui::Event::Touch {

@@ -14,7 +14,7 @@ pub mod pasting;
 pub mod screen;
 
 pub use java::{copied, copies, follow};
-pub use keys::hears as laid;
+pub use keys::{hears as laid, says};
 pub use page::{downloads, keep_as as keep, kept, typed};
 
 use egui::Rect;

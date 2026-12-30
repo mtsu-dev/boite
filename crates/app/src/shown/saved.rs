@@ -89,7 +89,8 @@ fn fetch(core: &str, address: &str, to: &mut dyn Write, told: &dyn Fn(u64)) -> i
         }
     }
     let (mut came, mut said) = (0, Instant::now());
-    loop {
+    // Some let go of the connection without the word that ends it.
+    while size != Some(came) {
         let piece = answer.fill_buf()?;
         if piece.is_empty() {
             break;
@@ -137,7 +138,10 @@ pub fn gather(
 fn save(name: &str, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<PathBuf> {
     let folder = downloads().ok_or(io::ErrorKind::NotFound)?;
     fs::create_dir_all(&folder)?;
-    save_in(&folder, &named(name), fill)
+    let path = save_in(&folder, &named(name), fill)?;
+    #[cfg(target_os = "android")]
+    let path = crate::browser::java::saves(&path)?;
+    Ok(path)
 }
 
 fn save_in(folder: &Path, name: &str, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<PathBuf> {

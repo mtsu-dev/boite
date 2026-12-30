@@ -3,9 +3,11 @@
 use super::{camera, pasting};
 use crate::{
     app::{HOME, View},
+    desk::away::Away,
     form::button,
     logo,
     sheet::{Look, Setter, press},
+    store::Store,
     texts::{CONNECT, LINK_FROM, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     words::Words,
@@ -36,6 +38,10 @@ const PASTE: Text = Text("Paste the link", "Coller le lien");
 const NO_LINK: Text = Text(
     "This is not a link that adds a device. Copy it from Add a device on one of your machines.",
     "Ce n'est pas un lien qui ajoute un appareil. Copiez celui d'Ajouter un appareil sur l'une de vos machines.",
+);
+const SILENT: Text = Text(
+    "This machine does not answer. Check that Boite runs there, and that this phone is on the same network or Tailscale.",
+    "Cette machine ne répond pas. Vérifiez que Boite y est lancé, et que ce téléphone est sur le même réseau ou Tailscale.",
 );
 const HINT: Text = Text(
     "On any of your machines, open Settings, Machines and updates, Add a device and point the camera at its QR code.",
@@ -92,10 +98,18 @@ thread_local!(static PAIRS: Rc<RefCell<Pairs>> = Rc::default());
 
 /// Whether the machine that this page is of does not let it in.
 pub fn is_due(view: &View) -> bool {
-    view.machines.store(HOME).is_some_and(|own| !own.connected && own.away == crate::desk::away::Away::Refused)
+    // A phone that was given a link waits for its machine here: it may be the wrong one.
+    let waits = cfg!(target_os = "android") && super::token().is_none();
+    view.machines.store(HOME).is_some_and(|own| !own.connected && (waits || own.away == Away::Refused))
 }
 
-pub fn show(ui: &mut Ui, set: &Setter) {
+/// Whether the machine of the link that was given does not answer.
+pub fn is_silent(view: &View) -> bool {
+    let is_off = |own: &Store| own.away == Away::Off;
+    cfg!(target_os = "android") && super::page::grant().is_some() && view.machines.store(HOME).is_some_and(is_off)
+}
+
+pub fn show(ui: &mut Ui, set: &Setter, is_silent: bool) {
     let (theme, words) = (set.theme, set.words);
     let all = ui.max_rect();
     // Under the bars of a phone too.
@@ -198,10 +212,10 @@ pub fn show(ui: &mut Ui, set: &Setter) {
                 *is_wrong = !pairs_with(link);
             }
         }
-        if *is_wrong {
+        if *is_wrong || is_silent {
             ui.add_space(12.0);
             let look = TextFormat { color: theme.danger, ..quiet(TEXT_META) };
-            says(ui, words.say(NO_LINK), look, (PAD, Role::Label));
+            says(ui, words.say(if *is_wrong { NO_LINK } else { SILENT }), look, (PAD, Role::Label));
         }
         ui.add_space(PAD);
         let card_place = Rect::from_x_y_ranges(left..=left + wide, top..=ui.cursor().top());

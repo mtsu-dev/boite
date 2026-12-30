@@ -79,7 +79,12 @@ impl App {
         self.each(|app| {
             app.composer.hands(&app.link, f64::MAX);
             let file = standing::unsent(&app.folder, (app.hub.seat, &app.store.core));
-            app.composer.hold(ctx, f64::MAX, (&app.link, true), file);
+            // Android may end it as soon as this is over, and waits until then.
+            if cfg!(target_os = "android") {
+                app.composer.hold_last(&app.link, file);
+            } else {
+                app.composer.hold(ctx, f64::MAX, (&app.link, true), file);
+            }
         });
     }
 }

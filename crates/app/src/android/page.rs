@@ -61,8 +61,7 @@ fn open(app: AndroidApp) -> eframe::Result {
         say(&format!("no activity: {error}"));
     }
     let folder = app.internal_data_path().unwrap_or_default();
-    // Each app has a folder that the person finds with those of the phone, and that asks for no permission.
-    let _ = DOWNLOADS.set(app.external_data_path().unwrap_or_else(|| folder.clone()).join("Download"));
+    let _ = DOWNLOADS.set(folder.join("saved"));
     KEPT.lock().iter_mut().for_each(|kept| kept.begin(folder.clone()));
     let options = NativeOptions { android_app: Some(app), ..NativeOptions::default() };
     eframe::run_native(
@@ -125,7 +124,7 @@ pub fn keep_as(name: &str, value: Option<&str>) {
     }
 }
 
-/// Where what a person saves goes.
+/// Where what a person saves is until all of it is there, and the phone has it.
 pub fn downloads() -> Option<PathBuf> {
     DOWNLOADS.get().cloned()
 }
@@ -145,9 +144,11 @@ pub fn grants(grant: &str) {
     keep_as(GRANT, Some(&format!("{grant} {}", String::from_utf8_lossy(&secret))));
 }
 
-/// Lets go of it: the core answered.
-pub fn granted() {
-    keep_as(GRANT, None);
+/// Lets go of this one: the core answered. A newer link may have come meanwhile.
+pub fn granted(given: &str) {
+    if grant().is_some_and(|(grant, _)| grant == given) {
+        keep_as(GRANT, None);
+    }
 }
 
 /// The notification that opened the window: there is none yet.
@@ -249,8 +250,11 @@ pub fn hides() {
     let _ = LEFT.1.wait_timeout_while(due, LEAVES, |due| *due);
 }
 
-/// Has it written down when that is due.
+/// Has it written down when that is due, after the frame that heard the last of the keys.
 pub fn goes(writes: impl FnOnce()) {
+    if !keys::is_heard() {
+        return;
+    }
     if LEFT.0.lock().is_ok_and(|due| *due) {
         writes();
         LEFT.0.lock().iter_mut().for_each(|due| **due = false);
@@ -298,7 +302,7 @@ pub fn inside(ui: &mut Ui, ground: Color32) -> Ui {
 }
 
 /// Gives the window what winit does not.
-pub fn hears(input: &mut RawInput) {
+pub fn hears(input: &mut RawInput, own: &str) {
     let Some(ctx) = CTX.get() else { return };
     thread_local!(static SAID: Cell<bool> = const { Cell::new(false) });
     if !SAID.replace(true) {
@@ -314,7 +318,7 @@ pub fn hears(input: &mut RawInput) {
     input.safe_area_insets = Some(SafeAreaInsets(margin(ctx)));
     input.system_theme = Some(if DARK.load(Relaxed) { Theme::Dark } else { Theme::Light });
     pastes(input);
-    keys::gives(ctx, input);
+    keys::gives(ctx, input, own);
 }
 
 /// Keeps for itself the finger that presses the word that pastes: no field is to lose the keyboard for it.

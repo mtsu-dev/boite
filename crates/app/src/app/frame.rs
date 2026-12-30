@@ -38,6 +38,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, native: &mut eframe::Frame) {
         self.guarded(|app| app.paints(ui, native));
+        #[cfg(target_os = "android")]
+        crate::browser::page::goes(|| self.leaves(ui.ctx()));
     }
 
     /// What is seen of a frame before anything is drawn in it, and at the edge of a window that grows: the colour of the
@@ -48,10 +50,8 @@ impl eframe::App for App {
 
     #[cfg(afar)]
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
-        #[cfg(target_os = "android")]
-        crate::browser::page::goes(|| self.leaves(ctx));
         self.adds(ctx, crate::over::left());
-        crate::browser::page::hears(input);
+        crate::browser::page::hears(input, self.composer.drafts.get(self.shown).map_or("", |written| &written.text));
         input.events.extend(crate::over::keys());
         input.events.extend(crate::browser::pasting::given());
     }
@@ -140,7 +140,7 @@ impl App {
         }
         #[cfg(afar)]
         if crate::browser::pairing::is_due(view) {
-            crate::browser::pairing::show(ui, &set);
+            crate::browser::pairing::show(ui, &set, crate::browser::pairing::is_silent(view));
             crate::over::rest(&ctx, theme.frame);
             self.keep_written(&ctx);
             return;

@@ -153,25 +153,27 @@ impl Way {
             Self::Far(far) => return far.find().await,
             Self::Here(home) => home,
         };
-        let (token, grant) = (browser::token(), page::grant());
+        let (origin, token, grant) = (browser::origin(), browser::token(), page::grant());
+        let granted = || grant.iter().for_each(|(grant, _)| page::granted(grant));
         let mut found = Err(Away::Refused);
         if let Some((grant, nonce)) = grant.clone() {
-            found = open(&Hello { grant: Some(grant), nonce: Some(nonce), ..hello() }).await;
+            found = open(&origin, &Hello { grant: Some(grant), nonce: Some(nonce), ..hello() }).await;
         }
         // A link that is worth nothing any more takes nothing from a device that was let in before.
         let is_known = grant.is_none() || token.is_some();
         if is_known && matches!(found, Err(Away::Refused)) {
-            found = open(&Hello { token: token.clone(), ..hello() }).await;
+            found = open(&origin, &Hello { token: token.clone(), ..hello() }).await;
         }
         match &found {
             Ok((_, welcome, _)) => {
-                if let Some(session) = &welcome.session {
+                // A phone may have gone to another machine meanwhile, which is not to have the key of this one.
+                if let Some(session) = welcome.session.as_ref().filter(|_| browser::origin() == origin) {
                     page::keep(&session.token);
                 }
-                page::granted();
+                granted();
             }
             Err(Away::Refused) => {
-                page::granted();
+                granted();
                 page::lose(token.as_deref());
                 // What was written here and not sent stays: this device may be let in again.
                 vault::OWN.into_iter().for_each(|own| forget(home, own));
@@ -196,13 +198,12 @@ impl Way {
 }
 
 /// Goes to the core that served this page.
-async fn open(hello: &Hello) -> Result<Found, Away> {
-    let origin = browser::origin();
+async fn open(origin: &str, hello: &Hello) -> Result<Found, Away> {
     if origin.is_empty() {
         // A phone that no link brought to a machine yet.
         return Err(Away::Refused);
     }
-    let (opens, late) = (pin!(Client::open(&origin, hello)), pin!(tasks::sleep(GREETS)));
+    let (opens, late) = (pin!(Client::open(origin, hello)), pin!(tasks::sleep(GREETS)));
     select! {
         opened = opens => opened.map_err(|error| away(&error)),
         () = late => Err(Away::Looking),

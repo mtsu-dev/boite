@@ -24,6 +24,7 @@ final class Keys extends View {
     private static final int NONE = 0;
     private static final int LINES = 2;
     private static final int SECRET = 3;
+    private static final int SHELL = 4;
 
     private final Main main;
     private final InputMethodManager keyboard;
@@ -43,8 +44,18 @@ final class Keys extends View {
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
     }
 
-    void field(int kind, String now, int from, int to, int serial) {
+    /** {@code heard} is the text that the window heard of last, when it is the same field. */
+    void field(int kind, String now, String heard, int from, int to, int serial) {
         int had = this.kind;
+        String typed = text.toString();
+        // The keyboard went on meanwhile: the window hears of it once more, with what it changed itself.
+        boolean more = heard != null && had == kind && !typed.equals(heard);
+        if (more) {
+            boolean same = now.equals(heard);
+            now = same ? typed : Main.both(heard, now, typed);
+            from = same ? Selection.getSelectionStart(text) : now.length();
+            to = same ? Selection.getSelectionEnd(text) : now.length();
+        }
         this.kind = kind;
         this.serial = serial;
         WindowInsetsController bars = main.getWindow().getInsetsController();
@@ -72,6 +83,9 @@ final class Keys extends View {
         if (had == NONE && bars != null) {
             bars.show(WindowInsets.Type.ime());
         }
+        if (more) {
+            Main.written(now, from, to, -1, -1, serial);
+        }
     }
 
     @Override
@@ -89,6 +103,10 @@ final class Keys extends View {
         if (kind == SECRET) {
             asked.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
             asked.imeOptions |= EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        } else if (kind == SHELL) {
+            // The keyboards that would write whole words give each letter at once to such a field.
+            asked.inputType |= InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            asked.imeOptions |= EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         } else {
             asked.inputType |= InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
             if (kind == LINES) {
@@ -135,6 +153,14 @@ final class Keys extends View {
             int from = Selection.getSelectionStart(text);
             int to = Selection.getSelectionEnd(text);
             int began = getComposingSpanStart(text);
+            if (kind == SHELL) {
+                if (began < 0 && text.length() > 0) {
+                    Main.typed(text.toString());
+                    text.clear();
+                    keyboard.updateSelection(Keys.this, 0, 0, -1, -1);
+                }
+                return;
+            }
             int ended = getComposingSpanEnd(text);
             keyboard.updateSelection(Keys.this, from, to, began, ended);
             if (follows != null) {
@@ -182,12 +208,29 @@ final class Keys extends View {
 
         @Override
         public boolean deleteSurroundingText(int before, int after) {
+            if (erases(before)) {
+                return true;
+            }
             return did(super.deleteSurroundingText(before, after));
         }
 
         @Override
         public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+            if (erases(before)) {
+                return true;
+            }
             return did(super.deleteSurroundingTextInCodePoints(before, after));
+        }
+
+        /** What is before the caret of a shell is of its program, which hears the key. */
+        private boolean erases(int before) {
+            if (kind != SHELL || text.length() > 0) {
+                return false;
+            }
+            for (int at = 0; at < before; at++) {
+                Main.pressed(KeyEvent.KEYCODE_DEL);
+            }
+            return true;
         }
 
         @Override

@@ -335,3 +335,6 @@ fn ground(around: Color32) {
 pub fn keys() -> Vec<Event> {
     BOX.with_borrow(|all| all.as_ref().map(|it| it.heard.keys.take()).unwrap_or_default())
 }
+
+/// The text of another field that something else than its keys changed: only the keyboard of a phone has a copy of it.
+pub const fn says(_: Id, _: &str) {}

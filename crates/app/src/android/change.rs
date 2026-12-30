@@ -31,14 +31,14 @@ pub fn press(events: &mut Vec<Event>, key: Key, modifiers: Modifiers) {
 pub fn changes(was: &Copy, now: &Copy, offers: bool) -> (Option<(usize, usize)>, Vec<Event>) {
     let same = |(one, other): &(&char, &char)| one == other;
     let start = was.text.iter().zip(&now.text).take_while(same).count();
+    // The word is given whole, whatever changed in it.
+    let start = now.word.as_ref().map_or(start, |word| start.min(word.start));
     let end = was.text[start..].iter().rev().zip(now.text[start..].iter().rev()).take_while(same).count();
-    let (mut start, mut old, mut new) = (start, was.text.len() - end, now.text.len() - end);
+    let (mut old, mut new) = (was.text.len() - end, now.text.len() - end);
     let written = |range: Range<usize>| now.text[range].iter().collect::<String>();
     let mut events = Vec::new();
 
     if let Some(word) = &now.word {
-        // The word is given whole, whatever changed in it.
-        start = start.min(word.start);
         let more = word.end.saturating_sub(new);
         (old, new) = (old + more, new + more);
         if new == word.end {
@@ -60,14 +60,22 @@ pub fn changes(was: &Copy, now: &Copy, offers: bool) -> (Option<(usize, usize)>,
     }
     let added = written(start..new);
     match &*added {
-        "\n" => press(&mut events, Key::Enter, if offers { Modifiers::NONE } else { Modifiers::SHIFT }),
         "" => {
             let gone = ImeEvent::DeleteSurrounding { before_chars: 0, after_chars: old - start };
             // The second ends the word that was being written, if egui has one, and is nothing to it otherwise.
             events.extend([Event::Ime(gone), Event::Ime(ImeEvent::Commit(String::new()))]);
             return (Some((start, start)), events);
         }
-        _ => events.push(Event::Ime(ImeEvent::Commit(added))),
+        _ => {
+            // A new line is a key: what is offered over the box takes it.
+            let (before, ends) = added.strip_suffix('\n').map_or((&*added, false), |before| (before, true));
+            if !before.is_empty() {
+                events.push(Event::Ime(ImeEvent::Commit(before.into())));
+            }
+            if ends {
+                press(&mut events, Key::Enter, if offers { Modifiers::NONE } else { Modifiers::SHIFT });
+            }
+        }
     }
     (Some((start, old)), events)
 }
@@ -106,7 +114,18 @@ mod tests {
             if let Some(at) = at {
                 put(&self.ctx, Id::unique("box"), at);
             }
+            let composes = matches!(events.last(), Some(Event::Ime(ImeEvent::Preedit { .. })));
             self.frame(events);
+            let state = TextEditState::load(&self.ctx, Id::unique("box")).unwrap();
+            let range = state.cursor.char_range().unwrap();
+            let has = [range.primary.index.0, range.secondary.index.0];
+            // egui selects the word that is being written. Where the caret goes otherwise is said after the frame.
+            match &now.word {
+                Some(word) if composes => {
+                    assert_eq!((has[0].min(has[1]), has[0].max(has[1])), (word.start, word.end), "{was:?} to {now:?}");
+                }
+                _ => put(&self.ctx, Id::unique("box"), now.held),
+            }
         }
     }
 
@@ -128,9 +147,12 @@ mod tests {
             copy("Hello world", 11, Some(6..11)),
             copy("Hello world", 11, None),
             copy("Hello world", 3, Some(0..5)),
+            copy("Hello world", 8, Some(6..11)),
+            copy("Hello world", 1, Some(0..5)),
             copy("Hullo world", 5, Some(0..5)),
             copy("Hullo\nworld", 6, None),
             copy("Hullo\nworl", 10, None),
+            copy("Hullo\nwords\n", 12, None),
             copy("Hullo\n\u{1f600}", 7, None),
             copy("Hullo\n", 6, None),
             copy("\u{e9}t\u{e9}", 3, Some(0..3)),
