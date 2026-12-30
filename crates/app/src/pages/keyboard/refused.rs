@@ -148,7 +148,7 @@ fn explain(words: &Words, error: &str) -> Line {
     let command = Some(command.to_string());
     match rest.strip_prefix('"').and_then(|rest| rest.split_once("\" ")) {
         Some((keys, why)) => match of(&KEYS, why) {
-            Some(why) => Line { command, keys: keys.into(), why: words.say(why).into() },
+            Some(why) => Line { command, keys: keys.into(), why: chords::here(words.say(why)) },
             None => Line { command, ..raw() },
         },
         None if rest.starts_with("expected a chord") => {
@@ -186,7 +186,7 @@ mod tests {
         for (error, command, keys, why) in cases {
             let line = explain(words, error);
             assert_eq!(line.command.unwrap_or_default(), command, "{error}");
-            assert_eq!((&*line.keys, &*line.why), (keys, why), "{error}");
+            assert_eq!((&*line.keys, line.why), (keys, chords::here(why)), "{error}");
         }
     }
 }

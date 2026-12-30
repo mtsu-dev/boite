@@ -900,8 +900,10 @@ since it names the release directory), a zip `url`, its `sha256`, its
 size, the first one the executable.
 Additional executable files declare `executable: true`; the installer gives
 those files execute permissions on Linux and macOS. An optional `arch` field
-names `x64` or `arm64`. A mismatched archive stays visible with an explanation
-and is refused before downloading. Antigravity's pinned archives support x64
+names `x64` or `arm64`. An agent whose archives are all for another processor
+is not offered for install. `install` can also be a list, one release per
+processor, as the macOS profiles have it: the core keeps the one this machine
+runs. Antigravity's pinned archives support x64
 on Windows/Linux and ARM64 on macOS.
 
 `format` defaults to `zip`. A `binary` download installs one executable directly;
@@ -947,7 +949,13 @@ it names; a launcher with no such binary beside it is refused with a sentence
 saying to install Muse Code from Providers.
 OpenCode 2 ships on Windows x64 as the tarball of its npm platform package,
 `@opencode/cli-windows-x64` (`format: "tgz"`), the package its standalone
-update reads. Grok and pi have no archive Boite can pin, so their row links to the
+update reads.
+On macOS Claude, Codex, both OpenCodes and Muse Code ship the same way for Intel
+and Apple Silicon, so that nobody needs a terminal to get an agent. Codex comes
+from `codex-package-<target>.tar.gz`, whose `bin/`, `codex-path/` and
+`codex-package.json` keep their places: the agent looks for `rg` and its
+code-mode host from there. The person's own copy is found after the managed one.
+Grok and pi have no archive Boite can pin, so their row links to the
 agent's own install guide.
 
 Settings > Providers offers the next install or sign-in step. Install adopts

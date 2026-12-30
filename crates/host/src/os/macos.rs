@@ -9,6 +9,7 @@ mod fence;
 pub mod machine;
 mod processes;
 mod sandbox;
+mod tools;
 pub mod view;
 
 pub use behind::Behind;
@@ -16,6 +17,7 @@ pub use changes::{Changes, Tree};
 pub use fence::fence;
 pub use processes::*;
 pub use sandbox::Walls;
+pub use tools::{git, has_tools, hush_tools, hushed};
 
 use super::unix::family::Process;
 use rustix::process::Pid;

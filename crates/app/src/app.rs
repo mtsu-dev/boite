@@ -157,6 +157,8 @@ pub struct App {
     /// What the icon beside the clock is told, and what looks at the computer found.
     wishes: (Sender<Wish>, Receiver<Wish>),
     tray: Option<Tray>,
+    #[cfg(target_os = "macos")]
+    menu: Option<crate::desk::menu::Bar>,
     hold: Hold,
     /// What is left of each account, over that icon.
     glance: Glance,
@@ -312,6 +314,8 @@ impl App {
             sure: None,
             wishes: channel(),
             tray: None,
+            #[cfg(target_os = "macos")]
+            menu: None,
             hold: Hold::default(),
             glance: Glance::default(),
             hidden: desk.alone,

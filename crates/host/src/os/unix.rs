@@ -50,13 +50,13 @@ use std::{
     time::Duration,
 };
 pub use system::{
-    Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, give_back_memory, graphics,
-    is_heard, is_open, launcher, machine, read_once, share_memory, start_key,
+    Changes, FOLLOWS, METERS, Orphans, Tree, adapters, certificates, documents, fence, git, give_back_memory, graphics,
+    has_tools, hush_tools, hushed, is_heard, is_open, launcher, machine, read_once, share_memory, start_key,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
-    process::{Child, Command},
+    process::{Child, ChildStdin, Command},
     time::timeout,
 };
 
@@ -307,7 +307,11 @@ pub fn end_process(pid: u32) {
 
 /// The machine does not go to sleep by itself for as long as this is kept, nor once this process is gone: a program of
 /// the system holds it back, and ends with its input.
-pub struct Awake(Child);
+pub struct Awake {
+    child: Child,
+    /// Apart from it, or to wait for the child would close it.
+    _input: ChildStdin,
+}
 
 impl Awake {
     /// Whether this machine has such a program.
@@ -321,10 +325,10 @@ impl Awake {
             command.args(&words[1..]).arg("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
             let Ok(mut child) = command.kill_on_drop(true).spawn() else { continue };
             // It says so once it holds: `cat` gives back what it is given, and nothing comes from one that was refused.
-            let (input, output) = (child.stdin.as_mut().expect("piped"), child.stdout.as_mut().expect("piped"));
+            let (mut input, output) = (child.stdin.take().expect("piped"), child.stdout.as_mut().expect("piped"));
             let held = async { input.write_all(b".").await.is_ok() && output.read_u8().await.is_ok() };
             if timeout(Duration::from_secs(5), held).await == Ok(true) {
-                return Some(Self(child));
+                return Some(Self { child, _input: input });
             }
         }
         None
@@ -332,7 +336,7 @@ impl Awake {
 
     /// Ends when the machine is not held back any more, though this still is kept.
     pub async fn lost(&mut self) {
-        let _ = self.0.wait().await;
+        let _ = self.child.wait().await;
     }
 }
 

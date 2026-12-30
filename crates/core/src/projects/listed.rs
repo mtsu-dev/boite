@@ -2,7 +2,7 @@
 
 use super::{
     LONGEST_NAME, edit,
-    folders::{drafts_folder, folder, kind, look},
+    folders::{drafts_folder, folder, kind, look, on_disk},
     icon, not_drafts, shown,
 };
 use crate::{
@@ -50,10 +50,24 @@ pub fn at(db: &Db, folder: &str) -> Result<Option<Project>> {
 
 /// The one that was taken off the list.
 fn gone(db: &Db, folder: &str) -> Result<Option<Away>> {
-    let paths = "SELECT data ->> '$.project.path' FROM documents WHERE id GLOB 'removed/*'";
-    let paths = db.all(paths, [], |row| row.get::<_, String>(0))?;
-    let path = paths.into_iter().find(|path| key(path) == key(folder));
+    let path = all_gone(db)?.into_iter().find(|path| key(path) == key(folder));
     path.map_or(Ok(None), |path| Ok(Gone::of(db, path)?.0))
+}
+
+/// The folders of those.
+fn all_gone(db: &Db) -> Result<Vec<String>> {
+    let paths = "SELECT data ->> '$.project.path' FROM documents WHERE id GLOB 'removed/*'";
+    Ok(db.all(paths, [], |row| row.get(0))?)
+}
+
+/// A folder as a project of it was once written, where the disk of a Mac now spells it otherwise.
+fn spelled(db: &Db, folder: String) -> Result<String> {
+    if !cfg!(target_os = "macos") || at(db, &folder)?.is_some() {
+        return Ok(folder);
+    }
+    let listed = db.rows::<Project>("", [])?.into_iter().map(|project| project.path);
+    let former = listed.chain(all_gone(db)?).find(|path| on_disk(Path::new(path)) == Path::new(&folder));
+    Ok(former.unwrap_or(folder))
 }
 
 /// The path of a folder as the list has it, when that leads there through a link. An agent asks with the one that has
@@ -97,6 +111,7 @@ fn register(
     // It is there, or nobody would be here.
     let looked = look(folder, Looked { repository: false, missing: None });
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        let path = spelled(tx, path)?;
         if kind == Some(ProjectKind::Drafts) {
             // Where a person has their documents may change.
             let all = tx.rows::<Project>("", [])?.into_iter();

@@ -24,6 +24,8 @@ pub mod instance;
 pub mod keyboard;
 pub mod login;
 pub mod material;
+#[cfg(target_os = "macos")]
+pub mod menu;
 #[cfg_attr(target_arch = "wasm32", path = "browser/opening.rs")]
 pub mod opening;
 #[cfg(not(target_arch = "wasm32"))]

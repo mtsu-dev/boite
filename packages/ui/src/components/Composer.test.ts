@@ -3340,6 +3340,24 @@ test('Commands in the + menu opens the slash menu, and Escape takes its slash ou
   expect(input().value).toBe('/mo');
 });
 
+// It opened no chip, and took what was typed with it.
+test('/effort is offered only by a model that has levels or speeds', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  await type('/');
+  await waitFor(() => slashRows().includes('effort'));
+  await type('');
+  const modelsOf = store.modelsOf.bind(store);
+  vi.spyOn(store, 'modelsOf').mockImplementation((...asked) => modelsOf(...asked).map(({ effort: _, speeds: __, ...model }) => model));
+  await store.open('t-descriptors');
+  await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
+  await store.open('t-trace');
+  await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
+  await type('/');
+  await waitFor(() => slashRows().includes('model'));
+  expect(slashRows()).not.toContain('effort');
+});
+
 test('/undo takes back the last exchange and returns its message to the box', async ({ app: _app }) => {
   await waitFor(() => store.openThread?.id === 't-descriptors' && !store.busy);
   const thread = store.openThread!;

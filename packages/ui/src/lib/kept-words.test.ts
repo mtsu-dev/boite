@@ -11,7 +11,7 @@ afterEach(() => pickLocaleSetting('en'));
 test('every sentence known by its words is one the core still writes', () => {
   const crates = join(import.meta.dirname, '../../../../crates');
   const plain = (text: string) => text.replace(/\\\n\s*/g, '').replace(/\\"/g, '"').replace(/\{[\w:.#?]*\}/g, '{}');
-  const sources = ['core', 'agents', 'host'].flatMap(crate => readdirSync(join(crates, crate, 'src'), { recursive: true, encoding: 'utf8' })
+  const sources = ['core', 'agents', 'host', 'browser'].flatMap(crate => readdirSync(join(crates, crate, 'src'), { recursive: true, encoding: 'utf8' })
     .filter(file => file.endsWith('.rs')).map(file => plain(readFileSync(join(crates, crate, 'src', file), 'utf8')))).join('\n');
   /** The core puts these together from pieces that differ, so each is found by the last of them. */
   const joined: Record<string, string> = {
@@ -37,6 +37,7 @@ test('every sentence known by its words is one the core still writes', () => {
     updateFolder: 'or replace the program by hand with {} from the npm package {}@{}.',
     updateStuckWhy: '{} ran its updater and still reports {}{}', updateStuck: '{} ran its updater and still reports {}{}',
     updateBackSays: '{}; Boite put back {}{}; {}', updateBack: '{}; Boite put back {}{}; {}',
+    browserNone: 'was found on this machine; install one or set {} to its executable',
     callSignalWhy: '`{}` exited with {}{}', callSignal: '`{}` exited with {}{}', callExitWhy: '`{}` exited with {}{}', callExit: '`{}` exited with {}{}',
   };
   for (const [code, sentence] of Object.entries(en.kept)) expect(sources, code).toContain(joined[code] ?? plain(sentence));

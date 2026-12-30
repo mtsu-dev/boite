@@ -232,6 +232,23 @@ pub fn holds(ctx: &Context) -> bool {
     ctx.data(|data| data.get_temp::<Known>(known())).is_some_and(|known| known.values().any(|page| page.holds))
 }
 
+/// What a Mac says to the window once the page that has the keyboard did nothing of it: a letter pressed there would be
+/// written in the message box. The chords of the window go on.
+#[cfg(any(target_os = "macos", test))]
+pub fn is_of_page(event: &egui::Event) -> bool {
+    use crate::chords::Chord;
+    use egui::Event;
+    match event {
+        Event::Key { key, pressed, modifiers, .. } => {
+            // With Alt these two take a word out of what is written.
+            let erases = matches!(key, egui::Key::Backspace | egui::Key::Delete);
+            *pressed && (erases || !Chord::heard(event, *modifiers).is_some_and(Chord::is_free))
+        }
+        Event::Text(_) | Event::Ime(_) | Event::Copy | Event::Cut | Event::Paste(_) => true,
+        _ => false,
+    }
+}
+
 /// What the keyboard is on when it is on a page and not in it.
 pub fn ground(page: &str) -> Id {
     Id::unique(("web page", page))
@@ -260,6 +277,20 @@ fn heard(said: String, is_ours: bool) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_letter_that_a_page_left_is_not_written_in_the_window() {
+        let press =
+            |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let (none, alt) = (egui::Modifiers::NONE, egui::Modifiers::ALT);
+        assert!(is_of_page(&egui::Event::Text("z".into())) && is_of_page(&press(egui::Key::Enter, none)));
+        assert!(is_of_page(&press(egui::Key::Backspace, alt)));
+        let chords = [(egui::Key::Enter, egui::Modifiers::COMMAND), (egui::Key::F6, none), (egui::Key::ArrowUp, alt)];
+        for (key, held) in chords {
+            assert!(!is_of_page(&press(key, held)), "a chord is for the window");
+        }
+        assert!(!is_of_page(&egui::Event::PointerGone));
+    }
 
     #[test]
     fn a_page_goes_to_the_web_and_nowhere_else() {

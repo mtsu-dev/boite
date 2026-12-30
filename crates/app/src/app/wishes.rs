@@ -39,6 +39,10 @@ impl App {
         let (tell, looks) = (self.teller(ctx), self.desk.tray);
         // Either may wait for the system, and the window does not.
         thread::spawn(move || tell(Wish::Has { tray: looks && tray::is_there(), login: login::is_on() }));
+        #[cfg(target_os = "macos")]
+        {
+            self.menu = crate::desk::menu::Bar::make(self.words, self.teller(ctx));
+        }
         let shown = ctx.clone();
         let tell = self.teller(ctx);
         instance.listen(move || {
@@ -77,6 +81,10 @@ impl App {
         }
         if let Some(tray) = &mut self.tray {
             tray.speak(self.words);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.menu {
+            menu.tend(self.words, crate::web::holds(ctx));
         }
         self.tend_update(ctx);
         self.glance.tend(ctx);

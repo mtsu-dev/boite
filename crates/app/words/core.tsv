@@ -50,6 +50,7 @@ Boite {version} did not start, so this one goes on: {why}.	Boite {version} did n
 Boite could not learn which release is its last: {why}.	Boite could not learn which release is its last: {why}.	Boite n'a pas pu savoir quelle est sa dernière version : {why}.
 GitHub did not answer within {seconds} seconds.	GitHub did not answer within {seconds} seconds.	GitHub n'a pas répondu en {seconds} secondes.
 The GitHub CLI is not installed. Install `gh`, then run `gh auth login`.	The GitHub CLI is not installed. Install `gh`, then run `gh auth login`.	GitHub CLI n'est pas installé. Installez `gh`, puis lancez `gh auth login`.
+The disk of this machine is full. Make some room, then try again.	The disk of this machine is full. Make some room, then try again.	Le disque de cette machine est plein. Faites de la place, puis réessayez.
 Something went wrong. Try again.	Something went wrong. Try again.	Quelque chose s'est mal passé. Réessayez.
 A group holds at most {count} devices. Remove one that is not used any more.	A group holds at most {count} devices. Remove one that is not used any more.	Un groupe contient au plus {count} appareils. Retirez-en un qui ne sert plus.
 This group has listed {count} devices over its life and takes no new one.	This group has listed {count} devices over its life and takes no new one.	Ce groupe a vu passer {count} appareils et n'en prend plus de nouveau.
@@ -214,6 +215,7 @@ an install of {id} is already running	an install of {id} is already running	{id}
 an install of {id} is running	an install of {id} is running	{id} est en cours d'installation
 {id} is running {count} process right now	{id} is running {count} process right now	{id} fait tourner {count} processus en ce moment
 {id} is running {count} processes right now	{id} is running {count} processes right now	{id} fait tourner {count} processus en ce moment
+no Chromium-based browser (Chrome, Chromium, Edge or Brave) was found on this machine; install one or set BOITE_BROWSER to its executable	no Chromium-based browser (Chrome, Chromium, Edge or Brave) was found on this machine; install one or set BOITE_BROWSER to its executable	aucun navigateur de la famille Chromium (Chrome, Chromium, Edge ou Brave) n'a été trouvé sur cette machine ; installez-en un, ou donnez son exécutable dans BOITE_BROWSER
 {id} requires {arch}; this machine is {here}	{id} requires {arch}; this machine is {here}	{id} demande {arch} ; cette machine est {here}
 {name} has nothing for Boite to install on this platform	{name} has nothing for Boite to install on this platform	{name} n'a rien que Boite puisse installer sur ce système
 {name} is being updated or removed	{name} is being updated or removed	{name} est en cours de mise à jour ou de suppression
@@ -376,7 +378,9 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #files-other-repository	The folder became another repository during these turns.	Le dossier est devenu un autre dépôt pendant ces tours.
 #files-large	{name} had a version over the {max} MiB checkpoint limit, which has no copy.	Une version de {name} dépassait la limite de {max} Mio et n'a pas de copie.
 #files-filtered	{name} is converted by a filter of git, and has no copy.	{name} est converti par un filtre de git et n'a pas de copie.
+#disk-full	The disk of this machine is full. Make some room, then try again.	Le disque de cette machine est plein. Faites de la place, puis réessayez.
 #git-none	Git did not start ({why}): install it, or put it on PATH.	Git n'a pas démarré ({why}) : installez-le, ou ajoutez-le au PATH.
+#git-none-mac	This Mac has no Git. Run xcode-select --install in a terminal, or install Git another way.	Ce Mac n'a pas Git. Lancez xcode-select --install dans un terminal, ou installez Git autrement.
 #git-where	Git could not say where this folder stands.	Git n'a pas pu dire où en est ce dossier.
 #git-head	HEAD names no commit and no branch.	HEAD ne désigne ni commit ni branche.
 #git-stash	Git could not list what is in the stash, so nobody knows what came back out of it.	Git n'a pas pu lister le stash : personne ne sait ce qui en est ressorti.

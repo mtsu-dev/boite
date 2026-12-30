@@ -1378,6 +1378,10 @@ The window is a program of its computer (`app/src/desk/`):
 - `bar.rs` draws the bar with its buttons. Closing hides the window only while
   something shows its icon beside the clock (`tray.rs`): on Linux that is asked
   of the desktop over D-Bus, without GTK.
+- A Mac has its menu bar (`menu.rs`). Its **Edit** menu is there only while a page
+  of the web has the keyboard, which copies and pastes through it alone; anywhere
+  else its keys would be taken from the window. **Quit** names no key, so that
+  Cmd+Q stays the one that is held.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.

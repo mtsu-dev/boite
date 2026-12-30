@@ -43,6 +43,10 @@ impl Ran {
 /// Runs a tool to its end. One that cannot be started complains like one that fails.
 pub async fn run(tool: &Path, args: &[&str], limit: Duration) -> Ran {
     let mut command = Command::new(tool);
+    // The tools of Xcode came since this core started without them.
+    if let Some((name, _)) = host::hushed() {
+        command.env_remove(name);
+    }
     command.args(args);
     let said = match host::capture(command, &[], limit, usize::MAX, || {}).await {
         Ok(said) => said,
@@ -93,7 +97,7 @@ fn android_in(named: Option<PathBuf>, usual: impl FnOnce() -> Vec<PathBuf>) -> (
 
 /// What this machine can do with the simulators of Xcode, and with what.
 pub fn xcode() -> (Support, Option<PathBuf>) {
-    let xcrun = if SIMULATORS { locate("xcrun") } else { None };
+    let xcrun = if SIMULATORS { locate("xcrun").filter(|_| host::has_tools()) } else { None };
     let missing = match &xcrun {
         Some(_) => None,
         None if SIMULATORS => Some((Missing::Xcode, "Xcode command line tools were not found.".into())),

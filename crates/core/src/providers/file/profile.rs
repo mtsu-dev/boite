@@ -46,7 +46,13 @@ pub fn check(profile: &Field, protocol: &str) -> Checked {
     for list in ["unsetEnv", "session"] {
         profile.given(list).map_or(Ok(vec![]), |field| field.texts())?;
     }
-    profile.given("install").map_or(Ok(()), |field| check_install(&field))?;
+    if let Some(install) = profile.given("install") {
+        match install.list() {
+            Ok(each) if each.is_empty() => return install.must_be("a release, or one for each processor"),
+            Ok(each) => each.iter().try_for_each(check_install)?,
+            Err(_) => check_install(&install)?,
+        }
+    }
     profile.given("update").map_or(Ok(()), |field| check_update(&field))
 }
 

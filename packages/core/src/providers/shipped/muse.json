@@ -43,8 +43,29 @@
     "macos": {
       "detect": {},
       "executable": [
+        { "kind": "file", "value": "{agentsDir}/muse" },
         { "kind": "file", "value": "{home}/.local/bin/muse" },
         { "kind": "path", "value": "muse" }
+      ],
+      "install": [
+        {
+          "arch": "arm64",
+          "format": "binary",
+          "version": "1.4.13-R6996.1",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.13-R6996.1&file=muse-aarch64-macos",
+          "sha256": "9fd40ae9c6dfb847e3ef58b61405c004d0ebbf19ceb0297be966f750b3b84aa0",
+          "archiveBytes": 408650416,
+          "files": [{ "path": "muse", "bytes": 408650416 }]
+        },
+        {
+          "arch": "x64",
+          "format": "binary",
+          "version": "1.4.13-R6996.1",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.13-R6996.1&file=muse-x86-macos",
+          "sha256": "58a9e006aab02934f3d20f48354999bbadc661ff7fbe3aa83fd0dc48bed520fd",
+          "archiveBytes": 428609232,
+          "files": [{ "path": "muse", "bytes": 428609232 }]
+        }
       ],
       "launch": { "args": ["serve", "--trust-workspace"] },
       "isolation": { "XDG_CONFIG_HOME": "{isolationDir}", "XDG_DATA_HOME": "{isolationDir}", "XDG_STATE_HOME": "{isolationDir}" },

@@ -54,6 +54,13 @@ impl eframe::App for App {
         input.events.extend(crate::browser::pasting::given());
     }
 
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        if crate::web::holds(ctx) {
+            input.events.retain(|event| !crate::web::is_of_page(event));
+        }
+    }
+
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.leave_written();
         self.webs.clear();

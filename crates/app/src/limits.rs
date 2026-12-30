@@ -339,7 +339,7 @@ fn account(ui: &mut Ui, view: &View, quota: &Quota, (apart, used): (bool, bool),
     }
     let under = inside.min + vec2(0.0, lines as f32 * 22.0);
     let (mark, said, ink) = match (&quota.error, opens) {
-        (Some(problem), _) => (icon::ALERT, words.kept(problem), theme.danger),
+        (Some(problem), _) => (icon::ALERT, words.said(problem, quota.said.as_ref()), theme.danger),
         (None, Some(_)) if quota.status != QuotaStatus::Ready => (icon::AGAIN, words.say(STALE).into(), theme.muted),
         (None, Some(at)) => (icon::AGAIN, words.opens(at), theme.muted),
         (None, None) => return pressed,

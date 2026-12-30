@@ -122,7 +122,7 @@ fn card(form: &mut Form, hand: &mut Hand, quota: &Quota, moves: bool) -> Option<
         form.remark(&format!("{}{at}", words.say(limits::STALE)), theme.muted);
     }
     match &quota.error {
-        Some(problem) => form.remark(&words.kept(problem), theme.danger),
+        Some(problem) => form.remark(&words.said(problem, quota.said.as_ref()), theme.danger),
         None if !has_reading => form.remark(words.say(NO_READING), theme.muted),
         None => {}
     }

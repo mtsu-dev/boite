@@ -46,6 +46,8 @@ pub fn found() -> (PathBuf, Vec<String>, String, ShellKind) {
 pub fn around(app: &App, thread: Option<ThreadId>) -> Result<Env> {
     let mut env = agent::command(app, env::var_os("PATH").unwrap_or_default())?;
     env.extend([(URL.into(), None), (TOKEN.into(), None), (THREAD.into(), thread.map(|thread| thread.to_string()))]);
+    // A person who types `git` on a Mac without it is told by the system how to get it.
+    env.extend(host::hushed().map(|(name, _)| (name.into(), None)));
     Ok(env)
 }
 

@@ -196,6 +196,12 @@ impl Git {
             }
             Err(error) if self.cwd.is_dir() => match error.downcast_ref::<io::Error>().map(io::Error::kind) {
                 Some(ErrorKind::NotFound) => {
+                    if host::OS == "macos" {
+                        refuse!(
+                            { "says": "git-none-mac" },
+                            "this Mac has no git: run xcode-select --install in a terminal, or install git another way"
+                        )
+                    }
                     let why = format!("{error:#}");
                     refuse!(
                         { "says": "git-none", "why": why },
