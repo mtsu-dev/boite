@@ -18,6 +18,16 @@ const READ: [&str; 60] = [
     "tiff", "toml", "tsv", "txt", "vtt", "wav", "webm", "webp", "xlsx", "xz", "yaml", "yml", "zip", "zst",
 ];
 
+/// Whether the system has what was saved at no place of the disk that the window can look at.
+pub const fn keeps(_: &Path) -> bool {
+    false
+}
+
+/// Where a file is, as a person knows it.
+pub fn told(file: &Path) -> String {
+    file.display().to_string()
+}
+
 /// What there is at a path of this computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

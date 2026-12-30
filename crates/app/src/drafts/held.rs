@@ -636,8 +636,8 @@ impl Drafts {
     pub fn trouble(&mut self, words: &Words) -> Vec<String> {
         let mark = &mut self.kept_here;
         let unread = mem::take(&mut *mark.file.unread.lock().unwrap_or_else(PoisonError::into_inner));
-        // Nobody can look into what a browser keeps.
-        let unread = unread.into_iter().filter(|_| !cfg!(target_arch = "wasm32"));
+        // Nobody can look into what a browser or a phone keeps.
+        let unread = unread.into_iter().filter(|_| !cfg!(afar));
         mark.news.extend(unread.map(|place| (NOT_READ, place.display().to_string())));
         mark.news.drain(..).map(|(what, why)| words.fill(what, why)).collect()
     }

@@ -1,8 +1,8 @@
 //! Reads the dictionaries of the system, beside the window: they take a moment to open, and to say what is meant.
 
 #[cfg_attr(any(windows, target_os = "macos"), path = "system.rs")]
-#[cfg_attr(target_arch = "wasm32", path = "../browser/book.rs")]
-#[cfg_attr(not(any(windows, target_os = "macos", target_arch = "wasm32")), path = "files.rs")]
+#[cfg_attr(afar, path = "../browser/book.rs")]
+#[cfg_attr(not(any(windows, target_os = "macos", afar)), path = "files.rs")]
 mod book;
 
 use crate::tasks;

@@ -9,9 +9,9 @@ use std::{
 
 /// The name of the core in front among those of the other machines, where it can be away as they can. That of this
 /// computer is not.
-pub const OWN: Option<&str> = None;
+pub const OWN: Option<&str> = if cfg!(afar) { Some("home") } else { None };
 /// Whether what is said in the conversations is kept too.
-pub const TALKS: bool = false;
+pub const TALKS: bool = cfg!(afar);
 
 /// One at a time writes there.
 static WRITES: Mutex<()> = Mutex::new(());

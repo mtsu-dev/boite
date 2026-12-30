@@ -626,6 +626,7 @@ dependencies = [
  "fontique",
  "iana-time-zone",
  "image",
+ "jni 0.22.5",
  "js-sys",
  "libloading",
  "objc2 0.6.5",
@@ -739,9 +740,11 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "webpki-roots",
  "yawc",
 ]
 

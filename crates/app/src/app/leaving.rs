@@ -1,9 +1,9 @@
 //! What a window writes down before it goes, whether a person closes it or something in it broke.
 
 use super::{App, standing};
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 use crate::over;
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 use egui::Context;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use web_time::{Duration, Instant};
@@ -51,7 +51,7 @@ impl App {
 }
 
 /// A page is not told that it goes: its system ends it once nobody sees it, and nothing can be waited for then.
-#[cfg(target_arch = "wasm32")]
+#[cfg(afar)]
 impl App {
     /// Writes down all that was written here, now that the page may not be seen again.
     pub(crate) fn leaves(&mut self, ctx: &Context) {
@@ -79,7 +79,12 @@ impl App {
         self.each(|app| {
             app.composer.hands(&app.link, f64::MAX);
             let file = standing::unsent(&app.folder, (app.hub.seat, &app.store.core));
-            app.composer.hold(ctx, f64::MAX, (&app.link, true), file);
+            // Android may end it as soon as this is over, and waits until then.
+            if cfg!(target_os = "android") {
+                app.composer.hold_last(&app.link, file);
+            } else {
+                app.composer.hold(ctx, f64::MAX, (&app.link, true), file);
+            }
         });
     }
 }

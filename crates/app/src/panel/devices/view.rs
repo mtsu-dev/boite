@@ -3,7 +3,7 @@
 use super::{Deed, Devices, SHOWS, acts::Todo, picker::ADD, touch::screen};
 use crate::{
     app::{Order, View},
-    menu,
+    menu, outside,
     panel::{
         Wish,
         browser::paused,
@@ -81,7 +81,7 @@ impl Devices {
         ui.painter().galley(told.min, text, ink);
         self.foot(ui, view, &one, under.with_min_y(room.bottom()), orders);
         if let Some(path) = &self.saved {
-            let said = words.fill(SAVED_IN, path.display());
+            let said = words.fill(SAVED_IN, outside::told(path));
             if note(ui, view, room, &said, Some(path.clone()), orders).0 {
                 self.saved = None;
             }

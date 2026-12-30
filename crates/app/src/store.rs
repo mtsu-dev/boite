@@ -225,6 +225,9 @@ impl Store {
         mem::swap(&mut self.pinned, &mut other.pinned);
         mem::swap(&mut self.talls, &mut other.talls);
         mem::swap(&mut self.mode, &mut other.mode);
+        mem::swap(&mut self.reading, &mut other.reading);
+        mem::swap(&mut self.follows, &mut other.follows);
+        mem::swap(&mut self.designs, &mut other.designs);
         mem::swap(&mut self.problems, &mut other.problems);
         self.settings.extend(other.settings.remove_entry("window"));
     }

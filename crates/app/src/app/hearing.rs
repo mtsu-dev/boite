@@ -1,7 +1,7 @@
 //! What the window does about each piece of news. What there is to know of one is written down by the store, which is
 //! called by name here.
 
-use super::{App, HOME, Order, Shown, keeping, regions::Region, telling};
+use super::{App, HOME, Order, Shown, keeping, regions::Region, standing, telling};
 use crate::{
     desk::{away::Away, update::Updater},
     export::{self, Export, To},
@@ -37,6 +37,12 @@ impl App {
     pub(super) fn hear(&mut self, ctx: &Context, news: News) {
         match news {
             News::People(heard) => self.met(heard),
+            // It is of the link. What is known of the machine before, and of those of its group, stays until another one
+            // lets the phone in.
+            #[cfg(target_os = "android")]
+            News::Store(Change::Away(Away::Refused)) if self.hub.seat == HOME && crate::browser::page::has_before() => {
+                self.store.away = Away::Refused;
+            }
             News::Store(change) => {
                 let asks = self.store.asks_anew(&change);
                 let waits = telling::waits(&change);
@@ -202,7 +208,10 @@ impl App {
             News::NotOpened(thread, why) => self.not_opened(thread, why),
             News::Elsewhere(thread) => self.found_here(thread),
             News::Stood(open) => self.stood_open(ctx, open),
-            News::Held(held) => {
+            // A phone went to another machine while that was being read: it stays there for the one before.
+            News::Held(file, _)
+                if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
+            News::Held(_, held) => {
                 self.composer.held(&self.link, held);
                 self.shown = self.composer.drafts.named(self.shown);
             }
@@ -333,7 +342,7 @@ impl App {
             let is_shown = self.shown == from;
             if is_shown {
                 // Up to the last letter.
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(afar)]
                 self.adds(ctx, crate::over::taken());
                 self.composer.follow(from, to);
             }
@@ -354,6 +363,8 @@ impl App {
 
     /// Everything is asked again: the core is new, or was away.
     fn connected(&mut self, core: CoreInfo) {
+        #[cfg(target_os = "android")]
+        self.is_of(&core.core_id);
         self.name_machine(&core);
         self.store.connected(core);
         self.stood();

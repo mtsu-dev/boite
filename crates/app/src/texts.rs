@@ -172,7 +172,7 @@ pub const ACTIONS_OF: Text = Text("Actions of {}", "Actions de {}");
 pub const AGENTS: Text = Text("Agents", "Agents");
 pub const SHOW_ALL: Text = Text("Show all", "Tout afficher");
 pub const LINK_FROM: Text = Text("Link from another machine", "Lien d'une autre machine");
-#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+#[cfg(any(target_os = "linux", afar))]
 pub const PASTE: Text = Text("Paste", "Coller");
 pub const ALL_PROJECTS: Text = Text("All projects", "Tous les projets");
 pub const ALL_MACHINES: Text = Text("All machines", "Toutes les machines");

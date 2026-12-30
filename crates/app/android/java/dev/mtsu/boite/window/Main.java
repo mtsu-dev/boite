@@ -1,0 +1,403 @@
+package dev.mtsu.boite.window;
+
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.app.NativeActivity;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.Insets;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Process;
+import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URLConnection;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The window of Boite, drawn by the program in {@code crates/app}. Here is only what Android gives to nothing but Java:
+ * its keyboard, what its bars take of the screen, the step back, the clipboard and the files that a person chooses.
+ * {@code src/android/java.rs} is the other side.
+ */
+public final class Main extends NativeActivity {
+    static {
+        System.loadLibrary("app");
+    }
+
+    private static final int FILES = 1;
+    /** More than an agent is ever sent. */
+    private static final int LARGEST = 64 << 20;
+    /** How long a window without a picture is waited for, in milliseconds. */
+    private static final int WAITS = 5000;
+
+    private Keys keys;
+    /** The bars follow the keyboard while it moves. */
+    private boolean moves;
+    /** Whether the first picture of the window is there. */
+    private volatile boolean drawn;
+
+    static native void written(String text, int from, int to, int began, int ended, int serial);
+
+    static native void pressed(int key, int serial);
+
+    static native void pasted(String text, int serial);
+
+    /** What was written in a shell, which has no text of its own. */
+    static native void typed(String text, int serial);
+
+    /** What a field has now, with what was written in it since it had what {@code had} says. */
+    static native String both(String had, String here, String written);
+
+    /** What is taken of each side, in pixels, and whether the keyboard is there or on its way. */
+    private static native void around(int left, int top, int right, int bottom, int typed);
+
+    private static native void looks(int dark);
+
+    /** Comes back once the window wrote down what is in it. */
+    private static native void leaves();
+
+    private static native void returns();
+
+    private static native void reaches();
+
+    private static native void back();
+
+    private static native void files(String[] names, byte[][] all);
+
+    @Override
+    protected void onCreate(Bundle kept) {
+        super.onCreate(kept);
+        getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setNavigationBarContrastEnforced(false);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        keys = new Keys(this);
+        addContentView(keys, new ViewGroup.LayoutParams(1, 1));
+        View all = getWindow().getDecorView();
+        // What Android shows while the application starts stays until there is a picture, or the screen is black until then.
+        long late = SystemClock.uptimeMillis() + WAITS;
+        all.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (!drawn && SystemClock.uptimeMillis() < late) {
+                    return false;
+                }
+                all.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
+            }
+        });
+        all.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (!moves) {
+                around(insets);
+            }
+            return insets;
+        });
+        all.setWindowInsetsAnimationCallback(
+                new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
+                    @Override
+                    public void onPrepare(WindowInsetsAnimation animation) {
+                        moves |= (animation.getTypeMask() & WindowInsets.Type.ime()) != 0;
+                    }
+
+                    @Override
+                    public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {
+                        around(insets);
+                        return insets;
+                    }
+
+                    @Override
+                    public void onEnd(WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                            moves = false;
+                            WindowInsets now = all.getRootWindowInsets();
+                            if (now != null) {
+                                around(now);
+                            }
+                        }
+                    }
+                });
+        looks(getResources().getConfiguration());
+        getOnBackInvokedDispatcher()
+                .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, Main::back);
+        getSystemService(ConnectivityManager.class)
+                .registerDefaultNetworkCallback(
+                        new ConnectivityManager.NetworkCallback() {
+                            @Override
+                            public void onAvailable(Network network) {
+                                reaches();
+                            }
+                        });
+    }
+
+    private void around(WindowInsets insets) {
+        int bars = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+        Insets all = insets.getInsets(bars | WindowInsets.Type.ime());
+        WindowInsets now = getWindow().getDecorView().getRootWindowInsets();
+        boolean typed = now != null && now.isVisible(WindowInsets.Type.ime());
+        around(all.left, all.top, all.right, all.bottom, typed ? 1 : 0);
+    }
+
+    private static void looks(Configuration now) {
+        looks((now.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? 1 : 0);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration now) {
+        super.onConfigurationChanged(now);
+        looks(now);
+    }
+
+    @Override
+    protected void onPause() {
+        leaves();
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        returns();
+    }
+
+    /** The loop of the window begins once in a process: the next activity has a new one. */
+    @Override
+    protected void onDestroy() {
+        Process.killProcess(Process.myPid());
+    }
+
+    // What follows is called from the thread of the window.
+
+    /** Has the keyboard write in this field, or in none. */
+    void field(int kind, String text, String had, int from, int to, int serial) {
+        runOnUiThread(() -> keys.field(kind, text, had, from, to, serial));
+    }
+
+    /** Hears that the first picture is there. */
+    void drawn() {
+        drawn = true;
+        reportFullyDrawn();
+    }
+
+    /** Leaves the window as the home button does. */
+    void goes() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
+    /** Whether what is under the bars is light, which they are drawn over. */
+    void bars(int light) {
+        int both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        runOnUiThread(() -> {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsAppearance(light == 1 ? both : 0, both);
+            }
+        });
+    }
+
+    void lights(int wanted) {
+        int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        runOnUiThread(() -> getWindow().setFlags(wanted == 1 ? flag : 0, flag));
+    }
+
+    void opens(String address) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)));
+            } catch (RuntimeException none) {
+                Log.w("boite", "nothing opens such an address");
+            }
+        });
+    }
+
+    void copies(String text) {
+        runOnUiThread(() -> clips(text));
+    }
+
+    void clips(String text) {
+        try {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Boite", text));
+        } catch (RuntimeException large) {
+            Log.w("boite", "a text was not copied", large);
+        }
+    }
+
+    /** What was copied, for a press that asks for it. */
+    String copied() {
+        FutureTask<String> asks = new FutureTask<>(this::clip);
+        runOnUiThread(asks);
+        try {
+            return asks.get(500, TimeUnit.MILLISECONDS);
+        } catch (Exception none) {
+            return "";
+        }
+    }
+
+    String clip() {
+        ClipboardManager board = getSystemService(ClipboardManager.class);
+        ClipData clip = board.getPrimaryClip();
+        ClipDescription about = board.getPrimaryClipDescription();
+        if (clip == null || about == null || clip.getItemCount() == 0) {
+            return "";
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        return text == null ? "" : text.toString();
+    }
+
+    void chooses(String kind, int several) {
+        Intent asks = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(kind)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, several == 1);
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(asks, FILES);
+            } catch (RuntimeException none) {
+                files(new String[0], new byte[0][]);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int asked, int result, Intent given) {
+        if (asked != FILES) {
+            super.onActivityResult(asked, result, given);
+            return;
+        }
+        List<Uri> all = new ArrayList<>();
+        if (result == Activity.RESULT_OK && given != null) {
+            ClipData several = given.getClipData();
+            for (int at = 0; several != null && at < several.getItemCount(); at++) {
+                all.add(several.getItemAt(at).getUri());
+            }
+            if (several == null && given.getData() != null) {
+                all.add(given.getData());
+            }
+        }
+        // One that is far takes its time.
+        new Thread(() -> {
+            String[] names = new String[all.size()];
+            byte[][] files = new byte[all.size()][];
+            for (int at = 0; at < names.length; at++) {
+                names[at] = called(all.get(at));
+                files[at] = read(all.get(at));
+            }
+            files(names, files);
+        }, "files").start();
+    }
+
+    private String called(Uri file) {
+        String[] name = {OpenableColumns.DISPLAY_NAME};
+        try (Cursor row = getContentResolver().query(file, name, null, null, null)) {
+            if (row != null && row.moveToFirst() && row.getString(0) != null) {
+                return row.getString(0);
+            }
+        } catch (RuntimeException none) {
+            Log.w("boite", "a file has no name");
+        }
+        String last = file.getLastPathSegment();
+        return last == null ? "file" : last;
+    }
+
+    /** Nothing of one that cannot be read, or that is too large. */
+    private byte[] read(Uri file) {
+        try (InputStream from = getContentResolver().openInputStream(file)) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] part = new byte[1 << 16];
+            for (int had = from.read(part); had >= 0; had = from.read(part)) {
+                all.write(part, 0, had);
+                if (all.size() > LARGEST) {
+                    return null;
+                }
+            }
+            return all.toByteArray();
+        } catch (Exception | OutOfMemoryError none) {
+            return null;
+        }
+    }
+
+    private static Uri saved(long number) {
+        return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, number);
+    }
+
+    /** Whether what was saved with this number is still there. */
+    boolean keeps(long number) {
+        String[] about = {MediaStore.MediaColumns.IS_TRASHED};
+        try (Cursor row = getContentResolver().query(saved(number), about, null, null, null)) {
+            return row != null && row.moveToFirst() && row.getInt(0) == 0;
+        } catch (RuntimeException none) {
+            return false;
+        }
+    }
+
+    /** Opens what was saved with this number, or shows the downloads where it is. */
+    void views(long number, int shows) {
+        Uri there = saved(number);
+        Intent all = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+        Intent one = new Intent(Intent.ACTION_VIEW, there).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        runOnUiThread(() -> {
+            for (Intent asks : shows == 1 ? List.of(all) : List.of(one, all)) {
+                try {
+                    startActivity(asks);
+                    return;
+                } catch (RuntimeException none) {
+                    Log.w("boite", "nothing opens such a file");
+                }
+            }
+        });
+    }
+
+    /** Puts a file among the downloads of the phone. Gives its number there and its name, or nothing. */
+    String saves(String path, String name) {
+        ContentResolver all = getContentResolver();
+        String kind = URLConnection.guessContentTypeFromName(name);
+        ContentValues about = new ContentValues();
+        about.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        about.put(MediaStore.MediaColumns.MIME_TYPE, kind == null ? "application/octet-stream" : kind);
+        about.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri there = null;
+        try {
+            there = all.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, about);
+            try (OutputStream to = all.openOutputStream(there)) {
+                Files.copy(new File(path).toPath(), to);
+            }
+            about.clear();
+            about.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            all.update(there, about, null, null);
+            return ContentUris.parseId(there) + "/" + called(there);
+        } catch (IOException | RuntimeException error) {
+            Log.w("boite", "a file was not saved", error);
+            if (there != null) {
+                all.delete(there, null, null);
+            }
+            return null;
+        }
+    }
+}

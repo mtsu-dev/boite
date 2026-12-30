@@ -174,7 +174,8 @@ impl Composer {
             Heard::Kept(record) => self.drafts.hear(record),
             Heard::Given(shown, given) => self.attach(ctx, link, shown, given),
             Heard::Inside(shown, given) => {
-                self.folders -= 1;
+                // Those of a machine that the window is of no more are counted by nobody.
+                self.folders = self.folders.saturating_sub(1);
                 self.attach(ctx, link, shown, given);
             }
             Heard::Put(letter, answer) => {

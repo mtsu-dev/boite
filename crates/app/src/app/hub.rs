@@ -46,10 +46,17 @@ pub const HOME: Seat = Seat(0);
 #[cfg(test)]
 pub const AWAY: Seat = Seat(1);
 
-/// What the window has of a machine besides what it draws: that of the one in front is in the [`App`].
+/// A machine that is beside the one in front.
 pub struct Side {
     seat: Seat,
     link: Link,
+    has: Has,
+}
+
+/// What the window has of one machine and of no other, besides the way to it. That of the one in front is in the
+/// [`App`].
+#[derive(Default)]
+pub(super) struct Has {
     store: Store,
     composer: Composer,
     panel: Panel,
@@ -98,50 +105,50 @@ pub(super) struct Hub {
 
 impl Hub {
     pub(super) fn stores<'a>(&'a self, front: &'a Store) -> impl Iterator<Item = &'a Store> + Clone {
-        once(front).chain(self.sides.iter().map(|side| &side.store))
+        once(front).chain(self.sides.iter().map(|side| &side.has.store))
     }
 }
 
 impl Side {
     pub(super) const fn store(&self) -> (Seat, &Store) {
-        (self.seat, &self.store)
+        (self.seat, &self.has.store)
     }
 
     pub(super) const fn known(&mut self) -> &mut Store {
-        &mut self.store
+        &mut self.has.store
     }
 
     /// Tries it now, when it was not reached yet.
     pub(super) fn again(&self) {
-        if !self.store.connected && self.store.away == Away::Looking {
+        if !self.has.store.connected && self.has.store.away == Away::Looking {
             self.link.restart();
         }
     }
 
     /// Before each frame, what the surfaces read of it that is not said by its core.
     fn name(&mut self, words: &'static Words) {
-        home::name(&mut self.store.projects, words);
-        self.store.unsent = self.composer.drafts.unsent();
-        self.store.drafts = self.composer.drafts.entries();
+        home::name(&mut self.has.store.projects, words);
+        self.has.store.unsent = self.has.composer.drafts.unsent();
+        self.has.store.drafts = self.has.composer.drafts.entries();
     }
 
     /// What was written there goes to its core, and to the disk until it did.
     pub(super) fn keep(&mut self, ctx: &Context, home: &Path) {
-        self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
-        let now = self.composer.now(ctx);
-        let file = standing::unsent(home, (self.seat, &self.store.core));
-        self.composer.hold(ctx, now, (&self.link, !self.store.connected), file);
+        self.has.composer.keep(ctx, (&self.link, self.has.store.connected), Shown::Nothing);
+        let now = self.has.composer.now(ctx);
+        let file = standing::unsent(home, (self.seat, &self.has.store.core));
+        self.has.composer.hold(ctx, now, (&self.link, !self.has.store.connected), file);
     }
 
     /// After it, what is written there and not kept yet goes on.
     fn tend(&mut self, ctx: &Context, home: &Path) {
-        if let Some(folder) = standing::folder(home, (self.seat, &self.store.core)) {
-            self.store.copies(ctx, &self.link, || Some(folder.clone()));
+        if let Some(folder) = standing::folder(home, (self.seat, &self.has.store.core)) {
+            self.has.store.copies(ctx, &self.link, || Some(folder.clone()));
         }
-        self.store.shells.sweep();
+        self.has.store.shells.sweep();
         self.keep(ctx, home);
-        self.composer.drafts.prepare(&self.link, &self.store, Shown::Nothing);
-        self.composer.tend(ctx, &self.link, Shown::Nothing);
+        self.has.composer.drafts.prepare(&self.link, &self.has.store, Shown::Nothing);
+        self.has.composer.tend(ctx, &self.link, Shown::Nothing);
     }
 }
 
@@ -149,23 +156,23 @@ impl App {
     /// The number of conversations at work here, and not elsewhere, is what this computer leaves.
     pub(super) fn own(&self) -> &Store {
         let side = self.hub.sides.iter().find(|side| side.seat == HOME);
-        side.map_or(&self.store, |side| &side.store)
+        side.map_or(&self.store, |side| &side.has.store)
     }
 
     pub(super) fn own_mut(&mut self) -> &mut Store {
         let side = self.hub.sides.iter_mut().find(|side| side.seat == HOME);
-        side.map_or(&mut self.store, |side| &mut side.store)
+        side.map_or(&mut self.store, |side| &mut side.has.store)
     }
 
     /// The machines that answer, this computer or not, with the way to each.
     pub(super) fn linked(&self) -> impl Iterator<Item = (&Link, &Store)> {
-        let sides = self.hub.sides.iter().map(|side| (&side.link, &side.store));
+        let sides = self.hub.sides.iter().map(|side| (&side.link, &side.has.store));
         once((&self.link, &self.store)).chain(sides).filter(|(_, store)| store.connected)
     }
 
     /// The way to those of them that are not in front.
     pub(super) fn beside(&self) -> impl Iterator<Item = &Link> {
-        self.hub.sides.iter().filter(|side| side.store.connected).map(|side| &side.link)
+        self.hub.sides.iter().filter(|side| side.has.store.connected).map(|side| &side.link)
     }
 
     /// Does the same for all of them, the one in front first.
@@ -199,7 +206,7 @@ impl App {
     /// Begins the conversations whose first prompt waited for its files in a box that is not in view, on whatever machine.
     /// Whoever left it stays where they are.
     pub(super) fn begin_waiting(&mut self, ctx: &Context) {
-        let beside = self.hub.sides.iter().filter(|side| side.composer.begins()).map(|side| side.seat);
+        let beside = self.hub.sides.iter().filter(|side| side.has.composer.begins()).map(|side| side.seat);
         for seat in once(self.hub.seat).chain(beside).collect::<Vec<_>>() {
             self.at(seat, |app| {
                 while let Some((shown, prompt)) = app.composer.goes(true) {
@@ -213,12 +220,12 @@ impl App {
     /// What the page that is left had asked, of whatever machine.
     pub(super) fn drop_pages(&mut self) {
         self.store.facts.drop_pages();
-        self.hub.sides.iter_mut().for_each(|side| side.store.facts.drop_pages());
+        self.hub.sides.iter_mut().for_each(|side| side.has.store.facts.drop_pages());
     }
 
     pub(super) fn drop_incidents(&mut self) {
         self.store.incidents = Register::default();
-        self.hub.sides.iter_mut().for_each(|side| side.store.incidents = Register::default());
+        self.hub.sides.iter_mut().for_each(|side| side.has.store.incidents = Register::default());
     }
 
     /// What is on screen, of whatever machine that is.
@@ -238,22 +245,67 @@ impl App {
 
     /// Puts what the window has of the one in front beside, and that one in its place.
     fn turn(&mut self, at: usize) {
-        let Hub { seat, sides, .. } = &mut self.hub;
+        let mut sides = mem::take(&mut self.hub.sides);
         let side = &mut sides[at];
-        mem::swap(seat, &mut side.seat);
+        mem::swap(&mut self.hub.seat, &mut side.seat);
         mem::swap(&mut self.link, &mut side.link);
-        mem::swap(&mut self.store, &mut side.store);
-        mem::swap(&mut self.panel, &mut side.panel);
-        mem::swap(&mut self.drawer, &mut side.drawer);
-        mem::swap(&mut self.pages, &mut side.pages);
-        mem::swap(&mut self.sheet, &mut side.sheet);
-        mem::swap(&mut self.early, &mut side.early);
-        mem::swap(&mut self.cut, &mut side.cut);
-        mem::swap(&mut self.stays, &mut side.stays);
-        mem::swap(&mut self.looks, &mut side.looks);
-        mem::swap(&mut self.notices.known, &mut side.known);
-        self.composer.trade(&mut side.composer);
-        self.store.trade(&mut side.store);
+        self.trade(&mut side.has);
+        self.hub.sides = sides;
+    }
+
+    fn trade(&mut self, other: &mut Has) {
+        mem::swap(&mut self.store, &mut other.store);
+        mem::swap(&mut self.panel, &mut other.panel);
+        mem::swap(&mut self.drawer, &mut other.drawer);
+        mem::swap(&mut self.pages, &mut other.pages);
+        mem::swap(&mut self.sheet, &mut other.sheet);
+        mem::swap(&mut self.early, &mut other.early);
+        mem::swap(&mut self.cut, &mut other.cut);
+        mem::swap(&mut self.stays, &mut other.stays);
+        mem::swap(&mut self.looks, &mut other.looks);
+        mem::swap(&mut self.notices.known, &mut other.known);
+        self.composer.trade(&mut other.composer);
+        self.store.trade(&mut other.store);
+    }
+
+    /// What the window has of a machine at the other end of this link that said nothing yet.
+    fn blank(&self, link: &Link, drafts: Drafts) -> Has {
+        let store = Store {
+            afar: true,
+            shells: link.shells.clone(),
+            typed: self.store.typed.clone(),
+            materials: self.desk.glass.offers(),
+            ..Store::default()
+        };
+        let mut has = Has { store, ..Has::default() };
+        has.composer.drafts = drafts;
+        has
+    }
+
+    /// This window is of another machine than before, by the same link: it lets go of all that it has of that one, as of
+    /// one that left. What was not sent there is on the disk by now.
+    #[cfg(any(test, target_os = "android"))]
+    pub(super) fn begins_elsewhere(&mut self) {
+        let mut drafts = mem::take(&mut self.composer.drafts);
+        drafts.begins_elsewhere(&standing::own(&self.folder));
+        self.link.shells.clear();
+        let mut has = self.blank(&self.link, drafts);
+        // The number of a list is never one that a surface was drawn from. What is written in the panel is kept by its
+        // conversation, whatever machine that is on.
+        (has.store.version, has.store.aside) = (self.store.version + 1, self.store.aside.clone());
+        self.trade(&mut has);
+        // Whoever goes back or answers a question would find the other machine there.
+        self.past.clear();
+        self.future.clear();
+        (self.sure, self.due, self.offered, self.search) = (None, None, None, None);
+        (self.folders, self.imports, self.merging, self.afresh) = Default::default();
+        (self.sidebar.later, self.sidebar.leaving) = Default::default();
+        (self.looked, self.large, self.visit, self.sidebar.kept.last) = (None, None, None, None);
+        (self.hub.handing, self.hub.pressed, self.hub.opens, self.hub.grouped) = (None, None, None, false);
+        self.go(Shown::Nothing);
+        if !self.hub.beside {
+            self.timeline.leave();
+        }
     }
 
     /// Hears what the others say.
@@ -280,7 +332,7 @@ impl App {
     pub(super) fn after_beside(&mut self, ctx: &Context) {
         for side in &mut self.hub.sides {
             side.tend(ctx, &self.folder);
-            side.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
+            side.has.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         }
         self.keep_front(ctx);
     }
@@ -288,7 +340,7 @@ impl App {
     /// Nobody has anything of theirs in front.
     pub(super) fn look_beside(&mut self, ctx: &Context) {
         for side in &mut self.hub.sides {
-            side.looks.tend(ctx, &side.link, false, None, &side.store.unsent);
+            side.has.looks.tend(ctx, &side.link, false, None, &side.has.store.unsent);
         }
     }
 
@@ -308,6 +360,7 @@ impl App {
     /// Goes to the machines that came, and lets go of those that left.
     pub(super) fn follow_group(&mut self, ctx: &Context) {
         let Some(group) = self.hub.group.take() else { return };
+        let own = self.own().core.clone();
         let others = group.map_or_else(Vec::new, |mut group| {
             group.cores.retain(|core| core.core_id != group.own);
             group.cores
@@ -321,13 +374,16 @@ impl App {
         }
         for mut side in self.hub.sides.extract_if(.., |side| gone(side.store())) {
             // It has yet to take some of what was written there, and may come back.
-            side.composer.drafts.leave();
-            let file = standing::unsent(&self.folder, (side.seat, &side.store.core));
-            side.composer.hold_last(&side.link, file);
-            far::forget(&self.folder, &side.store.core);
+            side.has.composer.drafts.leave();
+            let file = standing::unsent(&self.folder, (side.seat, &side.has.store.core));
+            // A phone that is of that machine itself now has taken up what was there.
+            if own != side.has.store.core {
+                side.has.composer.hold_last(&side.link, file);
+                far::forget(&self.folder, &side.has.store.core);
+            }
         }
         for machine in others {
-            let mut known = self.hub.sides.iter_mut().map(|side| &mut side.store).chain(once(&mut self.store));
+            let mut known = self.hub.sides.iter_mut().map(|side| &mut side.has.store).chain(once(&mut self.store));
             let known = known.find(|store| store.core == machine.core_id);
             match known {
                 Some(store) => store.known = Some(machine),
@@ -350,37 +406,17 @@ impl App {
         };
         link.speak(self.words);
         self.hub.last += 1;
-        let mut composer = Composer::default();
+        let seat = Seat(self.hub.last);
         let own = far::folder(&self.folder, &machine.core_id);
-        composer.drafts = own.as_deref().map_or_else(Drafts::default, Drafts::new);
-        standing::recall(&link, &self.folder, (Seat(self.hub.last), &machine.core_id), &composer.drafts);
-        let store = Store {
-            core: machine.core_id.clone(),
-            machine: machine.name.clone(),
-            os: machine.os.clone().unwrap_or_default(),
-            afar: true,
-            known: Some(machine),
-            shells: link.shells.clone(),
-            typed: self.store.typed.clone(),
-            materials: self.desk.glass.offers(),
-            ..Store::default()
-        };
-        self.hub.sides.push(Side {
-            seat: Seat(self.hub.last),
-            link,
-            store,
-            composer,
-            panel: Panel::default(),
-            drawer: Drawer::default(),
-            pages: Pages::default(),
-            sheet: None,
-            early: Vec::new(),
-            cut: Vec::new(),
-            stays: HashSet::new(),
-            looks: Looks::default(),
-            known: Known::default(),
-        });
-        Some(Seat(self.hub.last))
+        let drafts = own.as_deref().map_or_else(Drafts::default, Drafts::new);
+        standing::recall(&link, &self.folder, (seat, &machine.core_id), &drafts);
+        let mut has = self.blank(&link, drafts);
+        has.store.core.clone_from(&machine.core_id);
+        has.store.machine.clone_from(&machine.name);
+        has.store.os = machine.os.clone().unwrap_or_default();
+        has.store.known = Some(machine);
+        self.hub.sides.push(Side { seat, link, has });
+        Some(seat)
     }
 
     /// Puts another machine in front, with nothing of it on screen yet.
@@ -425,8 +461,8 @@ impl App {
         let elsewhere = |thread| {
             let has = |store: &Store| store.thread(thread).is_some();
             // One that is away is still gone to when nobody else has it: the window says so, and opens it once it is back.
-            let others = self.hub.sides.iter().filter(|side| has(&side.store));
-            if has(&self.store) { None } else { others.min_by_key(|side| !side.store.connected) }
+            let others = self.hub.sides.iter().filter(|side| has(&side.has.store));
+            if has(&self.store) { None } else { others.min_by_key(|side| !side.has.store.connected) }
         };
         to.thread().and_then(elsewhere).map_or(self.hub.seat, |side| side.seat)
     }
