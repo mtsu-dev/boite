@@ -28,7 +28,7 @@ use crate::{
     tool,
 };
 use api::{MessageId, ThreadId, TurnId, threads::Phase};
-use egui::{Context, EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Context, Event, EventFilter, Id, Key, Pos2, Rect, Role::Label, Sense, Ui, WidgetInfo, pos2, vec2};
 use finger::Finger;
 use marks::{Marks, Spots};
 use place::{Place, arrange};
@@ -333,13 +333,23 @@ impl Timeline {
         self.forget(open, &seen);
         self.bar(ui, view, open, &seen);
         self.jump(ui, set, view, open);
-        if left - view.left() > WIDE
-            && let Some(prompt) = self.rail.show(ui, set, view, open, self.reads(open), orders)
-        {
-            self.place = Place::At(prompt, 0.0);
-        }
         if moved != 0.0 {
             self.retry();
+            // Whoever goes elsewhere meanwhile is not taken there. The end of an earlier turn of the wheel is no such move.
+            let is_hand =
+                |event: &Event| matches!(event, Event::MouseWheel { .. } | Event::Key { .. } | Event::Touch { .. });
+            if ui.input(|input| input.events.iter().any(is_hand)) {
+                self.goal = None;
+            }
+        }
+        let given = store.thread(open.thread).is_some_and(|thread| thread.parent_thread_id.is_some());
+        // A finger pulls that edge of a phone to go back.
+        if left - view.left() > WIDE
+            && !phone::is_on(ui.ctx())
+            && let Some(prompt) = self.rail.show(ui, set, view, open, (self.reads(open, &seen), self.goal, given))
+        {
+            self.goal = Some(prompt);
+            ui.ctx().request_repaint();
         }
         if seen.first().is_some_and(|(first, _)| self.shapes.1.is_near(*first, NEAR)) || self.lacks(open) {
             self.further(open, orders);
@@ -489,8 +499,8 @@ impl Timeline {
     }
 
     /// The item a person reads: the one at the top, or the last one at the end.
-    fn reads(&self, open: &Conversation) -> usize {
-        if self.place == Place::End { open.messages.len() } else { self.first.0 }
+    fn reads(&self, open: &Conversation, seen: &[(usize, f32)]) -> usize {
+        if self.place == Place::End { open.messages.len() } else { place::top(seen) }
     }
 
     /// Whether the head of each card of those at work is in view: what is over the box does not say it again.
@@ -513,7 +523,7 @@ impl Timeline {
         let (page, pushed) = (view.height() - 60.0, std::mem::take(&mut self.pushed) + pulled);
         let held = if ui.memory(|memory| memory.has_focus(landing())) { STEP } else { 0.0 };
         if held > 0.0 && ui.input(|input| input.key_pressed(Key::Home)) {
-            self.place = Place::At(0, 0.0);
+            (self.place, self.goal) = (Place::At(0, 0.0), None);
         }
         if held > 0.0 && ui.input(|input| input.key_pressed(Key::End)) {
             self.go_to_end();

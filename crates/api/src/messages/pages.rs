@@ -21,6 +21,19 @@ pub struct ListParams {
     pub light: Light,
 }
 
+/// The start of all that a person said in a conversation, oldest first, for whoever has only a page of it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PromptsAnswer {
+    pub prompts: Vec<Prompt>,
+}
+
+/// The start of what a message says, on one line. One that is only files says nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prompt {
+    pub id: MessageId,
+    pub text: String,
+}
+
 /// A run of messages, oldest first. `before` and `after` name where the pages next to it start: `null` at an end, and
 /// `before` in a page that was asked for `after` a message.
 #[derive(Clone, Debug, Serialize, Deserialize)]

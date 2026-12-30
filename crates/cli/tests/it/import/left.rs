@@ -10,6 +10,7 @@ use crate::core::{Core, Folder, soon};
 use api::{
     Empty,
     logs::{Summarize, SummaryParams},
+    messages::Prompts,
     mochis,
     threads::{AboutParams, Stats, ThreadParams},
     trash, usage,
@@ -108,5 +109,7 @@ async fn a_compaction_of_long_ago_is_no_prompt() {
     all_here(&folder).await;
     assert_eq!(core.messages(thread).await.len(), 2);
     assert_eq!(core.call::<Stats>(ThreadParams { thread_id: thread }).await.prompts, 1);
+    let written = core.call::<Prompts>(ThreadParams { thread_id: thread }).await.prompts;
+    assert_eq!(written.iter().map(|prompt| prompt.text.as_str()).collect::<Vec<_>>(), ["hello"]);
     core.stop().await;
 }

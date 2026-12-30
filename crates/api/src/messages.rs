@@ -21,6 +21,7 @@ use crate::{
     secrets::{CardStatus, Lifetime},
     settings::Language,
     steps::Deed,
+    threads::ThreadParams,
     windows,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -340,6 +341,8 @@ pub enum Trigger {
 methods! {
     /// Messages of a conversation, older or newer than one of them.
     List = "messages.list" (ListParams) -> Page, DEVICE;
+    /// The start of all that a person said in a conversation.
+    Prompts = "messages.prompts" (ThreadParams) -> PromptsAnswer, DEVICE;
     /// A whole tool call, for a card whose page copy was light.
     ToolPart = "messages.toolPart" (ToolParams) -> ToolAnswer, DEVICE;
     ToolOutput = "messages.toolOutput" (ToolParams) -> ToolOutputAnswer, DEVICE;

@@ -108,6 +108,8 @@ impl App {
         let is_late = self.store.open.as_ref().is_some_and(|known| known.thread == open.thread);
         if self.shown == Shown::Thread(open.thread) && !is_late {
             open.shapes = pictures::sizes(ctx);
+            // Nobody says what the other prompts are.
+            open.prompts = (!self.store.connected).then(Vec::new);
             self.store.open(*open);
             self.timeline.reopened();
         }
