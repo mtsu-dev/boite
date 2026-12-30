@@ -387,7 +387,9 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   (under `.boite/worktrees`) or One shared folder.
 - Show worktrees lists the worktrees still on disk; Remove deletes the folder
   and its branch, and Remove the clean ones clears those with nothing to lose.
-  Cleanup, on the same page, sets what Boite deletes by itself (below).
+  Remove refuses when another worktree or git repository sits inside that
+  folder, even after you confirm. Cleanup, on the same page, sets what Boite
+  deletes by itself (below).
 - When a worktree's folder is deleted by hand or by a script while its branch
   stays, the next message to its conversation, yours or one Boite sends,
   checks the branch out there again with all its commits. Changes that were never committed are gone with
@@ -529,7 +531,7 @@ prevents the next iteration. On a phone, press and hold the row for its menu.
 ## Done, archived and deleted
 
 - Mark done moves a conversation to the Done group; its toast says the day the
-  conversation will be deleted (Settings, General, Delete done conversations after).
+  conversation will be deleted (Settings, General, Keep conversations).
   Archive keeps it in the Archived list to pick up later; the toast offers Undo,
   or press Ctrl+Z. If you archive several conversations in a row, Undo
   restores them together, even across machines.
@@ -551,21 +553,17 @@ prevents the next iteration. On a phone, press and hold the row for its menu.
   The row shows when each conversation was put away. To reveal Restore on
   desktop, point to the row or focus it with the keyboard. Restore is visible
   on touch screens.
-- Delete done conversations after (days) defaults to 3. Manual archives are kept.
+- A done conversation is deleted after 30 days, or never: [Conversation storage](#conversation-storage)
+  is where you choose. Manual archives are kept.
 - Delete tells you how long you have to restore the conversation and where
-  to find it. By default, you have 30 days. Choose Archive in the same dialog to put a current
+  to find it. Choose Archive in the same dialog to put a current
   conversation aside. Its toast offers Undo for a few seconds.
-- The owner can restore a deleted conversation from Show deleted conversations
-  for the number of days set in Keep deleted conversations for. Find both under
-  Settings, General on desktop and Settings, General, Archived conversations on
-  a phone. Pick a machine in Archived conversations to change its retention settings.
+- The owner can restore a deleted conversation from Show deleted conversations,
+  under Settings, General on desktop and Settings, General, Archived
+  conversations on a phone. Each says when it is erased, if it ever is.
   On a paired phone, use Undo in the confirmation toast immediately after
   deleting a conversation; later, restore it from the machine the dialog and
   the toast name.
-- Once a mode is picked in Conversation storage, it replaces Keep deleted
-  conversations for. The dialog distinguishes the end of restoration from
-  permanent erasure. With a zero-day storage rule, you can undo the deletion
-  until the next cleanup runs. See [Conversation storage](#conversation-storage).
 - Archive project takes a project out of the list. Its conversations keep running,
   and a new conversation in it, or adding its folder again, brings it back. Remove from Boite stops its conversations
   and hides the project. Add the same folder again to recover its history and
@@ -609,40 +607,23 @@ logo, pick Refresh icon in Manage project.
 
 ## Conversation storage
 
-To see how a preset would affect your files, open Settings, General,
-Conversation storage and choose Compare. [Compacting the context](context.md#compact-the-conversation)
-changes what the agent reads during a task. Storage presets control what
-Boite keeps on disk.
+One choice decides how long a machine keeps your conversations: Keep
+conversations, under Settings, General (Settings, General, Archived
+conversations on a phone).
 
-Agents write a lot to disk as they work. Conversation storage, under
-Settings, General (Settings, General, Archived conversations on a phone), decides
-what the machine keeps as a conversation ages. Nothing changes until you pick
-a mode and press Apply.
+| Choice | What it does |
+| --- | --- |
+| Persistent data | What was said is never erased by itself. A deleted conversation can be restored at any time. |
+| 30 days | A done conversation is deleted after 30 days, can be restored for 30 more, then is erased. |
 
-| Mode | A deleted conversation | An open conversation |
-| --- | --- | --- |
-| Delete | compacted at once, erased after 7 days | kept whole |
-| Classic | compacted after 7 days and kept, its images erased after 30 days | kept whole |
-| Storage | compacted after 30 days and kept with its images | compacted after 30 days without activity |
-| Custom | you set each delay | you set each delay |
-
-- Compacted means smaller, not summarized: every message, the agent's
-  reasoning, every tool call with its output, every image and every error stay.
-  The agent's own files of the conversation are compressed.
-- A deleted conversation restores until it is compacted. After that it has
-  left the app and stays readable for audits, by you and by your agents.
-- An open conversation that was compacted still shows whole. Replying to it
-  starts a fresh agent session from what the app shows.
-- Usage and costs are kept in every mode, even for an erased conversation.
-- Pick a mode to see what it would free on this machine before applying it.
-  Compare shows the four modes side by side; Custom opens it so you can type
-  each delay, and an empty field means never.
-- Sessions no conversation uses are listed under the modes once one is
-  applied. Compact them compacts those inactive for at least seven days and
-  keeps them for audits; nothing erases them.
-- Compact sessions no conversation uses, off by default, does the same by
-  itself once a day, and also takes the ones in `~/.claude` and `~/.codex`,
-  where the agents you run in a terminal keep theirs. Once compacted, a session
-  can no longer be resumed from a terminal or imported. The line says what it
-  would free today before you turn it on. A session that a program has open, or
-  that a Claude Code still waits in, stays as it is.
+- With either, a conversation you did not mark done stays, and so does one you
+  archived by hand.
+- When you go from Persistent data to 30 days, nothing is erased for the next
+  30 days, however old it is. Go back within that time and you lose nothing.
+- Usage and costs are kept in both, even for an erased conversation.
+- Your agents find and read what is kept, done and archived conversations
+  included.
+- If you had set delays or a mode before this choice existed, Boite picks the
+  one that erases nothing sooner than you had asked for.
+- [Compacting the context](context.md#compact-the-conversation) is something
+  else: it changes what the agent reads during a task.

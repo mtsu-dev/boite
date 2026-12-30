@@ -3,19 +3,18 @@
 use super::{CHECKOUT, removal::SAVED};
 use crate::{
     error::{Result, refuse},
+    files,
     git::{Git, records},
 };
 use host::task::spawn_blocking;
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     fs::{self, Metadata},
     io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
-
-/// More files than this in what git ignores are not searched for another repository.
-const SEARCHED: usize = 200_000;
 
 /// Empties a worktree that was moved aside down to what ties it to the repository, if git has all that is in it.
 pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, began: bool) -> Result<()> {
@@ -36,16 +35,14 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
     if let Some(last) = lost(git, &folder).await? {
         refuse!("the repository no longer has {last}: this may be its last copy");
     }
+    let staged = staged(git).await?;
     let tracked = git.run(["ls-files", "-z"]).await?;
     let fuller = fuller(git, &folder, &tracked).await?;
     let tracked: Vec<_> = records(&tracked).map(|name| String::from_utf8_lossy(name).into_owned()).collect();
     spawn_blocking(move || {
-        let mut room = SEARCHED;
-        for name in &left.ignored {
-            if let Some(found) = repository_in(&folder.join(name), &mut room)? {
-                let found = found.strip_prefix(&folder).unwrap_or(&found).display();
-                refuse!("the ignored folder {name} holds a git repository ({found})");
-            }
+        if let Some(found) = repository_among(&folder, &left.ignored, &staged)? {
+            let found = found.strip_prefix(&folder).unwrap_or(&found).display();
+            refuse!("what git ignores in it holds a git repository ({found})");
         }
         for name in &left.ignored {
             drop_all(&folder.join(name))?;
@@ -139,23 +136,73 @@ fn drop_all(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Another repository in a folder that git ignores: that is somebody's work.
-fn repository_in(folder: &Path, room: &mut usize) -> Result<Option<PathBuf>> {
+/// Whether `folder` is a git repository (`.git` entry, or when `bare` is true, a bare repository with `HEAD`,
+/// `objects/`, and `refs/`). Never follows symbolic links.
+pub(super) fn is_repository(folder: &Path, bare: bool) -> bool {
+    if fs::symlink_metadata(folder.join(".git")).is_ok() {
+        return true;
+    }
+    bare && fs::symlink_metadata(folder.join("HEAD")).is_ok_and(|found| found.is_file())
+        && fs::symlink_metadata(folder.join("objects")).is_ok_and(|found| found.is_dir())
+        && fs::symlink_metadata(folder.join("refs")).is_ok_and(|found| found.is_dir())
+}
+
+/// Another repository in what git ignores or leaves untracked, or around it: git can name the files of a bare one one by
+/// one, as `mirror.git/HEAD`. That is somebody's work.
+pub(super) fn repository_among<'a>(
+    root: &Path,
+    names: impl IntoIterator<Item = &'a PathBuf>,
+    staged: &Staged,
+) -> Result<Option<PathBuf>> {
+    let mut known = HashSet::new();
+    for name in names {
+        let name = files::plain(name);
+        for dir in name.ancestors().skip(1).take_while(|dir| !dir.as_os_str().is_empty()) {
+            if !known.insert(dir.to_path_buf()) {
+                break;
+            }
+            let path = files::plain(&root.join(dir));
+            if is_repository(&path, !staged.tracks_bare(dir)) {
+                return Ok(Some(path));
+            }
+        }
+        if let Some(found) = repository_in(&files::plain(&root.join(name)))? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// It looks at all there is, as the removal that follows does.
+pub(super) fn repository_in(folder: &Path) -> Result<Option<PathBuf>> {
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
         if !fs::symlink_metadata(&folder).is_ok_and(|found| found.is_dir()) {
             continue;
         }
-        for entry in fs::read_dir(&folder)? {
-            let entry = entry?;
-            let Some(left) = room.checked_sub(1) else {
-                refuse!("its ignored files are too many to check for a repository inside them (over {SEARCHED})");
+        if is_repository(&folder, true) {
+            return Ok(Some(folder));
+        }
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => refuse!("cannot check {} for another repository: {error}", folder.display()),
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => refuse!("cannot check {} for another repository: {error}", folder.display()),
             };
-            *room = left;
-            if entry.file_name() == ".git" {
-                return Ok(Some(entry.path()));
+            if is_git_marker(&entry.file_name()) {
+                return Ok(Some(folder));
             }
-            if entry.file_type()?.is_dir() && entry.file_name() != "node_modules" {
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => refuse!("cannot check {} for another repository: {error}", entry.path().display()),
+            };
+            if kind.is_dir() {
                 folders.push(entry.path());
             }
         }
@@ -163,13 +210,67 @@ fn repository_in(folder: &Path, room: &mut usize) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
+/// Tracked folders, tracked files, and gitlinks (mode `160000`) read from the index.
+pub(super) struct Staged {
+    pub dirs: std::collections::BTreeSet<PathBuf>,
+    pub files: HashSet<PathBuf>,
+    pub gitlinks: Vec<PathBuf>,
+}
+
+impl Staged {
+    /// Whether `dir` already tracks `HEAD`, `objects/...`, and `refs/...` in the outer index (for example, a
+    /// committed bare-repository test fixture).
+    pub fn tracks_bare(&self, dir: &Path) -> bool {
+        self.files.contains(&dir.join("HEAD"))
+            && self.dirs.contains(&dir.join("objects"))
+            && self.dirs.contains(&dir.join("refs"))
+    }
+}
+
+pub(super) async fn staged(git: &Git) -> Result<Staged> {
+    let output = git.run(["ls-files", "--stage", "-z"]).await?;
+    let (mut dirs, mut files, mut gitlinks) = (std::collections::BTreeSet::new(), HashSet::new(), Vec::new());
+    for record in records(&output) {
+        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+        let path = files::plain(&path_from_bytes(&record[tab + 1..]));
+        let mut parent = path.parent();
+        while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
+            if !dirs.insert(dir.to_path_buf()) {
+                break;
+            }
+            parent = dir.parent();
+        }
+        if record.starts_with(b"160000 ") {
+            gitlinks.push(path);
+        } else {
+            files.insert(path);
+        }
+    }
+    Ok(Staged { dirs, files, gitlinks })
+}
+
+fn is_git_marker(name: &OsStr) -> bool {
+    name == ".git" || cfg!(any(windows, target_os = "macos")) && name.eq_ignore_ascii_case(".git")
+}
+
+#[cfg(unix)]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(OsStr::from_bytes(bytes))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
 /// What a worktree has that its commit has not.
 #[derive(Default)]
 pub(super) struct Leftovers {
     /// The two letters of git, and the file.
-    pub changed: Vec<(String, String)>,
-    pub untracked: Vec<String>,
-    pub ignored: Vec<String>,
+    pub changed: Vec<(String, PathBuf)>,
+    pub untracked: Vec<PathBuf>,
+    pub ignored: Vec<PathBuf>,
 }
 
 impl Leftovers {
@@ -178,17 +279,16 @@ impl Leftovers {
         let output = git.run(status).await?;
         let (mut found, mut all) = (Self::default(), records(&output));
         while let Some(record) = all.next() {
-            let record = String::from_utf8_lossy(record);
             let (Some(state), Some(name)) = (record.get(..2), record.get(3..)) else { continue };
             match state {
-                "??" => found.untracked.push(name.into()),
-                "!!" => found.ignored.push(name.into()),
+                b"??" => found.untracked.push(path_from_bytes(name)),
+                b"!!" => found.ignored.push(path_from_bytes(name)),
                 _ => {
                     // The name it had comes next.
-                    if state.contains(['R', 'C']) {
+                    if state.contains(&b'R') || state.contains(&b'C') {
                         all.next();
                     }
-                    found.changed.push((state.into(), name.into()));
+                    found.changed.push((String::from_utf8_lossy(state).into_owned(), path_from_bytes(name)));
                 }
             }
         }

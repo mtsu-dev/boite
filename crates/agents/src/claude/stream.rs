@@ -44,6 +44,7 @@ impl Claude {
             "control_response" => {
                 let response = &line["response"];
                 self.confirms(response, out);
+                self.room_confirmed(response);
                 commands(&response["response"]["commands"], out);
                 if let Some(rows) = response["response"]["models"].as_array() {
                     out.event(Event::Models(models::listed(rows)));
@@ -139,19 +140,25 @@ impl Claude {
             "commands_changed" => commands(&line["commands"], out),
             "background_tasks_changed" => self.runs_beside(&line["tasks"], out),
             "task_notification" => {
+                let id = words(&line["task_id"]);
+                self.task_tools.remove(id);
                 let state = match words(&line["status"]) {
                     "completed" => BackgroundState::Completed,
                     "failed" => BackgroundState::Error,
                     _ => BackgroundState::Cancelled,
                 };
-                out.event(Event::Over { id: words(&line["task_id"]).into(), state });
+                out.event(Event::Over { id: id.into(), state });
             }
             "task_started" => {
                 let (id, call) = (words(&line["task_id"]), string(&line["tool_use_id"]));
+                if let Some(call) = call.as_ref().filter(|_| !id.is_empty()) {
+                    self.task_tools.insert(id.into(), call.clone());
+                }
                 if let Some(task) = self.background.iter_mut().find(|task| task.id == id && task.tool_id != call) {
                     task.tool_id = call;
                     out.event(Event::Background(self.background.clone()));
                 }
+                self.room_listed(line, out);
             }
             _ => {}
         }
@@ -192,10 +199,14 @@ impl Claude {
                 "local_workflow" => BackgroundKind::Workflow,
                 _ => BackgroundKind::Other,
             };
-            let tool_id = known.and_then(|known| known.tool_id.clone());
+            let tool_id = known.and_then(|known| known.tool_id.clone()).or_else(|| self.task_tools.get(&id).cloned());
             Background { kind, description: words(&task["description"]).into(), tool_id, id }
         });
         self.background = tasks.collect();
+        self.task_tools.retain(|id, tool| {
+            self.background.iter().any(|task| task.id == *id)
+                || self.turn.as_ref().is_some_and(|turn| turn.calls.contains_key(tool))
+        });
         out.event(Event::Background(self.background.clone()));
     }
 
@@ -210,6 +221,7 @@ impl Claude {
             return;
         }
         turn.waiting.retain(|waiting| waiting != id);
+        turn.steers.retain(|waiting| waiting != id);
         let added = turn.added.remove(id);
         if turn.swaps && !turn.interrupted && state == "cancelled" {
             // It is told to the one that goes on.
@@ -222,6 +234,8 @@ impl Claude {
         // Stopped before it began: no result comes for that.
         if turn.waiting.is_empty() && !turn.busy {
             self.end(Outcome::Stopped, out);
+        } else {
+            self.ask_room(out);
         }
     }
 

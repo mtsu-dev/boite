@@ -8,7 +8,7 @@ use std::{
     sync::mpsc::{Sender, channel},
 };
 use zbus::{
-    blocking::{Proxy, connection::Builder},
+    blocking::{Connection, Proxy, connection::Builder},
     message::Header,
 };
 
@@ -36,7 +36,14 @@ impl Drop for Bus {
 }
 
 /// What a desktop with icons beside its clock answers. It gives the name on the bus of each one.
-struct Host(Sender<String>);
+pub struct Host(pub Sender<String>);
+
+impl Host {
+    pub fn on(self, bus: &Bus) -> Connection {
+        let host = Builder::address(&*bus.1).unwrap().name("org.kde.StatusNotifierWatcher").unwrap();
+        host.serve_at("/StatusNotifierWatcher", self).unwrap().build().unwrap()
+    }
+}
 
 #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
 impl Host {
@@ -54,8 +61,7 @@ impl Host {
 fn closing_hides_the_window_only_while_an_icon_brings_it_back() {
     let Some(bus) = program().and(Bus::open()) else { return };
     let (tell, registered) = channel();
-    let host = Builder::address(&*bus.1).unwrap().name("org.kde.StatusNotifierWatcher").unwrap();
-    let host = host.serve_at("/StatusNotifierWatcher", Host(tell)).unwrap().build().unwrap();
+    let host = Host(tell).on(&bus);
     let folder = Folder::new("tray");
     std::fs::create_dir(folder.data()).unwrap();
     // As a person chose it in the desktop app that came before.

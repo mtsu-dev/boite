@@ -41,6 +41,39 @@ async fn on_branches<const N: usize>(core: &Core, path: &Path, branches: [&str; 
     made.try_into().unwrap()
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn cleanup_does_not_run_the_signature_program() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let [thread] = on_branches(&core, &path, ["signed"]).await;
+    let cwd = Path::new(&thread.cwd);
+    let first = git(cwd, &["cat-file", "commit", "HEAD"]);
+    let signature = "\ngpgsig -----BEGIN PGP SIGNATURE-----\n test\n -----END PGP SIGNATURE-----\n\n";
+    let signed = first.replacen("\n\n", signature, 1);
+    write(folder.path(), "commit", format!("{signed}\n"));
+    let file = folder.path().join("commit");
+    let id = git(cwd, &["hash-object", "-w", "-t", "commit", file.to_str().unwrap()]);
+    git(cwd, &["update-ref", "HEAD", &id]);
+    git(cwd, &["reset", "--hard", "main"]);
+    let program = folder.path().join("verify");
+    write(folder.path(), "verify", "#!/bin/sh\n: > \"$0.called\"\n");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    git(cwd, &["config", "gpg.program", program.to_str().unwrap()]);
+    git(cwd, &["config", "log.showSignature", "true"]);
+    archive(&core, thread.id).await;
+    long_ago(&folder);
+
+    let item = weighed(&core, true, &thread.cwd).await;
+    assert!(!program.with_extension("called").exists(), "cleanup ran the signature program");
+    assert_eq!(item.action, Action::Remove, "{item:?}");
+    assert_eq!(git(&path, &["for-each-ref", "--format=%(objectname)", "refs/boite/kept/"]), id);
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_pull_request_proves_that_a_branch_is_merged() {
     let folder = Folder::new();
@@ -130,6 +163,36 @@ async fn what_only_a_worktree_has_is_not_lost_with_it() {
     assert_eq!(fs::read_to_string(outside.join("dear.txt")).unwrap(), "mine", "no link is followed");
     let kept = git(&path, &["for-each-ref", "--format=%(objectname)", "refs/boite/kept/"]);
     assert_eq!(kept, lonely, "only the log of the worktree knew it");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_bare_repository_in_what_git_ignores_stays() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".gitignore", "build/\ncache/*/*\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "ignore what is built"]);
+    let core = Core::start(&folder).await;
+    let bare = on_branches(&core, &path, ["whole", "by-its-files"]).await;
+    let mirrors = [("build/mirror.git", &bare[0]), ("cache/mirror.git", &bare[1])].map(|(name, thread)| {
+        let mirror = Path::new(&thread.cwd).join(name);
+        fs::create_dir_all(&mirror).unwrap();
+        git(&mirror, &["init", "--bare", "-q"]);
+        (thread, mirror)
+    });
+    for thread in &bare {
+        archive(&core, thread.id).await;
+    }
+    long_ago(&folder);
+
+    for (thread, mirror) in &mirrors {
+        let item = weighed(&core, true, &thread.cwd).await;
+        assert_eq!(item.action, Action::Keep, "{item:?}");
+        assert!(item.reason.contains("holds a git repository"), "{item:?}");
+        assert!(git(&path, &["worktree", "list"]).contains(&thread.cwd), "{item:?}");
+        assert!(mirror.join("HEAD").exists(), "automatic cleanup deleted {}", mirror.display());
+    }
     core.stop().await;
 }
 

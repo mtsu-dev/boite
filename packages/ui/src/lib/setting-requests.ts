@@ -5,21 +5,21 @@
  * are in `packages/contracts/src/setting-requests.ts`, the core's cards in
  * `packages/core/src/threads/cards.ts`.
  */
-import { COORDINATION_REACH, EXPERIMENT_STAGES, REQUESTABLE_SETTINGS, TRANSCRIPT_MODES, experimentOf, experimentOfSetting, isExperimentId, settingExperimentKey, storageCleanupOf, type StorageCleanup, type AutoCompactMoment, type ExperimentalSetting, type ProviderSummary, type RequestableKey, type RequestableSetting, type SettingAsk, type SettingCardAsk } from '@boite/contracts';
+import { CONVERSATION_STORAGE, COORDINATION_REACH, EXPERIMENT_STAGES, REQUESTABLE_SETTINGS, experimentOf, experimentOfSetting, isExperimentId, settingExperimentKey, storageCleanupOf, type ConversationStorage, type StorageCleanup, type AutoCompactMoment, type ExperimentalSetting, type ProviderSummary, type RequestableKey, type RequestableSetting, type SettingAsk, type SettingCardAsk } from '@boite/contracts';
 import { experimentCopy } from './experiment-copy';
 import { movedTo, settingsDestination, type SettingsTab } from './settings-tabs';
 import { formatLocale } from './i18n.svelte';
 import { fill, strings } from './strings';
 import { formatTokens } from './format';
 
-const UNITS: Partial<Record<RequestableSetting, { unit: string; display: 'short' | 'long' }>> = {
+const UNITS: Partial<Record<string, { unit: string; display: 'short' | 'long' }>> = {
+  threadDoneRetentionDays: { unit: 'day', display: 'long' },
+  threadDeletionRetentionDays: { unit: 'day', display: 'long' },
   agentCpuCapPercent: { unit: 'percent', display: 'short' },
   agentMemoryBudgetPercent: { unit: 'percent', display: 'short' },
   threadMemoryCapMb: { unit: 'megabyte', display: 'short' },
   memoryReserveMb: { unit: 'megabyte', display: 'short' },
   warmProcessMinutes: { unit: 'minute', display: 'short' },
-  threadDoneRetentionDays: { unit: 'day', display: 'long' },
-  threadDeletionRetentionDays: { unit: 'day', display: 'long' },
 };
 
 /**
@@ -47,6 +47,9 @@ function graduated(key: string): { title: string; switched: boolean } | null {
   return null;
 }
 
+/** The name of a setting that `conversationStorage` replaced, for a card asked about one before. */
+const replaced = (key: string): string | undefined => (strings.settingRequest.older as Record<string, string>)[key];
+
 /** What a card about a graduated experiment says instead of offering Apply. */
 export function retiredHint(key: string): string {
   const former = graduated(key);
@@ -68,7 +71,7 @@ export function settingLabel(key: RequestableKey): string {
   const former = graduated(key);
   if (former !== null) return former.title;
   if (experiment !== null) return experimentCopy()[experiment]?.title ?? key;
-  return strings.settingRequest.keys[key as RequestableSetting] ?? key;
+  return strings.settingRequest.keys[key as RequestableSetting] ?? replaced(key) ?? key;
 }
 
 /** What the setting does, as the Settings page explains it; null where the card's name says enough. */
@@ -99,9 +102,7 @@ export function settingHelp(key: RequestableKey): string | null {
     shortAnswers: [effects.shortAnswers, s.shortAnswersHint],
     toolSummaries: [effects.toolSummaries, s.toolSummariesHint],
     titleModel: [s.titleModelHint],
-    threadDoneRetentionDays: [s.archived.doneRetentionHint],
-    threadDeletionRetentionDays: [s.deleted.retentionHint],
-    transcriptStorage: [s.transcripts.help],
+    conversationStorage: CONVERSATION_STORAGE.map(kept => `${s.storage.choices[kept]}: ${s.storage.effects[kept]}`),
     storageCleanup: [worktrees.cleanupHint, worktrees.keepWhenHint, worktrees.idleDaysHint, worktrees.scratchFoldersHint, worktrees.scratchDaysHint, worktrees.scratchKeepHint],
     worktreeStorage: [`${worktrees.storageProject}: ${worktrees.storageProjectHint} .boite/worktrees`, `${worktrees.storageShared}: ${worktrees.storageSharedHint}`, worktrees.storageNewOnly],
     focusGuard: [effects.focusGuard],
@@ -146,20 +147,19 @@ export function settingValueText(key: RequestableKey, value: unknown, providers:
   if (value === null || value === undefined) return words.none;
   if (typeof value === 'boolean') return value ? words.on : words.off;
   if (typeof value === 'number') {
-    const zero = (words.zero as Partial<Record<RequestableKey, string>>)[key];
+    const zero = (words.zero as Record<string, string>)[key];
     if (value === 0 && zero !== undefined) return zero;
-    const unit = UNITS[key as RequestableSetting];
+    const unit = UNITS[key];
     return new Intl.NumberFormat(formatLocale(), unit ? { style: 'unit', unit: unit.unit, unitDisplay: unit.display } : {}).format(value);
   }
   if (key === 'coordinationReach' && typeof value === 'string' && value in strings.agentsAlone.steps) return strings.agentsAlone.steps[value as keyof typeof strings.agentsAlone.steps];
+  if (key === 'conversationStorage' && typeof value === 'string' && value in strings.settings.storage.choices) return strings.settings.storage.choices[value as ConversationStorage];
   if (key === 'agentBotCreation' && typeof value === 'string' && value in strings.agentsAlone.values) return strings.agentsAlone.values[value as keyof typeof strings.agentsAlone.values];
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) return value.length === 0 ? words.none : value.map(String).join(', ');
   const object = value as Record<string, unknown>;
-  if (key === 'transcriptStorage' && typeof object.mode === 'string' && (TRANSCRIPT_MODES as readonly string[]).includes(object.mode)) {
-    const { name } = strings.settings.transcripts.modes[object.mode as keyof typeof strings.settings.transcripts.modes];
-    return object.unlinked === true ? fill(words.storageUnlinked, { mode: name }) : name;
-  }
+  // Of an older card about the files of agents.
+  if (replaced(key) !== undefined && typeof object.mode === 'string') return (words.olderModes as Record<string, string>)[object.mode] ?? object.mode;
   if (key === 'worktreeStorage') {
     const directory = typeof object.directory === 'string' ? object.directory : null;
     return object.mode === 'shared' && directory !== null ? fill(words.worktreeShared, { dir: directory }) : words.worktreeProject;
@@ -226,6 +226,7 @@ export function settingsSectionLabel(section: string, providers: readonly Provid
     conversations: settings.inConversation,
     notifications: settings.notificationsHeading,
     archived: settings.archived.heading,
+    'conversation-storage': settings.storage.heading,
     worktrees: settings.worktrees.heading,
     app: settings.app,
     privacy: strings.telemetry.heading,

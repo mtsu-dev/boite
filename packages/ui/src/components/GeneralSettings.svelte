@@ -5,7 +5,7 @@
   import ShellSettings from './ShellSettings.svelte';
   import TelemetrySettings from './TelemetrySettings.svelte';
   import DeletedThreads from './DeletedThreads.svelte';
-  import TranscriptStorage from './TranscriptStorage.svelte';
+  import ConversationStorageCard from './ConversationStorageCard.svelte';
   import ArchivedThreads from './ArchivedThreads.svelte';
   import SettingsSection from './SettingsSection.svelte';
   import SettingField from './SettingField.svelte';
@@ -72,8 +72,8 @@
     <ArchivedThreads {store} eager={store.settingsSection?.id === 'archived'} />
   {/if}
   {#if parts.has(3)}
+    <ConversationStorageCard {store} />
     <DeletedThreads {store} />
-    <TranscriptStorage {store} />
     <WorktreesCard {store} />
   {/if}
   <!-- The keys agents ask for live under Providers, the windows agents may see under Machines, the browser logins under Browser. -->

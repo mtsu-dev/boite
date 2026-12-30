@@ -131,10 +131,13 @@ named files, or raise the token limit, then write to the conversation.
 1. Press Enter while a turn runs. The message waits above the box with a
    dashed outline.
 2. The agent receives it after its next tool when it supports live input.
-   For Antigravity and other ACP agents without live input, Boite waits for
-   the tools in progress to finish, then starts a new turn in the same
-   conversation. When the current turn needs to finish first, the message
-   goes out at its end.
+   When Claude is waiting on a single long shell command, Boite moves that
+   command to the background after a few seconds so Claude can read your
+   message right away while the command keeps running, and wakes Claude
+   once the command finishes. For Antigravity and other ACP agents without
+   live input, Boite waits for the tools in progress to finish, then starts
+   a new turn in the same conversation. When the current turn needs to
+   finish first, the message goes out at its end.
 3. To change it, press Up in the empty box or click it. The box shows
    Editing a queued message above it; Escape puts the message back in the
    queue unchanged, without stopping the turn.

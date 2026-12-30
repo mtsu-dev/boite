@@ -23,7 +23,7 @@ pub use from_prompt::project;
 pub use new::{as_asked, blank, check, create, open_new};
 pub use place::{Place, erase as erase_folder, sweep, waiting};
 pub use shelf::{shelve, unshelve};
-pub use tidy::{due, forget, hasten, is_leaving, tidy, watch};
+pub use tidy::{due, hasten, is_leaving, tidy, watch};
 pub use update::{hand_over, refuse_accountless, update};
 
 use crate::{
@@ -262,9 +262,10 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let windows = if is_busy(tx, thread)? { windows::waiting(tx, thread)? } else { 0 };
     let waits = questions + permissions + cards > aside.unwrap_or(0) || windows > 0;
     let now = tx.now;
+    let mut old = ThreadStatus::Idle;
     let thread = tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
-        let old = thread.status;
+        old = thread.status;
         if waits {
             thread.status = ThreadStatus::Waiting;
         } else if old == ThreadStatus::Waiting {
@@ -275,6 +276,9 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         }
         turns::stand(thread, waits, now);
     })?;
+    if thread.status != old {
+        turns::review(tx, thread.id);
+    }
     thread.parent_thread_id.map_or(Ok(()), |parent| team::count(tx, parent))
 }
 

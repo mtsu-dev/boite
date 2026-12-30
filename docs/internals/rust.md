@@ -1254,19 +1254,26 @@ signature of the archive makes any of it true (`sign.rs`).
 - `outside.rs` lists what the agents keep on the disk of conversations that no
   Boite holds, and brings one in as if it had been had here. Each agent's crate
   half reads its own files (`agents/src/<agent>/past.rs`), a line at a time.
-- `transcripts/` packs the files of old conversations, then erases them, as the
-  person chose. It looks once a day (`Timer::Pack`) and touches only the files of
-  one conversation at rest. A file leaves once its pack was read back and it did
-  not change since. Whoever has not chosen has no packs: these files go when a
-  deleted conversation is forgotten (`gone.rs`). Either way those of a session
-  that another conversation names stay, with the sessions that only its turns
-  name.
+- How long conversations stay is one choice, `conversationStorage`
+  (`settings/storage.rs`): `persistent` or `thirty-days`. The settings it took
+  the place of (`threadDoneRetentionDays`, `threadDeletionRetentionDays`,
+  `transcriptStorage`) are still answered, with what the choice does, for the
+  apps that read them. Whoever never chose has the choice nearest to those, which
+  erases nothing sooner than they did. The day a machine turns to thirty days is
+  kept (`documents`, `thirty-days`): nothing that was in the trash by then, and
+  no pack, is erased for thirty days after it. The pack of a conversation that an
+  older version took off the journal goes by the choice alone.
+- `transcripts/` erases the packs of conversations deleted long ago, where the
+  choice is thirty days, and packs the files of an open conversation at rest
+  only for whom an older mode did. It looks once a day (`Timer::Pack`). A file
+  leaves once its pack was read back and it did not change since. These files go
+  otherwise when a deleted conversation is forgotten (`gone.rs`). Either way
+  those of a session that another conversation names stay, with the sessions that
+  only its turns name.
 - The person may use the login that an agent has by itself (`~/.claude`,
-  `~/.codex`) in a terminal too. What is beside it goes only by that choice, and
-  only for sessions that a conversation here names: never with a conversation
-  that is forgotten, and as a session that no conversation uses only with
-  `unlinked`, which the person turns on by itself, and while nobody uses it
-  (`used.rs`). A file of an open conversation also stays until nobody wrote to it
+  `~/.codex`) in a terminal too. What is beside it is packed only for sessions
+  that a conversation here names, and never goes with a conversation that is
+  forgotten. A file of an open conversation also stays until nobody wrote to it
   for as long. On a trial beside another Boite nothing of it is touched.
 - A pack is a folder, `packed/<conversation>/`, with the lines as the agent wrote
   them. `about.json` says what it is about and which sessions it has,
@@ -1378,6 +1385,11 @@ The window is a program of its computer (`app/src/desk/`):
 - `bar.rs` draws the bar with its buttons. Closing hides the window only while
   something shows its icon beside the clock (`tray.rs`): on Linux that is asked
   of the desktop over D-Bus, without GTK.
+- Wayland has no request that hides a window, and winit does nothing there.
+  `vendor/winit` is winit with one: it takes the picture off the surface, and to
+  show again it asks the compositor for a place as a new window does
+  (`window/state/presence.rs`). One that starts at sign-in is hidden before its
+  first frame, so nobody sees it come and go.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.
@@ -1388,7 +1400,8 @@ The window is a program of its computer (`app/src/desk/`):
   (`Theme::overlay`). A window that the compositor refused is opaque, and
   `logs/shell.0.ndjson` says why (`shell.window.material`).
 - Whether it starts at sign-in is what the system says, read at each start
-  (`login.rs`).
+  (`login.rs`). Where a desktop of Linux has systemd start it, a drop-in of that
+  service keeps the core when the kernel ends one page of it for its memory.
 - `update/` brings the next release of an installed window, from the same feed
   and with the same key as the shell. The file is checked before anything is
   replaced: its signature, whose key made it, and the version that the key signed

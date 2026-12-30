@@ -134,7 +134,12 @@ impl Old {
         let token = json!(self.setting::<Option<String>>("subscription-proxy-management-token")?);
         let linked = json!(self.setting::<Option<String>>(linked::PROGRAM)?);
 
+        let before = settings::settings(tx)?;
         self.blend(tx, is_first, "settings", settings::DOCUMENT, chosen)?;
+        let turned = self.setting::<Option<Time>>(settings::storage::TURNED)?;
+        self.lay(tx, is_first, settings::storage::TURNED, settings::storage::TURNED, json!(turned))?;
+        let now = settings::settings(tx)?;
+        settings::storage::changed(tx, &before, &now)?;
         self.blend(tx, is_first, "provider-switches", providers::SWITCHES, self.setting("provider-switches")?)?;
         self.lay(tx, is_first, "quota-accounts", limits::OFF, json!(unasked))?;
         self.lay(tx, is_first, "brain", brain::KEPT, json!(folder))?;

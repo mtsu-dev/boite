@@ -47,7 +47,7 @@ export function scheduleThreadDeletionRetention(core: Core, everyMs = 60_000): (
 function expiry(core: Core): number | null {
   if (core.settings.get().transcriptStorage !== undefined) return null;
   const days = core.settings.get().threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS;
-  return days === 0 ? null : Date.now() - days * 86_400_000;
+  return days === 0 || !core.settings.erasesAfter(days) ? null : Date.now() - days * 86_400_000;
 }
 
 function expiredFamilies(core: Core): string[] {

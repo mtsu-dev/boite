@@ -34,6 +34,9 @@ pub struct Prompt {
     /// The message that adds it to a turn, when it did not start one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<i64>,
+    /// Written by a person, rather than a letter from another agent or a notice of the core.
+    #[serde(default)]
+    pub is_user: bool,
 }
 
 /// A file of a prompt, which this machine has at `path`.
