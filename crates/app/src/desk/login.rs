@@ -20,8 +20,10 @@ pub fn set(on: bool) -> io::Result<()> {
 
 /// What an earlier Boite left out when it was told to start by itself.
 #[cfg(target_os = "linux")]
-pub fn keep() -> io::Result<()> {
-    if is_on() { system::stays() } else { Ok(()) }
+pub fn keep() {
+    if is_on() {
+        system::keep();
+    }
 }
 
 #[cfg(windows)]
@@ -104,7 +106,12 @@ mod system {
     /// A desktop may have systemd start it, which ends all of a service when the kernel ends one program of it for its
     /// memory. A heavy page would take the core along, and nothing starts that again.
     #[cfg(target_os = "linux")]
-    const STAYS: &str = "systemd/user/app-com.boite.two@autostart.service.d/boite.conf";
+    const SERVICE: &str = "systemd/user/app-com.boite.two@autostart.service.d";
+    /// Comes before what a person adds there, which counts then.
+    #[cfg(target_os = "linux")]
+    const STAYS: &str = "00-boite.conf";
+    #[cfg(target_os = "linux")]
+    const POLICY: &str = "[Service]\nOOMPolicy=continue\n";
 
     fn home() -> io::Result<PathBuf> {
         env::var_os("HOME").map(PathBuf::from).ok_or_else(|| io::ErrorKind::NotFound.into())
@@ -123,14 +130,26 @@ mod system {
         Ok(settings()?.join("autostart/com.boite.two.desktop"))
     }
 
+    /// Not where there is something for that service: a person may have taken this out of it.
     #[cfg(target_os = "linux")]
-    pub fn stays() -> io::Result<()> {
-        let path = settings()?.join(STAYS);
-        if path.exists() {
-            return Ok(());
+    pub fn keep() {
+        if settings().is_ok_and(|settings| !settings.join(SERVICE).exists()) {
+            stays();
         }
-        fs::create_dir_all(path.parent().ok_or(io::ErrorKind::NotFound)?)?;
-        fs::write(path, "[Service]\nOOMPolicy=continue\n")
+    }
+
+    /// Boite starts without it too, so that it is no failure of the switch.
+    #[cfg(target_os = "linux")]
+    fn stays() {
+        let written = settings().and_then(|settings| {
+            let folder = settings.join(SERVICE);
+            fs::create_dir_all(&folder)?;
+            let file = folder.join(STAYS);
+            if file.exists() { Ok(()) } else { fs::write(file, POLICY) }
+        });
+        if let Err(error) = written {
+            eprintln!("boite: a start at sign-in ends as a whole when the memory runs out: {error}");
+        }
     }
 
     /// What starts it, as each system writes it.
@@ -179,17 +198,19 @@ mod system {
         };
         fs::write(entry, written)?;
         #[cfg(target_os = "linux")]
-        stays()?;
+        stays();
         Ok(())
     }
 
     pub fn remove() -> io::Result<()> {
+        let gone = fs::remove_file(entry()?);
+        // One that a person changed is theirs. Left behind it does nothing, for want of the service.
         #[cfg(target_os = "linux")]
-        gone(&settings()?.join(STAYS))?;
-        gone(&entry()?)
-    }
-
-    fn gone(path: &Path) -> io::Result<()> {
-        fs::remove_file(path).or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
+        if let Ok(folder) = settings().map(|settings| settings.join(SERVICE))
+            && fs::read_to_string(folder.join(STAYS)).is_ok_and(|text| text == POLICY)
+        {
+            let _ = fs::remove_file(folder.join(STAYS)).and_then(|()| fs::remove_dir(folder));
+        }
+        gone.or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
     }
 }

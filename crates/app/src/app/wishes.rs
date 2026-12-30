@@ -41,8 +41,8 @@ impl App {
         thread::spawn(move || {
             tell(Wish::Has { tray: looks && tray::is_there(), login: login::is_on() });
             #[cfg(target_os = "linux")]
-            if looks && let Err(error) = login::keep() {
-                eprintln!("boite: the start at sign-in keeps its limits: {error}");
+            if looks {
+                login::keep();
             }
         });
         let shown = ctx.clone();

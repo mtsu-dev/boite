@@ -171,6 +171,9 @@ pub struct WindowState {
     /// Boite: how far that is.
     presence: Presence,
 
+    /// Boite: whether the compositor surely gives a window that comes back its place.
+    answers: bool,
+
     /// Boite: what the window is for the desktop.
     app_id: Option<String>,
 }
@@ -235,6 +238,9 @@ impl WindowState {
             window,
             visible: true,
             presence: Presence::Bare,
+            // Hyprland up to 0.55 answers a new window alone, and takes a picture without that. To others one is an error,
+            // so that it is known by what it has, and not by a variable that a session may leave to the next.
+            answers: !winit_state.registry_state.globals().any(|global| global.interface.starts_with("hyprland_")),
             app_id: None,
         }
     }

@@ -231,16 +231,36 @@ fn a_start() {
             is(true);
             #[cfg(target_os = "linux")]
             {
-                let unit = ".config/systemd/user/app-com.boite.two@autostart.service.d/boite.conf";
-                let unit = PathBuf::from(env::var_os("HOME").unwrap()).join(unit);
-                // One that was told so by an earlier Boite has it too.
+                let units = PathBuf::from(env::var_os("HOME").unwrap()).join(".config/systemd/user");
+                let folder = units.join("app-com.boite.two@autostart.service.d");
+                let unit = folder.join("00-boite.conf");
+                let has = |it| {
+                    let policy = fs::read_to_string(&unit).is_ok_and(|text| text.contains("OOMPolicy=continue"));
+                    assert_eq!(policy, it);
+                };
+                has(true);
+                // One that was told to start by an earlier Boite has it too.
+                fs::remove_dir_all(&folder).unwrap();
+                login::keep();
+                has(true);
+                // Not again where a person took it out, and what they wrote there is theirs.
                 fs::remove_file(&unit).unwrap();
-                login::keep().unwrap();
-                assert!(fs::read_to_string(&unit).unwrap().contains("OOMPolicy=continue"));
+                login::keep();
+                has(false);
+                fs::write(&unit, "[Service]\n").unwrap();
                 login::set(false).unwrap();
-                assert!(!unit.exists());
-                login::keep().unwrap();
-                assert!(!unit.exists());
+                assert!(unit.exists());
+                fs::remove_file(&unit).unwrap();
+                login::set(true).unwrap();
+                has(true);
+                login::set(false).unwrap();
+                login::keep();
+                assert!(!folder.exists());
+                // Where it cannot be written, the switch does what it says all the same.
+                fs::remove_dir(&units).unwrap();
+                fs::write(&units, "").unwrap();
+                login::set(true).unwrap();
+                is(true);
             }
             login::set(false).unwrap();
             is(false);

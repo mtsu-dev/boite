@@ -103,9 +103,7 @@ impl WindowState {
             }
         }
         window.commit();
-        // Hyprland up to 0.55 answers a new window alone, and takes a picture without that.
-        let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
-        Presence::Back(hyprland.then(|| Instant::now() + ANSWERS))
+        Presence::Back((!self.answers).then(|| Instant::now() + ANSWERS))
     }
 
     pub fn waits_until(&self) -> Option<Instant> {
