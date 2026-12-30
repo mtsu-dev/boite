@@ -80,13 +80,15 @@ pub fn spec(app: &App, size: Size, thread: Option<ThreadId>) -> Result<(Spec, Sh
 /// The same shell, which runs a command before anything is typed. What that draws stays above the first prompt.
 pub fn after(app: &App, size: Size, first: Vec<String>) -> Result<(Spec, Shell)> {
     let (mut spec, shell) = spec(app, size, None)?;
-    // What runs first is no person, and opens no window of the system for want of git.
-    spec.env.extend(host::hushed().map(|(name, value)| (name.into(), value.map(Into::into))));
     match shell.kind {
         ShellKind::Posix => {
             let quoted = |word: &String| format!("'{}'", word.replace('\'', r"'\''"));
             let own: Vec<_> = iter::once(&spec.program).chain(&spec.args).map(quoted).collect();
-            let both = format!("\"$@\"\nexec {}", own.join(" "));
+            // What runs first is no person, and opens no window of the system for want of git. The shell after it may.
+            let (mut both, hushed) = (String::from("\"$@\"\n"), host::hushed());
+            spec.env.extend(hushed.map(|(name, value)| (name.into(), value.map(Into::into))));
+            both.extend(hushed.map(|(name, _)| format!("unset {name}\n")));
+            both.extend(["exec ", &own.join(" ")]);
             spec.args = ["-c".into(), both, "sign-in".into()].into_iter().chain(first).collect();
             spec.program = "/bin/sh".into();
         }
