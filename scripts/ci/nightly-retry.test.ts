@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { confirmRerun, decide, DRY_RUN_TITLE, failedStepLog, INFRA_PATTERNS, type Job, MAX_ATTEMPTS, missingArtifacts, nowServed, type Step } from './nightly-retry.ts';
+import { confirmRerun, decide, DRY_RUN_TITLE, failedStepLog, INFRA_PATTERNS, type Job, MAX_ATTEMPTS, missingArtifacts, nowServed, SPARE, type Step } from './nightly-retry.ts';
 
 // Desktop / macOS x64 as the API returned it for run 42806494714 (job
 // 129797415964, 2026-11-10): no runner picked it up, GitHub ended it
@@ -80,6 +80,11 @@ test('a job a dependency registry rate limited is rerun', () => {
 test('one real step failure among them stops the rerun and names that job', () => {
   expect(decide({ ...first, jobs: [notAcquired, realFailure, maven429] }))
     .toMatchObject({ rerun: false, reason: expect.stringContaining('Desktop / Windows x64') });
+});
+
+test('the application on trial, which a nightly goes out without, neither stops a rerun nor asks for one', () => {
+  for (const name of ['Window on Android', 'Window on Android / The window on Android']) expect(SPARE.test(name), name).toBe(true);
+  for (const { name } of [notAcquired, maven429, realFailure, { name: 'Window page / Build the page' }]) expect(SPARE.test(name), name).toBe(false);
 });
 
 test('a 429 that is not a dependency download is a real failure', () => {
