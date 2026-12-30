@@ -14,14 +14,18 @@ use api::speech::{Backend, Config, Install, InstallParams, Model, Status, Tier, 
 use egui::{Key, Rect, Role, Stroke, UiBuilder, WidgetInfo, pos2, vec2};
 
 pub const ABOUT: Text = Text(
-    "Cohere Nano makes the fewest mistakes and is as fast as Parakeet. Parakeet detects the language and knows more of the European ones. Nemotron writes the text while you speak. Whistle is the smallest download. Cohere Transcribe and Whisper remain under Advanced for compatibility.",
-    "Cohere Nano fait le moins d'erreurs et va aussi vite que Parakeet. Parakeet détecte la langue et connaît plus de langues européennes. Nemotron écrit le texte pendant que vous parlez. Whistle est le plus petit téléchargement. Cohere Transcribe et Whisper restent dans Avancé pour la compatibilité.",
+    "Cohere Nano makes the fewest mistakes and is as fast as Parakeet. Parakeet detects the language and knows more of the European ones. Nemotron writes the text while you speak. TinyASR is the smallest download. Cohere Transcribe, Whistle and Whisper remain under Advanced for compatibility.",
+    "Cohere Nano fait le moins d'erreurs et va aussi vite que Parakeet. Parakeet détecte la langue et connaît plus de langues européennes. Nemotron écrit le texte pendant que vous parlez. TinyASR est le plus petit téléchargement. Cohere Transcribe, Whistle et Whisper restent dans Avancé pour la compatibilité.",
 );
 const FAST: Text = Text("Small download", "Petit téléchargement");
 const BALANCED: Text = Text("Fast and accurate", "Rapide et précis");
 const ACCURATE: Text = Text("Most accurate", "Le plus précis");
 const LIVE: Text = Text("Live text", "Texte en direct");
 const STREAMING: Text = Text("Live transcription", "Transcription en direct");
+const TINYASR: Text = Text(
+    "English, Spanish, Italian, Portuguese, French and German, detected",
+    "Anglais, espagnol, italien, portugais, français et allemand, détectés",
+);
 const WHISTLE: Text = Text(
     "English, French, German, Spanish, Italian, Dutch and Polish",
     "Anglais, français, allemand, espagnol, italien, néerlandais et polonais",
@@ -78,6 +82,7 @@ pub fn about(words: &Words, model: &Model) -> String {
         Tier::Live => LIVE,
     });
     let knows = model.backend.and_then(|backend| match backend {
+        Backend::Tinyasr => Some(TINYASR),
         Backend::Whistle => Some(WHISTLE),
         Backend::Parakeet => Some(PARAKEET),
         Backend::Cohere => Some(COHERE),

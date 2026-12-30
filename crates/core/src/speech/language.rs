@@ -1,6 +1,7 @@
 //! The languages: which there are, and which a model knows.
 
 use crate::error::{Error, Result, refuse};
+use api::speech::Backend;
 
 /// What has a name in English.
 const KNOWN: &str = "\
@@ -12,6 +13,7 @@ const KNOWN: &str = "\
     ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu";
 /// Cohere does not find out what it hears: it is told one of these.
 const COHERE: [&str; 14] = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"];
+const TINYASR: [&str; 6] = ["de", "en", "es", "fr", "it", "pt"];
 const WHISTLE: [&str; 7] = ["en", "de", "fr", "es", "it", "nl", "pl"];
 
 pub fn is_code(language: &str) -> bool {
@@ -27,24 +29,32 @@ pub fn check(language: &str) -> Result<()> {
     Err(Error::Invalid(format!("speech.language: {language} {why}")))
 }
 
-/// Why Cohere cannot write in the language somebody chose.
-pub fn trouble(chosen: &str) -> Option<String> {
-    (!chosen.is_empty() && !COHERE.contains(&chosen)).then(|| {
+/// Why a model that knows few languages cannot write in the one somebody chose.
+pub fn trouble(backend: Option<Backend>, chosen: &str) -> Option<String> {
+    let (name, known): (_, &[&str]) = match backend? {
+        Backend::Cohere => ("Cohere", &COHERE),
+        Backend::Tinyasr => ("TinyASR", &TINYASR),
+        _ => return None,
+    };
+    (!chosen.is_empty() && !known.contains(&chosen)).then(|| {
         format!(
-            "Cohere does not transcribe \"{chosen}\"; it knows {}. Take Parakeet v3 or another language in \
-             the Voice settings.",
-            COHERE.join(", ")
+            "{name} does not transcribe \"{chosen}\"; it knows {}. Take another model or another language in the \
+             Voice settings.",
+            known.join(", ")
         )
     })
 }
 
+/// Refuses the same.
+pub fn check_for(backend: Option<Backend>, chosen: &str) -> Result<()> {
+    trouble(backend, chosen).map_or(Ok(()), |why| Err(Error::Refused(why)))
+}
+
 /// What Cohere is told: what was chosen, else what the interface speaks.
 pub fn for_cohere<'a>(chosen: &'a str, interface: Option<&'a str>) -> Result<&'a str> {
-    match trouble(chosen) {
-        Some(why) => Err(Error::Refused(why)),
-        None if chosen.is_empty() => Ok(interface.filter(|language| COHERE.contains(language)).unwrap_or("en")),
-        None => Ok(chosen),
-    }
+    check_for(Some(Backend::Cohere), chosen)?;
+    let known = interface.filter(|language| COHERE.contains(language));
+    Ok(if chosen.is_empty() { known.unwrap_or("en") } else { chosen })
 }
 
 /// What Whistle is told, if anything.
@@ -77,5 +87,6 @@ mod tests {
         assert_eq!((for_whisper("", None), for_whistle("", Some("ja")).unwrap()), ("auto", None));
         assert_eq!(for_cohere("", Some("ru")).unwrap(), "en");
         assert!(for_whistle("ja", None).is_err() && for_cohere("ru", None).is_err());
+        assert!(check_for(Some(Backend::Tinyasr), "nl").is_err() && check_for(Some(Backend::Tinyasr), "").is_ok());
     }
 }

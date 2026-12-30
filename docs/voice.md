@@ -34,7 +34,7 @@ play it. The new model gets a file reference without a transcript.
 1. Open Settings, Voice on the machine that hosts the conversation. The line
    at the top says whether dictation works now.
 2. Press Set up dictation. Boite downloads the local engine and its model in
-   one click. New setups use Local with Cohere Nano, or Whistle on Windows
+   one click. New setups use Local with Cohere Nano, or TinyASR on Windows
    ARM64.
 3. To use an API instead, pick API under Engine, choose Groq or OpenRouter,
    paste your key and press Save keys. Boite sends nothing to check a key:
@@ -90,10 +90,10 @@ saved, and removing either key turns it off. Local never falls back to an API.
 | Cohere Nano | 518 MB | The fewest mistakes. 14 languages, French included. About 0.8 GB of memory while in use |
 | Parakeet v3 | 671 MB | As fast, a few more mistakes. Detects 25 European languages. About 1.3 GB of memory |
 | Nemotron 3.5 Streaming | 682 MB | Writes the text while you speak, with more mistakes |
-| Whistle | 17 MB | English, French, German, Spanish, Italian, Dutch and Polish |
+| TinyASR | 70 MB | The smallest and the fastest, with about as many mistakes as Parakeet in French. Detects English, Spanish, Italian, Portuguese, French and German. Often writes nothing for one short word said alone |
 
-Cohere Transcribe (2.9 GB) and Whisper Large v3 Turbo, Base and Small stay
-under Advanced for setups that already use them. To move from Cohere
+Cohere Transcribe (2.9 GB), Whistle and Whisper Large v3 Turbo, Base and Small
+stay under Advanced for setups that already use them. To move from Cohere
 Transcribe to Cohere Nano, pick Cohere Nano in the list, then remove the old
 download.
 

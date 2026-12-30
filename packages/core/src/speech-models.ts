@@ -6,9 +6,9 @@ import { SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, type SpeechCatalogueModel, type Spe
 import { invalidParams } from './errors.ts';
 import { sherpaModel, sherpaRuntime } from './speech-artifacts.ts';
 
-/** What this core downloads. Cohere Nano came with the Rust core, where it took the place of Cohere Transcribe. */
-const CATALOGUE = SPEECH_CATALOGUE.filter(model => model.id !== 'cohere-nano')
-  .map(model => model.id === 'cohere-transcribe' ? { ...model, legacy: false } : model);
+/** What this core downloads. Cohere Nano and TinyASR came with the Rust core, where they took the place of Cohere Transcribe and Whistle. */
+const CATALOGUE = SPEECH_CATALOGUE.filter(model => !['cohere-nano', 'tinyasr'].includes(model.id))
+  .map(model => ['cohere-transcribe', 'whistle'].includes(model.id) ? { ...model, legacy: false } : model);
 const CATALOGUE_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/';
 /** large-v3 at f16 is 3.1 GB; nothing whisper.cpp loads on a CPU is bigger. */
 export const CUSTOM_MAX_BYTES = 4 * 1024 ** 3;

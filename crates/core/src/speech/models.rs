@@ -1,7 +1,7 @@
 //! The models that are on this machine, in the folder of the Boite before this one: those of the [catalogue], and those
 //! somebody added from a link, each with a small file that says where it came from.
 
-use super::catalogue::{CATALOGUE, Entry, Runtime, entry};
+use super::catalogue::{CATALOGUE, Entry, Runtime, can_run, entry};
 use crate::{disk::write_whole, order, token};
 use api::speech::{Backend, Kind, Model};
 use hyper::Uri;
@@ -97,10 +97,11 @@ impl Shelf {
 
     /// Whether all that runs the models of a kind is there.
     pub fn runs(&self, backend: Option<Backend>) -> bool {
-        Runtime::of(backend, OS, ARCH).is_some_and(|runtime| {
+        let has = |runtime: Runtime| {
             let folder = self.runtime(&runtime);
             runtime.files().all(|file| folder.join(file).is_file())
-        })
+        };
+        Runtime::of(backend, OS, ARCH).map_or_else(|| can_run(backend, OS, ARCH), has)
     }
 
     fn note(&self, id: &str) -> PathBuf {
