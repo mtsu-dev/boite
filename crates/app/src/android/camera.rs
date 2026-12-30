@@ -63,7 +63,11 @@ fn is_near(host: &str) -> bool {
         Ok(at) => client::way::is_near(at),
         Err(_) => {
             // A number is an address too, and says nothing of where it is.
-            let is_name = !name.starts_with(|first: char| first.is_ascii_digit());
+            let is_number = name.strip_prefix("0x").map_or_else(
+                || name.bytes().all(|letter| letter.is_ascii_digit()),
+                |hex| hex.bytes().all(|letter| letter.is_ascii_hexdigit()),
+            );
+            let is_name = !is_number;
             is_name && !name.contains('.')
                 || [".local", ".lan", ".home.arpa", ".ts.net"].iter().any(|end| name.ends_with(end))
         }

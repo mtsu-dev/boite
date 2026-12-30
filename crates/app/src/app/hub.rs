@@ -327,8 +327,8 @@ impl App {
             // A phone that is of that machine itself now has taken up what was there.
             if own.as_ref() != Some(&side.store.core) {
                 side.composer.hold_last(&side.link, file);
+                far::forget(&self.folder, &side.store.core);
             }
-            far::forget(&self.folder, &side.store.core);
         }
         for machine in others {
             let mut known = self.hub.sides.iter_mut().map(|side| &mut side.store).chain(once(&mut self.store));

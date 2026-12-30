@@ -129,6 +129,10 @@ impl App {
         if before.is_some() {
             // What was in view is not on this machine, nor is anything in the list.
             self.store.begins_elsewhere();
+            // What the one before did not answer is among what was written for it, and not to be asked here.
+            self.early.clear();
+            self.cut.clear();
+            self.stays.clear();
             self.shown = Shown::Nothing;
             self.sidebar.lists(true);
         }
