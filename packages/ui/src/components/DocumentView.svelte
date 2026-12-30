@@ -20,6 +20,8 @@
     <div class="markdown">
       <Prose text={doc.text} {store} {threadId} />
     </div>
+  {:else if doc.data === ''}
+    <p class="gone">{strings.chat.gone.picture}</p>
   {:else}
     <img
       class="shot"
@@ -41,6 +43,8 @@
     border-radius: var(--radius-sm);
     background: var(--color-surface-2);
   }
+
+  .gone { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
 
   .shot {
     display: block;

@@ -142,6 +142,12 @@ export const strings = {
       docs: '{count} docs'
     },
     documentImage: 'What the tool produced',
+    /** In the place of what a clean-up took from an old conversation. */
+    gone: {
+      picture: 'Boite no longer keeps this picture',
+      file: 'Boite no longer keeps this file',
+      details: 'Boite no longer keeps the details of this step'
+    },
     /** An image the user sent with the prompt, when it came with no name. */
     imagePart: 'Image sent with the prompt',
     /** A picture whose bytes could not be fetched from its machine. */

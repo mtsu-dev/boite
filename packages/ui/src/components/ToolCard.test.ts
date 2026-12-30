@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ToolCard from './ToolCard.svelte';
 import { chatPrefs } from '../lib/chat-prefs.svelte';
+import { strings } from '../lib/strings';
 
 let running: Record<string, unknown> | null = null;
 
@@ -295,4 +296,28 @@ test('short, live, unbroken output or an engine without content-visibility keeps
   expect(textNodes(pre)).toHaveLength(1);
   expect(pre.textContent).toBe(LONG_OUTPUT);
   vi.restoreAllMocks();
+});
+
+test('a call whose details are gone shows what it was given, says so and draws no change from a cut text', () => {
+  running = mount(ToolCard, { target: document.body, props: {
+    name: 'Edit', input: { file_path: 'a.ts', old_string: 'the start of', new_string: 'the start of' }, output: null, status: 'done', gone: 'details',
+    documents: [{ kind: 'diff', path: 'a.ts', oldText: '', newText: '' }, { kind: 'image', mimeType: 'image/png', data: '', alt: null }],
+  } });
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=tool-toggle]').click(); flushSync();
+  expect(query('[data-testid=tool-input]').textContent).toContain('the start of');
+  expect(query('[data-testid=tool-gone]').textContent).toBe(strings.chat.gone.details);
+  for (const absent of ['tool-output', 'tool-document', 'tool-diff-counts']) expect(document.querySelector(`[data-testid=${absent}]`)).toBeNull();
+});
+
+test('a picture that is gone leaves a sentence, never an empty frame', () => {
+  running = mount(ToolCard, { target: document.body, props: {
+    name: 'Screenshot', input: {}, output: 'taken', status: 'done', gone: 'pictures',
+    documents: [{ kind: 'image', mimeType: 'image/png', data: '', alt: null }],
+  } });
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=tool-toggle]').click(); flushSync();
+  expect(query('[data-testid=tool-output]').textContent).toBe('taken');
+  expect(query('[data-testid=tool-document]').textContent).toBe(strings.chat.gone.picture);
+  expect(document.querySelector('[data-testid=tool-document] img')).toBeNull();
 });

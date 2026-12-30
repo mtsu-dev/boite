@@ -68,6 +68,7 @@
     outputDeferred = false,
     inputDeferred = false,
     documentsDeferred = false,
+    gone,
     loadOutput,
     acquireOutput,
     status,
@@ -94,6 +95,8 @@
     inputDeferred?: boolean;
     /** `documents` are stubs naming their kind and path: the body waits for the whole call. */
     documentsDeferred?: boolean;
+    /** What Boite no longer keeps of this call. */
+    gone?: ToolPart['gone'];
     /** Fetches what the page left on the core: output, input and documents. */
     loadOutput?: () => Promise<void>;
     acquireOutput?: () => ToolDisclosure;
@@ -164,6 +167,8 @@
   const ICONS = { command: SquareTerminal, read: FileText, edit: FilePen, write: FilePen, search: Search, fetch: Globe, web: Globe, agent: Bot, other: Wrench };
   let Glyph = $derived(ICONS[family]);
 
+  /** Only its input is left, and the start of each long text in it. */
+  let bare = $derived(gone === 'details');
   type Diff = Extract<ToolDocument, { kind: 'diff' }>;
   /**
    * What a file change did, as a diff: the ones the driver attached, else the
@@ -172,13 +177,14 @@
    * so nothing is inferred from it.
    */
   let diffs = $derived.by<Diff[]>(() => {
+    if (bare) return [];
     const attached = documents.filter((doc): doc is Diff => doc.kind === 'diff');
     // A cut input would spell out a cut change.
     if (attached.length > 0 || streaming || failed || inputDeferred) return attached;
     const change = describeTool(name, input).change;
     return change ? [change] : [];
   });
-  let others = $derived(documents.filter((doc) => doc.kind !== 'diff'));
+  let others = $derived(bare ? [] : documents.filter((doc) => doc.kind !== 'diff'));
   let compact = $derived(!nested && documents.length === 0 && diffs.length === 0);
   let label = $derived(streaming ? liveLabel(part) : compact ? status === 'running' ? liveLabel(part) : runSummary([part]) : line.text);
   let counts = $derived(documentsDeferred ? { added: 0, removed: 0 } : diffs.reduce((sum, doc) => {
@@ -344,9 +350,14 @@
                 </button>
               {/if}
             {/if}
-            <div class="section-label">{strings.chat.toolOutput}</div>
-            {#if !outputDeferred}{@render outputBody()}{/if}
-            {#if documents.length > 0}
+            {#if bare}
+              {#if output}{@render outputBody()}{/if}
+              <p class="gone" data-testid="tool-gone">{strings.chat.gone.details}</p>
+            {:else}
+              <div class="section-label">{strings.chat.toolOutput}</div>
+              {#if !outputDeferred}{@render outputBody()}{/if}
+            {/if}
+            {#if !bare && documents.length > 0}
               <div class="section-label">{strings.chat.toolDocuments}</div>
               <div class="documents">
                 {#each documents as doc, index (index)}
@@ -421,6 +432,8 @@
 
   .line.live { color: var(--color-accent); }
   .error-preview { margin: 0 0 4px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+
+  .gone { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
 
   .ui-chip {
     flex: none;

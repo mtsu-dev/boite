@@ -79,6 +79,9 @@ pub struct Outline {
     pub height: Option<u32>,
     #[serde(default, skip_serializing_if = "none")]
     pub preview: Option<String>,
+    /// Boite no longer has the file.
+    #[serde(default, skip_serializing_if = "none")]
+    pub gone: Option<bool>,
 }
 
 /// What a client sends beside a prompt.

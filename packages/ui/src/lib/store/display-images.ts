@@ -2,6 +2,7 @@ import { DISPLAY_THUMB_MAX, parseGroupRelayUrl, type ArtifactContent, type ChatP
 import { coreHref } from '../endpoint';
 import { strings } from '../strings';
 import type { StoreContext } from './context';
+import { isGone } from './deferred-parts';
 import { desktopShell } from '../shell-platform';
 
 /** Copies kept for a scroll back; past either bound the oldest goes. */
@@ -142,7 +143,10 @@ export class DisplayImages {
     if (!client) throw new Error(strings.connection.unavailable);
     const endpoint = this.ctx.store?.endpointUrl ?? null;
     const ticket = !(desktopShell() && endpoint !== null && parseGroupRelayUrl(endpoint) !== null);
-    const { data, mimeType: type, url } = await client.call('messages.attachment', { ...params, ...(ticket ? { ticket } : {}) });
+    const { data, mimeType: type, url } = await client.call('messages.attachment', { ...params, ...(ticket ? { ticket } : {}) }).catch((error: unknown) => {
+      if (isGone(error)) this.ctx.threads.parts.markGone(params.threadId, params.messageId, params.partIndex);
+      throw error;
+    });
     if (!url) {
       if (!data) throw new Error(mimeType.startsWith('image/') ? strings.chat.imageUnavailable : strings.artifacts.mediaFailed);
       return `data:${type ?? mimeType};base64,${data}`;

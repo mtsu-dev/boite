@@ -23,8 +23,8 @@
    * Changes panel, one click away for whoever can read the repository.
    */
   type Source = { messageId: string; toolId: string };
-  let { store, files, diffs = [], cwd, deferred = [], sources = [], acquireDiff, loadDiffs, inline = false, between, after, beforeAnchor, afterAnchor }: {
-    store: Store; files: TurnFile[]; diffs?: TurnDiff[];
+  let { store, files, diffs = [], gone = [], cwd, deferred = [], sources = [], acquireDiff, loadDiffs, inline = false, between, after, beforeAnchor, afterAnchor }: {
+    store: Store; files: TurnFile[]; diffs?: TurnDiff[]; gone?: string[];
     /** The directory `files` were read against. */ cwd: string;
     deferred?: Source[]; sources?: Source[];
     acquireDiff?: (source: Source) => ToolDisclosure;
@@ -50,8 +50,8 @@
   let showDiff = $derived(diffToggled ?? chatPrefs.expandDiffs);
   /** Folded by default: the count and the lines added and removed say enough until the list is wanted. */
   let open = $state(false);
-  let lines = $derived(turnLineCounts(diffs, cwd));
-  let total = $derived(changeCount(files.length, diffs.length > 0 ? lines.total.added : null, diffs.length > 0 ? lines.total.removed : null));
+  let lines = $derived(turnLineCounts(diffs, cwd, gone));
+  let total = $derived(changeCount(files.length, lines.total?.added ?? null, lines.total?.removed ?? null));
   let repository = $derived(store.openProject?.repository === true);
   let tree = $derived(turnFileTree(files));
   let expanded = $state<Record<string, boolean>>({});
@@ -133,7 +133,7 @@
       <!-- On the tool line the count is the opener: the run's own caret is just before it. -->
       {#if !inline}<ChevronRight size={14} class={open ? 'fold-caret open' : 'fold-caret'} /><span class="ui-label">{strings.chat.turnFiles}</span>{/if}
       <!-- "1 file, +7 −2": the one count of changes (lib/change-count.ts). On the tool line, whose words already count the files, the lines alone when known; the turn's own line counts nothing else. -->
-      <span class="count"><ChangeCount files={inline && !between && !beforeAnchor && diffs.length > 0 ? null : files.length} added={diffs.length > 0 ? lines.total.added : null} removed={diffs.length > 0 ? lines.total.removed : null} testid="turn-lines" /></span>
+      <span class="count"><ChangeCount files={inline && !between && !beforeAnchor && lines.total ? null : files.length} added={lines.total?.added ?? null} removed={lines.total?.removed ?? null} testid="turn-lines" /></span>
     </button>
     {@render between?.()}
     <span class="controls" use:slotBefore={afterAnchor}>
