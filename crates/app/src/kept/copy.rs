@@ -98,11 +98,23 @@ impl Store {
     /// Nothing of a machine shows that turned this one away before it said anything.
     pub fn unstand(&mut self) {
         if self.copied.at.take().is_some() {
-            (self.listed, self.heard) = (false, [false; 3]);
-            (self.projects, self.categories, self.accounts, self.providers) = Default::default();
-            self.threads = Vec::new().into();
-            self.version += 1;
+            self.lists_nothing();
         }
+    }
+
+    /// Nothing of the machine before shows, nor is written down as of this one, once the window is of another.
+    #[cfg(any(test, target_os = "android"))]
+    pub fn begins_elsewhere(&mut self) {
+        self.open = None;
+        self.requests.clear();
+        self.lists_nothing();
+    }
+
+    fn lists_nothing(&mut self) {
+        (self.listed, self.heard) = (false, [false; 3]);
+        (self.projects, self.categories, self.accounts, self.providers) = Default::default();
+        self.threads = Vec::new().into();
+        self.version += 1;
     }
 
     /// Writes down what it has when that changed, seldom, and at once when the machine left.
@@ -161,6 +173,10 @@ mod tests {
         store.connected = true;
         store.stand(read(&folder).unwrap());
         assert!(store.copied.at.is_none());
+        // Another machine that answers has nothing of the one before, until it says what it has.
+        (store.threads, store.listed, store.heard) = (vec![thread("Of the first", false)].into(), true, [true; 3]);
+        store.begins_elsewhere();
+        assert!(store.threads.iter().next().is_none() && !store.is_told() && !store.is_heard());
         forget(&folder);
         assert!(read(&folder).is_none());
         fs::remove_dir_all(folder).unwrap();

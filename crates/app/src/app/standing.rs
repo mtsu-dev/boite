@@ -127,7 +127,8 @@ impl App {
         browser::keep(far::CORE, Some(&self.store.core));
         self.composer.drafts.begins_elsewhere(&own(&self.folder));
         if before.is_some() {
-            // What was in view is not on this machine.
+            // What was in view is not on this machine, nor is anything in the list.
+            self.store.begins_elsewhere();
             self.shown = Shown::Nothing;
             self.sidebar.lists(true);
         }

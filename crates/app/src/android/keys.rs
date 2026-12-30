@@ -75,6 +75,8 @@ struct Field {
     id: Id,
     kind: i32,
     copy: Copy,
+    /// Something was pasted since over a secret, of which egui says nothing but how long it is.
+    stale: bool,
 }
 
 #[derive(Default)]
@@ -234,9 +236,7 @@ fn halves(text: &[char], letters: usize) -> i32 {
 impl Keys {
     /// What is known of a secret is worth nothing once something is pasted there, were the new one as long.
     fn pastes(&mut self) {
-        if let Some(field) = self.field.as_mut().filter(|field| field.kind == SECRET) {
-            field.copy.text.clear();
-        }
+        self.field.iter_mut().for_each(|field| field.stale = field.kind == SECRET);
     }
 
     /// Has the keyboard write in this field, or in none.
@@ -335,9 +335,11 @@ impl Keys {
     fn agrees(&mut self, ctx: &Context, (id, kind): (Id, i32), (mut text, mut held): (Vec<char>, (usize, usize))) {
         let goes = self.goes.take();
         let mut was_word = false;
-        if let Some(Field { copy, .. }) = self.field.as_ref().filter(|field| field.id == id && field.kind == kind) {
+        if let Some(Field { copy, stale, .. }) =
+            self.field.as_ref().filter(|field| field.id == id && field.kind == kind)
+        {
             // What is secret is said as so many points.
-            let same = if kind == SECRET { copy.text.len() == text.len() } else { copy.text == text };
+            let same = if kind == SECRET { !stale && copy.text.len() == text.len() } else { copy.text == text };
             let touched = ctx.input(|input| input.pointer.any_down() || input.pointer.any_released());
             if same && let Some(goes) = goes.filter(|goes| *goes != held && !touched) {
                 put(ctx, id, goes);
@@ -359,7 +361,7 @@ impl Keys {
             held.0 = held.1;
             put(ctx, id, held);
         }
-        self.opens(Some(Field { id, kind, copy: Copy { text, held, word: None } }));
+        self.opens(Some(Field { id, kind, copy: Copy { text, held, word: None }, stale: false }));
     }
 }
 

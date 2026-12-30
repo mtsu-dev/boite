@@ -52,7 +52,7 @@ if [ -z "${KEYSTORE:-}" ]; then
   KEYSTORE=$HOME/.android/debug.keystore KEYSTORE_PASSWORD=android
   mkdir -p "$(dirname "$KEYSTORE")"
   [ -e "$KEYSTORE" ] || keytool -genkeypair -keystore "$KEYSTORE" -storepass android -alias androiddebugkey \
-    -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US' 2> /dev/null
+    -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
 fi
 export KEYSTORE_PASSWORD
 "$tools/apksigner" sign --v4-signing-enabled false --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASSWORD --out "$out" "$work/aligned.apk"
