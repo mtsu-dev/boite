@@ -644,8 +644,9 @@ comes from the agent's structured rate-limit event (`resets::counted` in
 (`resets::after`), else the latest future window at 100 % in a fresh `quotas`
 read of the turn's account (`crates/core/src/limits/room.rs`, or the Douane
 gateway pool when routed through Douane); with none on a first failure, nothing
-is planned. The plan sits in SQLite (`Timer::Retry` and `Thread.retry` in
-`crates/core/src/turns/resume.rs`), so a restart arms it again. The row shows
+is planned. The plan sits in SQLite (`Timer::Retry` in
+`crates/core/src/turns/resume.rs`, `Thread.retry` in
+`crates/api/src/threads/row.rs`), so a restart arms it again. The row shows
 it as `retry` (`kind: 'usage-limit'`, `at`, `resetsAt`, `attempt`, `attempts`)
 with Do not resume.
 
@@ -665,19 +666,21 @@ and is treated as a later reset.) Both the last resumed window and the retry
 count (`Trouble.reset`, `Trouble.limit_tries` in
 `crates/core/src/turns/resume.rs`) are persisted in SQLite so the bound
 survives core restarts; they reset on a successful turn (including one ending on
-a compaction via `limited::cleared`), a new user message (`resume::begun`), or
-an account or model switch (`limited::moved`, `limited::freed`, or a manual
-`turns.resume` on another model).
+a compaction via `limited::cleared`), a new user message (`resume::begun`), an
+account or model switch (`limited::moved`, or a manual `turns.resume` on
+another model), or a manual quota reset (`limited::freed`).
 
 When several conversations wait on a usage limit, `limited::spread` spaces
 their planned resume times at least 5 seconds apart (`STAGGER`), and
 `limited::defer` / `Pace` enforce the same 5 second spacing at fire time (after
 sleep, core restart, `limited::freed`, or an agent update hold) so overdue
-conversations do not all resume in the same pass. While `attempt === 1`, the
-web UI (`packages/ui/src/components/RetryCountdown.svelte`) and native app
-(`crates/app/src/limit.rs`) show the reset wait and quota reset time; for
-post-reset retries (`attempt > 1`), both show the retry countdown and attempt
-count ("Trying again in ..., try N of 4.") without repeating a past reset time.
+conversations do not all resume in the same pass. While `attempt === 1` with a
+known reset time, the web UI (`packages/ui/src/components/RetryCountdown.svelte`)
+and native app (`crates/app/src/limit.rs`) show the reset wait and quota reset
+time (a switch plan with no reset time shows the quota check on the new
+selection instead); for post-reset retries (`attempt > 1`), both show the retry
+countdown and attempt count ("Trying again in ..., try N of 4.") without
+repeating a past reset time.
 
 No initial reset timer is planned when the window had already reset before any
 prior resume for that window, or for a compaction or a letter. A window that
