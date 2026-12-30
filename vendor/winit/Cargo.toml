@@ -4,6 +4,7 @@
 #   event_loop/mod.rs there: the picture is taken off the surface, and to show again the window asks the compositor for
 #   its place as a new one does. After https://github.com/rust-windowing/winit/pull/4590.
 # - src/lib.rs: our checks are not for these sources.
+# - src/platform_impl/linux/common/xkb/keymap.rs: a pointer that the system gives is checked before it is read.
 # Its changelog, examples and tests are left out, with what only those need, which would be in our lockfile.
 
 [package]

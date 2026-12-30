@@ -987,8 +987,9 @@ impl XkbKeymap {
                 &mut keysyms,
             );
 
+            // Boite: read only where there is one.
             if count == 1 {
-                *keysyms
+                keysyms.as_ref().copied().unwrap_or(0)
             } else {
                 0
             }
