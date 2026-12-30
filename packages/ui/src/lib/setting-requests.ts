@@ -12,7 +12,9 @@ import { formatLocale } from './i18n.svelte';
 import { fill, strings } from './strings';
 import { formatTokens } from './format';
 
-const UNITS: Partial<Record<RequestableSetting, { unit: string; display: 'short' | 'long' }>> = {
+const UNITS: Partial<Record<string, { unit: string; display: 'short' | 'long' }>> = {
+  threadDoneRetentionDays: { unit: 'day', display: 'long' },
+  threadDeletionRetentionDays: { unit: 'day', display: 'long' },
   agentCpuCapPercent: { unit: 'percent', display: 'short' },
   agentMemoryBudgetPercent: { unit: 'percent', display: 'short' },
   threadMemoryCapMb: { unit: 'megabyte', display: 'short' },
@@ -45,6 +47,9 @@ function graduated(key: string): { title: string; switched: boolean } | null {
   return null;
 }
 
+/** The name of a setting that `conversationStorage` replaced, for a card asked about one before. */
+const replaced = (key: string): string | undefined => (strings.settingRequest.older as Record<string, string>)[key];
+
 /** What a card about a graduated experiment says instead of offering Apply. */
 export function retiredHint(key: string): string {
   const former = graduated(key);
@@ -66,7 +71,7 @@ export function settingLabel(key: RequestableKey): string {
   const former = graduated(key);
   if (former !== null) return former.title;
   if (experiment !== null) return experimentCopy()[experiment]?.title ?? key;
-  return strings.settingRequest.keys[key as RequestableSetting] ?? key;
+  return strings.settingRequest.keys[key as RequestableSetting] ?? replaced(key) ?? key;
 }
 
 /** What the setting does, as the Settings page explains it; null where the card's name says enough. */
@@ -142,9 +147,9 @@ export function settingValueText(key: RequestableKey, value: unknown, providers:
   if (value === null || value === undefined) return words.none;
   if (typeof value === 'boolean') return value ? words.on : words.off;
   if (typeof value === 'number') {
-    const zero = (words.zero as Partial<Record<RequestableKey, string>>)[key];
+    const zero = (words.zero as Record<string, string>)[key];
     if (value === 0 && zero !== undefined) return zero;
-    const unit = UNITS[key as RequestableSetting];
+    const unit = UNITS[key];
     return new Intl.NumberFormat(formatLocale(), unit ? { style: 'unit', unit: unit.unit, unitDisplay: unit.display } : {}).format(value);
   }
   if (key === 'coordinationReach' && typeof value === 'string' && value in strings.agentsAlone.steps) return strings.agentsAlone.steps[value as keyof typeof strings.agentsAlone.steps];
@@ -153,6 +158,8 @@ export function settingValueText(key: RequestableKey, value: unknown, providers:
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) return value.length === 0 ? words.none : value.map(String).join(', ');
   const object = value as Record<string, unknown>;
+  // Of an older card about the files of agents.
+  if (replaced(key) !== undefined && typeof object.mode === 'string') return (words.olderModes as Record<string, string>)[object.mode] ?? object.mode;
   if (key === 'worktreeStorage') {
     const directory = typeof object.directory === 'string' ? object.directory : null;
     return object.mode === 'shared' && directory !== null ? fill(words.worktreeShared, { dir: directory }) : words.worktreeProject;

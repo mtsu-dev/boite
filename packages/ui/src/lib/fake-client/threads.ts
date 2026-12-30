@@ -117,9 +117,6 @@ function erasedAt(ctx: FakeContext, deletedAt: number): number | null {
 
 /** Like the resident core, expire stopped families from their deletion date. */
 export function purgeDeletedThreads(ctx: FakeContext): void {
-  // A storage mode, once picked, decides what becomes of a deleted conversation; Custom with no delay set keeps this one.
-  const storage = ctx.settings.transcriptStorage;
-  if (storage !== undefined && (storage.mode !== 'custom' || storage.custom !== undefined)) return;
   let changed = false;
   for (const [id, family] of ctx.deletedThreads) {
     const at = erasedAt(ctx, family.deletedAt);

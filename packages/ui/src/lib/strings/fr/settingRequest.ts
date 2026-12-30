@@ -120,7 +120,15 @@ export const fr: Translation = {
       groupBuilds: 'Partager les compilations avec les autres machines du groupe',
       groupBots: "Laisser les mochis des autres machines s'occuper des projets ici",
     },
+    older: {
+      threadDoneRetentionDays: 'Supprimer les conversations terminées après',
+      threadDeletionRetentionDays: 'Purger les conversations supprimées après',
+      transcriptStorage: 'Mode de stockage des conversations',
+    },
+    olderModes: { delete: 'Suppression', classic: 'Classique', storage: 'Stockage', custom: 'Personnalisé' },
     zero: {
+      threadDoneRetentionDays: 'Jamais',
+      threadDeletionRetentionDays: 'Jamais',
       agentCpuCapPercent: 'Sans plafond',
       threadMemoryCapMb: 'Automatique',
       memoryReserveMb: 'Automatique',

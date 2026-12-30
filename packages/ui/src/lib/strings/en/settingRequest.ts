@@ -121,8 +121,17 @@ export const strings = {
       groupBuilds: 'Share builds with the other machines of the group',
       groupBots: 'Let the mochis of the other machines look after projects here',
     },
+    /** The settings that How long conversations stay replaced, on the cards asked about them before. */
+    older: {
+      threadDoneRetentionDays: 'Delete done conversations after',
+      threadDeletionRetentionDays: 'Purge deleted conversations after',
+      transcriptStorage: 'Conversation storage mode',
+    },
+    olderModes: { delete: 'Delete', classic: 'Classic', storage: 'Storage', custom: 'Custom' },
     /** What 0 means for the settings where it is not a number. */
     zero: {
+      threadDoneRetentionDays: 'Never',
+      threadDeletionRetentionDays: 'Never',
       agentCpuCapPercent: 'No cap',
       threadMemoryCapMb: 'Automatic',
       memoryReserveMb: 'Automatic',

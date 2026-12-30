@@ -49,7 +49,14 @@ export class SettingsStore {
 
   /** The user's own choices as saved; a policy that goes away gives them back untouched. */
   stored(): Settings {
-    return withConversationStorage(this.#raw(), this.#isSaved('conversationStorage'));
+    return this.#settled(this.#raw(), this.#isSaved('conversationStorage'));
+  }
+
+  /** Until the choice is made, this core still runs the whole mode somebody picked for the files of agents. */
+  #settled(settings: Settings, isChosen: boolean): Settings {
+    const next = withConversationStorage(settings, isChosen);
+    if (!isChosen && settings.transcriptStorage !== undefined) next.transcriptStorage = settings.transcriptStorage;
+    return next;
   }
 
   #isSaved(key: keyof Settings): boolean {
@@ -167,7 +174,7 @@ export class SettingsStore {
     const checked = keepLaterFavorites(previous, followed ? normalized : keepStoredExperimentalSettings(normalized, this.#core.version));
     // Once the choice is made, an older app that sends the days it replaced changes nothing.
     const merged = mergedStorage(this.#raw(), this.#withoutHeld(saved, checked), this.#isSaved('conversationStorage'));
-    const kept = withConversationStorage(merged.settings, merged.isChosen);
+    const kept = this.#settled(merged.settings, merged.isChosen);
     const next = this.#overlay(kept);
     const written = { ...(merged.isChosen ? kept : merged.settings) };
     for (const key of UNSAVED_DEFAULTS) {

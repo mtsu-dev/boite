@@ -64,8 +64,8 @@ export function withConversationStorage(settings: Settings, isChosen: boolean): 
   const days = conversationStorage === 'persistent' ? 0 : MONTH;
   next.threadDoneRetentionDays = days;
   next.threadDeletionRetentionDays = days;
-  // Until the choice is made, the mode somebody picked for the files of agents goes on as it was.
-  if (isChosen && settings.transcriptStorage !== undefined) {
+  // Of the mode somebody picked for the files of agents, only what it did with those nobody writes to goes on.
+  if (settings.transcriptStorage !== undefined) {
     const { idleCompactDays } = transcriptPolicy(settings.transcriptStorage, days);
     next.transcriptStorage = { mode: 'custom', custom: { idleCompactDays, deletedCompactDays: null, deletedEraseDays: days === 0 ? null : days, imagesEraseDays: null } };
   }
