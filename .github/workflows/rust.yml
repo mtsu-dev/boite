@@ -156,7 +156,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && startsWith(env.PART, '1/') }}
       # The tests that start a real one, against a model of their own, pass over one that is not there.
       - name: The agents the tests know
-        run: npm install --global --no-fund --no-audit $AGENTS
+        run: npm install --global --no-fund --no-audit ${{ env.AGENTS }}
       # Without these, so do the tests of an agent held in (docs/internals/contacts.md) and of a program with a window.
       - name: What the window links, what closes a room, and a screen
         run: |
@@ -227,7 +227,7 @@ jobs:
       # The tests that start a real one, against a model of their own, pass over one that is not there.
       - name: The agents the tests know
         shell: bash
-        run: npm install --global --no-fund --no-audit $AGENTS
+        run: npm install --global --no-fund --no-audit ${{ env.AGENTS }}
       # Windows takes the network of a runner for a public one, where contacts do not meet.
       - name: A private network
         if: runner.os == 'Windows'
