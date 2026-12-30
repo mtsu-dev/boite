@@ -98,7 +98,9 @@ const LEFT = [
   'boite.open-thread', 'boite.open-limits', 'boite.member-seen', 'boite.agent-links.unlinked', 'boite.app-update-nightly-consent',
   'boite.experiments.build', 'boite.experiments.desktop', 'boite.settings-sync', 'boite.settings.v2', 'boite.update-notified.',
   'boite.app-update-channel', 'boite.app-update-moved-to-release', 'boite.phonePlace', 'boite.notifications.phone',
-  'boite.cache-conversations', 'boite:startup-list', 'boite:ready', 'boite:quit-requested', 'boite:plugin-ui:loading'
+  'boite.cache-conversations', 'boite:startup-list', 'boite:ready', 'boite:quit-requested', 'boite:plugin-ui:loading',
+  // Folded is how each begins, and one press unfolds it.
+  'boite.mochis.open'
 ];
 
 test('every key of the interface is a choice or is left on purpose', () => {

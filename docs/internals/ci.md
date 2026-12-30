@@ -915,6 +915,30 @@ debug program of Windows, the desktop jobs the `quick` one of each platform,
 that lies in `BOITE_CORE_KEPT` instead of calling Cargo. A published package, or
 one with a version of its own, never does.
 
+### The Intel Mac
+
+`macos-15-intel` has four processors, and the four files the suite runs at once keep
+them at 99 % (median of three shards, run 52708835972, 2026-12-30). From 2026-12-27 to 30
+four tests failed there on a wait that ran out, each beside a file that drives Chromium.
+
+Three of them wait up to five seconds for a turn of an agent. Over 15 jobs that
+wrote down how long each wait took, those three came closest to that limit: 2 s at the
+median, 3.5 to 4.4 s at most. Another wait of five seconds, for the end of a turn, passed it
+once: the turn ended after 5.4 s, while starting `bun` took 1.3 s instead of 0.02 (run
+52729757871). The condition came late; the core was not stuck. `waitFor` and `client.next`
+therefore allow twice their limit on an Intel Mac, and five seconds more at most (`waitLimit` in
+`packages/core/src/client.ts`). The cap leaves most waits time to say what they waited for. A
+wait nearly as long as its test can still be cut by the test's own limit, which does not say it.
+
+A longer wait does not help where the state is never reached. The fourth test set a quota
+reset four seconds ahead, then ran a turn; when that turn was slow the reset was past and
+nothing was planned (`codex.test.ts`). What a test counts down starts after the step it
+follows.
+
+`BOITE_BROWSER_GPU=off` brought nothing measurable there: six shards with it ran at 0.85 to
+1.13 times the usual length of their tests, 99 shards without it at 0.83 to 1.18 (tenth to
+ninetieth percentile).
+
 ### The Storage Service of Windows runners
 
 Starting 11 to 12 minutes after a hosted Windows runner boots, its Storage

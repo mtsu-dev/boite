@@ -45,7 +45,10 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
             refuse!("what git ignores in it holds a git repository ({found})");
         }
         for name in &left.ignored {
-            drop_all(&folder.join(name))?;
+            // Files of another person of this computer, for one: only they can take them away.
+            if let Err(error) = drop_all(&folder.join(name)) {
+                refuse!("{} cannot be erased: {error}", name.display());
+            }
         }
         for name in &tracked {
             drop_one(&folder, name, since, fuller.contains(name))?;

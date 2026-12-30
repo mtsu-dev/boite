@@ -143,12 +143,19 @@ impl Link {
     async fn begin(&mut self) {
         self.0.stdin.as_mut().unwrap().write_all(b"here").await.unwrap();
         let mut back = [0; 4];
-        timeout(LIMIT, self.0.stdout.as_mut().unwrap().read_exact(&mut back)).await.unwrap().unwrap();
+        let came = timeout(LIMIT, self.0.stdout.as_mut().unwrap().read_exact(&mut back)).await.unwrap();
+        if let Err(error) = came {
+            panic!("{error}: {:?}", self.ends().await);
+        }
         assert_eq!(&back, b"here");
     }
 
-    /// Its code, and the last line of its errors.
     async fn over(mut self) -> (Option<i32>, String) {
+        self.ends().await
+    }
+
+    /// Its code, and the last line of its errors.
+    async fn ends(&mut self) -> (Option<i32>, String) {
         let (mut errors, mut from) = (String::new(), self.0.stderr.take().unwrap());
         timeout(LIMIT, from.read_to_string(&mut errors)).await.unwrap().unwrap();
         let status: ExitStatus = timeout(LIMIT, self.0.wait()).await.unwrap().unwrap();

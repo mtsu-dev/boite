@@ -136,8 +136,10 @@ impl Line<'_> {
         self.sign(mark, ink);
         self.ui.painter().galley(pos2(self.left, self.middle - number.size().y / 2.0), number, ink);
         let said = set.words.pull(badge.number, badge.state, failing);
-        let id = Id::unique(("pull", thread.id));
-        if press(self.ui, id, link.expand(2.0), &said, Look::Link, theme).on_hover_text(&said).clicked() {
+        if press(self.ui, self.id.with("pull"), link.expand(2.0), &said, Look::Link, theme)
+            .on_hover_text(&said)
+            .clicked()
+        {
             orders.push(Order::Visit(badge.url.clone()));
         }
         self.left = link.right() + GAP;

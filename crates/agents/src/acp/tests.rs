@@ -337,10 +337,12 @@ fn a_prompt_makes_way_between_two_calls() {
     assert_eq!(talk.answers(json!({ "stopReason": "end_turn" })).0, [Event::Done(Outcome::Done)], "it was done anyway");
 
     let (mut talk, _) = Talk::answering(&session("hermes", &["acp"]), json!({}), json!({ "sessionId": "s" }));
+    assert!(!talk.codec.may_have_unseen_work());
     let title = "delegate_task: the tests";
     talk.says(json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": title, "status": "completed" }));
     assert_eq!(yields(&mut talk), [] as [Value; 0], "the agents that it started would end with the prompt");
     talk.answers(json!({ "stopReason": "end_turn" }));
+    assert!(talk.codec.may_have_unseen_work(), "delegated work may still run after the turn");
     talk.command(prompt("and now"));
     assert_eq!(yields(&mut talk), [] as [Value; 0], "they work on");
 }

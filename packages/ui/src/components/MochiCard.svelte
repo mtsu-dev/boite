@@ -3,7 +3,7 @@
   import { avatarLit } from '../lib/avatar-lit';
   import { count } from '../lib/format';
   import { longPress } from '../lib/long-press';
-  import type { DeskThread, deskRollup } from '../lib/mochi-desk';
+  import type { DeskThread } from '../lib/mochi-desk';
   import type { MochiEntry, MochiLine } from '../lib/sidebar-mochis';
   import { strings } from '../lib/strings';
   import AgentAvatar from './agents/AgentAvatar.svelte';
@@ -11,7 +11,7 @@
   import Elapsed from './Elapsed.svelte';
   import FailMark from './FailMark.svelte';
   import MochiDeskRows from './MochiDeskRows.svelte';
-  import ProjectRollup from './ProjectRollup.svelte';
+  import MochiStack from './MochiStack.svelte';
 
   /**
    * One card of the sidebar's Mochis category (SidebarMochis.svelte), in the shape of a project card: its head is the
@@ -20,18 +20,17 @@
    * `mochiLine`) under it, whatever its state: what it asks or why it failed comes whole on up to two lines, nothing
    * beside it cutting it; at rest, its next wake's routine, Paused or Idle. The wake's time is kept whole at the right
    * end, the full date under the line once the card has the keyboard. The head opens its conversation; a right click or a long
-   * press gives the menu the parent draws. Under it, the threads the mochi still handles (MochiDeskRows.svelte),
-   * folded as a project's rows fold (`disclosure-fold`) unless the parent unfolds them (`unfolded`): its
-   * conversation or one of those threads is on screen. Folded, the head says their most urgent state beside the name,
-   * as a folded project does (ProjectRollup.svelte); a card without threads is its head alone.
+   * press gives the menu the parent draws. Under it, the threads the mochi still handles, stacked in one line
+   * (MochiStack.svelte) that the user unfolds into their rows (MochiDeskRows.svelte); a card without threads is its
+   * head alone.
    */
-  let { entry, selected, unread, line, label, title, wake = null, pinned = false, desk, unfolded, rollup, dragging, onopen, onmenu, onkeydown, onpointerdown }: {
+  let { entry, selected, unread, line, label, title, wake = null, pinned = false, desk, unfolded, holds, dragging, onopen, onunfold, onmenu, onkeydown, onpointerdown }: {
     entry: MochiEntry;
     /** Its conversation is the one on screen. */
     selected: boolean;
     unread: number;
     line: MochiLine;
-    /** The head's spoken name: name, line, its folded threads' state, unread replies, machine. */
+    /** The head's spoken name: name, line, unread replies, machine. */
     label: string;
     title?: string;
     /** Its next wake: `short` at the head's right end, `full` (the local date, a remote machine's zone with it) under it in focus. */
@@ -39,12 +38,13 @@
     /** The user pinned it: it sits in the category's first zone. */
     pinned?: boolean;
     desk: DeskThread[];
-    /** Its threads show: the one card of the category whose conversation or thread is on screen. */
+    /** The user unfolded its threads. */
     unfolded: boolean;
-    /** Folded, what its threads do (lib/mochi-desk.ts `deskRollup`). */
-    rollup: ReturnType<typeof deskRollup>;
+    /** One of its threads is on screen. */
+    holds: boolean;
     dragging: boolean;
     onopen: () => void;
+    onunfold: () => void;
     onmenu: (event: MouseEvent) => void;
     onkeydown: (event: KeyboardEvent) => void;
     onpointerdown: (event: PointerEvent) => void;
@@ -66,7 +66,6 @@
 
 <li class="mochi-entry card" class:dragging class:selected class:pinned data-rail-id={entry.key} data-testid="sidebar-mochi-card" data-pinned={pinned ? 'true' : undefined}>
   <button type="button" class="ghost mochi-head" aria-current={selected ? 'page' : undefined} aria-haspopup="menu" aria-label={label} {title}
-    aria-expanded={desk.length ? unfolded : undefined} aria-controls={desk.length ? deskId : undefined}
     aria-keyshortcuts="ArrowUp ArrowDown Home End Shift+F10 ContextMenu"
     data-testid="sidebar-mochi" data-kind="bot" data-state={entry.state}
     data-agent-id={entry.bot.row.profile.id}
@@ -82,7 +81,7 @@
       {/if}
     </span>
     <span class="who">
-      <span class="name-line"><span class="name">{name}</span>{#if entry.bot.row.profile.builtin}<BuiltinBadge />{/if}{#if rollup && !unfolded}<ProjectRollup {rollup} />{/if}</span>
+      <span class="name-line"><span class="name">{name}</span>{#if entry.bot.row.profile.builtin}<BuiltinBadge />{/if}</span>
       <span class="live" data-tone={line.tone} data-testid="sidebar-mochi-live" title={line.text}><span class="live-text">{line.text}</span>{#if line.since !== null}<span class="live-time">· <Elapsed startedAt={line.since} finishedAt={null} active /></span>{/if}</span>
       {#if wake}<span class="wake-full" data-testid="sidebar-mochi-wake-full">{wake.full}</span>{/if}
     </span>
@@ -90,6 +89,7 @@
     {#if unread}<span class="unread" data-testid="sidebar-mochi-unread" aria-hidden="true">{unread > 99 ? '99+' : count(unread)}</span>{/if}
   </button>
   {#if desk.length}
+    <MochiStack threads={desk} {name} open={unfolded} lit={holds} controls={deskId} ontoggle={onunfold} />
     <div id={deskId} class="disclosure-fold" class:open={unfolded} inert={!unfolded}><div><MochiDeskRows threads={desk} {name} /></div></div>
   {/if}
 </li>

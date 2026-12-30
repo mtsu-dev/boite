@@ -3,7 +3,7 @@
 use super::{keep, key, note, put, text, try_put, waiting, written};
 use crate::{
     commands::boite,
-    core::{Core, Folder, PIXEL, words},
+    core::{Core, Folder, PIXEL, soon, words},
     providers::describe,
     team::spawn,
 };
@@ -265,7 +265,9 @@ async fn what_waits_does_so_until_the_agent_reads_it() {
     core.allow(asked.id).await;
 
     let ended = core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await.boundary;
-    // Its next call has begun: it was told, and has not read it.
+    // Its next call has begun: it was told, and has not read it. Until the word has left, it can be changed.
+    let word = "SELECT count(*) FROM commands WHERE data ->> '$.Steer.added' < 0";
+    soon("it is told", async || folder.journal().query_row(word, [], |row| row.get::<_, i64>(0)).unwrap() == 0).await;
     let left = core.call::<composer::Get>(input.clone()).await;
     assert_eq!(waiting(&left).0, ["Look here"]);
     assert_eq!(core.said(thread).await.len(), 1, "only the prompt of the turn is said: {ended}");

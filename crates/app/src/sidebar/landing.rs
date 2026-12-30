@@ -1,6 +1,10 @@
 //! Where the keyboard arrives in the list.
 
-use super::{HEAD, Line, Sidebar, parts};
+use super::{
+    HEAD, Line, Sidebar,
+    mochis::{key, stack},
+    parts,
+};
 use crate::{
     app::{Order, Seat, View},
     card,
@@ -8,11 +12,11 @@ use crate::{
     order::{Card, Part},
     row,
 };
-use api::{ProjectId, ThreadId};
+use api::{MochiId, ProjectId, ThreadId};
 use egui::{Context, Event, Id, Rect, Sense, Ui, pos2};
 
 /// What a row keeps clear of at the foot of the list.
-const FOOT: f32 = 42.0;
+pub(super) const FOOT: f32 = 42.0;
 /// How long the list may take to find its place, in seconds.
 const SETTLES: f64 = 1.0;
 
@@ -44,7 +48,10 @@ impl Sidebar {
             return Some(Order::Name(Named::Project(project.id), project.name.clone()));
         }
         let mut threads = view.machines.stores().flat_map(|(_, store)| store.threads.iter());
-        let thread = threads.find(|thread| [row::id(thread.id), row::id(thread.id).with("desk")].contains(&focused))?;
+        let thread = threads.find(|thread| {
+            let id = row::id(thread.id);
+            focused == id || self.mochis.busy().any(|mochi| focused == id.with(mochi))
+        })?;
         Some(Order::Name(Named::Row(thread.id), thread.title.clone()))
     }
 
@@ -56,14 +63,14 @@ impl Sidebar {
 
     /// The conversation on screen when the list has it, else what comes first in the list.
     pub fn land(&mut self, view: &View) -> Option<Id> {
-        let open = view.shown.thread().filter(|open| self.rows(view).contains(&(view.seat, *open)));
+        let open = view.shown.thread().and_then(|open| self.place_of(view, (view.seat, open)));
         let first = self.listing.cards.iter().find(|card| !self.is_shut(card));
         let first = first.and_then(|card| match card.project {
             Some(project) => Some(card::id(project)),
             None => card.rows.first().map(|first| row::id(first.thread)),
         });
         let idle = (!self.listing.idle.is_empty()).then(|| parts::id(Part::Idle));
-        self.goal = open.map(row::id).or(first).or(idle);
+        self.goal = open.or(first).or(idle);
         self.goal
     }
 
@@ -80,11 +87,7 @@ impl Sidebar {
         let (now, acts) = ui.input(|input| (input.time, input.events.iter().any(is_act)));
         match self.comes {
             Comes::Awaited if is_new || !is_same => {
-                let is_listed = self.has_under(open) || self.rows(view).contains(&open);
-                if !is_listed && self.has_no_place(view) {
-                    self.stays.mochis.extend(self.mochis.with(open).min());
-                }
-                if is_listed || self.has_under(open) {
+                if self.place_of(view, open).is_some() {
                     self.comes = Comes::Until(now + SETTLES);
                 }
             }
@@ -92,22 +95,38 @@ impl Sidebar {
             _ => {}
         }
         if matches!(self.comes, Comes::Until(_)) {
-            let row = row::id(open.1);
-            self.goal = self.goal.or(Some(if self.has_under(open) { row.with("desk") } else { row }));
+            self.goal = self.goal.or_else(|| self.place_of(view, open)).or(Some(row::id(open.1)));
         }
     }
 
-    /// Whether the project of what is on screen shows none of its conversations, however long one waits: it is folded, or
-    /// not of this list. A mochi that has it in hand shows it then.
+    /// Where the list has it: a row under a mochi or in its project, else among what a mochi has folded.
+    fn place_of(&self, view: &View, open: (Seat, ThreadId)) -> Option<Id> {
+        let row = row::id(open.1);
+        if let Some(mochi) = self.unfolded(view, open) {
+            return Some(row.with(mochi));
+        }
+        if self.rows(view).contains(&open) {
+            return Some(row);
+        }
+        let is_folded = !self.kept.mochis_shut && self.has_no_place(view);
+        self.mochis.with(open).min().filter(|_| is_folded).map(stack::id)
+    }
+
+    /// Whether the project of what is on screen shows none of its conversations, however long one waits: it is folded, by
+    /// itself or with those at rest, or not of this list. A mochi that has it in hand says so then.
     fn has_no_place(&self, view: &View) -> bool {
-        let mut cards = self.listing.cards.iter().chain(&self.listing.idle);
+        let rest = self.listing.idle.iter().filter(|card| self.open.contains(&card.part.unwrap_or(Part::Idle)));
+        let mut cards = self.listing.cards.iter().chain(rest);
         let card = cards.find(|card| card.project.is_some() && card.project == view.store.here);
         view.store.is_told() && card.is_none_or(|card| self.is_folded(card))
     }
 
-    /// Whether it is a line under its mochi.
-    pub(super) fn has_under(&self, open: (Seat, ThreadId)) -> bool {
-        !self.kept.mochis_shut && self.mochis.has_row(open, &self.stays.mochis)
+    /// The mochi that shows it as a line under it, as a person unfolded what that one has in hand.
+    pub(super) fn unfolded(&self, view: &View, open: (Seat, ThreadId)) -> Option<(Seat, MochiId)> {
+        let is_open = |(seat, mochi): &(Seat, MochiId)| {
+            view.machines.store(*seat).is_some_and(|store| self.kept.mochis_open.contains(&key(store, *mochi)))
+        };
+        self.mochis.with(open).filter(is_open).min().filter(|_| !self.kept.mochis_shut)
     }
 
     /// Brings in view what the keyboard goes to, if it is of this card, and says where that is.

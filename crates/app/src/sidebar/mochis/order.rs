@@ -42,15 +42,21 @@ pub fn is_of(key: &str, kept: &str) -> bool {
     key == kept || kept.starts_with('/') && key.ends_with(kept)
 }
 
+/// What a mochi is known by in what a person chose for it.
+pub fn key(store: &Store, mochi: MochiId) -> String {
+    format!("{}/{mochi}", store.core)
+}
+
 pub struct Entry<'a> {
     pub seat: Seat,
     pub mochi: &'a Mochi,
-    /// What it is known by in the order of the person.
     pub key: String,
     pub desk: &'a [Row],
     pub zone: Zone,
-    /// Its conversation was on screen. What it has in hand is under it, and pushes away what follows.
+    /// A person unfolded what it has in hand.
     pub open: bool,
+    /// Its conversation was on screen, which keeps it in view.
+    stays: bool,
     /// Whether it was in view as the pointer came over the list, which leaves it so.
     was: Option<bool>,
 }
@@ -87,14 +93,16 @@ impl Mochis {
         self.desks.values().flatten()
     }
 
-    /// What each has in hand: what it started, was given or follows, the first one first, until it is over.
-    /// The one that the pointer is on, `kept`, stays there.
+    /// What each has in hand: what it started, was given or follows, until it is over. What needs the person comes first,
+    /// then what is at work, each the first one first. In a list that keeps `still` each has the place it had. The one
+    /// that the pointer is on, `kept`, stays there, and so does the line of a mochi when the last one that it counts is
+    /// over.
     pub fn read(
         &mut self,
         view: &View,
         machines: &[(Seat, &Store)],
         crews: &HashMap<ThreadId, Vec<Row>>,
-        kept: Option<Row>,
+        (still, kept): (bool, Option<Row>),
     ) {
         let before = mem::take(&mut self.desks);
         for (seat, store) in machines {
@@ -106,16 +114,27 @@ impl Mochis {
                 let thread = at.and_then(|at| Some((at, view.machines.store(at)?.thread(watch.thread_id)?)));
                 let Some((at, thread)) = thread else { continue };
                 let row = Row::of(thread, crews.get(&thread.id).map_or(&[], |crew| crew));
-                let placed = thread.project_id.is_some();
+                let (own, placed) = ((*seat, watch.agent_id), thread.project_id.is_some());
                 let mochi = view.machines.store(at).and_then(|store| hand::of_all(store).get(&thread.id).copied());
-                let row = Row { seat: at, mixed: true, placed, desk: true, mochi, ..row };
-                self.desks.entry((*seat, watch.agent_id)).or_default().push(row);
+                let row = Row { seat: at, mixed: true, placed, desk: Some(own), mochi, ..row };
+                self.desks.entry(own).or_default().push(row);
             }
         }
-        for (mochi, old) in before {
-            if kept.is_some_and(|kept| old.iter().any(|row| row.is(&kept))) {
-                settle(self.desks.entry(mochi).or_default(), &old, kept);
+        self.desks.iter_mut().for_each(|(mochi, desk)| sort(desk, self.ranks.entry(*mochi).or_default()));
+        for (mochi, old) in before.into_iter().filter(|_| still) {
+            let desk = self.desks.entry(mochi).or_default();
+            settle(desk, &old, kept.filter(|kept| old.iter().any(|row| row.is(kept))));
+            if desk.is_empty() {
+                desk.extend(old.iter().filter_map(|row| row.again(view.machines, crews)));
             }
+        }
+    }
+
+    /// Puts what this one has in hand in order anew, as a person unfolds it.
+    pub fn sorts(&mut self, mochi: (Seat, MochiId)) {
+        self.ranks.remove(&mochi);
+        if let Some(desk) = self.desks.get_mut(&mochi) {
+            sort(desk, self.ranks.entry(mochi).or_default());
         }
     }
 
@@ -149,21 +168,30 @@ impl Mochis {
         }
     }
 
+    /// The mochis that have something in hand.
+    pub fn busy(&self) -> impl Iterator<Item = (Seat, MochiId)> {
+        self.desks.iter().filter(|(_, desk)| !desk.is_empty()).map(|(mochi, _)| *mochi)
+    }
+
     /// The mochis that have it in hand.
     pub fn with(&self, open: (Seat, ThreadId)) -> impl Iterator<Item = (Seat, MochiId)> {
         let has = move |desk: &[Row]| desk.iter().any(|row| (row.seat, row.thread) == open);
         self.desks.iter().filter(move |(_, desk)| has(desk)).map(|(mochi, _)| *mochi)
     }
+}
 
-    /// Whether it has something in hand.
-    pub fn has_desk(&self, mochi: &(Seat, MochiId)) -> bool {
-        self.desks.contains_key(mochi)
-    }
+/// Among which each of them is: those that need the person, those at work, the others.
+pub type Ranks = HashMap<(Seat, ThreadId), u8>;
 
-    /// Whether it is drawn under a mochi that has it in hand, one of those whose card is open.
-    pub fn has_row(&self, open: (Seat, ThreadId), mochis: &HashSet<(Seat, MochiId)>) -> bool {
-        self.with(open).any(|mochi| mochis.contains(&mochi))
-    }
+/// One that no longer needs the person, or is no more at work, keeps the place that this gave it: a click reads a
+/// failure, and would send it away from where it was clicked.
+fn sort(desk: &mut [Row], ranks: &mut Ranks) {
+    desk.sort_by_key(|row| {
+        let rank = if row.needs() { 0 } else { 1 + u8::from(!row.state.is_busy()) };
+        let known = ranks.entry((row.seat, row.thread)).or_insert(rank);
+        *known = rank.min(*known);
+        *known
+    });
 }
 
 fn is_in_hand(watch: &Watch) -> bool {
@@ -188,21 +216,21 @@ pub fn moved(order: &[String], group: &[&str], key: &str, to: Key) -> Option<Vec
 }
 
 impl Mochis {
-    /// Every mochi of them, in the order they are drawn, and which of their cards are open.
+    /// Every mochi of them, in the order they are drawn. `open` are those that a person unfolded, and `stays` those whose
+    /// conversation was on screen.
     pub fn entries<'a>(
         &'a self,
         stores: &[(Seat, &'a Store)],
-        (order, open): (&[String], &HashSet<(Seat, MochiId)>),
+        (order, open, stays): (&[String], &HashSet<String>, &HashSet<(Seat, MochiId)>),
     ) -> Vec<Entry<'a>> {
         let mut entries = Vec::new();
         for (seat, store) in stores {
             for mochi in &store.mochis {
-                let open = open.contains(&(*seat, mochi.id));
-                let desk = self.desks.get(&(*seat, mochi.id)).map_or(&[][..], |desk| desk);
-                let key = format!("{}/{}", store.core, mochi.id);
-                let id = (*seat, mochi.id);
+                let (id, key) = ((*seat, mochi.id), key(store, mochi.id));
+                let (open, stays) = (open.contains(&key), stays.contains(&id));
+                let desk = self.desks.get(&id).map_or(&[][..], |desk| desk);
                 let was = (self.zones.contains_key(&id) && !self.seen.is_empty()).then(|| self.seen.contains(&id));
-                entries.push(Entry { seat: *seat, mochi, key, desk, zone: self.zone(*seat, mochi), open, was });
+                entries.push(Entry { seat: *seat, mochi, key, desk, zone: self.zone(*seat, mochi), open, stays, was });
             }
         }
         let order = self.held.as_ref().map_or(order, |held| &held.order);
@@ -219,7 +247,7 @@ pub fn drawn<'a, 'b>(entries: &'b [Entry<'a>], all: bool) -> (Vec<&'b Entry<'a>>
     let (shown, folded): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| {
         let is_calm = entry.zone == Zone::Rests && entry.desk.is_empty();
         calm += usize::from(is_calm);
-        entry.was.unwrap_or(!is_calm || calm <= CALM) || entry.open
+        entry.was.unwrap_or(!is_calm || calm <= CALM) || entry.stays
     });
     // Where all are shown, a click on one leaves the line that folds them.
     if all { (entries.iter().collect(), calm.saturating_sub(CALM)) } else { (shown, folded.len()) }

@@ -4,6 +4,7 @@ import { DEFAULT_DELEGATION_CONFIG, defaultCoordinationConfig, type AgentLetter 
 import { coordinationRequest } from '../lib/coordination-request.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { workspace } from '../lib/workspace.svelte';
 import ThreadCard from './ThreadCard.svelte';
 import ThreadHeader from './ThreadHeader.svelte';
 import { strings } from '../lib/strings';
@@ -467,8 +468,15 @@ test("a desktop header names its place, project then title, and the project brin
   expect(crumb.textContent?.trim()).toBeTruthy();
   expect(crumb.compareDocumentPosition(document.querySelector('[data-testid=thread-title]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   store.sidebarCollapsed = true;
+  // The other machine has a thread of the same id, higher in the list.
+  const rows = ['other', workspace.machinesOr(store)[0]!.id].map(machine => {
+    const row = document.body.appendChild(document.createElement('button'));
+    Object.assign(row.dataset, { testid: 'thread-row', machineId: machine, threadId: 't-trace' });
+    return Object.assign(row, { scrollIntoView: () => {} });
+  });
   crumb.click(); await settle();
   expect(store.sidebarCollapsed).toBe(false);
+  expect(document.activeElement).toBe(rows[1]);
 });
 
 test('the title menu opens the Subagents tab of a thread that handed work out, and only of one', async () => {
