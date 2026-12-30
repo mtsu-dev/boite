@@ -1392,7 +1392,8 @@ The window is a program of its computer (`app/src/desk/`):
   (`Theme::overlay`). A window that the compositor refused is opaque, and
   `logs/shell.0.ndjson` says why (`shell.window.material`).
 - Whether it starts at sign-in is what the system says, read at each start
-  (`login.rs`).
+  (`login.rs`). Where a desktop of Linux has systemd start it, a drop-in of that
+  service keeps the core when the kernel ends one page of it for its memory.
 - `update/` brings the next release of an installed window, from the same feed
   and with the same key as the shell. The file is checked before anything is
   replaced: its signature, whose key made it, and the version that the key signed
