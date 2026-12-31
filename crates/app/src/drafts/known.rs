@@ -118,6 +118,7 @@ impl Drafts {
     /// Nothing of it is written down from now on: that machine let go of this device, or this device of it. Gives what
     /// takes the file away, for one that was being written.
     pub fn knows_no_more(&mut self) -> Known {
+        self.boxes.retain(|_, written| !written.recalled || !written.is_all_heard());
         let last = std::mem::take(&mut self.known_here).last;
         Known { nth: last.nth.fetch_add(1, Relaxed) + 1, last, all: Vec::new() }
     }
@@ -131,21 +132,26 @@ impl Drafts {
     }
 
     /// Puts there what the core had the last time, before it answers: from then on it is as if this window had heard it.
-    pub fn knew(&mut self, all: Vec<Record>) {
-        if self.known_here.is_whole {
-            return;
-        }
+    /// Gives those to ask for, when the core said before the disk did that it has none of them.
+    pub fn knew(&mut self, all: Vec<Record>) -> Vec<Key> {
+        let (link, is_late) = (self.links, self.known_here.is_whole);
+        let mut asks = Vec::new();
         for record in all {
             let Some(shown) = self.place(&record) else { continue };
             let written = self.of(shown);
-            if written.base.is_none() {
-                written.take(record);
-                written.recalled = true;
-                if written.changed() {
-                    written.due.get_or_insert(0.0);
-                }
+            if written.base.is_some() || is_late && written.told == link {
+                continue;
+            }
+            if is_late && !std::mem::replace(&mut written.asked, true) {
+                asks.push(record.key.clone());
+            }
+            written.take(record);
+            written.recalled = true;
+            if written.changed() {
+                written.due.get_or_insert(0.0);
             }
         }
+        asks
     }
 
     /// The core said all that it has. Gives those that it said nothing of and had before, to be asked for: it lets go of a
@@ -156,7 +162,7 @@ impl Drafts {
         let left = |written: &&mut Written| !written.asked && written.told != link && written.known().is_some();
         let left = self.boxes.values_mut().filter(left);
         left.filter_map(|written| {
-            (written.asked, written.recalled) = (true, true);
+            written.asked = true;
             Some(written.base.as_ref()?.key.clone())
         })
         .collect()

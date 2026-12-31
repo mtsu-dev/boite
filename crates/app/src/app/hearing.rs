@@ -224,7 +224,10 @@ impl App {
             News::Held(file, ..)
                 if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
             News::Held(_, held, known) => {
-                self.composer.drafts.knew(known);
+                // A machine that let go of this device has it show nothing of what was there.
+                if self.store.away != Away::Refused {
+                    self.composer.knew(&self.link, known);
+                }
                 self.composer.held(&self.link, held);
                 self.shown = self.composer.drafts.named(self.shown);
             }

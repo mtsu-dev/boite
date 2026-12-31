@@ -286,13 +286,13 @@ impl World {
             self.answers(at, letter, asked);
         }
         let device = &mut self.devices[at];
-        for (shown, core) in self.shown.into_iter().zip(&self.cores) {
-            if device.drafts.missing(shown).is_some() {
-                device.said.push_back(Said::Record(Box::new(core.record.clone())));
-            }
+        // One is on screen, and the core is asked for the other once the list of all does not name it.
+        let asked = device.drafts.missing(self.shown[0]).into_iter().collect::<Vec<_>>();
+        let asked = asked.into_iter().chain(device.drafts.is_whole()).chain(device.drafts.missing(self.shown[1]));
+        for key in asked {
+            let core = self.cores.iter().find(|core| core.record.key.id == key.id).unwrap();
+            device.said.push_back(Said::Record(Box::new(core.record.clone())));
         }
-        // None is left: each was asked for just before.
-        assert!(device.drafts.is_whole().is_empty());
     }
 
     fn answers(&mut self, at: usize, letter: Letter, asked: PutParams) {
@@ -587,10 +587,9 @@ impl World {
                 "takes back what waits"
             }
             39 => {
-                // The box of one that is alone, and heard all that the core has of it. What a window only read from its disk is let
-                // go of with the core: its conversation may be erased.
+                // The box of one that is alone, and heard all that the core has of it.
                 let is_same = |base: &Record| base.revision == self.cores[on].record.revision;
-                let knows = !written.recalled && written.base.as_ref().is_some_and(is_same);
+                let knows = written.base.as_ref().is_some_and(is_same);
                 if self.devices.len() == 1 && knows && self.devices[at].held.is_empty() {
                     let core = &mut self.cores[on];
                     let updated_at = Time(core.record.updated_at.0 + 1);

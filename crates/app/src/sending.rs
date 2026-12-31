@@ -419,6 +419,11 @@ impl Composer {
         }
     }
 
+    /// The disk said what the core had the last time.
+    pub fn knew(&mut self, link: &Link, known: Vec<Record>) {
+        self.drafts.knew(known).into_iter().for_each(|key| ask_box(link, key));
+    }
+
     /// The core said what it has of every box: those that it no longer names are asked for.
     pub fn is_whole(&mut self, link: &Link) {
         self.drafts.is_whole().into_iter().for_each(|key| ask_box(link, key));

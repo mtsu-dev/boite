@@ -98,8 +98,11 @@ pub struct Written {
     pub(super) asked: bool,
     /// Which connection the core last said on what it has of this one.
     pub(super) told: u64,
-    /// What the core has of it is what the window before this one heard, or what this one heard before it was away.
+    /// What the core has of it is what the window before this one heard.
     pub(super) recalled: bool,
+    /// The core says that it has none of it, and is given it again. Nobody wrote here since: it goes with its conversation
+    /// should that one be erased.
+    pub(super) returns: bool,
     /// When something was first written here, for a draft: the list has the newest first.
     pub(super) since: i64,
     /// When what is here was begun. Nothing for an empty box.
@@ -133,7 +136,7 @@ impl Written {
     }
 
     pub fn typed(&mut self, now: f64) {
-        (self.due, self.wrote) = (Some(now + PAUSE), Some(now));
+        (self.due, self.wrote, self.returns) = (Some(now + PAUSE), Some(now), false);
         self.newer.get_or_insert(now);
         self.points.follow(&self.text);
         if self.since == 0 {
@@ -210,6 +213,7 @@ impl Written {
 
     /// The core forgot it, its pictures too: it is given all of it again.
     pub(super) fn begins_anew(&mut self) {
+        self.returns = self.is_all_heard();
         (self.base, self.due) = (None, Some(0.0));
         self.files = std::mem::take(&mut self.files).into_iter().map(File::forgotten).collect();
     }

@@ -858,7 +858,7 @@ fn a_box_that_begins_again_takes_the_place_of_the_one_before() {
         let mut drafts = Drafts::default();
         let key = drafts.missing(shown).unwrap();
         drafts.knew(vec![record(&key, 5, "Sent since")]);
-        if text != "" {
+        if !text.is_empty() {
             writes(&mut drafts, shown, text, 0.0);
         }
         drafts.hear(Record { updated_at: Time(1 << 40), ..record(&key, 1, "Another") });
@@ -902,9 +902,34 @@ fn a_draft_that_is_gone_does_not_come_back_from_a_window_that_was_away() {
     for record in &known {
         next.hear(Record { revision: 0, value: None, ..record.clone() });
     }
-    for shown in [gone, erased] {
-        assert!(next.of(shown).is_empty() && next.of(shown).due.is_none());
-    }
+    assert!(next.of(gone).is_empty() && next.of(gone).due.is_none());
+    // Only the core knows that the conversation is no more: it is given the box, and says so.
+    let sent = next.due(9.0).0.into_iter().find(|(letter, _)| letter.0 == erased).unwrap();
+    let refused = Problem { data: Some(json!({ "reason": "thread-deleted" })), ..refusal("deleted") };
+    assert_eq!(next.kept(sent.0, Err(refused)), None, "nobody wrote there since");
+    assert!(next.of(erased).is_empty() && next.of(erased).due.is_none());
     assert_eq!(next.of(written).text, "Sent since and more", "what was written here since is given again");
     assert!(next.entries().len() == 1);
+}
+
+/// The disk is slower than the core, which lost a draft and does not name it: the core is asked before it is over.
+#[test]
+fn what_a_slow_disk_had_is_asked_for_after_the_core_said_what_it_has() {
+    let [lost, named] = [(), ()].map(|()| Shown::again(None, Some(MessageId::new().to_string())));
+    let mut drafts = Drafts::default();
+    let [lost_key, named_key] = [lost, named].map(|shown| key(shown).unwrap());
+    drafts.again();
+    drafts.hear(record(&named_key, 3, "Newer"));
+    assert!(drafts.is_whole().is_empty());
+    let had = Record { updated_at: Time::now(), ..record(&lost_key, 5, "Half a sentence") };
+    let asks = drafts.knew(vec![had.clone(), record(&named_key, 2, "Older")]);
+    assert_eq!(asks.iter().map(|key| &key.id).collect::<Vec<_>>(), [&lost_key.id]);
+    assert_eq!([lost, named].map(|shown| drafts.of(shown).text.clone()), ["Half a sentence", "Newer"]);
+    drafts.hear(Record { revision: 0, value: None, ..had });
+    assert_eq!((&*drafts.of(lost).text, drafts.of(lost).due), ("Half a sentence", Some(0.0)));
+    // What it only read goes with the machine that lets go of this device.
+    let mut drafts = Drafts::default();
+    drafts.knew(vec![record(&named_key, 2, "Older")]);
+    drafts.knows_no_more();
+    assert!(drafts.of(named).is_empty());
 }

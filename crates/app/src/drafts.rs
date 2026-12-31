@@ -458,20 +458,20 @@ impl Drafts {
             let link = self.links;
             let written = self.of(shown);
             written.told = link;
-            let is_recalled = std::mem::take(&mut written.recalled);
+            written.recalled = false;
             let is_over = written.base.as_ref().and_then(|base| {
                 if record.revision > 0 {
                     // It let go of that box, and there is another one since.
                     let is_later = record.revision <= base.revision && record.updated_at > base.updated_at;
                     return is_later.then_some(true);
                 }
+                // That of a conversation is let go of with it, which the core says as it is given the box again.
                 let is_old = Time::now().0 - base.updated_at.0 >= STAYS;
-                let is_over = if record.key.section == Section::Drafts { is_old } else { is_recalled };
-                (base.revision > 0).then_some(is_over)
+                (base.revision > 0).then_some(is_old && record.key.section == Section::Drafts)
             });
             if let Some(is_over) = is_over {
                 if is_over && written.is_all_heard() {
-                    // It was sent or deleted long ago, or its conversation was erased, and nobody wrote there since.
+                    // It was sent or deleted long ago, and nobody wrote there since.
                     *written = Written { asked: true, told: link, ..Written::default() };
                 } else {
                     written.begins_anew();
@@ -558,7 +558,7 @@ impl Drafts {
                     puts.filter(|sent| is_anew || sent.number == number)
                         .for_each(|sent| sent.input.queued.clone_from(&queued));
                 }
-                (written.refused, written.is_gone) = (None, false);
+                (written.refused, written.is_gone, written.returns) = (None, false, false);
                 written.take(record);
             }
             // All of it goes again once the core is back, also what was sent. The first one since it went may have reached
@@ -578,6 +578,11 @@ impl Drafts {
             Err(_) if !is_last => {}
             Err(Problem { message, data, .. }) => {
                 written.is_gone = data.is_some_and(|data| data["reason"] == "thread-deleted");
+                if written.is_gone && written.returns {
+                    // The conversation was erased while this window was away.
+                    *written = Written { asked: true, told: link, ..Written::default() };
+                    return None;
+                }
                 written.is_lost = !written.is_gone;
                 // In the order they were sent, before what was written since.
                 let back = std::mem::take(&mut written.leaving);
