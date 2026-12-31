@@ -20,8 +20,8 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-/** An IntersectionObserver that reports what the test says, when it says it. */
-function observeBy(): (visible: boolean) => void {
+/** An IntersectionObserver that reports what the test says, when it says it, and the frame `onView` lets pass after it. */
+function observeBy(): (visible: boolean) => Promise<void> {
   const observers: { callback: IntersectionObserverCallback; nodes: Set<Element> }[] = [];
   globalThis.IntersectionObserver = class {
     nodes = new Set<Element>();
@@ -30,10 +30,11 @@ function observeBy(): (visible: boolean) => void {
     unobserve(node: Element) { this.nodes.delete(node); }
     disconnect() { this.nodes.clear(); }
   } as unknown as typeof IntersectionObserver;
-  return (visible) => {
+  return async (visible) => {
     for (const { callback, nodes } of observers) {
       callback([...nodes].map(target => ({ target, isIntersecting: visible }) as IntersectionObserverEntry), {} as IntersectionObserver);
     }
+    await new Promise(resolve => requestAnimationFrame(resolve));
     flushSync();
   };
 }
@@ -60,7 +61,7 @@ test('a deferred picture has its size and its blur before a byte arrives, asks f
   // Far from the screen, nothing is fetched.
   expect(loadDisplayImage).not.toHaveBeenCalled();
 
-  show(true);
+  await show(true);
   // 16:9 at 88 px is drawn 156 px wide: the 192 px copy is enough on this 1x screen.
   expect(loadDisplayImage).toHaveBeenCalledWith('t', 'm', 1, 'image/png', 192);
   await vi.waitFor(() => expect(document.querySelector('[data-testid=image-part]')?.getAttribute('src')).toBe(COPY));
@@ -73,7 +74,7 @@ test('a deferred picture has its size and its blur before a byte arrives, asks f
   expect(box.dataset['state']).toBe('shown');
   expect(document.querySelector('[data-testid=image-preview]')).toBeNull();
   expect(box.style.width).toBe(width);
-  show(true);
+  await show(true);
   expect(loadDisplayImage).toHaveBeenCalledTimes(1);
   // Fetching the original for the viewer keeps the light copy in the timeline.
   image.data = PIXEL;
@@ -97,37 +98,37 @@ test('a picture whose fetch failed asks again when it comes back near the screen
   flushSync();
   const box = document.querySelector<HTMLElement>('[data-testid=image-box]')!;
 
-  show(true);
+  await show(true);
   await vi.waitFor(() => expect(box.dataset['state']).toBe('failed'));
   expect(box.title).not.toBe('');
   // Scrolled away and back: the observer still watches, and the picture asks again.
-  show(false);
-  show(true);
+  await show(false);
+  await show(true);
   await vi.waitFor(() => expect(document.querySelector('[data-testid=image-part]')).not.toBeNull());
   expect(loadDisplayImage).toHaveBeenCalledTimes(2);
   await vi.waitFor(() => expect(box.title).toBe(''));
 });
 
-test('a thumbnail asks for the smallest copy that stays sharp on the screen', () => {
+test('a thumbnail asks for the smallest copy that stays sharp on the screen', async () => {
   const show = observeBy();
   const ratio = window.devicePixelRatio;
   const asked: ChatPreviewSize[] = [];
   const store = { loadDisplayImage: vi.fn(async (_threadId: string, _messageId: string, _partIndex: number, _mimeType: string, size: ChatPreviewSize) => { asked.push(size); return COPY; }), reportError: vi.fn() } as unknown as Store;
-  const mountAt = (devicePixelRatio: number, width: number, height: number) => {
+  const mountAt = async (devicePixelRatio: number, width: number, height: number) => {
     Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: devicePixelRatio });
     const image = reactive<ImagePart>({ type: 'image', mimeType: 'image/png', data: '', alt: null, dataDeferred: true, bytes: 70, width, height });
     if (running) unmount(running);
     running = mount(ChatImage, { target: document.body, props: { store, threadId: 't', messageId: 'm', partIndex: 1, image, tile: 88 } });
     flushSync();
-    show(true);
+    await show(true);
   };
   try {
     // A 16:9 screenshot needs 313 device pixels on a 2x screen: the 320 px copy.
-    mountAt(2, 1920, 1080);
+    await mountAt(2, 1920, 1080);
     // 469 on a 3x phone: the 480 px copy.
-    mountAt(3, 1920, 1080);
+    await mountAt(3, 1920, 1080);
     // A panorama covers the box by its height: 88 px tall is 352 px wide, requiring 384 px on a 1x screen.
-    mountAt(1, 4000, 1000);
+    await mountAt(1, 4000, 1000);
   } finally {
     Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: ratio });
   }
@@ -147,14 +148,14 @@ test('a picture that came with its bytes reads its size from their header and as
   expect(loadMessageAttachment).not.toHaveBeenCalled();
 });
 
-test('a picture that is gone keeps its place and is never asked for', () => {
+test('a picture that is gone keeps its place and is never asked for', async () => {
   const show = observeBy();
   const loadDisplayImage = vi.fn();
   const store = { loadDisplayImage, reportError: vi.fn() } as unknown as Store;
   const image: ImagePart = { type: 'image', mimeType: 'image/png', data: '', alt: 'shot', gone: true, width: 1280, height: 720 };
   running = mount(ChatImage, { target: document.body, props: { store, threadId: 't', messageId: 'm', partIndex: 1, image, tile: 88 } });
   flushSync();
-  show(true);
+  await show(true);
   const box = document.querySelector<HTMLElement>('[data-testid=image-box]')!;
   expect([box.style.width, box.dataset.state]).toEqual(['156px', 'gone']);
   expect(document.querySelector('[data-testid=image-skeleton]')).toBeNull();

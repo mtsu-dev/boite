@@ -202,6 +202,7 @@ test('every changed file reads as one document, each diff read once it nears the
     // Before any file nears the screen, only the one asked for is read.
     expect([...document.querySelectorAll('[data-testid=diff-view]')].map((view) => view.getAttribute('data-path'))).toEqual([PATH]);
     fire!(observed.map((target) => ({ target, isIntersecting: true }) as IntersectionObserverEntry), {} as IntersectionObserver);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     flushSync();
     await reads.releaseAll();
     // Each file under its own header, in the list's order, in one scroll.
@@ -345,6 +346,7 @@ test('past thirty changed files each diff starts folded, the file asked for open
     expect(header('src/many/file-3.ts').getAttribute('aria-expanded')).toBe('false');
     // Every header near the screen: only the open file's diff is drawn, and the folded ones are not read.
     fire!(observed.map((target) => ({ target, isIntersecting: true }) as IntersectionObserverEntry), {} as IntersectionObserver);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     flushSync();
     await reads.releaseAll();
     expect([...document.querySelectorAll('[data-testid=diff-view]')].map((view) => view.getAttribute('data-path'))).toEqual([PATH]);
