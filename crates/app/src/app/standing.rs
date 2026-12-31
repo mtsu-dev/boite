@@ -188,6 +188,7 @@ impl App {
         let is_late = is_known || self.timeline.refused.as_ref().is_some_and(|(refused, _)| *refused == open.thread);
         if self.shown == Shown::Thread(open.thread) && !is_late {
             open.shapes = pictures::sizes(ctx);
+            open.stood = true;
             // Nobody says what the other prompts are.
             open.prompts = (!self.store.connected).then(Vec::new);
             self.store.open(*open);
@@ -200,6 +201,7 @@ impl App {
         if let Some(folder) = self.front() {
             self.store.copies(ctx, &self.link, || Some(folder.clone()));
             self.store.talks(ctx, &self.link, || Some(folder.clone()));
+            self.store.ahead(ctx, &self.link, &folder);
         }
         self.hold_front(ctx);
     }

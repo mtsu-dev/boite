@@ -27,6 +27,8 @@ use std::{
 pub struct Conversation {
     pub thread: ThreadId,
     pub messages: Vec<Message>,
+    /// It is as this device kept it, or as it was before the line was cut: the machine has yet to say what it is now.
+    pub stood: bool,
     /// Where the page before these ends.
     pub before: Option<MessageId>,
     /// The start of each prompt of all of it, once that was read: these may be only the last ones.
@@ -127,6 +129,7 @@ impl From<Snapshot> for Conversation {
         Self {
             thread: thread.id,
             messages: page(&shown.messages),
+            stood: false,
             before: shown.messages_before,
             prompts: None,
             turns: shown.turns,
@@ -168,6 +171,7 @@ impl Conversation {
         Self {
             thread,
             messages,
+            stood: false,
             before: None,
             prompts: None,
             turns,

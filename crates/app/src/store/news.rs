@@ -13,7 +13,7 @@ use crate::{
     export::Export,
     facts::{Fact, Mark},
     imports,
-    kept::copy::Copy,
+    kept::{ahead, copy::Copy},
     link, logo,
     mochis::{What, moves},
     notices, panel,
@@ -234,6 +234,8 @@ pub enum Change {
     Away(Away),
     /// What it had the last time.
     Copy(Box<Copy>),
+    /// Of the conversations that are kept before a person opens them.
+    Ahead(ahead::Came),
     Projects(Vec<Project>),
     Categories(Vec<Category>),
     Project(Project),
