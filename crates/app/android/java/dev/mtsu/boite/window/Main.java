@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -30,6 +31,8 @@ import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -95,6 +98,9 @@ public final class Main extends NativeActivity {
 
     /** Somebody reads the screen, from this view, or nobody does any more. */
     private static native void heard(View all);
+
+    /** Where the reader of the screen is in that view, or a place without a size when it is nowhere. */
+    private static native void rests(int left, int top, int right, int bottom);
 
     private static native void files(String[] names, byte[][] all);
 
@@ -170,7 +176,7 @@ public final class Main extends NativeActivity {
             return;
         }
         View had = heard;
-        heard = somebody ? new View(this) : null;
+        heard = somebody ? new Heard(this) : null;
         if (somebody) {
             int all = ViewGroup.LayoutParams.MATCH_PARENT;
             addContentView(heard, new ViewGroup.LayoutParams(all, all));
@@ -178,6 +184,31 @@ public final class Main extends NativeActivity {
             ((ViewGroup) had.getParent()).removeView(had);
         }
         heard(heard);
+    }
+
+    /**
+     * What a reader of the screen has of the window. The phone rings the thing that the reader is at in what it draws of a
+     * view, and it draws nothing of this window: it has this one drawn again each time, which is when it is told where.
+     */
+    private static final class Heard extends View {
+        Heard(Main window) {
+            super(window);
+        }
+
+        @Override
+        public void invalidate() {
+            super.invalidate();
+            AccessibilityNodeProvider all = getAccessibilityNodeProvider();
+            AccessibilityNodeInfo at = all == null ? null : all.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+            Rect place = new Rect();
+            if (at != null) {
+                at.getBoundsInScreen(place);
+                int[] own = new int[2];
+                getLocationOnScreen(own);
+                place.offset(-own[0], -own[1]);
+            }
+            rests(place.left, place.top, place.right, place.bottom);
+        }
     }
 
     private void around(WindowInsets insets) {

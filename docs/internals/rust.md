@@ -1778,7 +1778,9 @@ TalkBack reads the window as a screen reader does on a computer, from what egui 
 the screen, and `src/android/reader.rs` answers for it. `heard.rs` adds what Android wants to
 know and egui does not say: which parts scroll and how far, what a button does, and what an
 empty field is for. winit has the system give that view where a finger passes
-(`vendor/winit/Cargo.toml`). Whether a line is folded is not said yet.
+(`vendor/winit/Cargo.toml`). The window rings what the reader is at, since Android draws that
+ring only where it draws the window itself: `Main` says where, and `heard.rs` which thing it is,
+for the ring to follow it. Whether a line is folded is not said yet.
 
 What the phone keeps, its keys among it, is in the folder of the application, which no
 other one reads (`page.rs`), and goes to no backup and to no other phone

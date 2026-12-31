@@ -4,7 +4,7 @@
 use egui::{
     Rect, Ui, Vec2, WidgetRect, WidgetRects,
     accesskit::{self, Action, ActionRequest, Node, NodeId, Role, TreeUpdate},
-    vec2,
+    pos2, vec2,
 };
 use std::collections::HashMap;
 
@@ -24,6 +24,8 @@ pub struct Heard {
     /// How many times what scrolls is asked to, across and down, to go a page further, and the last thing in it, which is
     /// what is asked: egui hears of it for what is in a page, and too late for the page.
     pages: HashMap<NodeId, ([usize; 2], NodeId)>,
+    /// Where each thing is, and what shows of it.
+    places: Vec<(NodeId, Rect, Rect)>,
 }
 
 /// How much of it is out of sight before and after, across and down.
@@ -130,6 +132,12 @@ impl Heard {
         }
         for (id, node) in &mut update.nodes {
             names(node);
+            if let Some(place) = node.bounds() {
+                let [x0, y0, x1, y1] = [place.x0, place.y0, place.x1, place.y1].map(|side| side as f32);
+                let place = Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+                let shows = known.get(id).map_or(place, |one| place.intersect(one.interact_rect));
+                heard.places.push((*id, place, shows));
+            }
             match node.role() {
                 role if is_field(role) => heard.fields.push(*id),
                 // egui says nothing of what scrolls. It is what sticks out of its place, in what does not.
@@ -156,6 +164,19 @@ impl Heard {
         heard
     }
 
+    /// The thing that has this place, which may be off by as much on each side.
+    pub fn at(&self, place: Rect, off: f32) -> Option<NodeId> {
+        let far = |one: &Rect| (one.min - place.min).abs().max((one.max - place.max).abs()).max_elem();
+        let near = self.places.iter().map(|(id, one, _)| (*id, far(one))).filter(|(_, far)| *far <= off);
+        near.min_by(|(_, one), (_, other)| one.total_cmp(other)).map(|(id, _)| id)
+    }
+
+    /// What shows of this one, if it is still there.
+    pub fn shows(&self, id: NodeId) -> Option<Rect> {
+        let (.., shows) = self.places.iter().find(|(one, ..)| *one == id)?;
+        Some(*shows).filter(|shows| shows.is_positive())
+    }
+
     /// What egui is asked in the place of this.
     pub fn asks(&self, asked: ActionRequest) -> Vec<ActionRequest> {
         let one = |action, target_node| ActionRequest { action, target_node, ..asked.clone() };
@@ -177,7 +198,7 @@ impl Heard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Context, Event, FullOutput, RawInput, ScrollArea, TextEdit, ViewportId, accesskit::TreeId, pos2};
+    use egui::{Context, Event, FullOutput, RawInput, ScrollArea, TextEdit, ViewportId, accesskit::TreeId};
 
     struct Page {
         ctx: Context,
@@ -274,6 +295,33 @@ mod tests {
     }
 
     #[test]
+    fn where_the_reader_is_follows_the_thing_that_it_is_at() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut page = Page { ctx, text: String::new(), at: 0.0, across: 0.0, pressed: false, time: 0.0 };
+        page.frame(Vec::new());
+        let (update, heard) = page.frame(Vec::new());
+        let [(list, ..)] = pages(&update, DOWN)[..] else { panic!("{:?}", pages(&update, DOWN)) };
+        let line = |name: &str| {
+            let (id, node) =
+                update.nodes.iter().find(|(_, node)| node.label().is_some_and(|label| label.starts_with(name)))?;
+            let place = node.bounds()?;
+            // Android has it in whole pixels.
+            let [x0, y0, x1, y1] = [place.x0, place.y0, place.x1, place.y1].map(|side| side.trunc() as f32);
+            Some((*id, Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))))
+        };
+        let (fifth, place) = line("line 5").expect("it is not there");
+        assert_eq!(heard.at(place, 1.5), Some(fifth));
+        assert_eq!(heard.at(place.translate(vec2(0.0, 9.0)), 1.5), None, "nothing is there");
+        let before = heard.shows(fifth).expect("it does not show");
+        assert!(before.contains_rect(place.shrink(1.5)), "{before} is not {place}");
+        let (_, heard) = page.asks(&heard, Action::ScrollDown, list);
+        assert_eq!(heard.shows(fifth), None, "it went out of sight");
+        let (_, heard) = page.asks(&heard, Action::ScrollUp, list);
+        assert_eq!(heard.shows(fifth), Some(before));
+    }
+
+    #[test]
     fn a_thing_is_named_once_with_what_it_does() {
         let named = |role, name: &str, about: &str| {
             let mut node = Node::new(role);
@@ -303,6 +351,7 @@ mod tests {
         names(&mut written);
         assert_eq!((written.label(), written.value()), (None, Some("Ada")), "its name hides what is in it");
     }
+
     #[test]
     fn what_is_drawn_apart_is_in_the_page_that_it_stands_in() {
         let ctx = Context::default();

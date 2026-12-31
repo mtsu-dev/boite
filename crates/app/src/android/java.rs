@@ -279,6 +279,18 @@ mod natives {
     }
 
     #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_rests(
+        _: EnvUnowned,
+        _: JClass,
+        left: jint,
+        top: jint,
+        right: jint,
+        bottom: jint,
+    ) {
+        reader::rests([left, top, right, bottom]);
+    }
+
+    #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_leaves(_: EnvUnowned, _: JClass) {
         page::hides();
     }
