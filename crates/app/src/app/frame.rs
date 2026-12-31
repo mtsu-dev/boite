@@ -235,6 +235,8 @@ impl App {
             self.obey(&ctx, order);
             ctx.request_repaint();
         }
+        #[cfg(target_os = "android")]
+        crate::browser::handed(|handed| handed.leads((self.hub.seat, self.shown)));
         self.begin_waiting(&ctx);
         self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
         self.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));

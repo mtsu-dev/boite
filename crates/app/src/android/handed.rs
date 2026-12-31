@@ -133,6 +133,13 @@ impl Handed {
         }
     }
 
+    /// Hears which conversation that is, whose box can take its time to be on screen.
+    pub fn leads(&mut self, place: Place) {
+        if self.goes == Goes::Next && place.1.has_box() && place.1 != Shown::Nothing {
+            self.goes = Goes::To(place);
+        }
+    }
+
     /// Hears that the conversation that opens next is only one step back.
     pub fn goes_back(&mut self) {
         self.back = true;
@@ -177,7 +184,7 @@ impl Handed {
     /// Hears that the machine of this seat is gone: what was chosen there is to be chosen again.
     pub fn departs(&mut self, seat: Seat) {
         self.seen = self.seen.filter(|((at, _), _)| *at != seat);
-        if matches!(self.goes, Goes::To((at, _)) if at == seat) {
+        if matches!(self.goes, Goes::To((at, _)) if at == seat) || self.goes == Goes::Next {
             self.goes = Goes::Nowhere;
         }
     }
@@ -345,5 +352,14 @@ mod tests {
         handed.departs(begun.0);
         assert_eq!(handed.about(4).map(|about| (about.wants, about.is_here)), Some((Wants::Place, false)));
         assert!(handed.take(begun, 5).is_none(), "another machine is there now");
+        for shown in [Shown::Nothing, begun.1] {
+            handed.opens();
+            handed.leads((begun.0, shown));
+            handed.departs(begun.0);
+            assert!(handed.take(draft, 6).is_none(), "it left before its box was there");
+        }
+        handed.opens();
+        handed.leads(begun);
+        assert!(handed.take(draft, 7).is_none() && handed.take(begun, 8).is_some());
     }
 }
