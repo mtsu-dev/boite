@@ -117,6 +117,7 @@ fn a_person_decides_what_an_app_of_an_agent_reads() {
     window.see("Who gives what");
     window.click("Delete app");
     window.see("Delete Gifts?");
+    window.fits(&["Delete", "Cancel"]);
     window.click("Delete");
     window.until("the end of its tab", |window| !tab(window, "Gifts"));
     let left = json!({ "threadId": thread });

@@ -4,6 +4,7 @@ use super::{Card, Heard, Wish, keys::Keys, lasts, wire};
 use crate::{
     app::{Order, Shown, View, late},
     composer::field,
+    folders::{room, whole},
     form::{CONTROL, TEXT_HEAD, button, button_wide},
     link::Link,
     menu,
@@ -19,7 +20,7 @@ use api::{
     secrets::{Lifetime, SecretRef},
 };
 use egui::{
-    Color32, Event, Frame, Galley, Id, Margin, Modal, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo,
+    Color32, Event, Frame, Galley, Id, Margin, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo,
     accesskit::Live, pos2, text::LayoutJob, text_edit::TextEditState, vec2,
 };
 use std::{mem, ops::Range, sync::Arc};
@@ -180,8 +181,8 @@ impl Pasted {
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let count = self.keys.len();
         let title = if count > 1 { words.fill(MANY, count) } else { words.say(ONE).into() };
-        let shown = Modal::new(Id::unique("pasted")).frame(frame).show(ui.ctx(), |ui| {
-            let width = WIDE.min(ui.ctx().content_rect().width() - 72.0);
+        let shown = whole(ui, Id::unique("pasted"), frame, |ui| {
+            let width = WIDE.min(room(ui.ctx()).x);
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 16.0;
             let head = ui.allocate_response(vec2(width, 24.0), Sense::hover());
@@ -200,7 +201,7 @@ impl Pasted {
             let warning = words.say(if count > 1 { WARNINGS } else { WARNING });
             say(ui, loud(set, warning, width), &warning.replace('*', ""), false);
             self.list(ui, set, width);
-            let room = ui.allocate_response(vec2(width, CONTROL), Sense::hover()).rect;
+            let room = ui.allocate_response(vec2(width, lasts::tall(set, width)), Sense::hover()).rect;
             let rest = |ui: &Ui, on: bool, id| {
                 let rest = UiBuilder::new().max_rect(ui.max_rect()).id_salt(id);
                 if on { rest } else { rest.disabled() }

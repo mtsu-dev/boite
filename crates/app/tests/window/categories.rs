@@ -28,6 +28,7 @@ fn a_person_puts_a_project_in_a_category() {
     window.click("Category");
     window.click("New category");
     window.until("the field of its name", |window| window.query_by_role(Role::TextInput).is_some());
+    window.fits(&["Create", "Cancel"]);
     window.harness.get_by_role(Role::TextInput).type_text("Work");
     window.harness.step();
     window.key(Modifiers::NONE, Key::Enter);

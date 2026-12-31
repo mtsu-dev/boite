@@ -1,11 +1,12 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { queueOrder, type SharedComputeJob, type SharedProjectRef, type WorkflowPlan } from '@boite/contracts';
 import { holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { connect } from '../src/client.ts';
 import { unavailable } from '../src/errors.ts';
+import { removeDir } from '../src/fs-retry.ts';
 import { computeBase } from '../src/contacts/compute-git.ts';
 import { sharedPermissionSupport } from '../src/contacts/compute-policy.ts';
 import { thrown } from './settle.ts';
@@ -17,7 +18,10 @@ import type { TurnResult } from '../src/drivers/types.ts';
 const cores: TestCore[] = [], dirs: string[] = [];
 afterEach(async () => {
   for (const h of cores.splice(0).reverse()) await h.stop();
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  // Windows can hold a folder a moment after the cores stopped. A process that outlives them still fails the test.
+  const left: string[] = [];
+  for (const dir of dirs.splice(0)) await removeDir(dir, message => left.push(message));
+  expect(left).toEqual([]);
 });
 async function git(h: TestCore, cwd: string, ...args: string[]) {
   const p = h.core.procs.spawn('thr_fixture', 'git', args, { cwd });

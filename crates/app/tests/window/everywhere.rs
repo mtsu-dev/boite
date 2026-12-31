@@ -337,6 +337,7 @@ fn a_folder_of_another_machine_becomes_a_project_there() {
     window.press("Machine: ");
     window.take(Role::CheckBox, "Attic");
     window.see("Machine: Attic");
+    window.fits(&["Folder above", "house", "Machine: Attic", "Choose this folder", "Cancel"]);
     window.click("house");
     window.click("garden");
     window.gone("garden");

@@ -2,13 +2,13 @@
 //! closed. Elsewhere it stays by what was pressed.
 
 use crate::{
-    motion::{SLIDE, takes},
+    motion::{Comes, SLIDE, comes, takes},
     phone,
     theme::{Theme, raised},
 };
 use egui::{
-    Area, Context, CornerRadius, Event, Id, Margin, Order, Popup, PopupCloseBehavior, Rect, RectAlign, ScrollArea,
-    Sense, Ui,
+    Area, Context, CornerRadius, Event, Id, LayerId, Margin, Order, Popup, PopupCloseBehavior, Rect, RectAlign,
+    ScrollArea, Sense, Ui,
     accesskit::Action,
     containers::menu::{MenuConfig, MenuState},
     vec2,
@@ -36,10 +36,11 @@ pub fn shows(menu: Popup<'_>, inside: impl FnOnce(&mut Ui)) -> bool {
 
 /// The same with this much free at the sides of a sheet.
 pub fn within(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool {
+    if phone::is_on(menu.ctx()) { sheet(menu, sides, inside) } else { menu.show(inside).is_some() }
+}
+
+fn sheet(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool {
     let ctx = menu.ctx().clone();
-    if !phone::is_on(&ctx) {
-        return menu.show(inside).is_some();
-    }
     let (id, room) = (menu.get_id(), ctx.content_rect());
     let share = ctx.animate_bool_with_time_and_easing(
         id.with("rises"),
@@ -54,6 +55,9 @@ pub fn within(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool 
     let frame = raised(&ctx.style_of(ctx.theme())).corner_radius(round).inner_margin(margin);
     let wide = room.width() - 2.0 * (f32::from(sides) + frame.stroke.width);
     let most = room.height() * MOST - f32::from(HEAD) - f32::from(FOOT);
+    if menu.is_open() {
+        waits(&ctx, id, room, share);
+    }
     let menu = menu.anchor(foot).align(RectAlign::TOP_START).align_alternatives(&[]).gap(0.0).width(room.width());
     let shown = menu.frame(frame).show(|ui| {
         ui.set_width(wide);
@@ -65,8 +69,10 @@ pub fn within(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool 
         });
         heeds(ui, id);
     });
-    if shown.is_some() {
-        waits(&ctx, id, room, share);
+    if let Some(shown) = &shown {
+        // Each comes over what is there, as a dialog that it is opened from. egui may know of the menu before it knows of
+        // what it darkens.
+        ctx.set_sublayer(LayerId::new(Order::Foreground, id.with("under")), shown.response.layer_id);
     }
     shown.is_some()
 }
@@ -106,7 +112,9 @@ fn heeds(ui: &Ui, id: Id) {
 
 /// The page under it takes no finger.
 fn waits(ctx: &Context, id: Id, room: Rect, share: f32) {
-    let under = Area::new(id.with("under")).order(Order::Middle).fixed_pos(room.min);
+    let under = Area::new(id.with("under")).order(Order::Foreground).fixed_pos(room.min);
+    // It darkens with the way that the menu went.
+    comes(ctx, id.with("under"), Comes::AtOnce);
     under.show(ctx, |ui| {
         // A finger closes it wherever it goes, and a reader of the screen by a press here.
         if ui.allocate_rect(room, Sense::click_and_drag()).clicked() {
@@ -171,5 +179,31 @@ mod tests {
         assert!(!is_open_after("Chooses", PopupCloseBehavior::CloseOnClick));
         assert!(is_open_after("Leads", PopupCloseBehavior::CloseOnClick), "it leads further");
         assert!(is_open_after("Chooses", PopupCloseBehavior::CloseOnClickOutside), "it stays");
+    }
+
+    #[test]
+    fn a_sheet_is_over_the_dialog_that_it_is_opened_from_and_so_is_what_it_darkens() {
+        let ctx = Context::default();
+        let (name, room) = (Id::unique("sheet"), Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0)));
+        let dialog = || egui::Modal::new(Id::unique("dialog"));
+        let mut comes = |(is_sheet, is_open): (bool, bool)| {
+            let input = egui::RawInput { screen_rect: Some(room), ..Default::default() };
+            let output = ctx.run_ui(input, |ui| {
+                dialog().show(ui.ctx(), |ui| {
+                    let menu = Popup::new(name, ui.ctx().clone(), room, ui.layer_id());
+                    let menu = menu.open(is_open);
+                    let inside = |ui: &mut Ui| drop(ui.label("One"));
+                    if is_sheet { sheet(menu, SIDES, inside) } else { menu.show(inside).is_some() }
+                });
+            });
+            output.drop_without_applying_deltas();
+            let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
+            let at = |id: Id| layers.iter().position(|one| *one == LayerId::new(Order::Foreground, id));
+            let all = [dialog().area.layer().id, name.with("under"), name].map(at);
+            assert!(!is_open || !is_sheet || all.is_sorted() && all.iter().all(Option::is_some), "{all:?}");
+        };
+        [(false, true), (true, true), (true, true), (true, false), (true, true), (true, true)]
+            .into_iter()
+            .for_each(&mut comes);
     }
 }
