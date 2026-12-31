@@ -160,7 +160,9 @@ impl Desk {
 fn a_person_is_told_of_what_happens_elsewhere() {
     let Some(core) = Core::paced("notices", 0) else { return };
     let before = core.conversation("Before the window", "/ask Is it old?");
+    let start = Instant::now();
     while core.does::<questions::List>(json!({})).iter().all(|asked| asked.thread_id != before) {
+        assert!(start.elapsed() < STUCK, "nothing is asked");
         thread::sleep(Duration::from_millis(2));
     }
     let front = core.conversation("In front", "Hello");
@@ -219,7 +221,9 @@ fn what_was_asked_while_the_line_was_cut_still_waits() {
     window.until("all that waits", |_| !waits(0).is_empty());
     door.is_deaf.store(true, Relaxed);
     core.conversation("A question", "/ask Which one?");
+    let start = Instant::now();
     while core.does::<questions::List>(json!({})).is_empty() {
+        assert!(start.elapsed() < STUCK, "nothing is asked");
         thread::sleep(Duration::from_millis(2));
     }
     let from = desk.0.borrow().0.len();
