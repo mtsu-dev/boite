@@ -502,6 +502,7 @@
           lamp.wanted = wanted;
           relight();
         },
+        taps: () => void navigator.vibrate?.(10),
         copied: async () => (await navigator.clipboard?.readText().catch(() => '')) ?? '',
         pasting(x, y, wide, tall, name) {
           paste.button?.remove();

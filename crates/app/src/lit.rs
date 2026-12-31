@@ -14,8 +14,10 @@ mod units;
 
 use crate::{
     menu,
+    outside::{self, SENDS},
+    over,
     sheet::Setter,
-    texts::COPY,
+    texts::{COPY, SEND_TO},
     theme::{Theme, icon},
 };
 use egui::{
@@ -216,8 +218,9 @@ pub struct Lit {
     /// A copy is asked for in this pass, and what is out of sight is read for it.
     gathers: bool,
     copies: bool,
-    /// The menu chose it, for the next pass.
+    /// The menu chose it, for the next pass, and whether that is for another program and not for the clipboard.
     wants: bool,
+    sends: bool,
     /// The last press was in a page, and nothing was written since: the box takes the keyboard back by itself, and the
     /// chord for all of it is still for that page.
     aimed: bool,
@@ -367,6 +370,10 @@ pub fn menu(ui: &Ui, set: &Setter) {
     shows.frame(crate::theme::raised(ui.style())).show(|ui| {
         if menu::item(ui, set, icon::COPY, set.words.say(COPY)) {
             with(ui.ctx(), |lit| lit.wants = true);
+            ui.ctx().request_repaint();
+        }
+        if SENDS && menu::item(ui, set, icon::SHARE, set.words.say(SEND_TO)) {
+            with(ui.ctx(), |lit| (lit.wants, lit.sends) = (true, true));
             ui.ctx().request_repaint();
         }
     });
@@ -545,6 +552,7 @@ impl Lit {
         self.finger = Some(since);
         self.held = Some(Held { touched: true, ..Held::new((page, layer), spots, Unit::Word, Some(at)) });
         self.keep();
+        over::taps();
         // The page stays under it from here on.
         ctx.stop_dragging();
         ctx.request_repaint();
@@ -678,10 +686,14 @@ impl Lit {
 
     fn copy(&mut self, ctx: &Context) {
         let copies = std::mem::take(&mut self.copies);
+        let sends = copies && std::mem::take(&mut self.sends);
         if !std::mem::take(&mut self.gathers) {
             return;
         }
         let said = said(self.lit());
+        if sends && !said.is_empty() {
+            return outside::says(&said);
+        }
         // A box that has words of its own selected said them already.
         let is_said =
             ctx.output(|output| output.commands.iter().any(|command| matches!(command, OutputCommand::CopyText(_))));

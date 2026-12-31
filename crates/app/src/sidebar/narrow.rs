@@ -72,6 +72,8 @@ impl Sidebar {
     pub fn goes_back(&mut self, view: &View, orders: &mut Vec<Order>) {
         let is_of_it = !matches!(view.shown, Shown::Activity | Shown::Settings(_));
         if let Some(parent) = view.parent() {
+            #[cfg(target_os = "android")]
+            crate::browser::handed(|handed| handed.goes_back());
             orders.push(Order::Show(Shown::Thread(parent)));
         } else if is_of_it && self.place() == Some(Place::Activity) {
             orders.push(Order::Show(Shown::Activity));

@@ -101,6 +101,15 @@ impl Sheet {
         }
     }
 
+    /// Whether something in it is lost with it.
+    #[cfg(target_os = "android")]
+    pub fn holds(&self) -> bool {
+        let is_form = matches!(self.what, What::New | What::Routine(..) | What::Trigger(..)) || self.plan.is_some();
+        // What is typed in a field is taken as the person leaves it.
+        let is_typed = !self.written.is_empty() || self.uses.is_written();
+        is_form || is_typed || self.wakes.is_written() || self.cards.is_written()
+    }
+
     /// The mochi it says something of.
     pub const fn about(&self) -> Option<MochiId> {
         match self.what {

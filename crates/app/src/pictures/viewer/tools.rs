@@ -1,14 +1,15 @@
 //! What stands around a picture that is looked at: its name, what can be done with it, how near it is, and those before
 //! and after it.
 
-use super::{COPIES, EDGE, Held, STEP, Seen, TALL, View, Viewer};
+use super::{COPIES, EDGE, Held, STEP, Seen, TALL, To, View, Viewer};
 use crate::{
     app::Order,
     menu,
+    outside::SENDS,
     pictures::{self, view::MOST},
     sheet::{Look, Setter, press, spinner},
     shown::film,
-    texts::{CLOSE, DOWNLOAD, RETRY, Text, ZOOM_IN, ZOOM_OUT},
+    texts::{CLOSE, DOWNLOAD, RETRY, SEND_TO, Text, ZOOM_IN, ZOOM_OUT},
     theme::{Face, TEXT_META, Theme, icon},
 };
 use egui::{
@@ -68,12 +69,12 @@ impl Viewer {
         surface(ui, set, ground);
         let place = |from: f32| pos2(ground.right() - 5.0 - TOOL / 2.0 - from * (TOOL + 2.0), ground.center().y);
         if tool(ui, set, place(2.0), icon::TAKE, set.words.say(DOWNLOAD), true).clicked() {
-            self.take(true, orders);
+            self.take(To::Downloads, orders);
         }
         let more = tool(ui, set, place(1.0), icon::MORE, set.words.say(ACTIONS), true);
         menu::under(&more, |ui| {
             if COPIES && self.plays().is_none() && menu::item(ui, set, icon::COPY, set.words.say(COPY_IMAGE)) {
-                self.take(false, orders);
+                self.take(To::Clipboard, orders);
             }
             // A diagram has no file yet.
             if !matches!(self.items[self.at].0, Seen::Chart(_))
@@ -83,7 +84,10 @@ impl Viewer {
                 self.tell(ui.ctx(), set.words, Ok(true));
             }
             if menu::item(ui, set, icon::TAKE, set.words.say(DOWNLOAD)) {
-                self.take(true, orders);
+                self.take(To::Downloads, orders);
+            }
+            if SENDS && menu::item(ui, set, icon::SHARE, set.words.say(SEND_TO)) {
+                self.take(To::Others, orders);
             }
         });
         let close = tool(ui, set, place(0.0), icon::CLOSE, set.words.say(CLOSE), true);

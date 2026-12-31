@@ -18,6 +18,13 @@ const READ: [&str; 60] = [
     "tiff", "toml", "tsv", "txt", "vtt", "wav", "webm", "webp", "xlsx", "xz", "yaml", "yml", "zip", "zst",
 ];
 
+/// Whether the system has a way to give things to another program, which it lets the person choose.
+pub const SENDS: bool = false;
+
+/// Has it give this file, among the downloads by now, and a text.
+pub const fn sends(_: &Path) {}
+pub const fn says(_: &str) {}
+
 /// Whether the system has what was saved at no place of the disk that the window can look at.
 pub const fn keeps(_: &Path) -> bool {
     false

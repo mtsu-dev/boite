@@ -71,6 +71,9 @@ pub fn tend(ui: &Ui, set: &Setter) {
             (input.events.iter().any(writes) || input.pointer.any_pressed(), input.pointer.latest_pos())
         });
         let open = asked.at.take().filter(|_| had && !moves);
+        if read.as_ref().is_some_and(egui::Response::long_touched) {
+            crate::over::taps();
+        }
         asked.at = match &read {
             Some(read) if read.long_touched() || had && open.is_none() && read.clicked_by(PointerButton::Primary) => {
                 at.or(Some(read.rect.center()))

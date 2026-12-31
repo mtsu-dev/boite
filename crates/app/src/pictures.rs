@@ -7,9 +7,9 @@ pub mod shapes;
 mod view;
 mod viewer;
 
-pub use viewer::{Seen, Viewer};
+pub use viewer::{Seen, To, Viewer};
 
-use crate::{link::Link, shown, store::Conversation, store::News, tasks, theme::Theme};
+use crate::{link::Link, outside, shown, store::Conversation, store::News, tasks, theme::Theme};
 use api::{
     MessageId, Problem,
     artifacts::{self, CopyParams, SIZES},
@@ -135,13 +135,13 @@ impl Picture {
         });
     }
 
-    /// Asks for all of it, for the clipboard or for the downloads.
-    pub fn take(self, link: &Link, open: &Conversation, name: String, saves: bool) {
+    /// Asks for all of it.
+    pub fn take(self, link: &Link, open: &Conversation, name: String, to: To) {
         let news = link.newsman();
         self.whole().ask(link, open, move |data| {
             let problem = data.as_ref().err().map(|problem| problem.message.clone());
             apart(news, data.ok().and_then(|data| bytes(&data)), move |bytes| {
-                News::Taken(taken(bytes, problem, &name, saves))
+                News::Taken(taken(bytes, problem, &name, to))
             })
         });
     }
@@ -210,19 +210,23 @@ impl Picture {
 }
 
 /// What becomes of one that is taken: it is in the downloads, or it goes to the clipboard.
-fn taken(
-    bytes: Option<Vec<u8>>,
-    problem: Option<String>,
-    name: &str,
-    saves: bool,
-) -> Result<Option<ColorImage>, String> {
+fn taken(bytes: Option<Vec<u8>>, problem: Option<String>, name: &str, to: To) -> Result<Option<ColorImage>, String> {
     let invalid = || io::ErrorKind::InvalidData.to_string();
     let bytes = bytes.ok_or_else(|| problem.unwrap_or_else(invalid))?;
-    if saves {
-        return shown::put(&named(name, &bytes), &bytes).map(|_| None).map_err(|error| error.to_string());
+    if to != To::Clipboard {
+        return put(name, &bytes, to).map(|()| None);
     }
     let image = if shapes::is(&bytes) { shapes::draw(&bytes.into(), Size::Own) } else { read(&bytes, LARGE) };
     image.map(Some).ok_or_else(invalid)
+}
+
+/// Puts it among the downloads, and has the system give it from there.
+fn put(name: &str, bytes: &[u8], to: To) -> Result<(), String> {
+    let path = shown::put(&named(name, bytes), bytes).map_err(|error| error.to_string())?;
+    if to == To::Others {
+        outside::sends(&path);
+    }
+    Ok(())
 }
 
 /// Does this with what came, on the thread that talks to the core. Shapes take longer: they have a thread of their own,
