@@ -225,8 +225,11 @@ fn layered(
     if let Some((_, window)) = update.nodes.iter_mut().find(|(id, _)| *id == root) {
         let mut all: Vec<_> = window.children().iter().copied().chain(apart).collect();
         all.sort_by_key(depth);
-        let cover = [closes, asks].into_iter().flatten().map(|cover| place(cover, layers)).max();
-        let is_behind = |id: &NodeId| cover.is_some() && depth(id) < cover && (closes.is_none() || layer(id) != closes);
+        let [cover, asks] = [closes, asks].map(|cover| cover.map(|cover| place(cover, layers)));
+        let is_of_asks = |id| depth(id).is_some_and(|one| one.0 == Order::Foreground && Some(one) > asks);
+        let stays = closes.filter(|_| all.iter().any(is_of_asks));
+        let cover = cover.max(asks);
+        let is_behind = |id: &NodeId| depth(id) < cover && (stays.is_none() || layer(id) != stays);
         behind.extend(all.iter().copied().filter(is_behind));
         window.set_children(all);
     }
@@ -275,6 +278,11 @@ impl Heard {
         for (id, node) in &mut update.nodes {
             names(node);
             heard.holds.extend(node.children().iter().map(|child| (*child, *id)));
+            // The lines of a sheet that led further are gone through where nothing shows.
+            let is_unseen = known.get(id).is_some_and(|one| !one.interact_rect.is_finite());
+            if is_unseen && node.role() != Role::GenericContainer {
+                node.set_hidden();
+            }
             match node.role() {
                 role if is_field(role) => heard.fields.push(*id),
                 // The page is what is asked to move.
@@ -299,6 +307,7 @@ impl Heard {
             }
             // A reader never stands on a piece of a text, which has the place of the text itself.
             if node.role() != Role::TextRun
+                && !is_unseen
                 && let Some(place) = bounds(node)
             {
                 let shows = known.get(id).map_or(place, |one| place.intersect(one.interact_rect));
@@ -410,7 +419,7 @@ impl Heard {
 mod tests {
     use super::*;
     use egui::{
-        Area, Context, Event, FullOutput, Id, Modal, Popup, Pos2, RawInput, ScrollArea, TextEdit, UiBuilder,
+        Area, Button, Context, Event, FullOutput, Id, Modal, Popup, Pos2, RawInput, ScrollArea, TextEdit, UiBuilder,
         ViewportId, accesskit::TreeId,
     };
 
@@ -686,7 +695,18 @@ mod tests {
                         let popup = Popup::from_response(&button).open(is_open).at_position(pos2(0.0, 400.0));
                         popup.show(|ui| {
                             ui.allocate_response(vec2(40.0, 9.0), Sense::drag());
+                            let lines = ui.available_rect_before_wrap();
                             (0..3).for_each(|one| drop(ui.button(format!("in {one}"))));
+                            // What led to them, over the same place.
+                            let mut unseen = ui.new_child(UiBuilder::new().max_rect(lines));
+                            unseen.set_clip_rect(Rect::NOTHING);
+                            (0..3).for_each(|one| drop(unseen.button(format!("was {one}"))));
+                            let mut further = unseen.new_child(UiBuilder::new().max_rect(ui.max_rect()));
+                            further.set_clip_rect(ui.clip_rect());
+                            further.put(
+                                Rect::from_min_size(lines.min + vec2(90.0, 0.0), vec2(60.0, 20.0)),
+                                Button::new("led to"),
+                            );
                         });
                     });
                 });
@@ -713,7 +733,7 @@ mod tests {
 
         let (update, heard) = [true, true, true].map(&mut frame).into_iter().next_back().unwrap();
         assert_eq!(update.nodes.iter().filter(|(_, node)| node.label() == Some(UNDER.1)).count(), 1);
-        for name in ["in 0", "in 2"] {
+        for name in ["in 0", "in 2", "led to"] {
             let (id, at) = named(&update, name).unwrap();
             assert_eq!(finds(&update, root, at.center()).as_deref(), Some(name));
             assert_eq!(heard.at(at, 1.0), Some(id), "it has a place of its own, and not one in the page");
@@ -721,6 +741,8 @@ mod tests {
         }
         assert_eq!(finds(&update, root, at.center()).as_deref(), Some(UNDER.1));
         assert_eq!(heard.shows(line), None, "it is behind");
+        let mut were = update.nodes.iter().filter(|(_, node)| node.label().is_some_and(|name| name.starts_with("was")));
+        assert!(were.all(|(_, node)| node.is_hidden()), "what is no longer there is read");
         let is_grip = |node: &Node| {
             node.role() == Role::Unknown && node.children().is_empty() && !node.supports_action(Action::Click)
         };
