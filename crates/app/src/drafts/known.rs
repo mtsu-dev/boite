@@ -28,6 +28,8 @@ pub(super) struct Mark {
     due: Option<f64>,
     /// The core said all that it has, since it is there.
     pub is_whole: bool,
+    /// What it said while the disk was being read.
+    pub heard: Vec<Record>,
     pub last: Arc<Last>,
 }
 
@@ -138,51 +140,28 @@ impl Drafts {
         }
     }
 
-    /// Puts there what the core had the last time, before it answers: from then on it is as if this window had heard it.
-    /// Gives those to ask for, when the core said before the disk did that it has none of them.
+    /// Holds what the core says for as long as the disk is being read: what that has is older, and goes first.
+    pub(super) fn waits_for_disk(&mut self, record: Record) -> Option<Record> {
+        if !self.recalls() {
+            return Some(record);
+        }
+        self.known_here.heard.push(record);
+        None
+    }
+
+    /// Puts there what the core had the last time, as if this window had heard it, and then what it said since. Gives those
+    /// to ask for.
     pub fn knew(&mut self, all: Vec<Record>) -> Vec<Key> {
-        let (link, is_late) = (self.links, self.known_here.is_whole);
         self.known_here.last.reads.store(false, Relaxed);
-        let mut asks = Vec::new();
         for record in all {
-            let same = |written: &&Written| written.base.as_ref().is_some_and(|base| base.key == record.key);
-            if let Some(written) = self.boxes.values().find(same) {
-                // One that lost some and counted up to the same number since has a later date.
-                let is_later = |base: &Record| (base.revision, record.updated_at) < (record.revision, base.updated_at);
-                // What somebody wrote there since is not to bring back one that was sent long ago.
-                let may = written.is_all_heard() || record.key.section == Section::Inputs || !is_old(&record);
-                if written.told > 0
-                    && may
-                    && let Some(said) = written.base.clone().filter(is_later)
-                    && let Some(shown) = self.place(&record)
-                {
-                    // It lost what this had, and said so before the disk did.
-                    let (written, key) = (self.of(shown), record.key.clone());
-                    let told = std::mem::take(&mut written.told);
-                    written.base.iter_mut().for_each(|base| base.revision = 0);
-                    let gone = (written.withdrawn.clone(), written.dropped.clone());
-                    let unheard = std::mem::take(&mut written.unheard);
-                    let waits: Vec<_> = written.queued.iter().map(|item| item.id.clone()).collect();
-                    written.take(record);
-                    let is_gone = |id: &String| gone.0.contains(id) || gone.1.contains(id);
-                    written.queued.retain(|item| waits.contains(&item.id) || !is_gone(&item.id));
-                    // What the person took back or deleted is not in the older one, and the core still has it, or will as
-                    // it says what became of the last that went there.
-                    (written.withdrawn, written.dropped, written.unheard) = (gone.0, gone.1, unheard);
-                    self.hear(said);
-                    let is_it = |written: &&mut Written| written.base.as_ref().is_some_and(|base| base.key == key);
-                    self.boxes.values_mut().find(is_it).into_iter().for_each(|written| written.told = told);
-                }
-                continue;
-            }
             let Some(shown) = self.place(&record) else { continue };
+            let link = self.links;
             let written = self.of(shown);
-            // The core said what it has of it on this connection, be it that there is no such conversation.
-            if link > 0 && written.told == link {
+            // It went as the window did, and the core answered what it has. What somebody wrote there since is not to bring
+            // back one that was sent long ago.
+            let is_over = record.key.section == Section::Drafts && is_old(&record) && !written.is_all_heard();
+            if is_over || link > 0 && written.told == link {
                 continue;
-            }
-            if is_late && !std::mem::replace(&mut written.asked, true) {
-                asks.push(record.key.clone());
             }
             written.take(record);
             written.recalled = true;
@@ -190,13 +169,17 @@ impl Drafts {
                 written.due.get_or_insert(0.0);
             }
         }
-        asks
+        std::mem::take(&mut self.known_here.heard).into_iter().for_each(|record| self.hear(record));
+        if self.known_here.is_whole { self.is_whole() } else { Vec::new() }
     }
 
     /// The core said all that it has. Gives those that it said nothing of and had before, to be asked for: it lets go of a
     /// draft some time after that was sent or deleted.
     pub fn is_whole(&mut self) -> Vec<Key> {
         self.known_here.is_whole = true;
+        if self.recalls() {
+            return Vec::new();
+        }
         let link = self.links;
         let left = |written: &&mut Written| !written.asked && written.told != link && written.known().is_some();
         let left = self.boxes.values_mut().filter(left);

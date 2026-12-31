@@ -329,6 +329,7 @@ impl Drafts {
         self.ready = Ready::default();
         self.links += 1;
         self.known_here.is_whole = false;
+        self.known_here.heard.clear();
         for written in self.boxes.values_mut() {
             written.answers = false;
             if written.is_private() {
@@ -368,6 +369,9 @@ impl Drafts {
     /// too long to answer for.
     pub fn due(&mut self, now: f64) -> (Vec<(Letter, PutParams)>, Option<f64>) {
         let mut puts = Vec::new();
+        if self.recalls() && now != f64::MAX {
+            return (puts, None);
+        }
         for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| written.can_leave()) {
             if written.due.is_some_and(|due| due <= now) && written.sent.is_none() {
                 written.due = None;
@@ -457,6 +461,7 @@ impl Drafts {
 
     /// A record as the core has it now.
     pub fn hear(&mut self, record: Record) {
+        let Some(record) = self.waits_for_disk(record) else { return };
         if let Some((from, thread)) = self.begins(&record) {
             self.begun.push((from, thread));
             self.passes_on(from, Shown::Thread(thread), &record);

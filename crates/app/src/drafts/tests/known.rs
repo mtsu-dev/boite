@@ -8,7 +8,15 @@ use super::{
 };
 use api::{ThreadId, Time};
 use serde_json::json;
-use std::fs;
+use std::{fs, sync::atomic::Ordering::Relaxed};
+
+/// A window whose disk is still being read, though the core is there.
+fn slow() -> Drafts {
+    let mut drafts = Drafts::default();
+    drafts.known_here.last.reads.store(true, Relaxed);
+    drafts.again();
+    drafts
+}
 
 /// The core had all of it, and was away when the window opened: the box was empty until it was back.
 #[test]
@@ -151,9 +159,8 @@ fn a_draft_that_is_gone_does_not_come_back_from_a_window_that_was_away() {
 #[test]
 fn what_a_slow_disk_had_is_asked_for_after_the_core_said_what_it_has() {
     let [lost, named] = [(), ()].map(|()| Shown::draft_of(Some(ProjectId::new())));
-    let mut drafts = Drafts::default();
+    let mut drafts = slow();
     let [lost_key, named_key] = [lost, named].map(|shown| key(shown).unwrap());
-    drafts.again();
     drafts.hear(record(&named_key, 3, "Newer"));
     assert!(drafts.is_whole().is_empty());
     let had = Record { updated_at: Time::now(), ..record(&lost_key, 5, "Half a sentence") };
@@ -174,8 +181,7 @@ fn what_a_slow_disk_had_is_asked_for_after_the_core_said_what_it_has() {
 #[test]
 fn what_a_slow_disk_had_is_given_back_to_a_core_that_lost_it() {
     let [lost, before, over] = [(), (), ()].map(|()| Shown::draft_of(Some(ProjectId::new())));
-    let mut drafts = Drafts::default();
-    drafts.again();
+    let mut drafts = slow();
     let [lost_key, before_key, over_key] = [lost, before, over].map(|shown| drafts.missing(shown).unwrap());
     let now = Time::now();
     drafts.hear(Record { value: None, ..record(&lost_key, 0, "") });
@@ -192,34 +198,49 @@ fn what_a_slow_disk_had_is_given_back_to_a_core_that_lost_it() {
     assert!(drafts.of(over).is_empty(), "it was sent or deleted long ago");
 }
 
-/// Somebody wrote there before the disk was read, or erased a word that was on its way.
+/// Somebody wrote there before the disk was read: that goes to the core after what both have of it.
 #[test]
 fn what_a_core_lost_joins_what_was_written_before_the_disk_was_read() {
-    let text = |at, words: [&str; 2]| {
-        let (shown, mut drafts) = (Shown::draft_of(Some(ProjectId::new())), Drafts::default());
-        drafts.again();
+    let text = |at| {
+        let (shown, mut drafts) = (Shown::draft_of(Some(ProjectId::new())), slow());
         let key = drafts.missing(shown).unwrap();
         drafts.hear(Record { value: None, ..record(&key, 0, "") });
         drafts.is_whole();
-        writes(&mut drafts, shown, words[0], 0.0);
-        let went = drafts.due(9.0).0.remove(0).0;
-        writes(&mut drafts, shown, words[1], 9.0);
+        writes(&mut drafts, shown, "Mine", 0.0);
+        assert!(drafts.due(9.0).0.is_empty(), "it waits for the disk");
         drafts.knew(vec![Record { updated_at: at, ..record(&key, 5, "Half a sentence") }]);
-        drafts.kept(went, Ok(PutAnswer { accepted: true, record: record(&key, 1, words[0]) }));
+        assert_eq!(drafts.due(9.0).0.len(), 1);
         drafts.of(shown).text.clone()
     };
-    let both = text(Time::now(), ["Mine", "Mine"]);
+    let both = text(Time::now());
     assert!(both.contains("Half a sentence") && both.contains("Mine"), "{both}");
-    assert_eq!(text(Time::now(), ["Mine", ""]), "Half a sentence");
-    assert_eq!(text(Time(1), ["Mine", "Mine"]), "Mine", "that one was sent long ago");
+    assert_eq!(text(Time(1)), "Mine", "that one was sent long ago");
+}
+
+/// The core lost what the disk has, and all that it has itself stays: what waits, and a file.
+#[test]
+fn a_slow_disk_takes_nothing_from_what_the_core_has() {
+    let (shown, mut drafts) = (thread(), slow());
+    let key = drafts.missing(shown).unwrap();
+    let mut said = record(&key, 3, "");
+    let input = &mut said.value.as_mut().unwrap().input;
+    input.queued = vec![item("Do it".into(), Vec::new())];
+    input.attachments =
+        vec![Named { asset_id: "notes".into(), kind: Kind::File, mime_type: "text/plain".into(), name: None }];
+    drafts.hear(said);
+    assert!(drafts.of(shown).files.is_empty(), "the disk comes first");
+    writes(&mut drafts, shown, "Mine", 0.0);
+    drafts.knew(vec![record(&key, 5, "Half a sentence")]);
+    let sent = drafts.due(9.0).0.remove(0).1.value.unwrap().input;
+    assert_eq!((sent.queued.len(), sent.attachments.len()), (1, 1));
+    assert!(sent.text.contains("Half a sentence") && sent.text.contains("Mine"), "{}", sent.text);
 }
 
 /// The core counted up to the same number since, or went away once more before the disk was read.
 #[test]
 fn what_a_core_lost_is_known_by_its_date_and_on_a_later_connection() {
     let text = |(revision, value): (u64, &str), is_cut: bool| {
-        let (shown, mut drafts) = (Shown::draft_of(Some(ProjectId::new())), Drafts::default());
-        drafts.again();
+        let (shown, mut drafts) = (Shown::draft_of(Some(ProjectId::new())), slow());
         let key = drafts.missing(shown).unwrap();
         let now = Time::now();
         let said = Record { updated_at: now, ..record(&key, revision, value) };
@@ -237,71 +258,25 @@ fn what_a_core_lost_is_known_by_its_date_and_on_a_later_connection() {
     assert_eq!(text((6, "Another"), false), "Another", "the core has a later one");
 }
 
-/// The box of a conversation goes with it and not with time, and what was deleted there stays so.
+/// A core that lost what came last still has it wait, and it is in the box again, where the person changes it.
 #[test]
-fn a_slow_disk_gives_a_conversation_what_it_had_and_not_what_was_deleted_since() {
-    let shown = thread();
-    let mut drafts = Drafts::default();
+fn what_was_taken_back_does_not_wait_again_in_a_core_that_lost_that() {
+    let (shown, mut drafts) = (thread(), Drafts::default());
     drafts.again();
     let key = drafts.missing(shown).unwrap();
-    let mut said = record(&key, 3, "");
-    said.value.as_mut().unwrap().input.queued = vec![item("Do it".into(), Vec::new())];
-    drafts.hear(said);
-    drafts.of(shown).delete();
-    writes(&mut drafts, shown, "Mine", 0.0);
-    drafts.knew(vec![record(&key, 5, "Half a sentence")]);
+    let has = |revision| {
+        let mut record = record(&key, revision, "");
+        record.value.as_mut().unwrap().input.queued = vec![item("Do it".into(), Vec::new())];
+        record.value.as_mut().unwrap().input.queued[0].id = "one".into();
+        record
+    };
+    drafts.hear(has(5));
+    drafts.of(shown).cancel();
+    drafts.again();
+    drafts.hear(has(3));
     let written = drafts.of(shown);
-    assert!(written.queued.is_empty() && written.leaving.is_empty(), "it was deleted");
-    assert!(written.text.contains("Half a sentence") && written.text.contains("Mine"), "{}", written.text);
-}
-
-/// It went, the connection with it, and the person deleted it or took it back before the disk was read.
-#[test]
-fn a_slow_disk_leaves_out_what_was_deleted_while_the_core_was_away() {
-    for is_deleted in [true, false] {
-        let (shown, mut drafts) = (thread(), Drafts::default());
-        drafts.again();
-        let key = drafts.missing(shown).unwrap();
-        let said = record(&key, 3, "");
-        drafts.hear(said.clone());
-        drafts.of(shown).send(item("Do it".into(), Vec::new()), false);
-        let went = drafts.due(9.0).0.remove(0);
-        drafts.again();
-        if is_deleted {
-            drafts.of(shown).delete()
-        } else {
-            drafts.of(shown).cancel()
-        }
-        drafts.knew(vec![record(&key, 5, "Half a sentence")]);
-        drafts.hear(Record { value: went.1.value, revision: 4, ..said });
-        let written = drafts.of(shown);
-        assert!(written.queued.is_empty() && written.leaving.is_empty(), "it would be sent");
-        assert!(written.text.contains("Half a sentence"), "{}", written.text);
-        assert_eq!(written.text.contains("Do it"), !is_deleted, "{}", written.text);
-    }
-}
-
-/// It is in the box again, where the person changes it: neither the core nor the disk has it wait once more.
-#[test]
-fn a_slow_disk_leaves_in_the_box_what_was_taken_back() {
-    for is_in in [[true, false], [false, true], [true, true]] {
-        let (shown, mut drafts) = (thread(), Drafts::default());
-        drafts.again();
-        let key = drafts.missing(shown).unwrap();
-        let waits = item("Do it".into(), Vec::new());
-        let has = |revision, is_in: bool| {
-            let mut record = record(&key, revision, "");
-            record.value.as_mut().unwrap().input.queued.extend(is_in.then(|| waits.clone()));
-            record
-        };
-        drafts.hear(has(3, true));
-        drafts.of(shown).cancel();
-        drafts.hear(has(4, is_in[0]));
-        drafts.knew(vec![has(5, is_in[1])]);
-        let written = drafts.of(shown);
-        assert!(written.queued.is_empty() && written.leaving.is_empty(), "it would be sent: {is_in:?}");
-        assert_eq!(written.text, "Do it", "{is_in:?}");
-    }
+    assert!(written.queued.is_empty() && written.leaving.is_empty(), "it would be sent");
+    assert_eq!(written.text, "Do it");
 }
 
 /// Another device had it begin elsewhere since, which the core said before the disk was read.
@@ -315,8 +290,7 @@ fn a_slow_disk_leaves_a_draft_where_the_core_has_it() {
         record
     };
     let known = at(first, 5);
-    let mut drafts = Drafts::default();
-    drafts.again();
+    let mut drafts = slow();
     drafts.hear(Record { key: known.key.clone(), ..at(then, 7) });
     drafts.knew(vec![known]);
     let shown: Vec<_> = drafts.boxes.keys().filter_map(|shown| shown.draft()?).collect();
