@@ -369,8 +369,17 @@ fn a_box_that_was_emptied_before_the_disk_was_read_is_asked_for() {
         assert!(!is_first || drafts.is_whole().is_empty(), "the disk is still being read");
         let asked = drafts.knew(vec![record(&key, 5, "Two")]);
         let asked = if is_first { asked } else { drafts.is_whole() };
-        assert_eq!(asked.into_iter().map(|key| key.id).collect::<Vec<_>>(), [key.id.clone()]);
+        assert_eq!(asked.iter().map(|key| &key.id).collect::<Vec<_>>(), [&key.id]);
     }
+}
+
+#[test]
+fn a_box_that_the_core_has_nothing_of_is_asked_for_once() {
+    let (shown, mut drafts) = (thread(), Drafts::default());
+    drafts.again();
+    assert!(drafts.missing(shown).is_some());
+    drafts.is_whole();
+    assert!(drafts.missing(shown).is_none(), "it is asked for already");
 }
 
 /// The window goes and comes back while the disk is being read, and another device writes there as the core answers.
