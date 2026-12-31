@@ -103,13 +103,13 @@ impl Plugin for Reader {
             if reads { ctx.enable_accesskit() } else { ctx.disable_accesskit() }
         }
         let (went, asked) = (held(&WENT).take(), std::mem::take(&mut *held(&ASKED)));
+        // That it is at nothing counts also when nobody reads any more.
+        let moved = went.is_some_and(|at| std::mem::replace(&mut self.at, at) != at);
         let seen = held(&SEEN);
         let Some((_, heard)) = &*seen else { return };
         let mut events: Vec<_> = asked.into_iter().flat_map(|request| heard.asks(request)).collect();
-        if let Some(at) = went
-            && std::mem::replace(&mut self.at, at) != at
-        {
-            events.extend(at.into_iter().flat_map(|at| heard.brings(at)));
+        if moved {
+            events.extend(self.at.into_iter().flat_map(|at| heard.brings(at)));
         }
         input.events.extend(events.into_iter().map(Event::AccessKitActionRequest));
     }
@@ -127,9 +127,9 @@ impl Plugin for Reader {
         let Some(mut update) = output.platform_output.accesskit_update.take() else { return };
         // This pass is over, and is the last one by now.
         let under = (ctx.content_rect(), page::words().say(CLOSE));
-        let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
+        let (layers, asks): (Vec<_>, _) = ctx.memory(|memory| (memory.layer_ids().collect(), memory.top_modal_layer()));
         let heard = ctx.viewport_for(ViewportId::ROOT, |viewport| {
-            Heard::of(&mut update, &viewport.prev_pass.widgets, &layers, under)
+            Heard::of(&mut update, &viewport.prev_pass.widgets, (&layers, asks), under)
         });
         // Where the reader is is asked of both at once.
         let mut seen = held(&SEEN);
