@@ -22,7 +22,9 @@ impl Row {
 
 /// Puts these in the places they had, the new ones last. `kept` stays where it was, and is nowhere else.
 pub fn settle(rows: &mut Vec<Row>, old: &[Row], kept: Option<Row>) {
-    let place = |row: &Row| old.iter().position(|old| old.is(row));
+    // A list may have every conversation: each is looked up, and not compared with all others.
+    let places: HashMap<_, _> = old.iter().enumerate().rev().map(|(at, row)| ((row.seat, row.thread), at)).collect();
+    let place = |row: &Row| places.get(&(row.seat, row.thread)).copied();
     rows.sort_by_key(|row| place(row).unwrap_or(old.len()));
     let Some(kept) = kept else { return };
     match place(&kept) {
