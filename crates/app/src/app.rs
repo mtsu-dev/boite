@@ -351,7 +351,7 @@ impl App {
     pub fn telling(mut self, desk: notices::Desk) -> Self {
         let tell = self.newsman();
         let hears: notices::Hears = Arc::new(move |heard| tell(News::Notice(heard)));
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         notices::system::begin(hears.clone());
         self.notices.show_on(desk, hears);
         self

@@ -1,8 +1,8 @@
 //! Where the window begins on a phone, what it keeps there, and what the system tells it: that it is put away, what the
 //! bars and the keyboard take of the screen, and the step back.
 
-use super::{ORIGIN, TOKEN, java, keys, ways};
-use crate::{App, Desk, Words, kept::On, notices::system};
+use super::{ORIGIN, TOKEN, java, keys, push, sealed::Own, ways};
+use crate::{App, Desk, Words, desk::far::CORE, kept::On, notices::system, pages::Page};
 use eframe::NativeOptions;
 use egui::{Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, Ui, UiBuilder, epaint::MarginF32};
 use std::{
@@ -11,7 +11,7 @@ use std::{
     ffi::{CString, c_char, c_int},
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -132,14 +132,19 @@ pub fn kept(name: &str) -> Option<String> {
 
 /// Keeps it, or nothing any more.
 pub fn keep_as(name: &str, value: Option<&str>) {
-    let Ok(mut kept) = KEPT.lock() else { return };
-    let changed = match value {
-        Some(value) => kept.all.insert(name.into(), value.into()).as_deref() != Some(value),
-        None => kept.all.remove(name).is_some(),
-    };
-    if changed && let Err(error) = kept.write() {
-        say(&format!("this phone keeps nothing: {error}"));
-    }
+    turns(|all| {
+        match value {
+            Some(value) => all.insert(name.into(), value.into()),
+            None => all.remove(name),
+        };
+    });
+}
+
+/// What is kept for the notifications that have this name. Google wakes the app for one without its window, so this looks
+/// for it in the file.
+pub fn own(folder: &Path, name: &str) -> Option<Own> {
+    let all = serde_json::from_slice(&fs::read(folder.join(FILE)).ok()?).ok()?;
+    push::all(&all).into_iter().find(|own| own.name == name)
 }
 
 /// Where what a person saves is until all of it is there, and the phone has it.
@@ -160,11 +165,17 @@ fn turns(change: impl FnOnce(&mut BTreeMap<String, String>)) {
     let Ok(mut kept) = KEPT.lock() else { return };
     let had = kept.all.clone();
     change(&mut kept.all);
-    if kept.all != had
-        && let Err(error) = kept.write()
-    {
+    if kept.all == had {
+        return;
+    }
+    if let Err(error) = kept.write() {
         say(&format!("this phone keeps nothing: {error}"));
     }
+    let now = push::all(&kept.all);
+    std::mem::drop(kept);
+    // Whoever sends to what is let go of is told by Google that nobody is there.
+    let gone = push::all(&had).into_iter().filter(|own| now.iter().all(|now| now.name != own.name));
+    gone.for_each(|own| java::reaches(&own.sender, &own.name, true));
 }
 
 /// Goes to the machine of a link with what lets it in there.
@@ -209,9 +220,11 @@ pub fn granted(given: &str) {
     });
 }
 
-/// The notification that opened the window: there is none yet.
-pub const fn pressed() -> Option<(Option<String>, On)> {
-    None
+/// Where the notification that opened the window leads, and the machine it is of when that is another one.
+pub fn pressed() -> Option<(Option<String>, On)> {
+    let (core, to) = system::pressed()?;
+    let on = to.thread().map_or(On::Settings(Page::Limits), On::Thread);
+    Some((core.filter(|core| kept(CORE).as_ref() != Some(core)), on))
 }
 
 pub fn is_in(now: bool) {

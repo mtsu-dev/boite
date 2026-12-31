@@ -29,9 +29,9 @@ use api::{
 };
 use std::{collections::HashSet, mem, sync::Arc};
 
-const NEEDS_ANSWER: Text = Text("Needs your answer", "Attend votre réponse");
-const FIVE_HOUR: Text = Text("5-hour limit: {}% left", "Limite 5 h\u{a0}: {}\u{a0}% restants");
-const WEEKLY: Text = Text("Weekly limit: {}% left", "Limite hebdo\u{a0}: {}\u{a0}% restants");
+pub const NEEDS_ANSWER: Text = Text("Needs your answer", "Attend votre réponse");
+pub const FIVE_HOUR: Text = Text("5-hour limit: {}% left", "Limite 5 h\u{a0}: {}\u{a0}% restants");
+pub const WEEKLY: Text = Text("Weekly limit: {}% left", "Limite hebdo\u{a0}: {}\u{a0}% restants");
 pub const UNABLE: Text = Text(
     "This computer cannot show notifications. Install a notification service, then turn them on again.",
     "Cet ordinateur ne peut pas afficher de notifications. Installez un service de notifications, puis réactivez-les.",
@@ -72,7 +72,7 @@ pub struct Notice {
 pub enum Heard {
     Pressed((Seat, Shown)),
     /// The same for one that another page showed, on the machine that the group calls so.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     PressedOn(String, Shown),
     /// Nothing on this machine shows them.
     Unable,
@@ -180,6 +180,11 @@ impl Notices {
         known.waiting = waiting;
         for over in known.shown.extract_if(|id| !known.waiting.contains(id)).collect::<Vec<_>>() {
             self.send(Errand::Close(over));
+        }
+        // What came while the window was closed may have an answer by now.
+        #[cfg(target_os = "android")]
+        if self.known.heard == [true; 3] {
+            system::settles(&on.store.core, &self.known.waiting);
         }
     }
 

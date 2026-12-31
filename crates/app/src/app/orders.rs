@@ -258,6 +258,10 @@ pub enum Order {
 impl App {
     /// Does what a person asked for, unless what it is about went away.
     pub(super) fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
+        #[cfg(target_os = "android")]
+        if matches!(order, Order::Send(..)) {
+            self.wakes(ctx, true);
+        }
         match order {
             Order::Show(to) => self.head(self.holder(to), self.vacant(to)),
             Order::Reopen(thread) => self.reopen(thread),

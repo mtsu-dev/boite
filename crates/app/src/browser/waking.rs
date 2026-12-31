@@ -1,10 +1,12 @@
-//! What wakes this device once the page is closed: a card of the settings that only a page has.
+//! What wakes this device once the window is closed: a card of the settings that a phone and a browser have.
 
+use super::push::{self, NONE};
 use crate::{
     app::Order,
     ask::Ask,
     facts::Fact,
     form::Form,
+    kept,
     pages::{others::learned, policy, table::value},
     sheet::Look,
     store::News,
@@ -15,22 +17,7 @@ use api::{
     policy::Rule,
     push::{Kind, Kinds, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Wanted},
 };
-use js_sys::{Promise, Reflect};
 use serde::Deserialize;
-use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
-use wasm_bindgen_futures::JsFuture;
-
-#[wasm_bindgen]
-extern "C" {
-    /// What this page lacks for it: `https`, `push`, or nothing.
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn lacks() -> String;
-    /// Asks the person, then the push service of the browser: where this device is reached, as JSON.
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn wake(key: &str) -> Promise;
-    #[wasm_bindgen(js_namespace = ["window", "boite"])]
-    fn sleep();
-}
 
 const TITLE: Text = Text("When Boite is closed", "Quand Boite est fermé");
 const ABOUT: Text = Text(
@@ -41,10 +28,6 @@ const HTTPS: Text = Text(
     "This connection uses HTTP. Open Boite through HTTPS to enable offline files and notifications.",
     "Cette connexion est en HTTP. Ouvrez Boite en HTTPS pour activer les fichiers hors ligne et les notifications.",
 );
-const PUSH: Text = Text(
-    "This browser does not support push here. On iPhone, add Boite to the Home Screen and open it from its icon.",
-    "Ce navigateur ne gère pas les notifications push ici. Sur iPhone, ajoutez Boite à l'écran d'accueil et ouvrez-le depuis son icône.",
-);
 const ON: Text = Text("Notifications on this device", "Notifications sur cet appareil");
 const DENIED: Text = Text(
     "Notifications were not allowed. You can change this in the browser or device settings.",
@@ -54,10 +37,10 @@ const TRY: Text = Text("Send test notification", "Envoyer une notification de te
 
 pub fn card(form: &mut Form) {
     form.about(form.view.set.words.say(ABOUT));
-    let lacks = match lacks().as_str() {
+    let lacks = match push::lacks().as_str() {
         "" => return learned::<Status>(form, TITLE, turns),
         "https" => HTTPS,
-        _ => PUSH,
+        _ => NONE,
     };
     let (words, theme) = (form.view.set.words, form.view.set.theme);
     form.card(words.say(TITLE), |form| form.note(words.say(lacks), theme.muted));
@@ -65,13 +48,13 @@ pub fn card(form: &mut Form) {
 
 fn turns(form: &mut Form, now: &Subscribed) {
     let words = form.view.set.words;
-    let wanted = wanted(form);
+    let wanted = wanted(&kept::Notices::deserialize(value(&form.view, "window.notices")).unwrap_or_default());
     form.lock(policy::lock(&form.view, &[Rule::NetworkPush]));
     if form.switch(words.say(ON), "", now.subscribed) {
         form.orders.push(if now.subscribed {
             rests()
         } else {
-            wakes(now.public_key.clone(), wanted.clone(), words.say(DENIED))
+            wakes(now.public_key.clone(), wanted.clone(), Some(words.say(DENIED)))
         });
     }
     if !now.subscribed {
@@ -93,11 +76,9 @@ fn turns(form: &mut Form, now: &Subscribed) {
 }
 
 /// The kinds that the person did not turn off, each as they see it here.
-fn wanted(form: &Form) -> Wanted {
-    let muted: Vec<Kind> = Vec::deserialize(value(&form.view, "window.notices.muted")).unwrap_or_default();
-    let is_on = value(&form.view, "window.notices.on").as_bool().unwrap_or(true);
+fn wanted(notices: &kept::Notices) -> Wanted {
     let kinds = |of: fn(Kind) -> bool| {
-        let sends = |kind: &Kind| is_on && of(*kind) && !muted.contains(&kind.wide());
+        let sends = |kind: &Kind| of(*kind) && notices.has(kind.wide());
         Kind::ALL.into_iter().filter(sends).collect()
     };
     Wanted { kinds: Some(kinds(|kind| kind.wide() == kind)), phone_kinds: Some(kinds(|_| true)) }
@@ -108,19 +89,16 @@ fn again<T>(answer: Result<T, Problem>) -> News {
     News::or_refused(answer, |_| News::Then(Box::new(ask)))
 }
 
-fn wakes(key: String, wanted: Wanted, denied: &'static str) -> Order {
+/// Nothing is said of why it is not done without the words for a person who said no: they did not ask for it.
+fn wakes(key: String, wanted: Wanted, denied: Option<&'static str>) -> Order {
     Order::Ask(Ask::by(Subscribe::NAME, move |link| {
-        // Safari lets a page ask only while the finger that asked for it is heard.
-        let asked = wake(&key);
+        let asked = push::wake(&key);
         let wanted = wanted.clone();
         link.later(move || async move {
-            let given = JsFuture::from(asked).await.map_err(|why| said(&why, denied)).and_then(|given| {
-                serde_json::from_str::<Subscription>(&given.as_string().unwrap_or_default())
-                    .map_err(|error| error.to_string())
-            });
-            match given {
-                Err(why) => News::Refused(why),
-                Ok(given) => {
+            match (asked.await, denied) {
+                (Err(_), None) => News::Done,
+                (Err(why), Some(denied)) => News::Refused(if why == "denied" { denied.into() } else { why }),
+                (Ok(given), _) => {
                     let ask = Ask::of::<Subscribe>(Subscription { wanted, ..given }, again);
                     News::Then(Box::new(Order::Ask(ask)))
                 }
@@ -129,14 +107,18 @@ fn wakes(key: String, wanted: Wanted, denied: &'static str) -> Order {
     }))
 }
 
-fn said(why: &JsValue, denied: &str) -> String {
-    let said = Reflect::get(why, &"message".into()).ok().and_then(|said| said.as_string()).unwrap_or_default();
-    if said == "denied" { denied.into() } else { said }
+/// Has the machine that this phone is of reach it, without a press for that. The person is asked once.
+#[cfg(target_os = "android")]
+pub fn by_itself(notices: &kept::Notices) -> Order {
+    let wanted = wanted(notices);
+    Order::Ask(Ask::of::<Status>(Empty {}, move |answer| {
+        answer.map_or(News::Done, |now| News::Then(Box::new(wakes(now.public_key, wanted.clone(), None))))
+    }))
 }
 
 fn rests() -> Order {
     Order::Ask(Ask::by(Unsubscribe::NAME, |link| {
-        sleep();
+        push::sleep();
         link.try_ask::<Unsubscribe>(Empty {}, again);
     }))
 }

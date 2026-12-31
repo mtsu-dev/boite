@@ -8,11 +8,17 @@ type Kept = BTreeMap<String, String>;
 pub const TOKEN: &str = "token";
 /// The core that this phone is of.
 pub const ORIGIN: &str = "origin";
+/// What the notifications of that core are sealed for.
+pub const PUSH: &str = "push";
 /// Before the names of what is aside.
 const WAS: &str = "was.";
 
 fn is_way(name: &str) -> bool {
-    name == ORIGIN || name.starts_with(TOKEN)
+    name == ORIGIN || name == PUSH || name.starts_with(TOKEN)
+}
+
+pub fn is_push(name: &str) -> bool {
+    name.strip_prefix(WAS).unwrap_or(name) == PUSH
 }
 
 fn renames(all: &mut Kept, to: impl Fn(&str) -> Option<String>) {
@@ -70,7 +76,8 @@ mod tests {
 
     #[test]
     fn a_link_that_leads_nowhere_takes_nothing_from_the_machine_before() {
-        let first = kept(&[("core", "one"), ("origin", "http://one"), ("token", "a"), ("token.two", "b")]);
+        let way = [("core", "one"), ("origin", "http://one"), ("push", "p"), ("token", "a"), ("token.two", "b")];
+        let first = kept(&way);
         let mut all = first.clone();
         goes_to(&mut all, "http://none");
         assert_eq!((all.get(ORIGIN).unwrap().as_str(), all.get(TOKEN)), ("http://none", None));
@@ -88,8 +95,9 @@ mod tests {
 
     #[test]
     fn the_machine_before_is_forgotten_once_the_next_one_lets_the_phone_in() {
-        let mut all = kept(&[("origin", "http://one"), ("token", "a"), ("token.two", "b")]);
+        let mut all = kept(&[("origin", "http://one"), ("push", "p"), ("token", "a"), ("token.two", "b")]);
         goes_to(&mut all, "http://two");
+        assert_eq!(all.keys().filter(|name| is_push(name)).collect::<Vec<_>>(), ["was.push"]);
         stays(&mut all);
         all.insert(TOKEN.into(), "c".into());
         assert_eq!(all, kept(&[("origin", "http://two"), ("token", "c")]));

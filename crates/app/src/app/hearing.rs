@@ -68,6 +68,8 @@ impl App {
                 pictures::again(ctx);
                 self.connected(*core);
                 self.store.guest = principal == Principal::Session;
+                #[cfg(target_os = "android")]
+                self.wakes(ctx, false);
                 self.ask_again(ctx);
             }
             News::Refused(reason) => {

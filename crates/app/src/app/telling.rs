@@ -79,7 +79,7 @@ impl App {
                 self.appear(ctx);
                 self.follow_press();
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(afar)]
             Heard::PressedOn(core, to) => {
                 self.hub.pressed = Some((Err(core), to, Instant::now()));
                 self.follow_press();
@@ -90,6 +90,25 @@ impl App {
             }
             Heard::Unable => {}
         }
+    }
+
+    /// Has the machine of this phone reach it once Boite is closed, by itself: again when the window opens, and for the
+    /// first time with the first message that is sent from here, which is when a person has something to wait for.
+    #[cfg(target_os = "android")]
+    pub(super) fn wakes(&mut self, ctx: &Context, sends: bool) {
+        use crate::{
+            browser::{push, waking},
+            pages::policy,
+        };
+        use api::policy::Rule;
+        self.at(HOME, |app| {
+            let notices = &app.sidebar.kept.notices;
+            let is_wanted = notices.on && !policy::is_held(&app.store, Rule::NetworkPush);
+            if is_wanted && if sends { push::is_open() } else { push::is_due() } {
+                let order = waking::by_itself(notices);
+                app.obey(ctx, order);
+            }
+        });
     }
 
     /// Goes where the last notification that was pressed leads, once that is known here: a phone that wakes hears of what
@@ -126,6 +145,8 @@ impl App {
             let title = if count == 0 { name.into() } else { format!("({count}) {name}") };
             ctx.send_viewport_cmd(ViewportCommand::Title(title));
         }
+        #[cfg(target_os = "android")]
+        crate::notices::system::sees(self.faces(ctx));
         self.looks.tend(ctx, &self.link, is_there(ctx), self.shown.thread(), &self.store.unsent);
         self.look_beside(ctx);
     }
