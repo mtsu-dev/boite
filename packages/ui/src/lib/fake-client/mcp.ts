@@ -2,6 +2,7 @@ import { GMAIL_MCP_SCOPE, GMAIL_MCP_URL, MCP_PRESETS, McpInputError, mcpEnvKey, 
 import { RpcFailure } from '../client';
 import { policyRefusal } from './policy';
 import type { FakeContext, FakeMethods } from './context';
+import { sendsKeys } from './secrets';
 
 /**
  * The Gmail connector as the core's Mail triggers use it (agents/mail/mailboxes.ts):
@@ -104,11 +105,11 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
   };
   return {
     // As the core: the stdio servers whose command this machine lacks, on or off.
-    'mcp.list': async () => structuredClone({ servers, presets: MCP_PRESETS, encrypted: !ctx.plainLink, missing: servers.filter(lacks).map(server => server.id) }),
+    'mcp.list': async () => structuredClone({ servers, presets: MCP_PRESETS, encrypted: ctx.link === 'encrypted', missing: servers.filter(lacks).map(server => server.id) }),
     'mcp.save': async input => {
       const sendsSecret = (map: Record<string, string | null> | undefined) => Object.values(map ?? {}).some(value => value !== null && value !== undefined);
-      if (ctx.plainLink && (sendsSecret(input?.secretEnv) || sendsSecret(input?.secretHeaders))) {
-        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.save: credentials travel only over an encrypted link', data: { field: 'connection', expected: 'loopback, Tailscale or HTTPS' } });
+      if (!sendsKeys(ctx) && (sendsSecret(input?.secretEnv) || sendsSecret(input?.secretHeaders))) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.save: credentials do not travel in plain outside a private network', data: { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' } });
       }
       let server: McpServer;
       try {
@@ -180,8 +181,8 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     'mcp.oauth.start': async input => {
       if (ctx.policy.values.mcp === false) throw policyRefusal(ctx, 'mcp');
       const server = signsIn(input?.id);
-      if (ctx.plainLink && typeof input?.client?.secret === 'string' && input.client.secret) {
-        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.oauth.start: a client secret travels only over an encrypted link', data: { field: 'connection', expected: 'loopback, Tailscale or HTTPS' } });
+      if (!sendsKeys(ctx) && typeof input?.client?.secret === 'string' && input.client.secret) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.oauth.start: a client secret does not travel in plain outside a private network', data: { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' } });
       }
       // Google registers no client: the Gmail connector signs in with the owner's own, its secret included; the form stays until one is taken.
       if (isGmail(server) && input?.client !== undefined && !input.client.secret) {

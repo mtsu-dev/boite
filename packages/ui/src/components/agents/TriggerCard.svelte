@@ -12,6 +12,7 @@
   import { dateTime } from '../../lib/schedule';
   import { secureId } from '../../lib/secure-id';
   import { fill, strings } from '../../lib/strings';
+  import LinkNote from '../LinkNote.svelte';
   import PolicyLock from '../PolicyLock.svelte';
   import SettingSwitch from '../SettingSwitch.svelte';
 
@@ -138,6 +139,7 @@
               {#if copied === 'secret'}<Check size={14} strokeWidth={1.75} />{:else}<Copy size={14} strokeWidth={1.75} />{/if}{copied === 'secret' ? t.copied : t.copy}
             </button>
           </div>
+          <LinkNote link={view.store.link} />
           <p class="hint">{t.secretHint}</p>
         </div>
       {/if}
@@ -171,7 +173,7 @@
       </button>
       <button type="button" class="small ghost" disabled={view.pending} title={strings.agents.edit} aria-label={fill(t.editLabel, { name: trigger.name })} onclick={onedit} data-testid="trigger-edit"><Pencil size={13} strokeWidth={1.75} />{#if !compact}{strings.agents.edit}{/if}</button>
       {#if trigger.hasSecret}
-        <button type="button" class="small ghost" disabled={view.pending} title={t.rotate} aria-label={fill(t.rotateLabel, { name: trigger.name })} onclick={() => void rotate()}><RotateCw size={13} strokeWidth={1.75} />{#if !compact}{t.rotate}{/if}</button>
+        <button type="button" class="small ghost" disabled={view.pending || view.store.link === 'plain'} title={view.store.link === 'plain' ? strings.mcp.plainLinkSecrets : t.rotate} aria-label={fill(t.rotateLabel, { name: trigger.name })} onclick={() => void rotate()}><RotateCw size={13} strokeWidth={1.75} />{#if !compact}{t.rotate}{/if}</button>
       {/if}
       <button type="button" class="small ghost" disabled={view.pending} title={strings.agents.remove} aria-label={fill(t.removeLabel, { name: trigger.name })} onclick={() => void remove()}><Trash2 size={13} strokeWidth={1.75} />{#if !compact}{strings.agents.remove}{/if}</button>
     </div>

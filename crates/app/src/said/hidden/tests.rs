@@ -145,10 +145,10 @@ fn what_is_laid_out_on_the_way_stays_between_the_steps() {
 }
 
 #[test]
-fn a_turn_at_work_shows_its_sentence_and_the_calls_since() {
+fn a_turn_at_work_shows_all_that_it_does() {
     let work = [text("Reading first."), call("c1"), text("Running the tests."), call("c2"), call("c3")];
     let on = |more: &Value, reads| talk(more, &[("assistant", &work)], reads).concat();
-    assert_eq!(on(&live(), AGENT), ["Running the tests.", "c2", "c3"]);
+    assert_eq!(on(&live(), AGENT), ["Reading first.", "c1", "Running the tests.", "c2", "c3"]);
     assert_eq!(on(&live(), MOCHI), ["Running the tests."]);
     assert_eq!(
         on(&json!({ "status": "stopped" }), AGENT),
@@ -156,10 +156,13 @@ fn a_turn_at_work_shows_its_sentence_and_the_calls_since() {
         "it stays where it stood"
     );
     assert_eq!(on(&json!({}), AGENT), ["Running the tests."]);
-    let begins = [text("Reading first."), call("c1"), text("Fixed")];
-    assert_eq!(talk(&live(), &[("assistant", &begins)], AGENT), [["Fixed"]]);
-    let first = [call("c1"), call("c2")];
-    assert_eq!(talk(&live(), &[("assistant", &first)], AGENT), [["c1", "c2"]], "nothing was said yet");
+    let opens = |parts: &[Value], reads| {
+        let open = Talk::default().turn("w", MINE, &live()).says("w", "assistant", 1, parts);
+        let turn = open.id("w");
+        shapes(&open.open(), reads, &[]).is_closed(turn)
+    };
+    assert!(opens(&work, AGENT) && opens(&work, MOCHI));
+    assert!(opens(&[call("c1"), call("c2")], AGENT) && !opens(&[text("Hm."), call("c1")], AGENT), "one shows already");
 }
 
 #[test]
@@ -204,7 +207,7 @@ fn what_a_person_writes_cuts_a_turn_in_two() {
     let steer = [text("Check the phone too")];
     for after in [vec![], vec![("assistant", &[][..])]] {
         let said = [vec![("assistant", &work[..]), ("user", &steer)], after].concat();
-        assert_eq!(talk(&live(), &said, AGENT)[0], ["Running the tests.", "y"]);
+        assert_eq!(talk(&live(), &said, AGENT)[0], ["Reading.", "x", "Running the tests.", "y"]);
         assert_eq!(talk(&live(), &said, MOCHI)[0], ["Running the tests."]);
     }
 }

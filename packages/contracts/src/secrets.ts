@@ -211,8 +211,8 @@ export interface SecretsRpcMethods {
   /**
    * The user's answer, once, while the turn that opened the card runs. The
    * value is held in memory for `lifetime` (`once` when absent), then the card
-   * is marked `saved`. Refused over a link that is not encrypted (plain HTTP
-   * from another machine).
+   * is marked `saved`. Refused over plain HTTP from outside a private
+   * network.
    */
   'secrets.answer': {
     params:
@@ -231,7 +231,9 @@ export interface SecretsRpcMethods {
   };
   /**
    * Compatibility with older clients: always an empty list, memory storage.
-   * `encrypted` says whether this connection may answer a card.
+   * `encrypted` says whether nobody can read this connection on the way. A core
+   * that says a `link` in its hello (`ClientLink`) also takes a value in plain
+   * inside a private network; an older one only takes it encrypted.
    */
   'secrets.list': {
     params: { threadId: ThreadId } | { projectId: ProjectId };

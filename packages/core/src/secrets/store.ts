@@ -278,10 +278,9 @@ export class SecretStore {
 
   /**
    * The user's answer. The value is stored before the card says saved; a
-   * decline stores nothing. Only a link nobody can read on the way carries a
-   * value (`encrypted`).
+   * decline stores nothing. A `plain` link carries no value (`carries`).
    */
-  async answer(params: AnswerParams, encrypted: boolean): Promise<{ ok: true }> {
+  async answer(params: AnswerParams, carries: boolean): Promise<{ ok: true }> {
     const pending = this.#pending.get(params.requestId);
     if (pending === undefined || pending.request.threadId !== params.threadId) {
       throw notFound('this secret card was already answered or closed', { requestId: params.requestId, field: 'requestId', expected: 'an open card' });
@@ -290,7 +289,7 @@ export class SecretStore {
       this.#settle(pending, 'declined', null);
       return { ok: true };
     }
-    if (!encrypted) throw refused('secrets.answer: a value travels only over an encrypted link; answer from the PC or over HTTPS', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    if (!carries) throw refused('secrets.answer: a value does not travel in plain outside a private network; answer from the PC or over HTTPS', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
     const { request } = pending;
     if (this.core.journal.runningTurn(request.threadId)?.id !== request.turnId) {
       this.#settle(pending, 'cancelled', null, false);
@@ -327,8 +326,8 @@ export class SecretStore {
     }
   }
 
-  protect(params: RpcMethods['secrets.protect']['params'], encrypted: boolean): { refs: string[] } {
-    if (!encrypted) throw refused('secrets.protect: expected an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+  protect(params: RpcMethods['secrets.protect']['params'], carries: boolean): { refs: string[] } {
+    if (!carries) throw refused('secrets.protect: a value does not travel in plain outside a private network', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
     const thread = 'threadId' in params ? this.core.threads.require(params.threadId) : null;
     if (thread?.archived) throw refused('cannot protect a key in an archived conversation', { field: 'archived', expected: false });
     const projectId = 'threadId' in params ? thread!.projectId : this.core.projects.require(params.projectId).id;

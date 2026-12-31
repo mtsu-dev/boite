@@ -23,6 +23,7 @@ use crate::{
 };
 use api::{
     ProjectId, ThreadId, Time, TurnId,
+    core::Overheard,
     incidents::Scope,
     projects::Project,
     secrets::{
@@ -90,14 +91,15 @@ async fn list(Ctx { app, client, .. }: Ctx, scope: Scope) -> Result<Listed> {
         Scope { project_id: Some(project), .. } => view.get::<Project>(project).map(drop),
         _ => Err(wrong("projectId", "a thread id or a project id", "expected a thread id or a project id")),
     })?;
-    let encrypted = app.hub.lock().is_sealed(client);
+    let encrypted = app.hub.lock().overheard(client) == Overheard::Never;
     Ok(Listed { secrets: [], storage: Storage::Memory, encrypted, protect_paste: true })
 }
 
-/// A value comes only from this machine, or through a link that is as good. `otherwise` says it to the person.
+/// A value comes from this machine, or by a way that nobody outside of a private network can read. `otherwise` says it
+/// to the person.
 pub fn check_link(app: &App, client: Option<ClientId>, otherwise: &str) -> Result<()> {
-    if !client.is_some_and(|client| app.hub.lock().is_sealed(client)) {
-        refuse!({ "field": "connection", "expected": "loopback, Tailscale or HTTPS" }, "{otherwise}");
+    if client.is_none_or(|client| app.hub.lock().overheard(client) == Overheard::Anywhere) {
+        refuse!({ "field": "connection", "expected": "loopback, a private network, Tailscale or HTTPS" }, "{otherwise}");
     }
     Ok(())
 }
