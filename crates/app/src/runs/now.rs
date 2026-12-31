@@ -131,7 +131,7 @@ fn thinks(message: &Message, run: &[usize]) -> Option<(usize, String)> {
     };
     let mut thoughts = run.iter().rev().filter_map(thought);
     let (at, last, says) = thoughts.next()?;
-    let begins = last.finished_at.flatten().is_none() && says.len() < LINE;
+    let begins = last.finished_at.flatten().is_none() && last.text.len() < LINE;
     let before = if begins { thoughts.next() } else { None };
     Some(before.map_or((at, says), |(at, _, says)| (at, says)))
 }
@@ -214,7 +214,10 @@ mod tests {
         assert_eq!(closed(&[first.clone(), call("a"), begins])[..3], ["Ran 1 command", says, "Thinking"]);
         assert_eq!(closed(&[first.clone(), call("a"), thinks("Now the")]), ["Ran 1 command", says, "Thinking"]);
         let next = "The queue on the disk still holds what was written before the key.";
-        assert_eq!(closed(&[first, call("a"), thinks(next)]), ["Ran 1 command", next, "Thinking"]);
+        assert_eq!(closed(&[first.clone(), call("a"), thinks(next)]), ["Ran 1 command", next, "Thinking"]);
+        // Once it took that place it keeps it, though what it said last is short.
+        let more = format!("{next}\n\nSo it is the disk.\n\nNow");
+        assert_eq!(closed(&[first, call("a"), thinks(&more)]), ["Ran 1 command", "So it is the disk.", "Thinking"]);
         // Several at once: one of them, and how many go on beside it.
         assert_eq!(
             closed(&[runs("a"), call("b"), runs("c"), runs("d")]),

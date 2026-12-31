@@ -1,7 +1,7 @@
 //! What a turn did among its words: a run of steps is laid out again only when something of it changed. Under the last
 //! words of a turn at work comes what it is at, laid out at each word.
 
-use super::{Laid, Scene, Shapes, placed::is_made};
+use super::{Laid, Scene, Shapes, hidden::words};
 use crate::{
     runs::{self, Now, Piece, Shows, shows},
     sheet::Sheet,
@@ -65,30 +65,27 @@ impl Work {
     }
 }
 
-/// Whether what a turn at work is at stands under a message: under the last of its answers that shows anything. What it
-/// published has a message of its own, while it goes on in the one before.
+/// Whether what a turn at work is at stands under a message: under the last one that has words, a thought or a call of
+/// it. A card, a proof and what was published have a message of their own, while the turn goes on in the one before.
 pub(super) fn is_at(shapes: &Shapes, open: &Conversation, message: &Message) -> bool {
     let turn = message.head.turn_id;
-    let shows = |other: &Message| {
+    let goes_on = |other: &Message| {
         let left = shapes.left(other.head.id);
-        !is_made(other) && other.parts.iter().enumerate().any(|(at, part)| !left.contains(&at) && is_seen(part))
+        other.parts.iter().enumerate().any(|(at, part)| !left.contains(&at) && is_done(part))
     };
     let mut its = open.messages.iter().rev().filter(|other| other.head.turn_id == turn);
     shapes.works(turn)
         && its
-            .find(|other| other.head.role == Role::Assistant && shows(other))
+            .find(|other| other.head.role == Role::Assistant && goes_on(other))
             .is_some_and(|last| last.head.id == message.head.id)
 }
 
-/// Whether a part shows. What waits for the person has a card of its own.
-fn is_seen(part: &Part) -> bool {
+/// Whether a part is something that the agent said, thought or did.
+fn is_done(part: &Part) -> bool {
     match part {
-        Part::Text(text) => !text.text.trim().is_empty(),
         Part::Thinking(thought) => shows(thought),
-        Part::Question { answer, .. } => answer.is_some(),
-        Part::Permission { decision, .. } => decision.is_some(),
-        Part::WindowConsent(asked) => asked.answer.is_some(),
-        _ => true,
+        Part::Tool(_) => true,
+        _ => words(part).is_some_and(|said| !said.text.trim().is_empty()),
     }
 }
 
@@ -195,6 +192,25 @@ mod tests {
         page["view"] = json!({ "title": "A page", "height": 300, "source": "a.html" });
         assert_eq!(first(&[page]), at);
         assert_eq!(first(&[of]), at);
+        // The core has a message of its own for each of these, and the turn goes on in the one before.
+        let asks = json!({ "type": "permission", "requestId": api::RequestId::new(), "toolName": "Bash", "input": {},
+            "decision": "allow" });
+        let taken = json!({ "type": "window_capture", "kind": "screenshot", "windowId": "1", "process": "app", "width": 8,
+            "height": 8, "at": 0, "thumbnail": null });
+        let cards = [
+            json!({ "type": "council", "councilId": api::CouncilId::new(), "topic": "The queue" }),
+            json!({ "type": "secret_request", "requestId": "r", "name": "KEY", "reason": "To sign in",
+                "placeholder": null, "status": "saved", "ref": null }),
+            json!({ "type": "text", "text": "`ls` ended with 0", "proof": true }),
+            json!({ "type": "question", "questionId": api::QuestionId::new(), "text": "Which?", "options": [],
+                "allowText": true, "multiple": false, "answer": { "optionIds": [], "text": "This one" } }),
+            asks,
+            taken,
+        ];
+        for card in cards {
+            assert_eq!(first(std::slice::from_ref(&card)), at, "{card}");
+        }
+        assert_eq!(first(&[call("b")]), ["Ran 1 command"]);
     }
 
     #[test]

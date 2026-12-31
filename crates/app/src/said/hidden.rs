@@ -126,7 +126,8 @@ fn is_call(part: &Part) -> bool {
     matches!(part, Part::Tool(_)) && plan::of(part).is_none() && !plan::comes(part)
 }
 
-fn words(part: &Part) -> Option<&Text> {
+/// The words of a part. A line of the window is none.
+pub(super) fn words(part: &Part) -> Option<&Text> {
     let Part::Text(text) = part else { return None };
     let carries = |key: &&str| text.more.get(*key).is_some_and(|value| !value.is_null() && value != false);
     (text.activity.is_none() && !LINES.iter().any(carries)).then_some(text)
