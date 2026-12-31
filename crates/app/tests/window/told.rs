@@ -103,6 +103,7 @@ fn a_pasted_key_goes_to_the_agent_by_a_reference() {
         assert!(!format!("{:#?}", window.harness.root()).contains(&key), "it is masked");
     };
     paste(&mut window);
+    window.fits(&["Once", "This turn", "1 hour", "Conversation", "Close"]);
     window.key(Modifiers::NONE, Key::Escape);
     window.gone("API key detected");
     assert_eq!(written(&window.harness).unwrap_or_default(), "");

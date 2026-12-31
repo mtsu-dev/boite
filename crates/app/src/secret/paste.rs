@@ -201,7 +201,7 @@ impl Pasted {
             let warning = words.say(if count > 1 { WARNINGS } else { WARNING });
             say(ui, loud(set, warning, width), &warning.replace('*', ""), false);
             self.list(ui, set, width);
-            let room = ui.allocate_response(vec2(width, CONTROL), Sense::hover()).rect;
+            let room = ui.allocate_response(vec2(width, lasts::tall(set, width)), Sense::hover()).rect;
             let rest = |ui: &Ui, on: bool, id| {
                 let rest = UiBuilder::new().max_rect(ui.max_rect()).id_salt(id);
                 if on { rest } else { rest.disabled() }

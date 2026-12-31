@@ -238,7 +238,7 @@ impl Card {
         let about = small(about, theme.muted, width - decline - 12.0);
         let foot = about.size().y.max(CONTROL);
         // The field, and how long the key is lent.
-        let (write_tall, lasts_tall) = if is_open { (0.0, 0.0) } else { (CONTROL, CONTROL + 10.0) };
+        let (write_tall, lasts_tall) = if is_open { (0.0, 0.0) } else { (CONTROL, lasts::tall(set, width) + 10.0) };
         let rest = by_tall + reason_tall + 10.0 + write_tall + notes_tall + 10.0 + lasts_tall + foot + 12.0;
         let tall = if self.folded { 42.0 } else { 40.0 + rest };
         let place =

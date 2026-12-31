@@ -162,9 +162,32 @@ pub fn room(ctx: &Context) -> Vec2 {
 /// scrolls.
 pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T) -> ModalResponse<T> {
     let tall = room(ui.ctx()).y;
-    Modal::new(id)
-        .frame(frame)
-        .show(ui.ctx(), |ui| ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, inside).inner)
+    Modal::new(id).frame(frame).show(ui.ctx(), |ui| {
+        let page = ScrollArea::vertical().max_height(tall).min_scrolled_height(tall);
+        let shown = page.show(ui, |ui| {
+            let inner = inside(ui);
+            follow(ui, id.with("written"), tall);
+            inner
+        });
+        shown.inner
+    })
+}
+
+/// Brings what has the keyboard in view, once, as it takes it or as the room changes: the keyboard of a phone takes half
+/// of it.
+fn follow(ui: &Ui, id: Id, tall: f32) {
+    let Some(focused) = ui.memory(|memory| memory.focused()) else { return };
+    let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
+    let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
+    let now = (focused, tall.to_bits());
+    let before = ui.data_mut(|data| {
+        let before = data.get_temp::<(Id, u32)>(id);
+        data.insert_temp(id, now);
+        before
+    });
+    if before != Some(now) && !ui.clip_rect().contains_rect(drawn.rect) {
+        ui.scroll_to_rect(drawn.rect.expand(8.0), None);
+    }
 }
 
 /// Where the lower right corners of these buttons are from that of their dialog, in lines that are no wider than this, and
@@ -218,6 +241,7 @@ mod tests {
                 delta: vec2(0.0, by),
                 phase: egui::TouchPhase::Move,
                 modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Wheel,
             };
             let events = vec![egui::Event::PointerMoved(screen.center()), scrolls];
             let (mut ends, mut shows) = (Rect::NOTHING, Rect::NOTHING);
@@ -236,5 +260,26 @@ mod tests {
         assert!(screen.contains_rect(shows) && !shows.intersects(ends), "{shows:?} {ends:?}");
         let (ends, shows) = [-2000.0; 30].map(&mut frame)[29];
         assert!(shows.contains_rect(ends), "{shows:?} {ends:?}");
+    }
+    #[test]
+    fn what_takes_the_keyboard_comes_in_view() {
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
+        let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
+        for nth in 0..40 {
+            let time = Some(f64::from(nth) / 60.0);
+            let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time, ..Default::default() }, |ui| {
+                whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                    ui.allocate_space(vec2(300.0, 400.0));
+                    let field = ui.add(TextEdit::singleline(&mut text));
+                    if nth == 2 {
+                        field.request_focus();
+                    }
+                    seen = (field.rect, ui.clip_rect());
+                });
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert!(seen.1.contains_rect(seen.0), "{seen:?}");
     }
 }

@@ -109,7 +109,10 @@ impl Window<'_> {
         let before = self.harness.ctx.content_rect().size();
         self.harness.set_size(phone.size());
         self.until(&format!("room for {buttons:?}"), |window| {
-            let place = |name: &&str| window.query_by_role_and_label(Role::Button, name).map(|button| button.rect());
+            let place = |name: &&str| {
+                let mut of = [Role::RadioButton, Role::Button].into_iter();
+                of.find_map(|role| window.query_by_role_and_label(role, name)).map(|button| button.rect())
+            };
             let places: Vec<_> = buttons.iter().filter_map(place).collect();
             let is_apart = |(nth, one): (usize, &Rect)| places[..nth].iter().all(|other| !other.intersects(*one));
             places.len() == buttons.len()

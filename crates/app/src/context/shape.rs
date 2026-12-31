@@ -95,13 +95,13 @@ impl Seen {
             match known {
                 Err(why) => line(ui, set, &why, theme.muted),
                 Ok(shape) => {
-                    ScrollArea::vertical().max_height((size.y - 120.0).max(120.0)).auto_shrink([false, true]).show(
-                        ui,
-                        |ui| {
+                    ScrollArea::vertical()
+                        .max_height((size.y - ui.min_rect().height() - 48.0).max(120.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
                             ui.set_width(size.x - 14.0);
                             self.told(ui, view, shape);
-                        },
-                    );
+                        });
                 }
             }
             let foot = ui.allocate_response(vec2(size.x, 48.0), Sense::hover()).rect;

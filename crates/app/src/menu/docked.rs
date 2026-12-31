@@ -6,7 +6,9 @@ use crate::{
     phone,
     theme::{Theme, raised},
 };
-use egui::{Area, Context, CornerRadius, Id, Margin, Order, Popup, Rect, RectAlign, ScrollArea, Sense, Ui, vec2};
+use egui::{
+    Area, Context, CornerRadius, Id, LayerId, Margin, Order, Popup, Rect, RectAlign, ScrollArea, Sense, Ui, vec2,
+};
 
 const ROUND: u8 = 16;
 /// What is over its first line, with the grip in it, and under its last.
@@ -63,8 +65,9 @@ fn sheet(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool {
         });
     });
     if let Some(shown) = &shown {
-        // Both are over a dialog that it was opened from, and it is over the page that waits, which came first.
-        ctx.move_to_top(shown.response.layer_id);
+        // Each comes over what is there, as a dialog that it is opened from. egui may know of the menu before it knows of
+        // what it darkens.
+        ctx.set_sublayer(LayerId::new(Order::Foreground, id.with("under")), shown.response.layer_id);
     }
     shown.is_some()
 }
@@ -83,7 +86,6 @@ fn grip(ui: &mut Ui, head: Rect) {
 /// The page under it takes no finger.
 fn waits(ctx: &Context, id: Id, room: Rect, share: f32) {
     let under = Area::new(id.with("under")).order(Order::Foreground).fixed_pos(room.min);
-    ctx.move_to_top(under.layer());
     under.show(ctx, |ui| {
         ui.allocate_rect(room, Sense::click_and_drag());
         ui.painter().rect_filled(room, 0, Theme::of(ctx).scrim().gamma_multiply(share));
@@ -99,20 +101,24 @@ mod tests {
         let ctx = Context::default();
         let (name, room) = (Id::unique("sheet"), Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0)));
         let dialog = || egui::Modal::new(Id::unique("dialog"));
-        let mut comes = |is_open: bool| {
+        let mut comes = |(is_sheet, is_open): (bool, bool)| {
             let input = egui::RawInput { screen_rect: Some(room), ..Default::default() };
             let output = ctx.run_ui(input, |ui| {
                 dialog().show(ui.ctx(), |ui| {
                     let menu = Popup::new(name, ui.ctx().clone(), room, ui.layer_id());
-                    sheet(menu.open(is_open), SIDES, |ui| drop(ui.label("One")))
+                    let menu = menu.open(is_open);
+                    let inside = |ui: &mut Ui| drop(ui.label("One"));
+                    if is_sheet { sheet(menu, SIDES, inside) } else { menu.show(inside).is_some() }
                 });
             });
             output.drop_without_applying_deltas();
             let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
-            let at = |id: Id| layers.iter().position(|one| *one == egui::LayerId::new(Order::Foreground, id));
+            let at = |id: Id| layers.iter().position(|one| *one == LayerId::new(Order::Foreground, id));
             let all = [dialog().area.layer().id, name.with("under"), name].map(at);
-            assert!(!is_open || all.is_sorted() && all.iter().all(Option::is_some), "{all:?}");
+            assert!(!is_open || !is_sheet || all.is_sorted() && all.iter().all(Option::is_some), "{all:?}");
         };
-        [true, true, false, true, true].into_iter().for_each(&mut comes);
+        [(false, true), (true, true), (true, true), (true, false), (true, true), (true, true)]
+            .into_iter()
+            .for_each(&mut comes);
     }
 }
