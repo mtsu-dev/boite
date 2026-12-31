@@ -71,6 +71,20 @@ test('the tests that play the program are built without the core, and `cargo it`
   expect(alias.it.split(' ')).toEqual(expect.arrayContaining(['boite-cli', 'program', 'boite-it', 'it']));
 });
 
+test('the tests that play the program look at the same sources as the key of the kept core', () => {
+  const root = join(import.meta.dir, '../..');
+  const guard = readFileSync(join(root, 'crates/cli/tests/it/core/built.rs'), 'utf8');
+  const sources = [...guard.match(/^const SOURCES[^=]*= \[(.*?)^\];/ms)![1]!.matchAll(/"([^"]+)"/g)].map(([, path]) => path!);
+  const key = readFileSync(join(root, '.github/actions/kept-core/action.yml'), 'utf8').match(/hashFiles\((.*)\)/)![1]!;
+  // How the core is packed is not in the program that a test plays.
+  const kept = [...key.matchAll(/'([^']+)'/g)].map(([, path]) => path!)
+    .filter((path) => !path.startsWith('!') && path !== 'apps/shell/scripts/build-core.ts');
+  const covers = (path: string, source: string) => path === `${source}/**` || new Bun.Glob(path).match(source);
+  expect(sources.length).toBeGreaterThan(5);
+  expect(sources.filter((source) => !kept.some((path) => covers(path, source)))).toEqual([]);
+  expect(kept.filter((path) => !sources.some((source) => covers(path, source)))).toEqual([]);
+});
+
 test('the plan knows every file outside crates that the Rust sources read, and what its jobs run', () => {
   const root = join(import.meta.dir, '../..');
   const plan = readFileSync(join(import.meta.dir, 'rust-plan.sh'), 'utf8');
