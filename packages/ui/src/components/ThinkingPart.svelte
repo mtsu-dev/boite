@@ -18,9 +18,10 @@
   /** `store` and `threadId` say where a thread link in the reasoning starts from. */
   /** `open` is the fold, the part's alone: a long run binds it to keep it while the row is away. */
   /** A `deferred` step's `text` is its first words: `title` is its fold's line, and `load` reads the rest on open. One whose words Boite no longer keeps has its `title` alone. */
-  let { text, live = false, startedAt = null, finishedAt = null, store, threadId, revision, open = $bindable(false), deferred = false, title = null, load }: { text: string; live?: boolean; startedAt?: number | null; finishedAt?: number | null; store?: Store; threadId?: string; revision?: object; open?: boolean; deferred?: boolean; title?: string | null; load?: () => Promise<void> } = $props();
+  /** `says`: what a turn at work thinks (`LiveWork`), on two lines, over the line that says how long it has. */
+  let { text, live = false, startedAt = null, finishedAt = null, store, threadId, revision, open = $bindable(false), deferred = false, title = null, says = null, load }: { text: string; live?: boolean; startedAt?: number | null; finishedAt?: number | null; store?: Store; threadId?: string; revision?: object; open?: boolean; deferred?: boolean; title?: string | null; says?: string | null; load?: () => Promise<void> } = $props();
 
-  const took = $derived(startedAt === null || (!live && finishedAt === null) ? '' : elapsed((live ? secondClock.now : finishedAt!) - startedAt));
+  const took = $derived(says !== null || startedAt === null || (!live && finishedAt === null) ? '' : elapsed((live ? secondClock.now : finishedAt!) - startedAt));
   // A diagram in the reasoning opens in the timeline's viewer.
   const viewers = viewerHost();
 
@@ -28,7 +29,7 @@
   // What the step is about ("Inspecting the driver"), the plain word while it has none.
   // The scan resumes where the last delta left off.
   const titles = new ThoughtTitleScan();
-  const label = $derived(title ?? titles.title(text) ?? strings.chat.thinking);
+  const label = $derived(says ?? title ?? titles.title(text) ?? strings.chat.thinking);
   const shown = $derived(open && !empty);
 
   // Each open of a preview reads the rest once; a failure says why and the next open tries again.
@@ -71,7 +72,7 @@
 </script>
 
 
-<div class="thinking" data-testid="thinking-part">
+<div class="thinking" class:says={says !== null} class:ended={!live && says === null} data-testid="thinking-part">
   <button
     type="button"
     class="ghost head"
@@ -81,9 +82,9 @@
     onclick={() => (open = !open)}
   >
     <span class="glyph"><Brain size={15} strokeWidth={1.75} /></span>
-    <span class="label ui-label" class:live data-testid="thinking-label" title={empty ? undefined : label}>{label}</span>
+    <span class="label ui-label" data-testid="thinking-label" title={empty ? undefined : label}>{label}</span>
     {#if took}<span class="took ui-label" class:settled={!live} data-testid="thinking-elapsed">{took}</span>{/if}
-    {#if live}
+    {#if live && says === null}
       <span class="dot" aria-label={strings.chat.streaming}></span>
     {/if}
     {#if !empty}<span class="fold-caret" class:open={shown} aria-hidden="true"><ChevronRight size={12} /></span>{/if}
@@ -119,7 +120,7 @@
     max-width: 100%;
     padding: var(--activity-padding);
     color: var(--color-muted-foreground);
-    font-size: var(--text-sm);
+    font-size: var(--step-size, var(--text-sm));
   }
 
   .glyph { display: inline-flex; flex: none; width: var(--activity-glyph); justify-content: center; color: var(--color-subtle); }
@@ -143,11 +144,18 @@
     white-space: nowrap;
   }
   /* A phone's column cuts most titles: two lines read it whole, the glyph stays on the first. Not while it is
-     thought: the title is then each new paragraph's, written letter by letter, and the row went up and down with it. */
+     thought: the title is then each new paragraph's, written letter by letter, and the row went up and down with it.
+     What a turn at work thinks has them in any window. The lines keep their own box: in the padding of a trimmed
+     one (`ui-label`), the top of a third showed. */
+  .says > .head { display: grid; grid-auto-flow: column; justify-content: start; align-content: center; align-items: start; }
+  .says .label { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: 2lh; }
+  .says :is(.label, .took) { padding-block: 0; text-box: normal; }
+  .says :is(.glyph, .fold-caret) { height: 1lh; align-items: center; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    .head { align-items: flex-start; }
-    .glyph, .took, .fold-caret { margin-top: 2px; }
-    .label:not(.live) { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: 2lh; }
+    .ended > .head { display: grid; grid-auto-flow: column; justify-content: start; align-content: center; align-items: start; }
+    .ended .label { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: 2lh; }
+    .ended :is(.label, .took) { padding-block: 0; text-box: normal; }
+    .ended :is(.glyph, .fold-caret) { height: 1lh; align-items: center; }
   }
 
   .dot {

@@ -91,21 +91,22 @@ test('what an agent lays out or explains on its way is something to read: it sta
     .toEqual([[table, long, plan, find, text('Done.')].map(part => part.type === 'text' ? part.text : 'plan')]);
 });
 
-test('a running turn shows the sentence it is on and the calls made since; a mochi shows the sentence alone', () => {
+test('a turn at work leaves out nothing it said or did; a mochi shows the sentence it is on alone', () => {
   const prompt = message('u', 'w', 'user', [text('Fix it')]);
   const steps = (...parts: MessagePart[]) => [prompt, message('a', 'w', 'assistant', parts)];
   const working = steps(text('Reading first.'), call('c1'), text('Running the tests.'), call('c2'), call('c3'));
-  expect(shown(working, [live('w')])).toEqual([['Fix it'], ['Running the tests.', 'c2', 'c3']]);
+  const all = [['Fix it'], ['Reading first.', 'c1', 'Running the tests.', 'c2', 'c3']];
+  expect(shown(working, [live('w')])).toEqual(all);
+  expect(shown(working, [live('w')], false, ['w'])).toEqual(all);
+  // Its line stands from its second step on, to lay them out.
+  const folds = new TurnFolds();
+  expect(folds.build(steps(text('Reading first.'), call('c1')), [live('w')], new Set(), false).length + folds.folds.size).toBe(2);
+  expect(folds.build(working, [live('w')], new Set(), false)).toBe(working);
+  expect(folds.folds.get(`${FOLD_PREFIX}w`)).toMatchObject({ kind: 'worked', open: false });
   expect(shown(working, [live('w')], true)).toEqual([['Fix it'], ['Running the tests.']]);
-  // Its answer begins: the calls before it leave at once.
-  expect(shown(steps(text('Reading first.'), call('c1'), text('Fixed')), [live('w')])).toEqual([['Fix it'], ['Fixed']]);
-  // The first run, with nothing said yet, is where the turn stands: nothing is out of sight.
-  const first = steps(call('c1'), call('c2'));
-  expect(new TurnFolds().build(first, [live('w')], new Set(), false)).toBe(first);
   // Cut short, it stays where it stood; once done, no step is left in sight.
   expect(shown(working, [turn('w', { status: 'stopped' })])).toEqual([['Fix it'], ['Running the tests.', 'c2', 'c3']]);
   expect(shown(working, [turn('w')])).toEqual([['Fix it'], ['Running the tests.']]);
-  expect(shown(working, [live('w')], false, ['w'])).toEqual([['Fix it'], ['Reading first.', 'c1', 'Running the tests.', 'c2', 'c3']]);
 });
 
 test('nothing of a turn nobody asked a mochi for shows before it ends, unless the user writes in it or it asks something', () => {
@@ -126,12 +127,13 @@ test('a message of the user cuts a turn in two: the words that answered what cam
   expect(shown(messages, [turn('w')])).toEqual([['Fix it'], ['And the test?'], ['Added.']]);
 });
 
-test('a message the user writes while the agent works hides nothing of what it is on: the sentence and the calls stay until it goes on', () => {
+test('a message the user writes while the agent works hides nothing of what it did; of a mochi, the sentence it is on stays until it goes on', () => {
   const work = message('a1', 'w', 'assistant', [text('Reading the config.'), call('x'), text('Running the tests.'), call('y')], 2);
   const steer = message('u2', 'w', 'user', [text('Check the phone too')], 3);
-  expect(shown([work, steer], [live('w')])).toEqual([['Running the tests.', 'y'], ['Check the phone too']]);
+  const all = ['Reading the config.', 'x', 'Running the tests.', 'y'];
+  expect(shown([work, steer], [live('w')])).toEqual([all, ['Check the phone too']]);
   // A message of its own that holds nothing yet changes nothing either.
-  expect(shown([work, steer, message('a2', 'w', 'assistant', [], 4)], [live('w')])[0]).toEqual(['Running the tests.', 'y']);
+  expect(shown([work, steer, message('a2', 'w', 'assistant', [], 4)], [live('w')])[0]).toEqual(all);
   expect(shown([work, steer], [live('w')], true)).toEqual([['Running the tests.'], ['Check the phone too']]);
 });
 

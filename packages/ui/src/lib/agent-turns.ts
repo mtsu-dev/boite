@@ -15,10 +15,11 @@ import type { Store } from './store.svelte';
  * its steps (the calls, the reasoning, what it wrote between them) wait behind
  * the line under the answer ("Worked for 51s"), which opens them in place. A
  * call that made a page or a picture stays in an ordinary thread: what it made
- * is the point. A running turn shows the sentence it is on and the calls made
- * since; a persistent agent's the sentence alone, and nothing until it ends when
- * nobody asked for that turn, since it may have nothing to say. Such a turn
- * then folds whole to one "Checked: <what it checked>" line, and those that
+ * is the point. A turn at work leaves out nothing: all its sentences stay, its
+ * steps are counted between them (`LiveWork`), and its line lays each of them
+ * out. A persistent agent's shows the sentence it is on alone, and nothing until
+ * it ends when nobody asked for that turn, since it may have nothing to say.
+ * Such a turn then folds whole to one "Checked: <what it checked>" line, and those that
  * follow one another share one line with their count.
  */
 
@@ -43,6 +44,8 @@ export const SERIES_PREFIX = 'quiet-series:';
 
 /** Remember all members of an expanded series together. Paging can drop either end. */
 const openedTurns = new SvelteMap<string, readonly string[]>();
+/** How the steps of the turns that `keepOpen` left as they were show. */
+const keptSteps = new SvelteMap<string, 'counted' | 'flat'>();
 type Opened = Pick<ReadonlySet<string>, 'has'>;
 
 /** How long a turn worked, in the one duration style (`40s`, `3m 00s`, `1h 05m`), never under a second. */
@@ -60,6 +63,8 @@ export function foldText(fold: TurnFold): string {
 }
 
 const settled = (turn: Pick<Turn, 'status'>) => turn.status === 'done' || turn.status === 'stopped' || turn.status === 'error';
+/** A turn at work that shows all it does: a persistent agent's shows its words alone, and what Boite runs by itself has a line of its own. */
+const showsWork = (turn: Turn, mochi: boolean) => !mochi && turn.status !== 'queued' && !settled(turn) && turn.execution?.operation !== 'compact' && turn.execution?.operation !== 'keepalive';
 const isCall = (part: MessagePart): part is ToolPart => part.type === 'tool' && planOf(part.name, part.input) === null;
 /** A call, the reasoning before it or the answer to what it asked. A proposed plan is its own card. */
 const isStep = (part: MessagePart) => part.type === 'thinking' || part.type === 'permission' || isCall(part);
@@ -95,8 +100,8 @@ function quietReason(turn: Turn, messages: readonly Message[]): string | null {
 const cameAfter = (turn: Turn, message: Message) => message.role === 'system' && turn.finishedAt !== null && message.createdAt >= turn.finishedAt
   && !message.parts.some(part => part.type === 'text' && part.newConversation?.by === 'mochi');
 
-/** What a turn's closed fold leaves out: by message, the parts by index. `notices`: what no quiet row hides. */
-interface Shape { reason: string | null; hidden: ReadonlyMap<Message, ReadonlySet<number>>; notices: readonly Message[]; words: () => string }
+/** What a turn's closed fold leaves out: by message, the parts by index. `opens`: its line lays out steps that are only counted. `notices`: what no quiet row hides. */
+interface Shape { reason: string | null; hidden: ReadonlyMap<Message, ReadonlySet<number>>; opens: boolean; notices: readonly Message[]; words: () => string }
 
 /** What the parts a turn's fold leaves out are read from: nothing else changes once it ended. */
 interface Seen { turn: readonly unknown[]; messages: readonly Message[]; parts: readonly (readonly MessagePart[])[]; counts: readonly number[]; shape: Shape }
@@ -104,7 +109,8 @@ interface Seen { turn: readonly unknown[]; messages: readonly Message[]; parts: 
 /**
  * The parts of `messages`, a turn's in the order of the timeline, that its
  * closed fold leaves out. A message of the user cuts the turn in stretches: the
- * words that end one answered what was asked before it, so they stay. Of a live
+ * words that end one answered what was asked before it, so they stay. One at
+ * work leaves out no more than the compactions its line carries. Of a live
  * turn's last part only the kind is read, so a streamed word shapes nothing.
  * `apart`: the calls that keep a row of their own.
  */
@@ -118,7 +124,7 @@ function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, a
   }
   // Until the agent goes on, what it was on when the user wrote is still where the turn stands.
   if (stretches.length > 1 && !stretches.at(-1)!.length) stretches.pop();
-  const live = !settled(turn);
+  const live = !settled(turn), works = showsWork(turn, mochi);
   // A user who writes to it meanwhile waits for its words. A page can start on what they wrote, past what woke it.
   const silent = live && mochi && beganByItself(turn)
     && !messages.some((message, at) => message.role === 'user' && (at > 0 || message.createdAt > (turn.startedAt ?? Infinity)));
@@ -131,12 +137,13 @@ function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, a
     // Nothing said since its last call: the sentence that announced it, and the calls since, are where the turn stands.
     if (from < 0) from = last ? Math.max(0, places.findLastIndex(says)) : places.length;
     const working = last && !mochi && turn.status !== 'done';
-    const kept = live ? waitingCalls(places) : null;
+    const kept = live && mochi ? waitingCalls(places) : null;
     places.forEach((place, index) => {
       const { part, message } = place;
       const before = index < from;
-      const leaves = isStep(part) ? (before || !working) && !kept?.has(part) && !(isCall(part) && apart(part))
-        : part.type === 'compaction' ? before || (!working && lastCall >= 0)
+      const leaves = part.type === 'compaction' ? before || (!working && lastCall >= 0)
+        : works ? false
+        : isStep(part) ? (before || !working) && !kept?.has(part) && !(isCall(part) && apart(part))
         : isWords(part) && (silent || (before && !isMessageOnTheWay(part.text)));
       if (!leaves) return;
       const own = hidden.get(message);
@@ -144,6 +151,19 @@ function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, a
     });
   });
   return hidden;
+}
+
+/** Whether a turn at work took more than one step, for its line to lay out. Of the thought it writes, no word is read. */
+function manySteps(messages: readonly Message[]): boolean {
+  let steps = 0;
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const part of message.parts) {
+      if (isCall(part) || (part.type === 'thinking' && (part.finishedAt == null || thinkingShown(part, false)))) steps += 1;
+      if (steps > 1) return true;
+    }
+  }
+  return false;
 }
 
 /** The permissions that wait for the user, and the calls they are asked for: their card draws both. */
@@ -191,7 +211,7 @@ export class TurnFolds {
       if (mochi) marksQuiet(turn.id);
       if (!messages || turn.status === 'queued' || operation === 'compact' || operation === 'keepalive') continue;
       const shape = this.#shape(turn, messages, mochi, groupChanges);
-      if (shape.reason === null && shape.hidden.size === 0) continue;
+      if (shape.reason === null && !shape.opens) continue;
       shapes.set(turn.id, shape);
       for (const notice of shape.notices) notices.add(notice);
       folds.set(FOLD_PREFIX + turn.id, { turnId: turn.id, kind: shape.reason === null ? 'worked' : 'quiet', get words() { return shape.words(); }, reason: shape.reason ?? '', open: opened.has(turn.id) });
@@ -236,7 +256,8 @@ export class TurnFolds {
       const kept = this.#trim(message, hidden, message === byTurn.get(message.turnId)!.at(-1) && !drawn.has(message.turnId));
       if (kept) { drawn.add(message.turnId); out.push(kept); }
     }
-    return out;
+    // A turn at work that leaves nothing out draws the messages it was given.
+    return same(out, timeline) ? timeline as Message[] : out;
   }
 
   /** What a turn's fold leaves out, read again only while it runs or when its messages changed. */
@@ -255,7 +276,7 @@ export class TurnFolds {
     }));
     let words: string | undefined;
     const shape: Shape = {
-      reason, hidden: opens || reason !== null ? hidden : new Map(),
+      reason, hidden: opens || reason !== null ? hidden : new Map(), opens: opens || showsWork(turn, mochi) && manySteps(messages),
       notices: reason === null ? [] : messages.filter(message => cameAfter(turn, message)),
       words: () => live ? '' : words ??= runSummary(messages.flatMap(message => message.role === 'assistant' ? message.parts.filter(isCall) : [])),
     };
@@ -395,7 +416,7 @@ export class AgentTimeline {
     const { timeline: kept, compactions: after } = foldCompactions(timeline, turns);
     const shaped = this.#folds.build(kept, turns, openedTurns, pass !== undefined, groupChanges);
     const compactions = seriesCompactions(joinCompactions(this.#folds.compactions, after), this.#folds.folds);
-    return { timeline: shaped, folds: this.#folds.folds, lineless: this.#folds.lineless, compactions, memoryTurnId: pass ? memoryTurn(turns, pass, this.#folds.folds) : null, pass: pass ?? null };
+    return { timeline: shaped, work: turns.findLast(turn => showsWork(turn, pass !== undefined))?.id ?? null, folds: this.#folds.folds, lineless: this.#folds.lineless, compactions, memoryTurnId: pass ? memoryTurn(turns, pass, this.#folds.folds) : null, pass: pass ?? null };
   }
 }
 
@@ -422,6 +443,8 @@ function joinCompactions(own: ReadonlyMap<string, CompactionPart[]>, after: Read
 
 export interface ShapedTimeline {
   timeline: Message[];
+  /** The turn at work that shows all it does, null with none. */
+  work: string | null;
   folds: ReadonlyMap<string, TurnFold>;
   /** The rows under which no turn's line stands. */
   lineless: ReadonlySet<string>;
@@ -439,10 +462,24 @@ export function toggleTurn(turnId: string, series?: TurnFold['series']): void {
   for (const key of keys) {
     const group = openedTurns.get(key);
     if (!group) continue;
-    for (const member of group) openedTurns.delete(member);
+    for (const member of group) { openedTurns.delete(member); keptSteps.delete(member); }
     closed = true;
   }
   if (!closed) for (const key of keys) openedTurns.set(key, keys);
+}
+
+/** Leaves a turn that ends as it was for whoever reads in it, until its line is pressed: folded, or with its steps drawn otherwise, their text would move. */
+export function keepOpen(shaped: ShapedTimeline, turnId: string): void {
+  const fold = shaped.folds.get(FOLD_PREFIX + turnId);
+  if (!fold) return;
+  if (!fold.open) toggleTurn(turnId);
+  keptSteps.set(turnId, fold.open ? 'flat' : 'counted');
+}
+
+/** How the steps of a turn at work show, or of one kept as it was (`keepOpen`): by their count, or each on its line. */
+export function stepsShown(shaped: ShapedTimeline, turnId: string): 'counted' | 'flat' | undefined {
+  if (shaped.work !== turnId) return keptSteps.get(turnId);
+  return shaped.folds.get(FOLD_PREFIX + turnId)?.open ? 'flat' : 'counted';
 }
 
 /** The folds `revealPart` opened since the last `foldsAsNow`. */

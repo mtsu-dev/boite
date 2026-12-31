@@ -38,7 +38,7 @@
   import { elapsed, json } from '../lib/format';
   import { verdictSaid, verdictWord, type Verdict } from '../lib/verdict-word';
   import { fill, strings } from '../lib/strings';
-  import { familyOf, liveLabel, runSummary, toolLine, type ToolPart } from '../lib/tool-groups';
+  import { endedLabel, familyOf, liveLabel, runSummary, toolLine, type ToolPart } from '../lib/tool-groups';
   import { describeTool, fileName } from '../lib/tool-summary';
   import { toolErrorPreview } from '../lib/tool-error';
   import { diffCountsOf } from '../lib/diff';
@@ -78,6 +78,8 @@
     finishedAt = null,
     background = false,
     nested = false,
+    now = false,
+    besides = 0,
     folded = false,
     permission = null,
     carded = false,
@@ -110,6 +112,10 @@
     background?: boolean;
     /** Inside an expanded group, show the individual command rather than another summary. */
     nested?: boolean;
+    /** What a turn at work is at (`LiveWork`): in words, and still what it did once it ended, until the next step. */
+    now?: boolean;
+    /** How many calls run beside it. */
+    besides?: number;
     /** Its group is folded: keep the lightweight disclosure state. */
     folded?: boolean;
     /** What the user answered when the agent asked to make this call (or `unanswered`: Boite closed first), null when it did not ask. */
@@ -185,8 +191,8 @@
     return change ? [change] : [];
   });
   let others = $derived(bare ? [] : documents.filter((doc) => doc.kind !== 'diff'));
-  let compact = $derived(!nested && documents.length === 0 && diffs.length === 0);
-  let label = $derived(streaming ? liveLabel(part) : compact ? status === 'running' ? liveLabel(part) : runSummary([part]) : line.text);
+  let compact = $derived(now || !nested && documents.length === 0 && diffs.length === 0);
+  let label = $derived(now && status !== 'running' ? endedLabel(part) : streaming ? liveLabel(part) : compact ? status === 'running' ? liveLabel(part) : runSummary([part]) : line.text);
   let counts = $derived(documentsDeferred ? { added: 0, removed: 0 } : diffs.reduce((sum, doc) => {
     const one = diffCountsOf(doc);
     return { added: sum.added + one.added, removed: sum.removed + one.removed };
@@ -199,7 +205,7 @@
 
   // Input stays behind the disclosure while it arrives. Change previews follow
   // the device preference, including deferred diffs fetched when shown.
-  let shown = $derived(toggled ?? (chatPrefs.expandDiffs && diffs.length > 0 && !failed));
+  let shown = $derived(toggled ?? (!now && chatPrefs.expandDiffs && diffs.length > 0 && !failed));
   let chip = $derived(shown ? '' : documentsDeferred ? chipFor(documents) : others.length > 0 ? chipFor(others) : '');
   /**
    * A running call whose output this phone left on the core: an open card asks
@@ -271,7 +277,7 @@
     onclick={() => { if (!shown) { attempted = false; loadError = null; } toggled = !shown; }}
   >
     <span class="glyph"><Glyph size={15} strokeWidth={1.75} /></span>
-    <span class="line ui-label" class:mono={!compact && line.mono} class:live={status === 'running' && !away} title={diffs[0]?.path ?? line.title}>{label}</span>
+    <span class="line ui-label" class:mono={!compact && line.mono} class:live={status === 'running' && !away && !now} title={diffs[0]?.path ?? line.title}>{label}</span>
     {#if counts.added > 0 || counts.removed > 0}
       <span class="counts" data-testid="tool-diff-counts"><ChangeCount added={counts.added} removed={counts.removed} /></span>
     {/if}
@@ -284,6 +290,7 @@
     {#if took}
       <span class="took ui-label" class:settled={status !== 'running'} data-testid="tool-elapsed">{took}</span>
     {/if}
+    {#if besides}<span class="took ui-label" data-testid="tool-besides">{fill(strings.chat.toolBesides, { count: String(besides) })}</span>{/if}
     {#if permission}
       {@const verdict = verdictSaid(permission)}
       <span class="verdict" class:denied={permission === 'deny'} class:unanswered={permission === 'unanswered'} data-testid="tool-permission" data-decision={permission} title={verdict} aria-label={verdict}>
@@ -422,7 +429,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--text-sm);
+    font-size: var(--step-size, var(--text-sm));
   }
 
   /* A command is set in the code face, a step smaller so it sits on the same line height. */

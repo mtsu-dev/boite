@@ -32,6 +32,10 @@
    * while it waits, its command row stands for the call under the run, with
    * Deny and Allow once at its end; once answered,
    * the call's line carries the answer as a shield.
+   *
+   * A turn at work says its steps otherwise: between two sentences they are
+   * `counted`, a lone one too, and its own line lays every one of them `flat`.
+   * `now`: the one call it is at (`LiveWork`).
    */
   let {
     parts,
@@ -46,6 +50,8 @@
     store,
     threadId,
     carded = null,
+    shows,
+    besides = 0,
     changes
   }: {
     parts: ActivityPart[];
@@ -68,6 +74,10 @@
     threadId?: string;
     /** The failed call the turn's error card says: no second red mark for it here (`cardedCall`). */
     carded?: string | null;
+    /** How the steps of a turn at work show. */
+    shows?: 'counted' | 'flat' | 'now';
+    /** How many calls run beside this one (`now`). */
+    besides?: number;
     /** The turn's change count when its last change is in this run: on the run's line, or under a lone step. */
     changes?: Snippet<[inline: boolean]>;
   } = $props();
@@ -176,7 +186,9 @@
       permission={verdictOf(asked.get(index) ?? { decision: null })}
       carded={part.toolId === carded}
       {nested}
-      folded={nested && !open}
+      now={shows === 'now'}
+      {besides}
+      folded={nested && !open && shows !== 'flat'}
       {store}
       {threadId}
     />
@@ -193,7 +205,15 @@
   />{/snippet}</Deferred>
 {/snippet}
 
-{#if steps.length === 1 && steps[0] && compactions.length === 0}
+{#snippet each()}
+  <WindowList items={steps} keyOf={stepKey} {scrollRoot} estimate={STEP_ESTIMATE} whole>
+    {#snippet row({ part, index }: Step)}<div class="step">{@render step(part, index, true)}</div>{/snippet}
+  </WindowList>
+{/snippet}
+
+{#if shows === 'flat' && steps.length > 0}
+  <div class="flat" bind:this={group} data-testid="tool-steps">{@render each()}</div>
+{:else if steps.length === 1 && steps[0] && compactions.length === 0 && shows !== 'counted'}
   {@render step(steps[0].part, steps[0].index)}
   {@render changes?.(false)}
 {:else if steps.length > 0}
@@ -239,9 +259,7 @@
       <div>
         {#if built}
           <div class="calls">
-            <WindowList items={steps} keyOf={stepKey} {scrollRoot} estimate={STEP_ESTIMATE} whole>
-              {#snippet row({ part, index }: Step)}<div class="step">{@render step(part, index, true)}</div>{/snippet}
-            </WindowList>
+            {@render each()}
           </div>
         {/if}
       </div>
@@ -400,7 +418,7 @@
 
   /* Each row carries the gap above it inside its measured height, and the
      list starts one gap higher so the first step sits where it did. */
-  .calls > :global(.window-list) { margin-top: calc(-1 * var(--chat-part-gap)); }
+  :is(.calls, .flat) > :global(.window-list) { margin-top: calc(-1 * var(--chat-part-gap)); }
   .step { padding-top: var(--chat-part-gap); }
 
   @media (prefers-reduced-motion: reduce) { :is(.pulse, .label.shimmer) { animation: none; } .label.shimmer { color: var(--instrument-ink); background: none; } }

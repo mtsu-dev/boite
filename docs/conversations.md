@@ -24,17 +24,17 @@ order.
 
 The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
-While the agent works, the chat shows the sentence it is on and the commands
-run since. The desktop window of a Nightly keeps all that it wrote, with one
-line between two sentences that counts what it did there: press it to see each
-step. Under its last sentence it says its last thought, in two lines at most,
-and what it does now. Press Working for and the time to see every step.
+While the agent works, the chat keeps all that it wrote, with one line between
+two sentences that counts what it did there: press it to see each step. Under
+its last sentence it says its last thought, in two lines at most, and what it
+does now. Press Working for and the time to see every step.
 When it finishes, a bubble fades in around its answer, and what it
 did to get there waits behind Worked for and the time, under the answer. Press
 it to see the commands, the reasoning and what the agent wrote between them,
-in order; press it again to hide them. What an agent lays out on its way, such
-as a table, a list or a long explanation, stays in the chat, and so does a
-picture or a page a command made.
+in order; press it again to hide them. In a browser or on a phone, a turn that
+is on your screen after you scrolled up stays as it was when it finishes. What
+an agent lays out on its way, such as a table, a list or a long explanation,
+stays in the chat, and so does a picture or a page a command made.
 Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
 A new message leaves room below it for the reply. The chat follows the

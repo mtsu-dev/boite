@@ -9,6 +9,7 @@
   import MessageTurnSummary from './MessageTurnSummary.svelte';
   import TurnFiles from './TurnFilesLoader.svelte';
   import { TurnChanges } from '../lib/turn-changes.svelte';
+  import { whenWorkEnds, workingAnswer } from '../lib/live-work.svelte';
   import { TailHeight } from '../lib/tail-height.svelte';
   import TimelineFoot from './TimelineFoot.svelte';
   import MessageOutline from './MessageOutline.svelte';
@@ -19,7 +20,7 @@
   import DayDivider from './DayDivider.svelte';
   import { dayBreaks } from '../lib/day-breaks';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
-  import { AgentTimeline, foldsAsNow, memoryPassOf, revealPart, summaryMarks } from '../lib/agent-turns';
+  import { AgentTimeline, foldsAsNow, keepOpen, memoryPassOf, revealPart, stepsShown, summaryMarks } from '../lib/agent-turns';
   import { wholePart } from '../lib/drawn-parts';
   import { groupTimeline } from '../lib/timeline-group';
   import { agentMailFor } from '../lib/agent-mail';
@@ -624,6 +625,8 @@
   }
 
   $effect(() => () => { glide.stop(); hold.release(); });
+  // Whoever scrolled up and has a turn on screen as it ends keeps it as it was, and their text where it is.
+  whenWorkEnds(() => shaped.work, turnId => { if (!pinned && anchors.shows(viewport, turnId)) keepOpen(shaped, turnId); });
   let lastArrival: string | undefined;
   /** Follow new messages and measured tail growth, never text deltas. */
   $effect(() => {
@@ -681,6 +684,8 @@
   const firstInTurn = $derived(order?.first ?? firstByTurn(messages));
   const turnsById = $derived(new Map((store.openThread?.turns ?? []).map((turn): [string, typeof turn] => [turn.id, turn])));
   const lastMessageByTurn = $derived(new Map(messages.map((message): [string, Message] => [message.turnId, message])));
+  /** The answer that what the turn at work is at stands under (`LiveWork`). */
+  const workingIn = $derived(workingAnswer(timeline, shaped.work));
   /** Each turn end's files and the tool line its count joins (`lib/turn-changes.svelte.ts`). */
   const turnChanges = new TurnChanges(() => store, () => threadId, () => messages,
     () => timeline.filter(message => !cards.has(message.id) && !grouped.groups.has(message.id) && !shaped.folds.has(message.id) && !isMarker(message)));
@@ -726,8 +731,10 @@
         {@const source = group || viewPart(message) || publishedFile(message) ? lastMessageByTurn.get(message.turnId) : message}
         <!-- A fold can leave out the turn's last message, and a fork from an earlier one would lose it. -->
         {@const end = marks?.steps ? lastMessageByTurn.get(message.turnId) : source}
-        <!-- While a line stands for the turn's steps, it carries what they changed too, even beside the call being made. -->
-        {@const host = turn && (!marks?.steps || marks.steps.open) ? turnChanges.hostOf(turn.id) : null}
+        {@const works = turn !== undefined && shaped.work === turn.id}
+        {@const steps = turn && stepsShown(shaped, turn.id)}
+        <!-- While a line stands for the turn's steps, it carries what they changed too, even beside the call being made; that of a turn at work, or kept as it was, always does. -->
+        {@const host = turn && !steps && (!marks?.steps || marks.steps.open) ? turnChanges.hostOf(turn.id) : null}
         <!-- The turn's change count, on the tool line of its last change (`inline`) or at its end. -->
         {#snippet changes(inline: boolean, between?: Snippet, after?: Snippet)}
           {@const files = turn ? turnChanges.filesOf(turn) : null}
@@ -763,16 +770,17 @@
           {:else}
             <AssistantMessage {store} {threadId} {message} from={row.from} to={row.to} slice={row.text} reveal={(part, offset, anchor) => jumpToMessage(message.id, wholePart(message, part), offset, anchor)} {signedOut} showModel={row.first && firstAssistantInTurn.get(message.turnId) === message.id}
               latestInTurn={lastInTurn.get(message.turnId) === message.id} views={inline.views.get(message.turnId)}
+              {steps} atWork={works && workingIn === message.id}
               changes={host?.messageId === message.id ? { at: host.index, line: changes } : undefined} />
           {/if}
           {#if turn && marks && closes}
-            {@const merged = !host && !!marks.steps}
+            {@const merged = !host && (!!marks.steps || works && !asking)}
             {#snippet onLine(between?: Snippet, after?: Snippet)}{@render changes(true, between, after)}{/snippet}
             {#if !host && !merged}{@render changes(false)}{/if}
             {@const carded = failureCarded(turn, messages)}<!-- A failure's card holds its cause and its one Retry: the line keeps copy, fork and the background stop; a question at the composer's top is a running turn's status. -->
             {#if !(asking && turn.status === 'running' && !marks.steps)}
             <MessageTurnSummary {store} {threadId} {turn} {carded} turns={shownTurns} message={source ?? message} messages={timeline} pointed={pointed === turn.id || focused === turn.id} tucked={!(reveal.showsTurn(turn.id) || reveal.shows(message) || (store.openThread?.turns.at(-1)?.id === turn.id && (turn.status === 'stopped' || (turn.status === 'error' && !carded))))} resting={restingShown === turn.id}
-              {...marks} changes={merged ? onLine : undefined}>
+              {...marks} works={works && workingIn !== null} changes={merged ? onLine : undefined}>
               {#snippet actions()}
                 <MessageActions {store}
                   text={hasTurnAnswer(timeline, turn.id, copiedText) ? () => turnAnswer(timeline, turn.id, copiedText) : ''}

@@ -20,11 +20,16 @@
   import InfoTip from './InfoTip.svelte';
   import Spinner from './Spinner.svelte';
   import type { Store } from '../lib/store.svelte';
-  let { turn, store, workedBefore = 0, waited = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, changes }: {
+  let { turn, store, workedBefore = 0, waited = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, works = false, changes }: {
     turn: Turn;
     store?: Store;
     /** The failure has its own card above (`failureCarded`): the card is its one mark, so the line drops its own. */
     carded?: boolean;
+    /**
+     * The turn is at work and shows all it does above: the line stands from its first word on, and the step that keeps
+     * its place there says that it goes on. A spinner between two steps would push the words aside and back.
+     */
+    works?: boolean;
     /**
      * What the user's request this turn belongs to worked before it, in ms,
      * when Boite opened it to carry that request on (`requestWork`). The
@@ -189,7 +194,7 @@
     </span>
   {/if}
 {/snippet}
-{#if turn.status !== 'queued' && !(held && !still && !steps) && !(running && activeTool && !steps && !waiting && !stale && background.length === 0 && !observed && !compacting && !stopping) && !(tucked && settled && !marked)}
+{#if turn.status !== 'queued' && !(held && !still && !steps) && !(running && activeTool && !steps && !works && !waiting && !stale && background.length === 0 && !observed && !compacting && !stopping) && !(tucked && settled && !marked)}
   <div class="summary" class:compacting class:stale class:settled class:pointed class:marked class:resting class:paused={hidden || waiting} data-testid="turn-summary" data-status={turn.status} data-tucked={tucked ? '' : undefined} data-reveal={`turn:${turn.id}`} role="status" aria-label={label} title={label}>
     {#if compacting}
       <span class="compaction-icon"><Spinner size={16} paused={hidden || waiting} /></span>
@@ -202,7 +207,7 @@
       {#if steps}{@render opener(steps, '')}{/if}
     {:else}
     <!-- A finished turn needs no tick: its time and the answer above already say it ended; only a failure or a stop is marked. -->
-    {#if turn.status === 'error'}{#if !carded}<CircleAlert size={14} />{/if}{:else if turn.status === 'stopped'}<Square size={12} />{:else if turn.status !== 'done' && !activeContent && !activeTool && !stale && !held}<Spinner size={12} paused={hidden || waiting} />{/if}
+    {#if turn.status === 'error'}{#if !carded}<CircleAlert size={14} />{/if}{:else if turn.status === 'stopped'}<Square size={12} />{:else if turn.status !== 'done' && !activeContent && !activeTool && !works && !stale && !held}<Spinner size={12} paused={hidden || waiting} />{/if}
     {@const said = stale ? lastUpdate : starting || stopping ? label + (own === null ? '' : ` · ${elapsed(own)}`) : spent === null || held ? '' : fill(elapsedLabel, { time: elapsed(spent) })}
     {#if said && (stale || !steps)}<span class="ui-label" data-testid={stale ? 'turn-last-update' : 'turn-elapsed'} title={stale ? exactTime(heard!) : ownLabel}>{said}</span>{/if}
     {#if steps}{@render opener(steps, stale ? '' : said)}{/if}
@@ -252,7 +257,7 @@
     {#snippet endOfLine()}
       {#if settled && details}<span class="details"><InfoTip text={details} topic={strings.chat.turnDetails} testid="turn-details" extra={daily} /></span>{/if}
     {/snippet}
-    {#if changes && steps}{@render changes(afterChanges, endOfLine)}{:else}{@render afterChanges()}{@render endOfLine()}{/if}
+    {#if changes && (steps || works)}{@render changes(afterChanges, endOfLine)}{:else}{@render afterChanges()}{@render endOfLine()}{/if}
     {/if}
   </div>
 {/if}

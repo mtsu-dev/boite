@@ -359,6 +359,13 @@ export function liveLabel(part: ToolPart): string {
   return subject ? fill(strings.chat.toolLive[family], { subject }) : strings.chat.toolBare[family];
 }
 
+/** The same call once it ended, where the turn stands until its next step: "Ran git status", "Read app.ts". */
+export function endedLabel(part: ToolPart): string {
+  const family = familyOf(part);
+  const subject = family === 'command' ? commandOf(commandText(part)) : subjectOf(part, family);
+  return subject ? fill(strings.chat.toolDone[family], { subject }) : strings.chat.toolBare[family];
+}
+
 /**
  * The agent's own words for a finished run: the distinct `summary` lines its
  * calls carry, in the order they came. Null as soon as one call has none, so a

@@ -1635,13 +1635,27 @@ short sentences between them wait behind "Worked for 51s" on the line under it
 (`TurnFolds` in `lib/agent-turns.ts`), which opens them in place. A text of 400
 characters or more, or one that lays something out, stays, and so do cards.
 Outside a mochi's own thread, so do a call that made a page or a picture and,
-with `groupChanges` off, each edit. A running turn shows the sentence it is on
-and the calls made since; in a mochi's own thread the sentence alone, and
-nothing of a turn it began by itself until it ends. While the agent waits for
+with `groupChanges` off, each edit. A mochi's own thread shows of a running turn
+the sentence it is on alone, and nothing of one it began by itself until it
+ends. While the agent waits for
 an answer, compacts or runs on a machine that is away, the line has no time to
 say and reads "Show the steps". A drawn message then holds fewer parts than the core's: `wholePart`
 and `drawnPart` map the indexes, and `revealPart` opens the fold for a search
 or a link.
+
+Anywhere else a turn at work leaves nothing out (`ShapedTimeline.work`). Each
+run of steps between two sentences is one counted line, a lone step too, and the
+turn's line lays every step flat (`shows` in `ToolGroup.svelte`). Under the last
+sentence, `LiveWork.svelte` draws what `lib/live-work.ts` reads from the steps
+since: the last thought on two lines, then the call that runs, or "Thinking"
+while a thought is written. The step that ended last keeps that place until the
+next begins, so the lines under it do not move. A word more of a thought changes
+that thought's line alone, and nothing once its two lines are full. When the turn
+ends it folds, unless the reader had scrolled up and has an answer of it on
+screen (`keepOpen`): folded, the text they read would leave the page. Its steps
+then show as they did while it worked, until its line is pressed (`stepsShown`).
+A call on a row of its own is no step of the live lines: while it is the last
+thing the turn did, only the thought stands under it.
 
 Once open, calls and reasoning with no text between them fold into one line,
 "Ran 6 commands" with the run's duration, that opens on its steps in order.
