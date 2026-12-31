@@ -1,34 +1,32 @@
 //! A prompt that just left the box, as it will stand once the conversation has it.
 
-use super::{AFTER_PROMPT, GAP, IN, NAME, bubble, reads, room};
+use super::{Kind, Stack, bubble, reads, room};
 use crate::{
     sheet::{Setter, Sheet, extent, meta},
     theme::icon,
     web::points::{self, Points},
 };
-use api::{composer::Queued, messages::Kind, threads::Phase};
+use api::{composer::Queued, messages, threads::Phase};
 use egui::{Align2, Pos2, pos2, vec2};
 
 /// Those that go, one under another. With `starts`, the agent is said to begin where its answer will be.
-pub fn going(set: &Setter, all: &[Queued], (width, wave): (f32, bool), starts: bool) -> Sheet {
-    let mut sheet = Sheet::default();
+pub fn going(set: &Setter, all: &[Queued], width: f32, starts: bool) -> Stack {
+    let mut stack = Stack::default();
     for item in all {
-        let one = one(set, item, width);
-        sheet.place(&one, vec2(0.0, sheet.size.y));
-        sheet.size.y += AFTER_PROMPT + if wave { NAME } else { 0.0 };
+        stack.put(Kind::Prompt, &one(set, item, width));
     }
     if let Some(said) = set.words.phase(Phase::Starting).filter(|_| starts) {
-        let (said, top) = (meta(set, said, set.theme.muted), sheet.size.y);
-        sheet.note(pos2(IN, top + 10.0 - said.size().y / 2.0), said);
-        sheet.size.y = top + 20.0 + GAP;
+        let mut sheet = Sheet::default();
+        sheet.note(Pos2::ZERO, meta(set, said, set.theme.muted));
+        stack.put(Kind::Step, &sheet);
     }
-    sheet
+    stack
 }
 
 /// Its words, and how many files go with them: they are on their way, and show once they are there.
 fn one(set: &Setter, item: &Queued, width: f32) -> Sheet {
     let theme = set.theme;
-    let pictures = item.attachments.iter().filter(|file| file.kind == Kind::Image).count();
+    let pictures = item.attachments.iter().filter(|file| file.kind == messages::Kind::Image).count();
     let (room, references) = (room(set, width), points::read(&item.more));
     let mut within = Sheet::default();
     if !item.text.is_empty() {

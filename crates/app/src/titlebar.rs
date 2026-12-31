@@ -136,7 +136,10 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     let Some(thread) = view.store.thread(thread) else {
         return;
     };
-    let end = crate::home::private(ui, view, pos2(end, MIDDLE));
+    // What goes on around it stays beside that button, over the panel once there is one.
+    let whole = end - start;
+    let around = chips::show(ui, view, thread, edge - 24.0, orders);
+    let end = end.min(crate::home::private(ui, view, pos2(around, MIDDLE)));
     let left = above(ui, view, thread, sidebar, (start + 47.0, end), orders);
     let line = |right: f32| Rect::from_min_max(pos2(left, MIDDLE - 12.0), pos2(right, MIDDLE + 12.0));
     if let Some(name) = sidebar.naming.as_mut().filter(|name| name.what == Named::Title(thread.id)) {
@@ -146,8 +149,11 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
         }
         return;
     }
+    // What else is there may leave it no room.
+    if end - 47.0 <= left {
+        return;
+    }
     let title = set.line(&thread.title, Theme::text(Face::Title, TEXT, theme.foreground), f32::INFINITY);
-    let whole = end - start;
     let place = line((left + title.size().x.min(whole * 0.6)).min(end - 47.0));
     let ground = place.expand2(vec2(7.0, 3.0));
     let pressed = press(ui, Id::unique("title"), ground, &thread.title, Look::Bare, theme);
@@ -163,7 +169,6 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     let chevron = set.icon(icon::CHEVRON_DOWN, 16.0, theme.foreground);
     ui.painter().galley(center - chevron.size() / 2.0, chevron, theme.foreground);
     menu::about(&more, &thread.title, |ui| menu::conversation(ui, view, thread, Named::Title(thread.id), orders));
-    let end = chips::show(ui, view, thread, end, orders);
     wait(ui, view, thread, Rect::from_min_max(pos2(place.right() + 55.0, 0.0), pos2(end, TITLEBAR)), whole);
 }
 

@@ -5,7 +5,9 @@ mod failed;
 mod wakes;
 
 use super::{
+    asked,
     checked::{Row, Summary, summary},
+    compacts,
     hidden::{Read, Reads, read, shows_work},
     placed::{Placing, is_made},
     work,
@@ -41,6 +43,8 @@ pub enum Shape {
     Failed(usize),
     /// The last of the times in a row that its cache was kept warm, which stands for that many.
     Warm(usize),
+    /// What the core wrote to have the older messages summarized, when nothing else says what came of that.
+    Summed,
     /// The first of a time that the agent woke for nothing, under a line that says so.
     Quiet {
         /// It shows under its line.
@@ -119,13 +123,17 @@ impl Shapes {
         let shapes = vec![Shape::Whole; open.messages.len()];
         let before_turn = work_before(&open.turns);
         let mut all = Self { shapes, before_turn, is_of_mochi: how.reads.mochi, ..Self::default() };
+        // A wave has no line for what was summarized after its turn: that keeps its own.
         if !how.wave {
             all.tidy(open, &items);
+        }
+        all.summed(open, &items);
+        if !how.wave {
             let wakes = all.steps(open, how, &items, &was);
             all.checks(open, how.folds, &wakes);
             all.failures(open);
-            all.warm(open);
         }
+        all.warm(open);
         all.place(open);
         all.looked_back(open, how.pass);
         all
@@ -208,6 +216,11 @@ impl Shapes {
         self.is_closed(turn) || self.works(turn)
     }
 
+    /// Whether the line of its turn stands under a message.
+    pub fn ends(&self, message: &Message) -> bool {
+        self.under(message.head.turn_id).is_some_and(|under| under.at == Some(message.head.id))
+    }
+
     pub(super) fn under(&self, turn: TurnId) -> Option<&Under> {
         self.under.get(&turn)
     }
@@ -278,6 +291,7 @@ impl Shapes {
         self.rows(item).hash(&mut key);
         self.placing(open, turn).hash(&mut key);
         work::is_at(self, open, message).hash(&mut key);
+        asked::told_below(open, message).hash(&mut key);
         // Only the last turn can be asked again, and the news of another may come after its messages.
         open.turns.last().is_some_and(|last| last.id == turn).hash(&mut key);
         if let Some(under) = self.under(turn) {
@@ -313,6 +327,25 @@ impl Shapes {
                 told.push(Summary::default());
             }
             self.under.entry(before).or_default().summaries.append(&mut told);
+        }
+    }
+
+    /// What the core wrote to have the older messages summarized is for the agent: what came of that shows in its place.
+    fn summed(&mut self, open: &Conversation, items: &HashMap<TurnId, Vec<usize>>) {
+        for turn in open.turns.iter().filter(|turn| compacts::is_one(turn)) {
+            let mut its = items.get(&turn.id).into_iter().flatten().copied();
+            let asked = its.find(|item| compacts::is_asked(&open.messages[*item]));
+            let Some(asked) = asked.filter(|item| self.shows(*item)) else { continue };
+            self.shapes[asked] = match turn.status {
+                _ if !compacts::is_silent(open, turn) => Shape::Gone,
+                TurnStatus::Error => {
+                    // The card that says why stands under it.
+                    let message = &open.messages[asked];
+                    self.left.insert(message.head.id, (0..message.parts.len()).collect());
+                    Shape::Whole
+                }
+                _ => Shape::Summed,
+            };
         }
     }
 
@@ -377,8 +410,13 @@ impl Shapes {
 
     /// Finds under which message the line of each turn stands, and what is around each.
     fn place(&mut self, open: &Conversation) {
-        let of = |turn: &&Turn| turn.execution.operation == Some(Operation::Keepalive);
-        let warms: HashSet<_> = open.turns.iter().filter(of).map(|turn| turn.id).collect();
+        // Those have a line of their own, unless they failed.
+        let is_apart = |turn: &&Turn| match turn.execution.operation {
+            Some(Operation::Keepalive) => true,
+            Some(Operation::Compact) => turn.status != TurnStatus::Error,
+            _ => false,
+        };
+        let apart: HashSet<_> = open.turns.iter().filter(is_apart).map(|turn| turn.id).collect();
         let (mut newest, mut lined) = (None, None);
         for (item, message) in open.messages.iter().enumerate() {
             self.before.push(newest);
@@ -388,7 +426,7 @@ impl Shapes {
             newest = newest.max(Some(self.time(open, item)));
             self.last = Some(item);
             let (id, turn) = (message.head.id, message.head.turn_id);
-            if warms.contains(&turn) || self.closed.contains_key(&turn) {
+            if apart.contains(&turn) || self.closed.contains_key(&turn) {
                 continue;
             }
             let under = self.under.entry(turn).or_default();

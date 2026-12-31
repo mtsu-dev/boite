@@ -11,7 +11,7 @@ use crate::{
     sidebar::machines::again,
     store::Request,
     texts::{RECONNECT, Text},
-    theme::icon,
+    theme::{icon, pad},
     waiting,
 };
 use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder};
@@ -46,12 +46,12 @@ fn offline(ui: &Ui, view: &View, below: Rect, orders: &mut Vec<Order>) -> f32 {
         lines: &[],
         ways: &[Way::new(words.say(RECONNECT), Look::Outline)],
     };
-    let column = below.with_max_y(below.top() - 8.0).with_min_y(f32::NEG_INFINITY);
+    let column = below.with_max_y(below.top() - pad::APART).with_min_y(f32::NEG_INFINITY);
     let (tall, pressed) = docked::show(ui, view, &notice, column);
     if pressed.iter().any(egui::Response::clicked) {
         orders.push(again(view.seat));
     }
-    8.0 + tall
+    pad::APART + tall
 }
 
 impl Composer {

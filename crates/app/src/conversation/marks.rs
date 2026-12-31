@@ -172,10 +172,9 @@ impl Timeline {
         let Some(item) = shown.scene.open.item(id) else { return };
         self.height(shown, item);
         let Some(laid) = self.laid.get(&id) else { return };
-        let spots = laid.sheet.as_ref().map(|sheet| laid.spots.of(sheet, &self.marks.needle)).unwrap_or_default();
+        let spots = laid.said.as_ref().map(|said| laid.spots.of(&said.sheet, &self.marks.needle)).unwrap_or_default();
         let spot = spots.get(self.marks.nth.min(spots.len().saturating_sub(1))).and_then(|rects| rects.first());
-        let strip = shown.turn(item).and_then(|turn| self.strips.get(&turn.id)).map_or(0.0, |strip| strip.tall);
-        let at = laid.lead.size.y + strip + spot.map_or(0.0, |rect| rect.center().y);
+        let at = laid.tops.said + spot.map_or(0.0, |rect| rect.center().y);
         let top = self.marks.seen.iter().find(|(seen, _)| *seen == item).map(|(_, top)| top + at);
         if top.is_none_or(|top| !(40.0..tall - 40.0).contains(&top)) {
             self.place = Place::At(item, tall / 2.0 - at);

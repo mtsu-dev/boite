@@ -832,9 +832,11 @@ for is read once, when it is written (`agents/src/deeds.rs`): most agents do
 nearly everything in a shell, so the programs of a command decide, not the name
 of the tool.
 
-A window opens a long conversation at its last messages. `messages.prompts` gives
-the first words of each prompt of all of it, so that the bars at its side are all
-there at once; a press on one reads the pages between, larger ones, and goes there.
+A window opens a long conversation at its last messages. The bars at its side are
+the prompts of those, and ten at least: `messages.prompts` gives the first words of
+the ones on earlier pages, and which number each has. A press on a bar, or on the
+arrow over them, reads the pages between, larger ones, and goes there. The bars
+grow with what was read.
 
 What the core asks a model for itself, a title or a side question, is no turn:
 `ask.rs` runs the agent's own program in an empty folder, with no tool and
@@ -1487,6 +1489,13 @@ loaded before a page is in view, and the last one that closes takes it away.
 A conversation shows what `packages/ui` shows of it (`app/src/said/`), but for a turn at work,
 which shows all that it does here and only its last sentence there:
 
+- `stack.rs` gives the room between two things from what they are: a prompt, an
+  answer, a step, the end of a turn, an event, a card. Nothing that is laid out keeps
+  room around itself, so a new block says its `Kind` and has no margin of its own.
+  `conversation/item.rs` puts the parts of an item and two items together the same way.
+- `compacts.rs` is all that shows of a turn that only makes room: one line across the
+  conversation while it goes on and once it is over. What the core wrote for the agent
+  to do it is never shown.
 - `hidden.rs` says of each part whether it stays in sight, stays while the turn
   goes on, or is behind the line of its turn. `folded.rs` makes the shapes of a
   whole conversation from that, once for each change of it, so a frame lays out
@@ -1506,7 +1515,9 @@ which shows all that it does here and only its last sentence there:
 - Of several questions, `composer/asked.rs` keeps which one has the box and what was
   picked for each. `ongoing.rs` is the strip above the box: it stops what the button
   of the box does not stop at that moment.
-- The Wave opens the steps by itself, so with it the line is only the time.
+- The Wave opens the steps by itself, so with it the line is only the time. It
+  stands at the end of its turn, under what the person adds to one at work, and
+  its second line holds the tools and the facts that end an answer otherwise.
 
 The panel shows the pages of the agent and the screens of phones as pictures
 (`app/src/panel/browser/`, `app/src/panel/devices/`):

@@ -1,12 +1,15 @@
 //! What a person sees of the work of agents, and does about it.
 
-use super::{Core, Window};
+use super::{Core, STUCK, Window};
+use api::{threads, turns::Steer};
 use app::App;
 use egui::{Event, Key, Modifiers, PointerButton, TouchPhase, accesskit::Role, vec2};
 use egui_kittest::{
     Harness, Node,
     kittest::{By, NodeT, Queryable},
 };
+use serde_json::json;
+use std::time::{Duration, Instant};
 
 /// The marks at the side of a conversation, which are one button.
 fn column<'a>(window: &'a Window) -> Node<'a> {
@@ -209,4 +212,82 @@ fn subagents_fold_with_the_chip_that_shows_them() {
     window.see("Station");
     window.gone("1 subagent at work");
     window.gone("Station");
+}
+
+#[test]
+fn the_wave_of_a_turn_stays_where_it_is_when_the_turn_ends() {
+    let Some(core) = Core::paced("settles", 1) else { return };
+    core.conversation("One command", "/tool one\nIt is done");
+    let mut window = core.window();
+    window.click("One command");
+    window.see("Worked for");
+    window.switch("Wave");
+    let many: String = (0..40).map(|nth| format!("/tool {nth}\n")).collect();
+    core.conversation("Forty commands", &format!("/slow 60\n{many}They are done"));
+    window.click("Forty commands");
+    // Until then the wave on screen is the one of the other conversation.
+    window.until("its prompt", |window| window.query_all_by_label_contains("/slow 60").next().is_some());
+    let wave = |window: &Harness<App>| {
+        let wave = window.query_by_role_and_label(Role::Slider, "The work of this turn")?.rect();
+        Some((wave.width(), wave.right_center()))
+    };
+    let (mut wide, mut over) = (0.0_f32, 0);
+    let start = Instant::now();
+    while over < 12 {
+        assert!(start.elapsed() < STUCK, "the turn never ends");
+        if let Some((width, end)) = wave(&window.harness) {
+            // Nothing but the dot of what comes next may go.
+            assert!(width >= wide - 8.0, "it went from {wide} to {width}");
+            wide = wide.max(width);
+            // Whoever points at its end points at marks that come and go.
+            window.harness.event(Event::PointerMoved(end - vec2(1.0, 0.0)));
+        }
+        let ended = window.harness.query_by_label("Stop").is_none();
+        over += usize::from(wide > 150.0 && ended);
+        let _ = window.woken.recv_timeout(Duration::from_millis(20));
+        window.harness.step();
+    }
+    assert!(wave(&window.harness).is_some(), "it is still there");
+}
+
+#[test]
+fn what_a_person_adds_to_a_turn_goes_over_its_wave() {
+    let Some(core) = Core::paced("added", 1) else { return };
+    core.conversation("One command", "/tool one\nIt is done");
+    let mut window = core.window();
+    window.click("One command");
+    window.see("Worked for");
+    window.switch("Wave");
+    let thread =
+        core.conversation("Two commands", "/tool one\nHalf of it is done\n/pause 4000\n/tool two\n/pause 1500");
+    window.click("Two commands");
+    window.until("its first words", |window| window.query_by_label("Half of it is done").is_some());
+    let turn = core.call::<threads::Get>(json!({ "threadId": thread })).read().unwrap().shown.turns[0].id;
+    core.call::<Steer>(json!({
+        "threadId": thread, "turnId": turn, "prompt": "Take the long way", "clientRequestId": "added",
+    }));
+    // The agent says it again.
+    let added = |window: &Harness<App>| {
+        let all = window.query_all_by_label("Take the long way").map(|said| said.rect());
+        all.min_by(|one, other| one.top().total_cmp(&other.top()))
+    };
+    window.until("what was added", |window| added(window).is_some());
+    let wave = |window: &Harness<App>| {
+        window.query_by_role_and_label(Role::Slider, "The work of this turn").map(|wave| wave.rect().top())
+    };
+    window.until("the wave under it", |window| {
+        added(window).zip(wave(window)).is_some_and(|(added, wave)| added.bottom() < wave)
+    });
+    window.gone("Stop");
+    window.wait();
+    let wave = wave(&window.harness);
+    assert!(added(&window.harness).unwrap().bottom() < wave.unwrap(), "it stays under it at its end");
+    let ends = window.harness.query_all_by_label_contains("Ran 2 commands").map(|said| said.rect().top()).next();
+    assert!(ends > wave, "its words are under it: {ends:?}, {wave:?}");
+    // What was done opens under it, in view.
+    window.press("Ran 2 commands");
+    window.wait();
+    // Its line, and not the tile of the last command.
+    let steps = window.harness.get_by_label_contains("echo two two").rect();
+    assert!(steps.bottom() < window.harness.ctx.content_rect().bottom() - 60.0, "{steps:?}");
 }

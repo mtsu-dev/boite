@@ -183,6 +183,10 @@ impl Work {
         if cut {
             let start = self.seconds;
             self.push(Step { kind: Kind::Run, start, seconds: 0.0, lines: 0.0, end: End::Failed }, None);
+        } else if self.steps.is_empty() {
+            // One that answered at once still has its mark.
+            let seconds = self.seconds;
+            self.push(Step { kind: Kind::Think, start: 0.0, seconds, lines: 0.0, end: End::Done }, None);
         }
     }
 

@@ -7,6 +7,7 @@ pub use letter::{has, is, page};
 
 use crate::{
     app::{Order, Shown},
+    mochis::chats,
     panel::{Surface, Wish},
     sheet::{Look, Setter, Sheet, Sign, meta},
     store::Store,
@@ -26,15 +27,17 @@ const WOKEN: Text = Text("Agent coordination", "Coordination entre agents");
 const RECEIVED_MANY: Text = Text("{} messages received from", "{} messages reçus de");
 const MORE: Text = Text("+{} more", "+{} autres");
 const WIDE: f32 = 560.0;
-const GAP: f32 = 6.0;
+const GAP: f32 = 8.0;
 /// Past so many writers, the rest is one line that opens all of them.
 const MOST: usize = 4;
 /// Before the words of a card, and after them.
-const HEAD: f32 = 43.0;
+const HEAD: f32 = 48.0;
 const TAIL: f32 = 44.0;
 /// The middle of the line that says who wrote, and the top of what they say.
-const LINE: f32 = 18.0;
-const UNDER: f32 = 30.0;
+const LINE: f32 = 23.0;
+const UNDER: f32 = 38.0;
+/// Under them.
+const FOOT: f32 = 14.0;
 
 /// All that one conversation wrote at once.
 struct Mail {
@@ -157,13 +160,13 @@ fn card(set: &Setter, store: &Store, to: ThreadId, mail: &Mail, width: f32) -> S
     }
     let said = preview(set, &letter.text, room);
 
-    let size = vec2(said.size().x.max(line.end) + HEAD + TAIL, UNDER + said.size().y + 10.0);
+    let size = vec2(said.size().x.max(line.end) + HEAD + TAIL, UNDER + said.size().y + FOOT);
     let place = Rect::from_min_size(Pos2::ZERO, size);
     let mut sheet = Sheet::default();
     let edge = if is_mochi { theme.resident().gamma_multiply(0.45) } else { theme.accent.gamma_multiply(0.55) };
     sheet.fill(place, CornerRadius { se: 6, ..CornerRadius::same(RADIUS_LG) }, theme.said, edge);
     sheet.press(place, format!("{from} {name}"), Look::Bare, opens);
-    let at = pos2(22.0, size.y / 2.0);
+    let at = pos2(25.0, size.y / 2.0);
     match sign {
         Some(sign) => sheet.sign(at, sign),
         None => sheet.mark(Align2::CENTER_CENTER, at, set.icon(icon::BOT, 18.0, theme.muted)),
@@ -182,15 +185,9 @@ fn named<'a>(letter: &'a Letter, set: &Setter) -> &'a str {
 
 /// What was last said, in full ink, two lines at most.
 fn preview(set: &Setter, text: &str, room: f32) -> Arc<Galley> {
-    let mut said = String::new();
-    // No more of a long letter is read than two lines can show.
-    for word in text.split_whitespace().take(200) {
-        said.extend((!said.is_empty()).then_some(' '));
-        said.push_str(word);
-    }
     let mut format = Theme::text(Face::Text, TEXT_BODY, set.theme.foreground);
     format.line_height = Some(TEXT_BODY * 1.45);
-    let mut said = LayoutJob::single_section(said, format);
+    let mut said = LayoutJob::single_section(chats::preview(text), format);
     said.wrap = TextWrapping { max_rows: 2, ..TextWrapping::wrap_at_width(room) };
     set.job(said)
 }
