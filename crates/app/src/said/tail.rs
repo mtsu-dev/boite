@@ -26,14 +26,14 @@ fn only_waits(scene: &Scene, message: &Message) -> bool {
 }
 
 /// What follows the last message: those at work, since when the turn goes on, what waits on the person, and what they
-/// took back. `phase` is what an agent that does nothing yet is at.
-pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
+/// took back. `phase` is what an agent that does nothing yet is at. Also says how far down what was just sent begins.
+pub fn tail(scene: &Scene, phase: Option<&str>) -> (Sheet, f32) {
     let Scene { set, store, open, width, .. } = *scene;
     let mut sheet = Sheet::default();
     agents::put(scene, open.messages.len(), &mut sheet, (GAP, APART));
+    let begins = sheet.size.y;
     if !store.going.is_empty() {
-        let top = sheet.size.y;
-        sheet.place(&going(set, &store.going, (width, scene.wave), false), vec2(0.0, top));
+        sheet.place(&going(set, &store.going, (width, scene.wave), false), vec2(0.0, begins));
     }
     if !scene.wave {
         at_work(scene, phase, &mut sheet);
@@ -72,5 +72,5 @@ pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
         sheet.button(set, right, middle, set.words.say(PUT_BACK), Look::Bare, Order::PutBack(back));
         sheet.size.y += 16.0;
     }
-    sheet
+    (sheet, begins)
 }

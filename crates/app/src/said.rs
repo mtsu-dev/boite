@@ -105,6 +105,8 @@ pub struct Laid {
     prose: HashMap<usize, Vec<markdown::Block>>,
     /// What no word more changes, by its first part, with what it was laid out from.
     kept: HashMap<usize, (u64, Rc<Sheet>)>,
+    /// How far down its sheet the message itself begins, under what its turn runs on since.
+    pub over: f32,
 }
 
 impl Laid {
@@ -170,6 +172,7 @@ pub fn lead(scene: &Scene, item: usize) -> Sheet {
 pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Sheet {
     let message = &scene.open.messages[item];
     let mut sheet = Sheet::default();
+    laid.over = 0.0;
     if shape == Shape::Gone {
         return sheet;
     }
@@ -177,6 +180,7 @@ pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Sheet {
         return went::warm(scene, message, times);
     }
     if let Some(change) = marker::switched(scene, message) {
+        laid.over = change.size.y;
         sheet = change;
     }
     if let Shape::Quiet { open } = shape {
