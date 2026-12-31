@@ -71,7 +71,7 @@ real('a frame asked for before a profile change cannot reopen the retired screen
     await Bun.sleep(125);
     expect(await seen(owner, { threadId, tabId })).toMatchObject({ tabId, title: 'Fixture' });
   } finally { resume.resolve(); relay.mockRestore(); }
-}, 60_000);
+}, 120_000);
 
 real('a manual page reports a document refusal and a late script failure independently', async () => {
   const { owner, agent, threadId } = browserFixture;

@@ -234,17 +234,18 @@ test.each(['before delivery', 'after delivery', 'with a write retry', 'between t
   // A Stop leaves by itself 300 ms after it is asked for: the write has to fail before the first one, and until the test has looked.
   const failing = when === 'with a write retry'
     ? spyOn(pc.core.threads.handoff, 'recordUserStop').mockImplementation(() => { throw new Error('injected targeted Stop write failure'); }) : null;
-  await owner.call('delegation.stop', { threadId, agentId: child.id });
-  if (when === 'after delivery') await delivered(desk.core, pcId);
-  await owner.call('delegation.stop', { threadId });
-  expect(desk.core.delegation.config(threadId).paused).toBe(true);
-  if (queued) await owner.call('delegation.stop', { threadId, agentId: child.id });
-  if (failing) {
-    await desk.core.delegation.remote.flush(pcId);
-    await waitFor(() => failing.mock.calls.length > 0);
-    expect(held.has(child.id)).toBe(true);
-    failing.mockRestore();
-  }
+  try {
+    await owner.call('delegation.stop', { threadId, agentId: child.id });
+    if (when === 'after delivery') await delivered(desk.core, pcId);
+    await owner.call('delegation.stop', { threadId });
+    expect(desk.core.delegation.config(threadId).paused).toBe(true);
+    if (queued) await owner.call('delegation.stop', { threadId, agentId: child.id });
+    if (failing) {
+      await desk.core.delegation.remote.flush(pcId);
+      await waitFor(() => failing.mock.calls.length > 0);
+      expect(held.has(child.id)).toBe(true);
+    }
+  } finally { failing?.mockRestore(); }
   await delivered(desk.core, pcId);
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.status === 'stopped');
   await waitFor(() => pc.core.delegation.remote.waiting(deskId).reports > 0);

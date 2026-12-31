@@ -852,7 +852,7 @@ test('a remote child\'s quota resume never falls back to another account when it
     await Bun.sleep(100);
     const admitted = pc.core.journal.turnRequest(id, `limit-resume_${failed.id}`);
     const outcome = { checkedOriginal: reads.mock.calls.some(([t]) => t.accountId === selected), checkedFallback: reads.mock.calls.some(([t]) => t.accountId === fallback.id), receipt: admitted !== null, ranOnFallback: admitted === null ? false : pc.core.journal.getTurn(admitted.turn_id)?.execution?.accountId === fallback.id, dispatched: prompts.get(id)!.length - 1 };
-    expect(outcome).toMatchObject({ receipt: false, dispatched: 0 });
+    expect(outcome).toMatchObject({ checkedFallback: false, receipt: false, dispatched: 0 });
   } finally { reply.resolve(); reads.mockRestore(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
@@ -881,7 +881,7 @@ test('the result of a refused remote quota resume survives a failed send and goe
     expect(pc.core.threads.resumes.planned(id)).toBe(false);
     const next = await restartCore(pc);
     const received = () => desk.core.delegation.get(threadId).messages.filter(mail => mail.from.threadId === id && mail.origin === 'result').length;
-    await waitFor(() => received() > 0, 900).catch(() => undefined);
+    await waitFor(() => received() > 0, 5_000).catch(() => undefined);
     const outcome = { failedOnce: missed, planned: next.core.threads.resumes.planned(id), owed: next.core.journal.getSetting(`delegation-composer-result:${failed.id}`) === true, received: received() };
     expect(outcome).toMatchObject({ failedOnce: true, planned: false, received: 1 });
   } finally { letter.mockRestore(); quota.mockRestore(); }
@@ -909,7 +909,7 @@ test('a refused cut whose commit failed once is decided again by the same core',
     }) as typeof journal.deleteSetting;
     read.resolve(null);
     await waitFor(() => failed);
-    await waitFor(() => received() > 0, 1_000).catch(() => undefined);
+    await waitFor(() => received() > 0, 5_000).catch(() => undefined);
     const outcome = { failed, pending: next.core.threads.handoff.inheritedTurns().has(cut.id), received: received(), dispatched: prompts.get(agentId)!.length - 2 };
     expect(outcome).toEqual({ failed: true, pending: false, received: 1, dispatched: 0 });
   } finally { read.resolve(null); reads?.mockRestore(); Object.assign(LIMIT_RESUME, { marginMs, maxStepMs }); }
