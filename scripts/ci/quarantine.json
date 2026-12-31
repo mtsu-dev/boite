@@ -6,7 +6,7 @@
       "reason": "failed 14 first attempts that passed on rerun (macOS x64 8, macOS arm64 3, Linux x64 3), 2026-10-16 to 10-18"
     },
     {
-      "file": "packages/core/test/browser-sharing.test.ts",
+      "file": "packages/core/test/browser-recordings.test.ts",
       "test": "a recording keeps every picture of a page that draws slower than the take",
       "reason": "failed 4 first attempts that passed on rerun (macOS arm64), 2026-10-16 to 10-18"
     },
@@ -16,7 +16,7 @@
       "reason": "failed 3 first attempts that passed on rerun (macOS arm64), 2026-10-16 to 10-18"
     },
     {
-      "file": "packages/core/test/browser-sharing.test.ts",
+      "file": "packages/core/test/browser-recordings.test.ts",
       "test": "a recording is an MP4 made in the browser itself, and one left running when the turn ends is thrown away",
       "reason": "failed 3 first attempts that passed on rerun (macOS arm64), 2026-10-16 to 10-18"
     },
