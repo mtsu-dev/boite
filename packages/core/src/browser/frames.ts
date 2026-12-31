@@ -54,20 +54,26 @@ export interface StreamCdp {
 }
 
 export interface Surface { width: number; height: number }
+/** No pushed picture is taller. */
+export const MAX_HEIGHT = 4320;
 
 /**
  * The surface a screencast's picture was drawn on. Chromium reports it unscaled
  * in device-independent pixels, even for a reduced JPEG, but as it is when the
  * picture leaves: around a size change on a busy machine it announced the new
  * surface with a picture of the old one. A picture of other proportions is a
- * surface of its own, which no tab's size matches.
+ * surface of its own, which no tab's size matches. So is one smaller than the
+ * page asked for within `width` and `height`: the page shrunk into the surface
+ * of before, whose proportions are right. `scale` is how many pixels a whole
+ * picture has for one of the page.
  */
-export function screencastSurface(params: Record<string, unknown>, jpeg: Uint8Array): Surface | undefined {
+export function screencastSurface(params: Record<string, unknown>, jpeg: Uint8Array, width = Infinity, height = MAX_HEIGHT, scale = 1): Surface | undefined {
   const metadata = params.metadata as { deviceWidth?: number; deviceHeight?: number } | undefined;
   if (!metadata?.deviceWidth || !metadata.deviceHeight) return undefined;
   const drawn = jpegSize(jpeg), ratio = metadata.deviceHeight / metadata.deviceWidth;
-  // Each side of a reduced picture is rounded to a pixel.
+  // Each side of a reduced picture is rounded to a pixel, and one may follow from the other: a pixel of the height of a wide page is several of its width.
   if (drawn && Math.abs(drawn.height - drawn.width * ratio) > 1 + ratio) return drawn;
+  if (drawn && drawn.width + 1 + 1 / ratio < Math.min(width, metadata.deviceWidth * scale, height / ratio)) return drawn;
   return { width: metadata.deviceWidth, height: metadata.deviceHeight };
 }
 
@@ -144,7 +150,7 @@ export class ViewerStream {
     const screencast = Number(params.sessionId);
     if (this.closed || screencast <= this.#stale || typeof params.data !== 'string') return;
     this.#screencast = screencast; this.#unacked++; this.#received++; this.#drew = true;
-    this.#latest = { surface: screencastSurface(params, Buffer.from(params.data, 'base64')), seq: ++streamSeq, data: params.data, info: null };
+    this.#latest = { surface: screencastSurface(params, Buffer.from(params.data, 'base64'), this.#options?.maxWidth), seq: ++streamSeq, data: params.data, info: null };
     for (const wake of [...this.#waiters]) wake();
   }
 
