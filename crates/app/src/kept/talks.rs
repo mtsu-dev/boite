@@ -87,11 +87,23 @@ pub async fn write(folder: &Path, snapshot: &Snapshot) -> io::Result<()> {
     vault::write(&file(folder, snapshot.thread.id), serde_json::to_vec(snapshot)?).await
 }
 
-/// Whether this one may be kept: not where a secret was asked for.
-pub fn may_stay(snapshot: &Snapshot) -> bool {
-    let is_told = |part: &Json<Part>| part.read().is_ok_and(|part| !matches!(part, Part::SecretRequest { .. }));
-    let may = |message: messages::Message| message.parts.iter().all(is_told);
-    snapshot.shown.messages.iter().all(|message| message.read().is_ok_and(may))
+/// Whether this one may be kept: not where a secret was asked for. Nothing where that cannot be told.
+pub fn may_stay(snapshot: &Snapshot) -> Option<bool> {
+    let mut is_told = true;
+    for message in &snapshot.shown.messages {
+        let Ok(message) = message.read() else {
+            is_told = false;
+            continue;
+        };
+        for part in &message.parts {
+            match part.read() {
+                Ok(Part::SecretRequest { .. }) => return Some(false),
+                Ok(_) => {}
+                Err(_) => is_told = false,
+            }
+        }
+    }
+    is_told.then_some(true)
 }
 
 /// It is gone, or no more to be kept.

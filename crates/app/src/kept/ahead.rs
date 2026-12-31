@@ -37,8 +37,9 @@ const SOON: f64 = 3.0;
 const EVERY: f64 = 300.0;
 /// How long the line is free between two of them.
 const PAUSE: f64 = 1.0;
-/// How many times one may be cut on its way each time they are looked at: it may be too much for the line.
+/// How many times one may be cut on its way, which it can be too much for, until it is asked for again much later.
 const TRIES: u8 = 2;
+const LATER: f64 = 3600.0;
 /// The machine does not give it, or it is not to be kept as it is.
 const REFUSED: u8 = u8::MAX;
 
@@ -52,8 +53,10 @@ pub struct Ahead {
     step: Step,
     /// One came just now.
     rests: bool,
-    /// How many times those that did not come as they are now were tried.
-    failed: BTreeMap<(ThreadId, i64), u8>,
+    /// How many times those that did not come as they are now were tried, and when that is forgotten.
+    failed: BTreeMap<(ThreadId, i64), (u8, f64)>,
+    /// When they were looked at last.
+    now: f64,
     /// Something came since the index was written down.
     has_new: bool,
     /// What is there was looked at since the window opened.
@@ -119,7 +122,7 @@ impl Ahead {
         let is_new = |thread: &&Thread| {
             let is_kept = index.get(&thread.id) == Some(&thread.updated_at.0);
             let rests = !matches!(thread.status, ThreadStatus::Queued | ThreadStatus::Running);
-            let tries = self.failed.get(&(thread.id, thread.updated_at.0)).copied().unwrap_or_default();
+            let tries = self.failed.get(&(thread.id, thread.updated_at.0)).map_or(0, |(tries, _)| *tries);
             !is_kept && rests && open != Some(thread.id) && tries < TRIES
         };
         let thread = last(store).into_iter().take(MOST).find(is_new)?;
@@ -157,10 +160,15 @@ async fn keep(folder: &Path, thread: ThreadId, came: &Json<Snapshot>) -> bool {
     else {
         return false;
     };
-    if !talks::may_stay(&snapshot) {
-        // What was kept before a secret was asked for goes too.
-        talks::forget(folder, thread);
-        return true;
+    match talks::may_stay(&snapshot) {
+        Some(true) => {}
+        Some(false) => {
+            // What was kept before a secret was asked for goes too.
+            talks::forget(folder, thread);
+            return true;
+        }
+        // The machine is newer than this phone, which has what a person opened without the part that it cannot read.
+        None => return false,
     }
     let shown = &mut snapshot.shown;
     (shown.background, shown.background_history, shown.memory_events) = Default::default();
@@ -184,6 +192,7 @@ impl Store {
             return;
         }
         let now = ctx.input(|input| input.time);
+        self.ahead.now = now;
         if std::mem::take(&mut self.ahead.rests) {
             self.ahead.due = Some(now + PAUSE);
         }
@@ -212,7 +221,7 @@ impl Store {
         let Some((thread, at)) = self.ahead.next(self) else {
             self.ahead.step = Step::None;
             self.ahead.due = Some(now + EVERY);
-            self.ahead.failed.retain(|_, tries| *tries == REFUSED);
+            self.ahead.failed.retain(|_, (_, until)| *until > now);
             let stays: BTreeSet<_> = last(self).into_iter().take(STAY).map(|thread| thread.id).collect();
             let has_new = std::mem::take(&mut self.ahead.has_new) || !std::mem::replace(&mut self.ahead.is_swept, true);
             // One that was deleted while this phone was away is said by nobody.
@@ -234,14 +243,18 @@ impl Store {
     }
 
     pub fn came_ahead(&mut self, came: Came) {
+        // One that was deleted as it was written down is not kept, nor one of the machine before.
+        let is_there = matches!(&came, Came::Kept(thread, ..) if self.thread(*thread).is_some());
         let ahead = &mut self.ahead;
         let (thread, at, is_cut) = match came {
             Came::Index(index) => return ahead.index = Some(index),
             Came::Opened(thread, at) => return ahead.has(thread, at),
             Came::One(thread, at, Ok(snapshot)) => return ahead.step = Step::Came(thread, at, snapshot),
             Came::Kept(thread, at, true) => {
-                ahead.has(thread, at);
                 (ahead.step, ahead.rests) = (Step::None, true);
+                if is_there {
+                    ahead.has(thread, at);
+                }
                 ahead.failed.remove(&(thread, at));
                 return;
             }
@@ -249,8 +262,8 @@ impl Store {
             Came::Kept(thread, at, false) => (thread, at, false),
         };
         (ahead.step, ahead.rests) = (Step::None, true);
-        let tries = ahead.failed.entry((thread, at)).or_default();
-        *tries = if is_cut { *tries + 1 } else { REFUSED };
+        let (tries, until) = ahead.failed.entry((thread, at)).or_default();
+        (*tries, *until) = if is_cut { (*tries + 1, ahead.now + LATER) } else { (REFUSED, f64::INFINITY) };
     }
 }
 
@@ -298,6 +311,27 @@ mod tests {
         assert_eq!(next(&store), None);
         store.ahead.lost(old);
         assert_eq!(next(&store), Some((old, 7)), "it was deleted, and came back");
+    }
+
+    /// The words of a machine that is newer than this phone, and a secret that is asked for.
+    #[test]
+    fn what_cannot_be_read_leaves_what_a_person_opened() {
+        let run = tokio::runtime::Runtime::new().unwrap();
+        let folder = std::env::temp_dir().join(format!("boite-ahead-{}", ThreadId::new()));
+        let one = thread(3, json!({}));
+        let opened = folder.join(talks::FOLDER).join(format!("{}.json", one.id));
+        run.block_on(vault::write(&opened, b"{}".to_vec())).unwrap();
+        let came = |message: serde_json::Value| {
+            let shown = json!({ "messages": [message], "turns": [], "commands": [], "permissions": [], "questions": [] });
+            let mut snapshot = serde_json::to_value(&one).unwrap();
+            snapshot.as_object_mut().unwrap().extend(shown.as_object().unwrap().clone());
+            Json::<Snapshot>::trusted(snapshot.to_string())
+        };
+        let newer = came(json!({ "parts": 1 }));
+        assert!(newer.read().is_ok(), "{:?}", newer.read().err());
+        assert!(!run.block_on(keep(&folder, one.id, &newer)));
+        assert!(opened.exists(), "nothing says that a secret was asked for there");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
