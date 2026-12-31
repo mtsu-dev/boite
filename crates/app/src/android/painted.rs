@@ -183,11 +183,11 @@ impl Heard {
         let lines: Vec<_> = shown.filter(|(_, role, _)| *role == Role::Label || is_field(*role)).collect();
         let mut names = HashSet::new();
         for Beside { over, layer, text, all, seen } in beside {
-            // The number of a line is read with it, wherever the page has each of them.
-            let next = lines.iter().find(|(.., one)| {
+            // The number of a line is read with it, wherever the page has each of them. A field has all its lines.
+            let next = lines.iter().find(|(_, role, one)| {
                 let first = one.rect.with_min_x(one.interact_rect.left());
                 one.layer_id == layer
-                    && all.center().y < first.top() + all.height() * FIRST
+                    && (is_field(*role) || all.center().y < first.top() + all.height() * FIRST)
                     && apart(all, first).is_some_and(|by| (0.0..=APART).contains(&by))
             });
             match next {
@@ -322,7 +322,9 @@ impl Heard {
                     )
             };
             let under: Vec<_> = there.iter().filter(is_on).collect();
-            if under.first().is_some_and(|one| is_field(nodes[one.nth].1.role())) {
+            // One that is taller than its page is no smaller than what holds it.
+            let mut roles = under.iter().map(|one| nodes[one.nth].1.role());
+            if roles.find(|role| !holds(*role)).is_some_and(is_field) {
                 continue;
             }
             let told = beside.iter().filter(|one| one.layer == *layer && one.all.contains(all.center()));
@@ -584,6 +586,18 @@ mod tests {
             }
         });
         assert_eq!(read(&update), ["10, 11, let 0", "11, 12, let 1", "12, 13, let 2"]);
+    }
+
+    #[test]
+    fn the_numbers_of_a_file_that_is_written_in_are_not_read() {
+        let mut text = "one\ntwo\nthree".to_owned();
+        let (update, _) = found(&Context::default(), |ui| {
+            let place = Rect::from_min_size(pos2(50.0, 50.0), vec2(200.0, 100.0));
+            let field = ui.put(place, egui::TextEdit::multiline(&mut text).min_size(place.size())).rect;
+            (0..3).for_each(|nth| writes(ui, [field.left() - 14.0, 50.0 + 15.0 * nth as f32], &format!("{}", nth + 1)));
+        });
+        assert!(update.nodes.iter().any(|(_, node)| is_field(node.role())));
+        assert!(update.nodes.iter().all(|(_, node)| node.role() != Role::Label), "{:?}", read(&update));
     }
 
     #[test]
