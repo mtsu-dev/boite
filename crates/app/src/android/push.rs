@@ -8,7 +8,7 @@ use api::push::{Subscription, Wanted};
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -29,40 +29,53 @@ pub const NONE: Text = Text(
     "Ce téléphone n'a pas les services Google Play, qui apportent les notifications quand Boite est fermé.",
 );
 
-/// What Java says later, to who asked last.
-struct Later<T>(Mutex<Option<Sender<T>>>);
+/// What Java says later, to who asked last, and what for.
+struct Later<T>(Mutex<Option<(String, Sender<T>)>>);
 
 impl<T> Later<T> {
     const fn new() -> Self {
         Self(Mutex::new(None))
     }
 
-    fn waits(&self) -> Receiver<T> {
+    fn waits(&self, of: &str) -> Receiver<T> {
         let (gives, given) = channel();
         if let Ok(mut waits) = self.0.lock() {
-            *waits = Some(gives);
+            *waits = Some((of.into(), gives));
         }
         given
     }
 
-    fn came(&self, what: T) {
-        if let Some(waits) = self.0.lock().ok().and_then(|mut waits| waits.take()) {
+    /// Nothing when it is over without a word. One that comes too late is not for who asks for another since.
+    fn came(&self, of: &str, what: Option<T>) {
+        let waits = self.0.lock().ok().and_then(|mut waits| waits.take_if(|(asked, _)| asked == of));
+        if let Some(((_, waits), what)) = waits.zip(what) {
             let _ = waits.send(what);
         }
     }
 }
 
 static ALLOWED: Later<bool> = Later::new();
-static REACHED: Later<Option<String>> = Later::new();
+static REACHED: Later<String> = Later::new();
+/// Whether this phone was reached since the window opened.
+static DONE: AtomicBool = AtomicBool::new(false);
+/// Whether the core has where this phone is reached, as far as it said.
+static HEARD: AtomicBool = AtomicBool::new(true);
+/// How many times the person turned it off.
+static ENDED: AtomicUsize = AtomicUsize::new(0);
 
-/// Hears whether the person lets this app show notifications.
-pub fn allowed(is: bool) {
-    ALLOWED.came(is);
+/// Hears whether the person lets this app show notifications, or that they were not asked to the end.
+pub fn allowed(is: Option<bool>) {
+    ALLOWED.came("", is);
 }
 
-/// Hears the name of this phone at Google, or that there is none.
-pub fn reached(name: Option<String>) {
-    REACHED.came(name);
+/// Hears what Google calls this phone for the one with this name, or that there is nothing.
+pub fn reached(name: &str, given: Option<String>) {
+    REACHED.came(name, given);
+}
+
+/// Hears whether the core has where this phone is reached.
+pub fn is_heard(is: bool) {
+    HEARD.store(is, Relaxed);
 }
 
 pub fn lacks() -> String {
@@ -73,16 +86,20 @@ fn read(kept: Option<String>) -> Option<Own> {
     serde_json::from_str(&kept?).ok()
 }
 
-/// Whether this phone is told by Google, so that the window says nothing itself.
-pub fn is_on() -> bool {
-    page::kept(PUSH).is_some_and(|kept| kept != OFF)
+/// Whether this phone is to be told by Google. That asks nobody anything.
+pub fn is_kept() -> bool {
+    page::kept(PUSH).is_some_and(|kept| kept != OFF) && java::may()
 }
 
-/// Whether it is to be reached again, once in the life of the window: Google may have given the phone another name since,
-/// and the core may have forgotten it. That asks nobody anything.
+/// Whether it is, so that the window says nothing itself.
+pub fn is_on() -> bool {
+    HEARD.load(Relaxed) && page::kept(PUSH).is_some_and(|kept| kept != OFF)
+}
+
+/// Whether it is to be reached again: once in the life of the window, since Google may have given the phone another name,
+/// and whenever the core forgot it.
 pub fn is_due() -> bool {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    is_on() && java::may() && !DONE.swap(true, Relaxed)
+    !DONE.load(Relaxed) || !HEARD.load(Relaxed)
 }
 
 /// Whether nobody said yet if they want them from this machine.
@@ -93,33 +110,43 @@ pub fn is_open() -> bool {
 
 /// Where this phone is reached, or why it is not: `denied` when the person said no.
 pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + use<> {
-    let (key, machine) = (key.to_string(), origin());
+    let (key, machine, ended) = (key.to_string(), origin(), ENDED.load(Relaxed));
     async move {
-        let may = ALLOWED.waits();
+        let may = ALLOWED.waits("");
         java::allows();
-        if !may.await.unwrap_or(false) {
-            // It is not asked for again by itself.
-            page::keep_as(PUSH, Some(OFF));
-            return Err("denied".into());
+        match may.await {
+            Ok(true) => {}
+            Ok(false) => {
+                // It is not asked for again by itself.
+                page::keep_as(PUSH, Some(OFF));
+                return Err("denied".into());
+            }
+            Err(_) => return Err("The question was not answered".into()),
         }
         let own = read(page::kept(PUSH)).filter(|own| own.sender == key).or_else(|| Own::new(&key));
         let (own, keys) = own.and_then(|own| Some((own.clone(), own.keys()?))).ok_or("This phone gave no key")?;
-        let reached = REACHED.waits();
+        let reached = REACHED.waits(&own.name);
         java::reaches(&own.sender, &own.name, false);
         let name = select! {
-            name = reached => name.ok().flatten(),
+            name = reached => name.ok(),
             () = tasks::sleep(ANSWERS) => None,
         };
         let name = name.ok_or("Google Play services did not answer")?;
         if origin() != machine {
             return Err("This phone went to another machine".into());
         }
+        if ENDED.load(Relaxed) != ended {
+            java::reaches(&own.sender, &own.name, true);
+            return Err("Notifications were turned off meanwhile".into());
+        }
+        DONE.store(true, Relaxed);
         page::keep_as(PUSH, serde_json::to_string(&own).ok().as_deref());
         Ok(Subscription { endpoint: format!("{SERVICE}{name}"), keys, wanted: Wanted::default() })
     }
 }
 
 pub fn sleep() {
+    ENDED.fetch_add(1, Relaxed);
     page::keep_as(PUSH, Some(OFF));
 }
 

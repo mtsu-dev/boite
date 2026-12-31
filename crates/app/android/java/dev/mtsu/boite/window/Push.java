@@ -28,6 +28,8 @@ public final class Push extends BroadcastReceiver {
     private static final String GOOGLE = "com.google.android.gms";
     /** Before the name of one that a page of a browser would have. */
     private static final String PAGE = "wp:";
+    /** Before the same name when it is asked for, and again in the answer, before what Google calls this phone. */
+    private static final String KIND = "0:";
     /** A question that has an answer, in the way that the service is spoken to. */
     private static final int ASKS = 1;
 
@@ -66,7 +68,7 @@ public final class Push extends BroadcastReceiver {
         about.putString("X-subscription", sender);
         about.putString("subtype", PAGE + name);
         about.putString("X-subtype", PAGE + name);
-        about.putString("kid", "0:" + name);
+        about.putString("kid", KIND + name);
         if (gone) {
             about.putString("delete", "1");
         }
@@ -109,13 +111,16 @@ public final class Push extends BroadcastReceiver {
                 }
                 ended = true;
                 app.unbindService(this);
-                // It comes as `kid:name:token`, where the first two are what was asked for.
                 String given = said == null ? null : said.getString("registration_id");
-                String[] parts = given == null ? new String[0] : given.split(":", 3);
                 if (given == null) {
                     Log.w("boite", "Google Play services said " + (said == null ? "nothing" : said.getString("error")));
+                } else if (given.startsWith(KIND + name + ":")) {
+                    given = given.substring(KIND.length() + name.length() + 1);
+                } else if (given.startsWith(KIND) || given.contains("|")) {
+                    Log.w("boite", "Google Play services gave a name that is not read here");
+                    given = null;
                 }
-                then.accept(parts.length == 3 && parts[1].equals(name) ? parts[2] : given);
+                then.accept(given);
             }
         };
         Intent service = new Intent("com.google.android.c2dm.intent.REGISTER").setPackage(GOOGLE);

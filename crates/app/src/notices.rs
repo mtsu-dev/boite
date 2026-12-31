@@ -52,6 +52,11 @@ pub enum Errand {
     Close(String),
     /// How many conversations wait for the person.
     Count(usize),
+    /// All that waits for an answer on this machine, which has no name when it is that of the window.
+    Waits {
+        core: String,
+        all: Vec<String>,
+    },
     /// Only whether it can show any.
     Try,
 }
@@ -119,9 +124,18 @@ impl On<'_> {
 pub struct Known {
     /// Which lists were heard.
     heard: [bool; 3],
+    /// The same since the machine is there again. What it says until then can be of before.
+    read: [bool; 3],
     /// What waits for an answer, and which of these were shown.
     waiting: HashSet<String>,
     shown: HashSet<String>,
+}
+
+impl Known {
+    /// The core is new, or was away.
+    pub const fn again(&mut self) {
+        self.read = [false; 3];
+    }
 }
 
 #[derive(Default)]
@@ -149,6 +163,7 @@ impl Notices {
     /// Something that waits changed, maybe because the whole of a list was read.
     pub fn waits(&mut self, on: On, list: Option<List>) {
         let first = list.filter(|list| !mem::replace(&mut self.known.heard[*list as usize], true));
+        list.into_iter().for_each(|list| self.known.read[list as usize] = true);
         let requests = on.store.requests.iter().rev().filter_map(|asked| {
             let (list, id, kind, said) = match asked {
                 Request::Permission(asked) => {
@@ -181,10 +196,10 @@ impl Notices {
         for over in known.shown.extract_if(|id| !known.waiting.contains(id)).collect::<Vec<_>>() {
             self.send(Errand::Close(over));
         }
-        // What came while the window was closed may have an answer by now.
-        #[cfg(target_os = "android")]
-        if self.known.heard == [true; 3] {
-            system::settles(&on.store.core, &self.known.waiting);
+        if self.known.read == [true; 3] {
+            let mut all: Vec<_> = self.known.waiting.iter().cloned().collect();
+            all.sort_unstable();
+            self.send(Errand::Waits { core: on.machine().unwrap_or_default(), all });
         }
     }
 

@@ -8,14 +8,12 @@ use crate::{
         java, push,
         sealed::{Shows, tag},
     },
+    desk::far,
     notices::{Errand, Heard, Hears},
     pages::Page,
 };
 use api::ThreadId;
-use std::{
-    collections::HashSet,
-    sync::{Mutex, OnceLock},
-};
+use std::sync::{Mutex, OnceLock};
 
 static HEARS: OnceLock<Hears> = OnceLock::new();
 /// The one that opened the window, with the machine that it is of.
@@ -35,6 +33,8 @@ pub fn desk() -> Desk {
             });
         }
         Errand::Close(id) => java::hides(&id),
+        // What came while the window was closed may have an answer by now.
+        Errand::Waits { core, all } => java::settles(&core, &all.join(" ")),
         // The person is asked by a switch of its own, and what waits is counted by the phone.
         Errand::Show(_) | Errand::Count(_) | Errand::Try => {}
     })
@@ -47,6 +47,10 @@ pub fn begin(hears: Hears) {
 
 /// Hears that one was pressed, on this conversation or on the limits.
 pub fn leads(thread: Option<String>, core: Option<String>) {
+    // Any app can say this, and the name goes into a path.
+    if core.as_ref().is_some_and(|core| !far::is_name(core)) {
+        return;
+    }
     let to = match thread.map(|thread| thread.parse()) {
         Some(Ok(thread)) => Shown::Thread(thread),
         Some(Err(_)) => return,
@@ -76,9 +80,4 @@ pub fn sees(thread: Option<ThreadId>) {
     {
         java::seen(&thread.to_string());
     }
-}
-
-/// Takes away what waited for an answer on this machine, but for what still does.
-pub fn settles(core: &str, waiting: &HashSet<String>) {
-    java::settles(core, &waiting.iter().map(String::as_str).collect::<Vec<_>>().join(" "));
 }

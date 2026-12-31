@@ -182,7 +182,7 @@ pub fn may() -> bool {
 pub fn allows() {
     let asked = ask(|env, activity| env.call_method(activity, jni_str!("allows"), jni_sig!("()V"), &[]).map(drop));
     if asked.is_none() {
-        push::allowed(false);
+        push::allowed(None);
     }
 }
 
@@ -195,7 +195,7 @@ pub fn reaches(sender: &str, name: &str, gone: bool) {
             .map(drop)
     });
     if asked.is_none() && !gone {
-        push::reached(None);
+        push::reached(name, None);
     }
 }
 
@@ -363,7 +363,7 @@ mod natives {
 
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_allowed(_: EnvUnowned, _: JClass, is: jint) {
-        push::allowed(is != 0);
+        push::allowed((is >= 0).then_some(is != 0));
     }
 
     #[unsafe(no_mangle)]
@@ -371,8 +371,13 @@ mod natives {
         mut env: EnvUnowned<'a>,
         _: JClass<'a>,
         name: JString<'a>,
+        given: JString<'a>,
     ) {
-        push::reached(env.with_env(|env| text(env, &name)).resolve::<LogErrorAndDefault>());
+        let hears = env.with_env(|env| -> Result<()> {
+            push::reached(&name.try_to_string(env)?, text(env, &given)?);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
     }
 
     /// A notification was pressed, on a conversation or on the limits.

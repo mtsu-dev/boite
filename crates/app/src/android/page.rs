@@ -331,7 +331,8 @@ pub fn hides() {
 
 /// Has it written down when that is due, after the frame that heard the last of the keys.
 pub fn goes(writes: impl FnOnce()) {
-    if !keys::is_heard() {
+    // A frame that began before says still that the person is there: there is another one.
+    if !AWAY.get() || !keys::is_heard() {
         return;
     }
     // Held until all of it is written: once that began, the system waits for its end.
@@ -357,6 +358,8 @@ pub fn went() {
 
 // Whether that is for this frame: one that comes while it is drawn is for the next one.
 thread_local!(static STEP: Cell<bool> = const { Cell::new(false) });
+// Whether the window was put away before this frame.
+thread_local!(static AWAY: Cell<bool> = const { Cell::new(false) });
 
 /// Whether the person went back to the list from what was chosen in it, given whether that shows.
 pub fn back(ctx: &Context, inside: bool) -> bool {
@@ -388,6 +391,7 @@ pub fn inside(ui: &mut Ui, ground: Color32) -> Ui {
 
 /// Gives the window what winit does not.
 pub fn hears(input: &mut RawInput, own: &str) {
+    AWAY.set(is_hidden());
     let Some(ctx) = CTX.get() else { return };
     thread_local!(static SAID: Cell<bool> = const { Cell::new(false) });
     if !SAID.replace(true) {

@@ -41,6 +41,11 @@ pub(super) fn keys(heard: &secret::Heard) -> Option<Option<List>> {
 
 /// Whether the window is in front, on a screen that shows it.
 fn is_there(ctx: &Context) -> bool {
+    // A phone draws nothing more once it is put away, which it is before the system takes the focus.
+    #[cfg(target_os = "android")]
+    if crate::browser::page::is_hidden() {
+        return false;
+    }
     ctx.input(|input| {
         let window = input.viewport();
         window.focused.unwrap_or(input.focused) && window.visible() != Some(false)
@@ -92,8 +97,9 @@ impl App {
         }
     }
 
-    /// Has the machine of this phone reach it once Boite is closed, by itself: again when the window opens, and for the
-    /// first time with the first message that is sent from here, which is when a person has something to wait for.
+    /// Has the machine of this phone reach it once Boite is closed, by itself: again when the window opens or that machine
+    /// forgot it, and for the first time with the first message that is sent from here, which is when a person has
+    /// something to wait for.
     #[cfg(target_os = "android")]
     pub(super) fn wakes(&mut self, ctx: &Context, sends: bool) {
         use crate::{
@@ -104,8 +110,8 @@ impl App {
         self.at(HOME, |app| {
             let notices = &app.sidebar.kept.notices;
             let is_wanted = notices.on && !policy::is_held(&app.store, Rule::NetworkPush);
-            if is_wanted && if sends { push::is_open() } else { push::is_due() } {
-                let order = waking::by_itself(notices);
+            if is_wanted && if sends { push::is_open() } else { push::is_kept() } {
+                let order = waking::by_itself(notices, sends);
                 app.obey(ctx, order);
             }
         });

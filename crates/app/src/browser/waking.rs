@@ -99,7 +99,11 @@ fn wakes(key: String, wanted: Wanted, denied: Option<&'static str>) -> Order {
                 (Err(_), None) => News::Done,
                 (Err(why), Some(denied)) => News::Refused(if why == "denied" { denied.into() } else { why }),
                 (Ok(given), _) => {
-                    let ask = Ask::of::<Subscribe>(Subscription { wanted, ..given }, again);
+                    let ask = Ask::of::<Subscribe>(Subscription { wanted, ..given }, |answer| {
+                        #[cfg(target_os = "android")]
+                        push::is_heard(answer.is_ok());
+                        again(answer)
+                    });
                     News::Then(Box::new(Order::Ask(ask)))
                 }
             }
@@ -109,10 +113,18 @@ fn wakes(key: String, wanted: Wanted, denied: Option<&'static str>) -> Order {
 
 /// Has the machine that this phone is of reach it, without a press for that. The person is asked once.
 #[cfg(target_os = "android")]
-pub fn by_itself(notices: &kept::Notices) -> Order {
+pub fn by_itself(notices: &kept::Notices, first: bool) -> Order {
     let wanted = wanted(notices);
-    Order::Ask(Ask::of::<Status>(Empty {}, move |answer| {
-        answer.map_or(News::Done, |now| News::Then(Box::new(wakes(now.public_key, wanted.clone(), None))))
+    Order::Ask(Ask::of::<Status>(Empty {}, move |answer| match answer {
+        Ok(now) => {
+            push::is_heard(now.subscribed);
+            if first || push::is_due() {
+                News::Then(Box::new(wakes(now.public_key, wanted.clone(), None)))
+            } else {
+                News::Done
+            }
+        }
+        Err(_) => News::Done,
     }))
 }
 

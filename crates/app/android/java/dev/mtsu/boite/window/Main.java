@@ -95,11 +95,11 @@ public final class Main extends NativeActivity {
 
     private static native void files(String[] names, byte[][] all);
 
-    /** Whether the person lets this app show notifications. */
+    /** Whether the person lets this app show notifications, or less than nothing when they were not asked to the end. */
     private static native void allowed(int is);
 
-    /** What Google calls this phone, or nothing. */
-    private static native void reached(String name);
+    /** What Google calls this phone for the one with this name, or nothing. */
+    private static native void reached(String name, String given);
 
     /** A notification was pressed, on this conversation or on the limits, and on this machine when it is another one. */
     private static native void leads(String thread, String core);
@@ -207,7 +207,7 @@ public final class Main extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int asked, String[] names, int[] said) {
         if (asked == NOTICES) {
-            allowed(may() ? 1 : 0);
+            allowed(may() ? 1 : said.length == 0 ? -1 : 0);
         } else {
             super.onRequestPermissionsResult(asked, names, said);
         }
@@ -332,7 +332,7 @@ public final class Main extends NativeActivity {
     void reaches(String sender, String name, int gone) {
         runOnUiThread(() -> Push.reaches(getApplicationContext(), sender, name, gone == 1, given -> {
             if (gone == 0) {
-                reached(given);
+                reached(name, given);
             }
         }));
     }

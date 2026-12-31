@@ -375,6 +375,7 @@ impl App {
         self.drawer.again();
         self.store.shells.again(&self.link);
         self.looks.again();
+        self.notices.known.again();
         self.store.introduced.clear();
         self.introduce();
         if self.hub.seat == HOME {
