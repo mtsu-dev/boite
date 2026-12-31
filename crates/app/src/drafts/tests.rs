@@ -3,6 +3,7 @@
 mod again;
 mod devices;
 mod disk;
+mod known;
 
 use super::{written::item, *};
 use crate::{
@@ -1160,6 +1161,16 @@ fn what_is_private_is_given_again_to_a_core_that_forgot_it() {
     let input = &puts[0].1.value.as_ref().unwrap().input;
     assert_eq!((puts[0].1.expected_revision, &*input.text, input.attachments.len()), (0, "Between us", 0));
     assert!(drafts.of(shown).files[0].is_ready(), "its picture is given again");
+
+    // One that started again has none of the conversations that leave no trace: the words stay, and that is told.
+    let mut drafts = Drafts::default();
+    drafts.missing(shown);
+    drafts.hear(Record { private_mode: Some(true), ..record(&key, 7, "Between us") });
+    drafts.again();
+    drafts.due(1.0);
+    let gone = Problem { data: Some(json!({ "reason": "thread-deleted" })), ..refusal("deleted") };
+    assert!(hears(&mut drafts, shown, Err(gone)).is_some());
+    assert_eq!(drafts.of(shown).text, "Between us");
 
     // One that says so later has all of it again too.
     let mut drafts = Drafts::default();

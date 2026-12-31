@@ -116,6 +116,9 @@ export const PAIRING_ROLES: readonly PairingRole[] = ['device', 'owner'];
 export const CLIENT_NAMES = ['shell', 'pwa', 'cli', 'plugin', 'test', 'bench'] as const;
 export type ClientName = (typeof CLIENT_NAMES)[number];
 
+/** Who can read what a client sends on its way to the core: nobody, only those on its own private network, or anyone. A key travels on the first two. */
+export type ClientLink = 'encrypted' | 'private' | 'plain';
+
 /** What a hello's `accepts` may name. Anything else is ignored. */
 export const HELLO_ACCEPTED = ['thread.load', 'thread.progress', 'composer.revision', 'answer.paced'] as const;
 export type HelloAccepted = (typeof HELLO_ACCEPTED)[number];

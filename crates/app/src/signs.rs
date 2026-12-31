@@ -22,14 +22,16 @@ pub fn show(ui: &Ui, theme: &Theme, thread: &Thread, known: &[Step], right: Pos2
     let began = thread.running_since.unwrap_or(thread.updated_at);
     let mut steps = since(began, Time::now(), known);
     steps.retain(|step| step.kind != wave::Kind::Wait);
-    let marks = wave::marks(&steps);
-    let bars = wave::sign(&marks[marks.len().saturating_sub(FEW)..]);
+    let (marks, scale) = (wave::marks(&steps), SIGN.on(ui.pixels_per_point()));
+    let mut bars = wave::sign(&marks[marks.len().saturating_sub(FEW)..], scale);
     // A new mark pushes the others to its left.
     let count = marks.len() as f32;
-    let behind = (count - glide(ui.ctx(), Id::unique(("sign", thread.id)), count)).clamp(0.0, 1.0) * SIGN.pitch();
-    let width = bars.len() as f32 * SIGN.pitch() - SIGN.gap;
-    let from = pos2(right.x - width + behind, right.y - SIGN.height / 2.0);
-    let clip = Rect::from_min_max(pos2(right.x - WIDTH, from.y), pos2(right.x, from.y + SIGN.height));
+    let behind = (count - glide(ui.ctx(), Id::unique(("sign", thread.id)), count)).clamp(0.0, 1.0) * scale.pitch();
+    bars.iter_mut().for_each(|bar| bar.x += behind);
+    let width = bars.len() as f32 * scale.pitch() - scale.gap;
+    let from = pos2(right.x - width, right.y - SIGN.height / 2.0);
+    let whole = FEW as f32 * scale.pitch() - scale.gap;
+    let clip = Rect::from_min_max(pos2(right.x - whole, from.y), pos2(right.x, from.y + SIGN.height)).expand(1.0);
     let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
     let look = wave::Look { lit: 1.0, step: None, still: behind == 0.0 };
     wave::paint(&painter, theme, Rect::from_min_size(from, vec2(width, SIGN.height)), &bars, look);

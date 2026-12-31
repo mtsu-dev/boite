@@ -15,6 +15,7 @@ import { RpcFailure } from '../client';
 import type { FakeContext } from './context';
 import { decisionGoAt, recordDecision } from './decisions';
 import { drawAsync } from './requests';
+import { sendsKeys } from './secrets';
 
 type Handlers = { [M in keyof AgentMailRpcMethods]: (params: RpcParams<M>) => RpcResult<M> };
 
@@ -143,7 +144,7 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
         return { mailbox: link(mail.get(box.id), server) };
       }
       ownerOnly('agents.mail.client');
-      if (ctx.plainLink && params.client?.clientSecret) throw refused('agents.mail.client: a client secret travels only over an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+      if (!sendsKeys(ctx) && params.client?.clientSecret) throw refused('agents.mail.client: a client secret does not travel in plain outside a private network', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
       if (params.client === undefined) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'client: expected { clientId, clientSecret }', data: { field: 'client' } });
       checkClient(params.client);
       const box = mail.get(params.mailboxId);
@@ -179,7 +180,7 @@ export function agentMailMethods(ctx: FakeContext): Handlers {
     },
     'agents.mail.connect': params => {
       ownerOnly('agents.mail.connect');
-      if (ctx.plainLink && params.client?.clientSecret) throw refused('agents.mail.connect: a client secret travels only over an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+      if (!sendsKeys(ctx) && params.client?.clientSecret) throw refused('agents.mail.connect: a client secret does not travel in plain outside a private network', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
       if (params.client !== undefined) checkClient(params.client);
       let box: AgentMailbox;
       if (params.mailboxId !== undefined) box = mail.get(params.mailboxId);

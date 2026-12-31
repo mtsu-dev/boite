@@ -10,6 +10,7 @@
   import { RpcFailure } from '../../lib/rpc-error';
   import { dateTime } from '../../lib/schedule';
   import { fill, strings } from '../../lib/strings';
+  import LinkNote from '../LinkNote.svelte';
   import SettingSwitch from '../SettingSwitch.svelte';
 
   /**
@@ -160,6 +161,7 @@
           </button>
         </div>
         <p class="hint">{t.tokenHint}</p>
+        <LinkNote link={view.store.link} />
       </div>
     {/if}
     {#if canEdit}
@@ -180,6 +182,7 @@
             {/if}
           </div>
           <span class="hint" id="{uid}-header-hint">{clearHeader ? t.headerCleared : t.notifyHeaderHint}</span>
+          <LinkNote link={header ? view.store.link : null} />
         </div>
         <label class="remote-switch">
           <SettingSwitch checked={onReply} onchange={event => { onReply = event.currentTarget.checked; error = ''; }} data-testid="remote-on-reply" />
@@ -188,7 +191,7 @@
         {#if error}<p class="hint failed" role="alert" data-testid="remote-error">{error}</p>{/if}
         {#if dirty}
           <div class="agent-actions">
-            <button type="submit" class="primary small" disabled={saving || !name.trim()} data-testid="remote-save">{strings.common.save}</button>
+            <button type="submit" class="primary small" disabled={saving || !name.trim() || (view.store.link === 'plain' && !!header.trim())} data-testid="remote-save">{strings.common.save}</button>
             <button type="button" class="ghost small" disabled={saving} onclick={revert} data-testid="remote-cancel">{strings.common.cancel}</button>
           </div>
         {/if}
@@ -201,7 +204,7 @@
         onclick={() => void view.call('agents.remote.testNotice', { accessId: access.id })} data-testid="remote-test">
         <FlaskConical size={13} strokeWidth={1.75} />{t.test}
       </button>
-      <button type="button" class="small ghost" disabled={view.pending} title={t.rotate} aria-label={fill(t.rotateLabel, { name: access.name })} onclick={() => void rotate()} data-testid="remote-rotate">
+      <button type="button" class="small ghost" disabled={view.pending || view.store.link === 'plain'} title={view.store.link === 'plain' ? strings.mcp.plainLinkSecrets : t.rotate} aria-label={fill(t.rotateLabel, { name: access.name })} onclick={() => void rotate()} data-testid="remote-rotate">
         <RotateCw size={13} strokeWidth={1.75} />{t.rotate}
       </button>
       <button type="button" class="small ghost" disabled={view.pending} title={strings.agents.remove} aria-label={fill(t.removeLabel, { name: access.name })} onclick={() => void remove()} data-testid="remote-remove">

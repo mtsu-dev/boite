@@ -38,8 +38,8 @@ In the mochi's settings, open Triggers, then Add trigger and Mail:
 2. Under Mailbox, click Connect. The first time, Boite asks for the
    Client ID and Client secret of your own Google client
    ([below](#create-your-own-google-client)) and shows the redirect address
-   it must accept; paste them from the local app or over an encrypted
-   connection. Google's page opens in your browser and the mailbox shows as
+   it must accept; paste them from the local app, over an encrypted
+   connection or from your private network. Google's page opens in your browser and the mailbox shows as
    Gmail, not connected, with Open the sign-in page and Cancel
    until you finish; once you allow access, it shows as Gmail,
    read-only. If the Gmail server is already

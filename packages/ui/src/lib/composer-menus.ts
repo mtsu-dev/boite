@@ -8,7 +8,9 @@
 import { insertMention } from './incidents';
 import type { AgentCommand, PreviewReference } from '@boite/contracts';
 import { AGENT_PREFIX, isAgentCommand } from './commands.svelte';
+import { speedControl } from './model-speeds';
 import type { PaletteItem } from './palette';
+import type { Choice, Store } from './store.svelte';
 import { strings } from './strings';
 
 export { redoableUndo, undoablePrompt } from './undo-turn';
@@ -22,6 +24,12 @@ export function chipCommands(): Record<string, ChipCommand> {
     effort: { testid: 'composer-effort', description: strings.slash.effort },
     mode: { testid: 'composer-mode', description: strings.slash.mode }
   };
+}
+/** Those whose chip is there: a model with neither levels nor speeds has none for its effort. */
+export function shownChips(chips: Record<string, ChipCommand>, store: Store, choice: Choice | null): Record<string, ChipCommand> {
+  const { effort: _, ...others } = chips;
+  const models = choice ? store.modelsOf(choice.providerId, choice.accountId) : [];
+  return store.modelOf(choice)?.effort?.levels.length || speedControl(models, choice).speeds.length ? chips : others;
 }
 export const SKILL_PREFIX = 'skill:';
 /** Boite's own prompt commands. */

@@ -33,8 +33,8 @@ const ENGINE_ABOUT: Text = Text(
 );
 const LANGUAGE: Text = Text("Language", "Langue");
 const LANGUAGE_ABOUT: Text = Text(
-    "Empty detects the language. A two-letter code such as en or fr fixes it. Cohere Transcribe cannot detect it: when this is empty, it uses the app's language.",
-    "Vide, la langue est détectée. Un code à deux lettres comme en ou fr la fixe. Cohere Transcribe ne sait pas la détecter\u{a0}: vide, il prend la langue de l'app.",
+    "Empty detects the language. A two-letter code such as en or fr fixes it. The Cohere models cannot detect it: when this is empty, they use the app's language.",
+    "Vide, la langue est détectée. Un code à deux lettres comme en ou fr la fixe. Les modèles Cohere ne savent pas la détecter\u{a0}: vide, ils prennent la langue de l'app.",
 );
 const LANGUAGE_WRONG: Text = Text(
     "Use a two-letter language code such as en or fr, or leave it empty for Auto.",

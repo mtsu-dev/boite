@@ -181,8 +181,9 @@ pub fn stays(pressed: &Response, inside: impl FnOnce(&mut Ui)) {
 
 /// What there is to know, under the lines of a menu.
 pub fn caption(ui: &mut Ui, view: &View, said: &str) {
-    let ink = view.set.theme.muted;
+    let (ink, name) = (view.set.theme.muted, said);
     let said = view.set.text(said, Theme::text(Face::Text, TEXT_META, ink), 300.0);
     let place = ui.allocate_response(said.size() + vec2(24.0, 10.0), Sense::hover());
+    menu::says(&place, name);
     ui.painter().galley(place.rect.min + vec2(12.0, 5.0), said, ink);
 }

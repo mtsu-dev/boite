@@ -76,9 +76,9 @@ impl Place {
         self.panel.map(|(ground, _)| ground)
     }
 
-    /// Whether nothing of the conversation can be seen.
-    pub fn covers(&self) -> bool {
-        self.panel.is_some_and(|(ground, _)| ground.contains_rect(self.page))
+    /// The ground of the panel when nothing of the conversation can be seen.
+    pub fn covers(&self) -> Option<Rect> {
+        self.ground().filter(|ground| ground.contains_rect(self.page))
     }
 }
 

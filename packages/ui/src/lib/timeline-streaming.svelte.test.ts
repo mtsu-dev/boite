@@ -1,11 +1,15 @@
 import v8 from 'node:v8';
 import vm from 'node:vm';
-import { expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
 import { flushSync, mount, unmount } from 'svelte';
 import MessageOutline from '../components/MessageOutline.svelte';
 import { TimelineRows } from './timeline-rows';
 import { ReactiveTimelineRows } from './timeline-rows.svelte';
+
+// Without a height the outline draws none of its marks.
+beforeAll(() => { Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 }); });
+afterAll(() => { delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight; });
 
 function forceGc(): () => void {
   v8.setFlagsFromString('--expose_gc');
@@ -78,6 +82,7 @@ test('the outline indexes a prompt appended after history without rereading prio
     flushSync();
     const rail = document.querySelector('[data-testid=message-outline]')!;
     expect(rail.getAttribute('data-message-count')).toBe('256');
+    expect(rail.querySelector('[data-testid=outline-strip]')).not.toBeNull();
     historyReads = 0;
     messages.push({ ...answer(512), role: 'user' });
     flushSync();
@@ -113,6 +118,7 @@ test('unmounting the outline releases its reactive links to a long-lived message
     });
     flushSync();
     expect(document.querySelector('[data-testid=message-outline]')?.getAttribute('data-message-count')).toBe('4');
+    expect(document.querySelectorAll('[data-testid=message-marker]').length).toBe(4);
     await unmount(outline);
     flushSync();
   };

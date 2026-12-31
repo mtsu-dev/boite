@@ -55,6 +55,9 @@ mod forked;
 mod form;
 pub mod glance;
 mod habits;
+#[cfg(any(test, target_os = "android"))]
+#[path = "android/heard.rs"]
+mod heard;
 mod home;
 mod imports;
 mod incidents;
@@ -102,7 +105,9 @@ mod robots;
 mod row;
 mod runs;
 mod said;
-mod score;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/sealed.rs"]
+mod sealed;
 mod search;
 mod secret;
 mod sending;

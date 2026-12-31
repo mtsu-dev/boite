@@ -159,7 +159,10 @@ pub fn show(form: &mut Form) {
 fn follow(form: &mut Form, hand: &mut Hand) {
     let store = form.view.store;
     for agent in &store.providers {
-        if agent.available && hand.chained.remove(&agent.id).is_some() && Step::of(store, hand, agent) == Step::SignIn {
+        // Its program answers a moment before its install says it is over: what waits stays until then.
+        let step = Step::of(store, hand, agent);
+        let has_landed = agent.available && step != Step::Installing;
+        if has_landed && hand.chained.remove(&agent.id).is_some() && step == Step::SignIn {
             form.orders.extend(methods::sign_in(form, hand, agent, false));
         }
         let is_refused = hand.chained.get(&agent.id).is_some_and(|mark| store.facts.taken(*mark) == Some(false));

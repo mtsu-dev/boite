@@ -98,7 +98,7 @@ impl Shows for Service {
                 let shows = HashMap::from(shows);
                 self.connection.emit_signal(None::<&str>, DOCK.0, DOCK.1, "Update", &(APP, shows)).ok()
             }
-            Errand::Try => Some(()),
+            Errand::Waits { .. } | Errand::Try => Some(()),
         }
     }
 }

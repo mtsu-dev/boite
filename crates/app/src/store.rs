@@ -19,7 +19,7 @@ use crate::{
     facts::Facts,
     habits::{Control, Hidden},
     incidents::Register,
-    kept::{Reading, copy::Copied, talks::Talked},
+    kept::{Reading, ahead::Ahead, copy::Copied, talks::Talked},
     mochis::{Mochi, moves::Moves},
     order::spoken,
     panel::{Asides, Typed},
@@ -34,7 +34,7 @@ use api::{
     accounts::{Account, AccountStatus, Login},
     activity::ActivityKind,
     composer::{Choice, Queued},
-    core::{CoreInfo, Endpoint},
+    core::{CoreInfo, Endpoint, Overheard},
     group::Machine,
     mcp::SignIn,
     messages,
@@ -66,6 +66,8 @@ pub struct Store {
     pub people: crate::people::People,
     /// The core takes this window for a paired device, which may do less than its owner.
     pub guest: bool,
+    /// Who can read what is said to the core, once it said so.
+    pub link: Option<Overheard>,
     /// Why it is not, or why the core it is connected to says nothing.
     pub away: Away,
     /// That the window broke the last time, to say once the core is there.
@@ -192,6 +194,7 @@ pub struct Store {
     /// What the window keeps of these lists, for when the machine is away.
     pub copied: Copied,
     pub talked: Talked,
+    pub ahead: Ahead,
     /// The conversation on screen.
     pub open: Option<Conversation>,
     /// What was spent today, once it was asked for. It stays until the core says it again.

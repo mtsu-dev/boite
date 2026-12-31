@@ -56,6 +56,13 @@ impl eframe::App for App {
         input.events.extend(crate::browser::pasting::given());
     }
 
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        if crate::web::holds(ctx) {
+            input.events.retain(|event| !crate::web::is_of_page(event));
+        }
+    }
+
     /// What is selected is copied after all else of a frame.
     #[cfg(target_os = "android")]
     fn output_hook(&mut self, _: &Context, output: &mut egui::FullOutput) {
@@ -85,6 +92,8 @@ impl App {
             self.pages.voice.input.stop();
         }
         self.grant_all(ctx);
+        #[cfg(target_os = "android")]
+        self.comes_back(ctx);
         while let Ok(news) = self.link.news.try_recv() {
             self.hear(ctx, news);
         }
@@ -169,6 +178,9 @@ impl App {
         let is_over = self.shown.thread().is_some() && Reached::of(&self.store).is_away();
         let going = (!is_over).then(|| self.composer.drafts.going(self.shown, self.store.open.as_ref()));
         self.store.going = going.unwrap_or_default();
+        if is_over || self.composer.drafts.get(self.shown).is_some_and(|written| !written.queued.is_empty()) {
+            self.timeline.waits();
+        }
         self.store.drafts = self.composer.drafts.entries();
         self.store.people.beside = self.sidebar.kept.contacts;
         self.before_beside();
@@ -204,6 +216,11 @@ impl App {
         }
         self.begin_waiting(&ctx);
         self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
+        // That may have heard what the core said while the disk was being read.
+        self.shown = self.composer.drafts.named(self.shown);
+        if !self.is_beside() {
+            self.goes_on(&ctx);
+        }
         self.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         self.composer.drafts.prepare(&self.link, &self.store, self.shown);
         self.settle_carried(&ctx);
@@ -221,6 +238,10 @@ impl App {
         }
         self.write_again(&ctx);
         self.composer.attend(&self.link, &self.store, &self.sidebar.kept, self.shown);
+        // Its pill is under what takes all of the window.
+        if self.looked.is_some() || self.large.is_some() {
+            self.composer.cover(&self.link);
+        }
         self.composer.tend(&ctx, &self.link, self.shown);
         self.after_beside(&ctx);
         self.store.typed.tend(&ctx).into_iter().for_each(|why| self.store.problems.say(why));
@@ -244,6 +265,7 @@ impl App {
     fn keep_written(&mut self, ctx: &Context) {
         self.begin_waiting(ctx);
         self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
+        self.shown = self.composer.drafts.named(self.shown);
         self.hold_front(ctx);
         self.hub.sides.iter_mut().for_each(|side| side.keep(ctx, &self.folder));
     }
@@ -381,7 +403,10 @@ impl App {
                     conversation(ui, view, page, (&mut self.timeline, &mut self.composer), orders);
                 }
             }
-            Shown::Thread(_) if place.covers() => {}
+            Shown::Thread(thread) if let Some(cover) = place.covers() => {
+                let cover = cover.with_max_y(cover.bottom() - self.sidebar.kept.panel.foot(thread));
+                self.composer.covered(ui, view, cover, orders);
+            }
             Shown::Thread(_) => {
                 if view.thread().is_none_or(tabs::can) {
                     place.laid.min.y += tabs::show(ui, view, place.laid, orders);
@@ -407,7 +432,9 @@ impl App {
         // It is of no use where no box was drawn, and nobody asks for it later.
         self.composer.enters = false;
         let kept = &mut self.sidebar.kept;
-        if let Some(drawer) = drawer {
+        // Under a panel that has all of the window, no finger and no reader of the screen finds it.
+        let is_under = |drawer: Rect| place.ground().is_some_and(|panel| panel.contains_rect(drawer));
+        if let Some(drawer) = drawer.filter(|(ground, _)| !is_under(*ground)) {
             self.drawer.show(ui, view, &mut kept.shells, drawer, orders);
         }
         self.regions.extend(place.ground().map(|ground| (Region::Panel, ground)));
@@ -421,7 +448,8 @@ impl App {
         }
 
         let covered = ui.memory(|memory| memory.top_modal_layer().is_some());
-        let free = !covered && !self.toasts.any && self.welcome.is_none() && self.sheet.is_none() && !place.covers();
+        let free =
+            !covered && !self.toasts.any && self.welcome.is_none() && self.sheet.is_none() && place.covers().is_none();
         if !kept.hushed {
             let corner = pos2(place.laid.right() - 16.0, self.composer.top - 8.0);
             kept.hushed = self.census.show(ui, view, (corner, free), orders);
@@ -483,17 +511,10 @@ impl App {
 fn conversation(
     ui: &mut Ui,
     view: &View,
-    mut page: Rect,
+    page: Rect,
     (timeline, composer): (&mut Timeline, &mut Composer),
     orders: &mut Vec<Order>,
 ) {
-    let score = timeline.score.as_mut().filter(|score| score.open);
-    let team = view.store.open.as_ref().and_then(|open| open.team.as_ref());
-    if let Some((score, team)) = score.zip(team.filter(|team| !team.members.is_empty())) {
-        let (above, foot) = page.split_top_bottom_at_y(page.bottom() - score.tall(team, page));
-        score.show(ui, view.set, team, foot, orders);
-        page = above;
-    }
     // In a narrow page it goes further on both sides than what is said.
     let air = if phone::is_on(ui.ctx()) { phone::BOX } else { vec2(21.0, 17.0) };
     let width = (page.width() - 2.0 * air.x).min(Theme::column(ui.ctx()));
@@ -503,7 +524,7 @@ fn conversation(
     );
     let above = pos2(page.right() - 1.0, foot.bottom() - composer.height);
     let place = Rect::from_min_max(page.min + vec2(1.0, 1.0), above);
-    ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("timeline"), |ui| {
+    ui.scope_builder(UiBuilder::new().max_rect(place).scope_id(Id::unique("timeline")), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(place));
         if view.shown.thread().is_none() || view.store.open.is_none() {
             return timeline.wait(ui, view.set, view.store, view.shown, orders);

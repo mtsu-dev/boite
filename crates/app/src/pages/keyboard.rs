@@ -298,11 +298,11 @@ fn wrong(words: &Words, id: &str, chord: Chord) -> Option<String> {
     match chord.reserved() {
         _ if id == chords::WHEEL => match chord.turned() {
             None => Some(words.say(ON_WHEEL).into()),
-            Some(_) => (!chord.is_free()).then(|| words.say(BARE_WHEEL).into()),
+            Some(_) => (!chord.is_free()).then(|| chords::here(words.say(BARE_WHEEL))),
         },
         Some(Reserved::Quit) => Some(words.fill(QUIT, keys())),
         Some(Reserved::Zoom) => Some(words.fill(ZOOM, keys())),
-        None if !chord.is_free() => Some(words.say(BARE).into()),
+        None if !chord.is_free() => Some(chords::here(words.say(BARE))),
         None => chord.written().is_none().then(|| words.say(UNKNOWN).into()),
     }
 }

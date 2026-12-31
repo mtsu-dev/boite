@@ -28,6 +28,7 @@ import {
   type MessageId,
   type PolicyState,
   type ProcessRecord,
+  type ClientLink,
   type Principal,
   type RpcEventName,
   type RpcEvents,
@@ -249,6 +250,10 @@ export class FakeClient implements ObservableClient {
    */
   get principal(): Principal | null {
     return this.#ctx.bus.state === 'ready' ? this.#ctx.bus.principal : null;
+  }
+
+  get link(): ClientLink | null {
+    return this.#ctx.bus.state === 'ready' ? this.#ctx.link : null;
   }
 
   /**
@@ -707,7 +712,7 @@ export class FakeClient implements ObservableClient {
       'core.restart': async () => ({ ok: true as const }),
       'core.shutdown': async () => { ctx.agents.close(); await Promise.all([...ctx.threads.keys()].map(id => ctx.stopTurn(id))); setTimeout(() => this.close(), 25); return { ok: true }; },
       'hello': async () => {
-        return { core: ctx.core, principal: ctx.bus.principal };
+        return { core: ctx.core, principal: ctx.bus.principal, ...(ctx.link ? { link: ctx.link } : {}) };
       },
       ...brainMethods(ctx),
       ...mcpMethods(ctx),

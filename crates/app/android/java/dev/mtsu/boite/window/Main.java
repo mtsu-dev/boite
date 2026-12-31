@@ -1,5 +1,6 @@
 package dev.mtsu.boite.window;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.app.NativeActivity;
@@ -10,9 +11,11 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -22,6 +25,9 @@ import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.view.Display;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -29,6 +35,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -53,14 +62,29 @@ public final class Main extends NativeActivity {
     }
 
     private static final int FILES = 1;
+    private static final int NOTICES = 2;
     /** More than an agent is ever sent. */
     private static final int LARGEST = 64 << 20;
     /** How long a window without a picture is waited for, in milliseconds. */
     private static final int WAITS = 5000;
 
+    /**
+     * How long the window is drawn fast after a finger was last heard of, in milliseconds: what it threw moves on by
+     * itself for up to three seconds, and one that lifts is said up to a second late.
+     */
+    private static final int RESTS = 4000;
+
     private Keys keys;
+    /** What the window is drawn on, and how many pictures a second it asks for, or 0 for as many as Android likes. */
+    private Surface surface;
+    private float pace;
+    private final Runnable rests = () -> paces(0);
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
+    /** Whether the person had said no to notifications as they were asked again. */
+    private boolean refusedBefore;
+    /** What says to a reader of the screen what is in the window, while there is one. */
+    private View heard;
     /** Whether the first picture of the window is there. */
     private volatile boolean drawn;
 
@@ -90,10 +114,29 @@ public final class Main extends NativeActivity {
 
     private static native void back();
 
+    /** Somebody reads the screen, from this view, or nobody does any more. */
+    private static native void heard(View all);
+
+    /** Where the reader of the screen is in that view, or a place without a size when it is nowhere. */
+    private static native void rests(int left, int top, int right, int bottom);
+
     private static native void files(String[] names, byte[][] all);
+
+    /** Whether the person lets this app show notifications, or less than nothing when they were not asked to the end. */
+    private static native void allowed(int is);
+
+    /** What Google calls this phone for the one with this name, or nothing. */
+    private static native void reached(String name, String given);
+
+    /** The notification with this name was pressed, on this conversation if there is one, and on this machine. */
+    private static native void leads(String thread, String core, String tag);
 
     @Override
     protected void onCreate(Bundle kept) {
+        // The window begins in what follows, on the conversation that was pressed.
+        if (kept == null) {
+            leads(getIntent());
+        }
         super.onCreate(kept);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setNavigationBarContrastEnforced(false);
@@ -144,6 +187,14 @@ public final class Main extends NativeActivity {
                     }
                 });
         looks(getResources().getConfiguration());
+        AccessibilityManager readers = getSystemService(AccessibilityManager.class);
+        readers.addAccessibilityStateChangeListener(this::reads);
+        reads(readers.isEnabled());
+        readers.addTouchExplorationStateChangeListener(by -> {
+            if (heard != null) {
+                heard.invalidate();
+            }
+        });
         getOnBackInvokedDispatcher()
                 .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, Main::back);
         getSystemService(ConnectivityManager.class)
@@ -154,6 +205,62 @@ public final class Main extends NativeActivity {
                                 reaches();
                             }
                         });
+    }
+
+    private void reads(boolean somebody) {
+        if (somebody == (heard != null)) {
+            return;
+        }
+        View had = heard;
+        heard = somebody ? new Heard(this) : null;
+        if (somebody) {
+            int all = ViewGroup.LayoutParams.MATCH_PARENT;
+            addContentView(heard, new ViewGroup.LayoutParams(all, all));
+        } else {
+            ((ViewGroup) had.getParent()).removeView(had);
+        }
+        heard(heard);
+    }
+
+    /**
+     * What a reader of the screen has of the window. The phone rings the thing that the reader is at in what it draws of a
+     * view, and it draws nothing of this window: it has this one drawn again each time, which is when it is told where.
+     */
+    private static final class Heard extends View {
+        Heard(Main window) {
+            super(window);
+        }
+
+        @Override
+        public void invalidate() {
+            super.invalidate();
+            Rect place = at();
+            // A frame may end between both, and with it another thing be where that one was.
+            for (int turn = 0; turn < 3; turn++) {
+                rests(place.left, place.top, place.right, place.bottom);
+                Rect now = at();
+                if (now.equals(place)) {
+                    return;
+                }
+                place = now;
+            }
+        }
+
+        /** Where the reader is, in this view. Empty when it is at nothing. */
+        private Rect at() {
+            AccessibilityNodeProvider all = getAccessibilityNodeProvider();
+            // Who does not explore by touch is no such reader, as for the ring of Android.
+            boolean by = getContext().getSystemService(AccessibilityManager.class).isTouchExplorationEnabled();
+            AccessibilityNodeInfo at = all == null || !by ? null : all.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+            Rect place = new Rect();
+            if (at != null) {
+                at.getBoundsInScreen(place);
+                int[] own = new int[2];
+                getLocationOnScreen(own);
+                place.offset(-own[0], -own[1]);
+            }
+            return place;
+        }
     }
 
     private void around(WindowInsets insets) {
@@ -174,6 +281,31 @@ public final class Main extends NativeActivity {
         looks(now);
     }
 
+    /** Hears of a notification that was pressed. The list of the last applications gives an old one again. */
+    private static void leads(Intent given) {
+        boolean old = (given.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (!old && given.hasExtra(Notices.THREAD)) {
+            leads(given.getStringExtra(Notices.THREAD), given.getStringExtra(Notices.CORE), given.getIdentifier());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent given) {
+        super.onNewIntent(given);
+        leads(given);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int asked, String[] names, int[] said) {
+        if (asked == NOTICES) {
+            // Android gives the same answer for somebody who left without a word, and nothing else changes then.
+            boolean refused = refusedBefore != refuses();
+            allowed(may() ? 1 : said.length == 0 || !refused ? -1 : 0);
+        } else {
+            super.onRequestPermissionsResult(asked, names, said);
+        }
+    }
+
     @Override
     protected void onPause() {
         leaves();
@@ -184,6 +316,21 @@ public final class Main extends NativeActivity {
     protected void onResume() {
         super.onResume();
         returns();
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        surface = holder.getSurface();
+        pace = 0;
+        super.surfaceCreated(holder);
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        // The same one may come back when the person does so at once.
+        paces(0);
+        surface = null;
+        super.surfaceDestroyed(holder);
     }
 
     /** The loop of the window begins once in a process: the next activity has a new one. */
@@ -203,6 +350,40 @@ public final class Main extends NativeActivity {
     void drawn() {
         drawn = true;
         reportFullyDrawn();
+    }
+
+    /** Hears that a finger moves what is in the window, which is then drawn as often as the screen can. */
+    void moves() {
+        runOnUiThread(() -> {
+            View all = getWindow().getDecorView();
+            all.removeCallbacks(rests);
+            all.postDelayed(rests, RESTS);
+            paces(fastest());
+        });
+    }
+
+    /** How often the screen can show a picture without another size of them. */
+    private float fastest() {
+        Display screen = getDisplay();
+        float most = 0;
+        if (screen != null) {
+            Display.Mode now = screen.getMode();
+            for (Display.Mode one : screen.getSupportedModes()) {
+                boolean same = one.getPhysicalWidth() == now.getPhysicalWidth()
+                        && one.getPhysicalHeight() == now.getPhysicalHeight();
+                most = same ? Math.max(most, one.getRefreshRate()) : most;
+            }
+        }
+        return most;
+    }
+
+    /** What saves the battery, and a person who chose fewer, are heard before this. */
+    private void paces(float wanted) {
+        if (wanted != pace && surface != null && surface.isValid()) {
+            pace = wanted;
+            surface.setFrameRate(
+                    pace, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+        }
     }
 
     /** Leaves the window as the home button does. */
@@ -269,6 +450,55 @@ public final class Main extends NativeActivity {
         }
         CharSequence text = clip.getItemAt(0).coerceToText(this);
         return text == null ? "" : text.toString();
+    }
+
+    /** Whether the phone has what brings notifications to an app that is closed. */
+    boolean carries() {
+        return Push.carries(this);
+    }
+
+    boolean may() {
+        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Whether the person said no once, and may still be asked. */
+    private boolean refuses() {
+        return shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS);
+    }
+
+    void allows() {
+        runOnUiThread(() -> {
+            if (may()) {
+                allowed(1);
+            } else {
+                refusedBefore = refuses();
+                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, NOTICES);
+            }
+        });
+    }
+
+    void reaches(String sender, String name, int gone) {
+        runOnUiThread(() -> Push.reaches(getApplicationContext(), sender, name, gone == 1, given -> {
+            if (gone == 0) {
+                reached(name, given);
+            }
+        }));
+    }
+
+    void shows(String notice) {
+        Notices.shows(this, notice);
+    }
+
+    void hides(String tag) {
+        Notices.hides(this, tag);
+    }
+
+    void seen(String thread) {
+        Notices.seen(this, thread);
+    }
+
+    void settles(String core, String waiting) {
+        Notices.settles(this, core, waiting == null ? null : List.of(waiting.split(" ")));
     }
 
     void chooses(String kind, int several) {

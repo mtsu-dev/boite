@@ -1,23 +1,24 @@
-//! A turn on screen: its wave, what it does or did in a few words, and the step somebody points at. One that others
-//! followed is a sign of six marks and its words, until a click opens it.
+//! A turn on screen, at its end: its wave, under it what it does or did in a few words, and the step somebody points at.
+//! One that others followed is a sign of six marks beside its words, until a click opens it.
 
 mod paint;
 
 use crate::{
     app::Order,
     motion::takes,
+    said,
     sheet::{Setter, Sheet},
     steps::List,
     store::Message,
-    team::Team,
     texts::Text,
     tool::{self, About},
-    wave::{self, Bar, SIGN, TURN},
+    wave::{self, FEW, Flow, SIGN, TURN, eased},
     work::{self, Course, Source, Work},
 };
 use api::{
     Time, TurnId,
     messages::{MessageState, Part, Role},
+    turns::TurnStatus,
 };
 use egui::{Context, CursorIcon, EventFilter, Id, Key, Pos2, Rect, Sense, Ui, WidgetInfo, lerp, vec2};
 use paint::left;
@@ -28,11 +29,13 @@ const WAVE: Text = Text("The work of this turn", "Le travail de ce tour");
 /// The widest a wave is.
 const WIDE: f32 = 520.0;
 const LINE: f32 = 28.0;
-/// Source the line of the wave to the one that says what goes on.
+/// From the line of the wave to the one that says what goes on.
 const NOW: f32 = LINE + 6.0;
-const BELOW: f32 = 18.0;
-/// How many seconds a new mark takes to come up, a wave to settle, and an old one to open.
-const BORN: f64 = 0.3;
+/// How many tools stand at the end of the line of a wave, and what is free before them.
+const TOOLS: f32 = 4.0;
+const APART: f32 = 12.0;
+/// How many seconds a new mark takes to come up, a wave to go two by two, and an old one to open.
+const BORN: f32 = 0.3;
 const SETTLE: f32 = 0.45;
 const UNFOLD: f32 = 0.26;
 const LIT: f32 = 0.2;
@@ -50,6 +53,7 @@ pub enum Open {
 /// What a turn is drawn from.
 pub struct Turn<'a> {
     pub id: TurnId,
+    pub status: TurnStatus,
     pub course: Course,
     pub messages: Vec<&'a Message>,
     /// No other followed it: its whole wave shows.
@@ -58,8 +62,6 @@ pub struct Turn<'a> {
     pub waits: bool,
     /// What it is at when it does nothing yet.
     pub phase: Option<&'static str>,
-    /// Those it gave work to, as long as they show in its place.
-    pub team: Option<&'a Team>,
 }
 
 #[derive(Default)]
@@ -73,12 +75,10 @@ pub struct Strip {
     abouts: Vec<About>,
     /// What it left, in words.
     left: String,
-    /// As it was drawn last.
-    bars: Vec<Bar>,
-    /// As it was while the turn went on, once it is over.
-    before: Vec<Bar>,
-    /// How many marks there were, and when the last one came.
-    born: (usize, f64),
+    /// The wave, as it is drawn.
+    wave: Flow,
+    /// How many marks are in one of it, and in which width.
+    size: (usize, f32),
     pick: Option<usize>,
     /// The step that was just opened: its card leaves until somebody points at another.
     hushed: Option<usize>,
@@ -130,7 +130,6 @@ impl Strip {
         if self.known == known {
             return;
         }
-        let ended = self.known.2 && !live;
         self.known = known;
         self.work = Work::of(work::said(turn.parts(), turn.course.from), turn.course, now);
         let about = |from: &Option<Source>| {
@@ -139,9 +138,6 @@ impl Strip {
         };
         self.abouts = self.work.from.iter().map(about).collect();
         self.left = left(set, &self.work, &self.abouts);
-        if ended {
-            self.before = std::mem::take(&mut self.bars);
-        }
         self.forget();
     }
 
@@ -159,18 +155,24 @@ impl Strip {
         self.list.forget();
     }
 
-    /// How far it is from the turn at work to the turn that is over.
-    fn settling(&self, ctx: &Context, turn: &Turn) -> f32 {
-        ctx.animate_bool_with_time(Id::unique(turn.id).with("over"), !self.work.live, takes(ctx, SETTLE))
+    /// Whether its whole wave shows, over its words, and not a sign beside them.
+    fn is_whole(&self, turn: &Turn) -> bool {
+        turn.last || self.work.live || self.open != Open::Folded
+    }
+
+    /// How far it is from the sign to the wave.
+    fn unfolded(&self, ctx: &Context, turn: &Turn) -> f32 {
+        let time = if turn.last || self.work.live { 0.0 } else { takes(ctx, UNFOLD) };
+        eased(ctx.animate_bool_with_time(Id::unique(turn.id).with("whole"), self.is_whole(turn), time))
+    }
+
+    /// The middle of its first line, and that of the second when it has one.
+    pub fn lines(&self, turn: &Turn) -> (f32, Option<f32>) {
+        (LINE / 2.0, self.is_whole(turn).then_some(NOW + LINE / 2.0))
     }
 
     pub fn height(&mut self, set: &Setter, turn: &Turn, width: f32) -> f32 {
-        if self.work.marks.is_empty() {
-            self.tall = 0.0;
-            return 0.0;
-        }
-        let way = if self.before.is_empty() { 1.0 } else { eased(self.settling(set.ctx, turn)) };
-        let line = if self.work.live { NOW + LINE } else { lerp(NOW + LINE..=LINE, way) };
+        let line = LINE + NOW * self.unfolded(set.ctx, turn);
         let steps = match self.open {
             Open::Folded | Open::Wave => 0.0,
             Open::Steps(step) => {
@@ -178,7 +180,7 @@ impl Strip {
                 self.list.height(self.work.steps.len()) + 8.0
             }
         };
-        self.tall = line + steps + BELOW;
+        self.tall = line + steps;
         self.tall
     }
 
@@ -188,35 +190,28 @@ impl Strip {
     }
 
     pub fn show(&mut self, on: &Stage, orders: &mut Vec<Order>) {
-        if self.work.marks.is_empty() {
-            return;
-        }
         let Stage { ui, set, turn, at, width } = *on;
-        let whole = turn.last || self.open != Open::Folded || self.work.live;
-        let time = if turn.last { 0.0 } else { takes(set.ctx, UNFOLD) };
-        let unfolded = eased(set.ctx.animate_bool_with_time(on.id().with("whole"), whole, time));
+        let (whole, unfolded) = (self.is_whole(turn), self.unfolded(set.ctx, turn));
         let words = self.words(set, turn, width);
         let line = Rect::from_min_size(at, vec2(width, LINE));
         let over = ui.rect_contains_pointer(line);
-        let sign = SIGN.pitch() * wave::FEW as f32;
 
-        let (mut pointed, mut beside) = (None, sign);
+        let (mut pointed, mut x) = (None, None);
         if whole {
-            let room = width - words.size().x - 60.0;
-            let most = wave::reach(self.work.seconds).min(WIDE).min(if room > 240.0 { room } else { width });
-            self.lay(set.ctx, turn, most);
-            beside = lerp(sign..=wave::width(&self.bars) + 8.0, unfolded);
-            pointed = self.hold(on, orders);
+            self.lay(set.ctx, width, width - said::step(set) * TOOLS - APART);
+            (pointed, x) = self.hold(on, orders);
             self.paint(on, pointed, over, unfolded);
         } else {
             let lit = set.ctx.animate_bool_with_time(on.id().with("lit"), over, takes(set.ctx, LIT));
             let look = wave::Look { lit, step: None, still: true };
-            wave::paint(ui.painter(), set.theme, line, &wave::sign(&self.work.marks), look);
+            let scale = SIGN.on(ui.pixels_per_point());
+            wave::paint(ui.painter(), set.theme, line, &wave::sign(&self.work.marks, scale), look);
         }
-        let from = if self.work.live { vec2(-8.0, NOW) } else { vec2(beside, 0.0) };
+        // Beside the sign, and under the wave.
+        let from = vec2(lerp(SIGN.pitch() * FEW as f32..=-8.0, unfolded), NOW * unfolded);
         self.chip(on, at + from, words, whole, orders);
 
-        let below = at + vec2(0.0, if self.work.live { NOW + LINE } else { LINE } + 8.0);
+        let below = at + vec2(0.0, LINE + from.y + 8.0);
         if matches!(self.open, Open::Steps(_)) {
             let hovered = self.list.show(&Stage { at: below, ..*on }, &self.work, &self.abouts, orders);
             let held = ui.memory(|memory| memory.has_focus(on.id()));
@@ -224,7 +219,7 @@ impl Strip {
         }
         self.hushed = self.hushed.filter(|step| pointed == Some(*step));
         if let Some(step) = pointed.filter(|_| self.hushed.is_none()) {
-            self.peek(&Stage { at: below, ..*on }, step);
+            self.peek(on, (step, x), below.y);
         }
         if self.work.live {
             let into = (Time::now().0 - turn.course.from.0).rem_euclid(1000);
@@ -232,31 +227,20 @@ impl Strip {
         }
     }
 
-    /// Where the marks are now: on their way up while the turn goes, then settling, then still.
-    fn lay(&mut self, ctx: &Context, turn: &Turn, most: f32) {
-        let marks = &self.work.marks;
-        if !self.work.live {
-            self.bars = wave::settled(marks, most, TURN);
-            let way = self.settling(ctx, turn);
-            if way < 1.0 && !self.before.is_empty() {
-                self.bars = wave::between(&self.before, &self.bars, eased(way));
-            }
-            return;
-        }
-        let now = ctx.input(|input| input.time);
-        if marks.len() != self.born.0 {
-            // One that was there before the window looked does not come up.
-            self.born = (marks.len(), if self.bars.is_empty() { f64::MIN } else { now });
-        }
-        let grown = ((now - self.born.1) / BORN).min(1.0) as f32;
-        self.bars = wave::live(marks, grown, most, TURN);
-        if grown < 1.0 {
-            ctx.request_repaint();
-        }
+    /// Where the marks go: as they come, and all at once in a window of another size.
+    fn lay(&mut self, ctx: &Context, width: f32, most: f32) {
+        let (scale, most) = (TURN.on(ctx.pixels_per_point()), most.min(WIDE));
+        let (was, room) = self.size;
+        let known = room == width;
+        let (size, bars) = wave::row(&self.work.marks, if known { was } else { 1 }, most, scale);
+        self.size = (size, width);
+        let time = if size == was { BORN } else { SETTLE };
+        self.wave.go(ctx, bars, if known { takes(ctx, time) } else { 0.0 });
     }
 
-    /// The wave as something held: the pointer and the arrows go from one step to the next. Says which one.
-    fn hold(&mut self, on: &Stage, orders: &mut Vec<Order>) -> Option<usize> {
+    /// The wave as something held: the pointer and the arrows go from one step to the next. Says which one, and where the
+    /// pointer is.
+    fn hold(&mut self, on: &Stage, orders: &mut Vec<Order>) -> (Option<usize>, Option<f32>) {
         let Stage { ui, set, turn, at, .. } = *on;
         let held = ui.interact(self.place(at), on.id(), Sense::click());
         let step = self.pick.and_then(|step| self.abouts.get(step)).map(|about| about.name.clone());
@@ -279,18 +263,16 @@ impl Strip {
                 );
             }
         }
-        let under = held.hover_pos().and_then(|to| wave::at(&self.bars, to.x - at.x));
+        let x = held.hover_pos().map(|to| to.x - at.x);
+        let under = x.and_then(|x| wave::at(self.wave.bars(), x));
         let pointed = under.or(self.pick.filter(|_| held.has_focus()));
+        // A mark that is on its way out may be of a step that is no more.
+        let pointed = pointed.filter(|step| *step < self.work.steps.len());
         if held.clicked() {
             self.hushed = pointed;
             let step = Open::Steps(pointed.and_then(|step| self.work.from[step]));
             orders.push(Order::Unfold(turn.id, if self.open == step { Open::Wave } else { step }));
         }
-        pointed
+        (pointed, x)
     }
-}
-
-/// Fast at first, then slower: how everything here comes to its place.
-fn eased(way: f32) -> f32 {
-    1.0 - (1.0 - way).powi(4)
 }

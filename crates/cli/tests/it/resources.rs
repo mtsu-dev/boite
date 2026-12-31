@@ -386,9 +386,11 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
 #[tokio::test]
 async fn an_agent_that_had_nothing_to_give_back_is_soon_looked_at_again() {
     let folder = Folder::new();
+    // It has read all of it before it writes a word, which nobody reads. A `tail` that keeps a line moves it as it
+    // grows, and macOS counts nothing of what was moved until it is read again.
     let helper = format!(
         "[ -z \"$BOITE_THREAD_ID\" ] || {{
-            mkfifo '{0}'; {{ head -c 150000000 /dev/zero; read _ <'{0}'; }} | tail -n 1 >/dev/null & sleep 1
+            mkfifo '{0}'; dd if=/dev/zero bs=150000000 count=1 2>/dev/null | {{ read _ <'{0}'; }} & sleep 1
         }}; exec '{1}' \"$@\"",
         folder.path().join("never").display(),
         boite().display()
@@ -455,9 +457,9 @@ async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
 #[tokio::test]
 async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
     let folder = Folder::new();
-    let allows = folder.path().join("allows");
+    let (allows, ended) = (folder.path().join("allows"), folder.path().join("ended"));
     for name in ["systemd-inhibit", "caffeinate"] {
-        let script = format!("test -e '{}' && exec cat", allows.display());
+        let script = format!("test -e '{}' && cat && touch '{}'", allows.display(), ended.display());
         core::script(&folder.path().join("bin").join(name), &script);
     }
     let mut core = Core::start_with(&folder, [("BOITE_KEEP_AWAKE", "1".into())]).await;
@@ -477,6 +479,8 @@ async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
         }
     };
     tokio::time::timeout(PATIENCE, allowed).await.expect("it is asked again once it is turned off and on");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!ended.exists(), "what holds it goes on for as long as the work does");
     core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
     core.finished(turn.id).await;
     core.stop().await;

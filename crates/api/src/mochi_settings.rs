@@ -13,7 +13,7 @@ use serde_json::Value;
 
 methods! {
     Read = "agents.settings.read" (ReadParams) -> Reading, AGENT;
-    /// Asks a person to change one. The outcome comes as a message.
+    /// Asks a person to change one. The outcome comes as a message, unless a subagent asked and has ended.
     Request = "agents.settings.request" (RequestParams) -> Requested, AGENT;
     /// The person agrees. At the machine itself, they may give another value.
     Apply = "agents.settings.apply" (ApplyParams) -> Profile, DEVICE;

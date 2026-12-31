@@ -194,7 +194,7 @@ export interface DesktopRpcMethods {
   /**
    * The owner saves (a string) or removes (null) the Dexter server key,
    * kept in an owner-only file of the data folder, never in the settings.
-   * A key travels only over an encrypted link. Answers whether one is saved;
+   * A key never leaves a private network in plain. Answers whether one is saved;
    * without `key`, only answers.
    */
   'desktop.pointerKey': { params: { key?: string | null }; result: { keySaved: boolean } };

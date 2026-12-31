@@ -1746,7 +1746,7 @@ include the source, state, last dispatch outcome (`lastOutcome`, `lastOutcomeAt`
 `lastFiredAt`), and, for webhooks, the
 endpoint path and `hasSecret`. Only `agents.trigger.save` on webhook creation
 and `agents.trigger.rotateSecret` return the secret. Both require the owner
-and an encrypted connection to issue it. The 32-byte hex secret is stored
+and a connection that is encrypted or stays in a private network to issue it. The 32-byte hex secret is stored
 under the core data directory in `mochi-trigger-secrets.json`, atomically
 replaced with mode `0600`. On Windows, access relies on the data directory's
 ACLs, inherited from the user profile by default, as for group and speech
@@ -2073,8 +2073,9 @@ line stay out of SQLite, in `mochi-remote-secrets.json` under the data
 directory, replaced atomically with mode `0600`
 (`agents/remote-secrets.ts`); the core refuses to read a file with wider
 permissions. Only `agents.remote.save` on creation and
-`agents.remote.rotateToken` return the token, both over an encrypted
-connection (loopback, Tailscale or HTTPS), which setting a header needs too.
+`agents.remote.rotateToken` return the token, both over a connection
+that is encrypted (loopback, Tailscale or HTTPS) or stays in a private network,
+which setting a header needs too.
 The owner's snapshot lists every access; a mochi's own lists only its
 accesses, each notify URL cut to its origin. Removing an access, or its
 mochi, deletes the record and its log in one transaction, then the secret.

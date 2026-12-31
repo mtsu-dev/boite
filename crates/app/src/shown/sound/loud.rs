@@ -3,7 +3,7 @@
 
 use crate::{
     app::Order,
-    sheet::{Look, Setter, press, ring},
+    sheet::{Look, Setter, press, ring, steps},
     texts::Text,
     theme::icon,
 };
@@ -124,6 +124,11 @@ pub fn show(ui: &Ui, set: &Setter, id: Id, (end, wide): (Pos2, f32), ink: Color3
             // It is heard on the way, and kept once it is let go.
             volume.put(now);
             chosen = (said.drag_stopped() || said.clicked()).then_some(now);
+        }
+        let asked = steps(ui, &said, Some(0.0..=f64::from(MOST)));
+        if asked != 0 {
+            let level = (isize::from(level) + 5 * asked).clamp(0, isize::from(MOST)) as u8;
+            chosen = Some(Loud { level, muted: false });
         }
         if said.has_focus() {
             ring(ui, line.expand(6.0), theme);

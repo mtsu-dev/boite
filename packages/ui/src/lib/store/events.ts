@@ -81,7 +81,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           // reports `ready`, and this handler runs before `connect()` returns:
           // reading it here is what keeps the owner-only calls out of the very
           // first load, and what refreshes it after a reconnect.
-          s.principal = client.principal;
+          s.principal = client.principal; ctx.connection.link = client.link ?? null;
           ctx.connection.agents.heard();
           ctx.connection.startup.verify(client);
           // A client that failed its first hello can reach ready without Store.connect.

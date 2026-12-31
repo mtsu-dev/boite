@@ -73,8 +73,8 @@ async fn a_project_that_a_repository_around_it_ignores_is_not_empty() {
     core.stop().await;
 }
 
-/// On Windows it is looked for beside where it usually is too.
-#[cfg(unix)]
+/// On Windows and on a Mac it is looked for beside where it usually is too.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn files_are_found_on_a_machine_without_git() {
     let folder = Folder::new();

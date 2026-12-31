@@ -53,14 +53,17 @@ pub fn two(form: &mut Form, place: Rect, (name, about, ink): (&str, &str, egui::
 pub fn says(form: &mut Form, line: &plan::Line) {
     const NAMES: f32 = 124.0;
     let (set, theme) = (form.view.set, form.view.set.theme);
-    let wide = form.wide() - NAMES - 12.0;
+    // On a phone it goes under its name.
+    let is_under = form.wide() < 300.0;
+    let wide = if is_under { form.wide() } else { form.wide() - NAMES - 12.0 };
     let small = |text: &str, ink, wide| set.text(text, Theme::text(Face::Text, TEXT_META, ink), wide);
-    let name = small(set.words.say(line.name), theme.muted, NAMES);
+    let name = small(set.words.say(line.name), theme.muted, if is_under { wide } else { NAMES });
     let mut all = vec![(small(&line.says, theme.foreground, wide), theme.foreground)];
     all.extend(line.hints.iter().map(|hint| (small(hint, theme.subtle, wide), theme.subtle)));
     let tall: f32 = all.iter().map(|(said, _)| said.size().y + 2.0).sum();
-    let rect = form.room(tall.max(name.size().y) + 16.0);
-    let mut at = rect.min + vec2(NAMES + 12.0, 8.0);
+    let from = if is_under { vec2(0.0, name.size().y + 2.0) } else { vec2(NAMES + 12.0, 0.0) };
+    let rect = form.room((from.y + tall).max(name.size().y) + 16.0);
+    let mut at = rect.min + from + vec2(0.0, 8.0);
     form.read(rect.min + vec2(0.0, 8.0), name, theme.muted);
     for (said, ink) in all {
         let below = said.size().y + 2.0;
@@ -79,7 +82,7 @@ pub fn tells(ui: &Ui, set: &Setter, place: Rect, text: &str) {
         }
         job.append(part, 0.0, Theme::text(Face::Text, TEXT_META, ink));
     }
-    job.wrap = TextWrapping::truncate_at_width(place.width());
+    job.wrap = TextWrapping { max_width: place.width(), max_rows: 2, ..TextWrapping::default() };
     let said = set.job(job);
     let at = pos2(place.left(), place.center().y - said.size().y / 2.0);
     let read = ui.interact(Rect::from_min_size(at, said.size()), ui.scope_id().with("tally"), Sense::hover());

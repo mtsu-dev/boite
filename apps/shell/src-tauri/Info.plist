@@ -5,5 +5,22 @@
   <!-- Dictation records through the webview; macOS refuses the microphone without this sentence. -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Boite uses the microphone only while you dictate a message.</string>
+  <!-- macOS shows these in its own questions. Agents and terminals are children of the app, so it asks in our name. -->
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Boite keeps your drafts in Documents, and your agents work in the projects you open there.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Your agents and terminals work in the projects you open on the Desktop.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Your agents and terminals work in the projects you open in Downloads.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Boite reaches your other computers and phones on this network, when you connect them.</string>
+  <!-- Without its languages, macOS shows the file dialogs and the menus of the app in English. -->
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>fr</string>
+  </array>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
 </dict>
 </plist>

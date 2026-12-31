@@ -118,6 +118,12 @@ pub fn lock(view: &View, rules: &[Rule]) -> Option<String> {
     Some(view.set.words.say(LOCKED).replacen("{}", rule.name(), 1).replacen("{}", &policy.file, 1))
 }
 
+/// Whether a machine keeps this for itself, whatever a person sets.
+#[cfg(target_os = "android")]
+pub fn is_held(store: &Store, rule: Rule) -> bool {
+    policy(store).is_some_and(|policy| policy.locked.contains(&rule))
+}
+
 pub fn is_locked(view: &View, rule: Rule) -> bool {
     lock(view, &[rule]).is_some()
 }

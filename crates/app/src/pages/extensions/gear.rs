@@ -204,11 +204,17 @@ impl Gear {
         form.ui.add_space(8.0);
         let place = form.ui.allocate_exact_size(vec2(form.ui.available_width(), 34.0), Sense::hover()).0;
         let (mut left, middle) = (place.left() - 10.0, place.center().y);
+        let (mut right, mut under) = (place.right(), middle);
         // One of a folder is not ours to delete.
         let is_ours = told::has_files(plugin) && plugin.origin != Origin::Dev;
         if is_ours && plugin.status != Status::Installing {
+            let name = words.say(accounts::UNINSTALL);
+            // The way out goes under it before it asks: nothing moves under a second press.
+            if left + form.sure_room(name) + tip::ROOM > right - form.end_room(words.say(CLOSE)) {
+                let next = form.ui.allocate_exact_size(place.size(), Sense::hover()).0;
+                (right, under) = (next.right(), next.center().y);
+            }
             form.part("leaves", may, |form| {
-                let name = words.say(accounts::UNINSTALL);
                 if form.start_sure(&mut left, middle, icon::TRASH, (&plugin.name, name)) {
                     let id = plugin.id.clone();
                     self.leaves = Some(acts.ask::<Uninstall>(form.orders, &plugin.id, ById { id }));
@@ -218,8 +224,7 @@ impl Gear {
                 tip::show(form.ui, set, pos2(left - 6.0, middle), name, &[("", &about)]);
             });
         }
-        let mut right = place.right();
-        !form.end(&mut right, middle, (None, words.say(CLOSE)), Look::Outline).clicked()
+        !form.end(&mut right, under, (None, words.say(CLOSE)), Look::Outline).clicked()
     }
 }
 
@@ -267,13 +272,20 @@ fn source(form: &mut Form, plugin: &Plugin) {
     if let Some(address) = address {
         let place = form.more(34.0);
         let (mut left, middle) = (place.left() - 10.0, place.center().y);
-        if form.start(&mut left, middle, (Some(icon::OUT), bare(address)), Look::Bare).clicked() {
+        let what = (Some(icon::OUT), bare(address));
+        if form.start_in(&mut left, (middle, place.width() - 30.0), what, Look::Bare).clicked() {
             form.orders.push(Order::Visit(plugin.homepage.as_ref().unwrap_or(address).clone()));
         }
         if let Some(source) = &plugin.source {
             let at = at_commit(words, &source.at, &source.commit);
-            let at = set.line(at, Theme::text(Face::Mono, TEXT_META, theme.muted), place.right() - left);
-            form.read(pos2(left, middle - at.size().y / 2.0), at, theme.muted);
+            let look = Theme::text(Face::Mono, TEXT_META, theme.muted);
+            let whole = set.line(at.as_str(), look.clone(), f32::INFINITY);
+            if whole.size().x <= place.right() - left {
+                form.read(pos2(left, middle - whole.size().y / 2.0), whole, theme.muted);
+            } else {
+                let under = form.more(28.0);
+                form.read(under.min, set.line(at, look, under.width()), theme.muted);
+            }
         }
     }
     if let Some(folder) = plugin.dev_path.as_ref().filter(|_| plugin.origin == Origin::Dev) {

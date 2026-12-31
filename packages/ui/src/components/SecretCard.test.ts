@@ -4,6 +4,7 @@ import type { MessagePart } from '@boite/contracts';
 import { FakeClient, type FakeClientOptions } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { replyTarget } from '../lib/question-reply.svelte';
+import { strings } from '../lib/strings';
 import AssistantMessage from './AssistantMessage.svelte';
 import SecretsCard from './SecretsCard.svelte';
 import ThreadDecision from './ThreadDecision.svelte';
@@ -200,15 +201,14 @@ test('a fresh request for the same name always opens a new card', async () => {
   expect((await second).ref).not.toBe(saved.ref);
 });
 
-test('over a link nobody encrypts the field and Save are off, Decline still answers, and a retry with the id gets the same card', async () => {
-  const { store, client, outcome } = await asked({ plainLink: true }, { requestId: 'sreq-retry' });
+test('over plain HTTP from outside, the card says where to answer instead of a field, Decline still answers, and a retry with the id gets the same card', async () => {
+  const { store, client, outcome } = await asked({ link: 'plain' }, { requestId: 'sreq-retry' });
   const retry = () => client.call('secrets.ask', { threadId: 't-trace', name: 'OPENAI_API_KEY', reason: 'To call the embeddings API.', requestId: 'sreq-retry' });
   const again = retry();
   await settle();
   expect(store.openThread!.messages.filter((entry) => entry.parts[0]?.type === 'secret_request')).toHaveLength(1);
-  expect(query('[data-testid=secret-plain]').textContent).toBe('Answer from the PC or over HTTPS');
-  expect(query<HTMLInputElement>('[data-testid=secret-field]').disabled).toBe(true);
-  expect(query<HTMLButtonElement>('[data-testid=secret-save]').disabled).toBe(true);
+  expect(query('[data-testid=secret-plain]').textContent).toBe(strings.secrets.plainLink);
+  for (const part of ['secret-field', 'secret-save', 'secret-lifetime', 'secret-transit']) expect(document.querySelector(`[data-testid=${part}]`)).toBeNull();
   query<HTMLButtonElement>('[data-testid=secret-decline]').click();
   expect(await outcome).toMatchObject({ outcome: 'declined', ref: null });
   expect(await again).toEqual(await outcome);
@@ -216,6 +216,21 @@ test('over a link nobody encrypts the field and Save are off, Decline still answ
   await settle();
   expect(query('[data-testid=secret-card]').getAttribute('data-state')).toBe('declined');
   expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY declined');
+});
+
+test('a core too old to say its link is asked whether it is encrypted, and gets no field over plain HTTP', async () => {
+  await asked({ link: null });
+  await settle();
+  expect(query('[data-testid=secret-plain]').textContent).toBe(strings.secrets.plainLink);
+  expect(document.querySelector('[data-testid=secret-field]')).toBeNull();
+});
+
+test('over plain HTTP inside a private network the key is sent, once the card said who could read it', async () => {
+  const { outcome } = await asked({ link: 'private' });
+  expect(query('[data-testid=secret-plain]').textContent).toBe(strings.secrets.privateLink);
+  type(SECRET);
+  query<HTMLButtonElement>('[data-testid=secret-save]').click();
+  expect(await outcome).toMatchObject({ outcome: 'saved' });
 });
 
 test('a pending secret waits in the decision card and leaves only a link in its message', async () => {

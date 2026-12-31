@@ -8,7 +8,7 @@ use crate::{
     sheet::spinner,
     store::News,
     texts::{FORK_HERE, Text},
-    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon, pad},
 };
 use api::{
     RequestId, ThreadId,
@@ -21,6 +21,8 @@ const WAIT: Text = Text("Answering your side question", "Réponse à votre quest
 const CLOSE: Text = Text("Close the side answer", "Fermer la réponse de côté");
 /// How much of the window an answer takes before it scrolls.
 const MOST: f32 = 0.4;
+/// The row of its title.
+const HEAD: f32 = 48.0;
 
 pub struct Aside {
     pub about: AsideParams,
@@ -60,7 +62,7 @@ impl Aside {
     /// Draws it on what is below. Says how much room it takes.
     pub fn show(&mut self, ui: &mut Ui, view: &View, below: Rect, orders: &mut Vec<Order>) -> f32 {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let width = below.width() - 28.0;
+        let width = below.width() - 2.0 * pad::IN;
         let asked = set.text(&*self.question, Theme::text(Face::Text, TEXT_META, theme.muted), width);
         let said = match &self.answer {
             Some(Ok(answer)) => markdown::prose(set, answer, width, theme.foreground, &mut self.laid),
@@ -68,9 +70,9 @@ impl Aside {
             None => crate::sheet::Sheet::default(),
         };
         let shown = if self.answer.is_none() { 22.0 } else { said.size.y.min(set.ctx.content_rect().height() * MOST) };
-        let tall = 38.0 + asked.size().y + 10.0 + shown + 14.0;
-        let place =
-            Rect::from_min_max(pos2(below.left(), below.top() - 8.0 - tall), pos2(below.right(), below.top() - 8.0));
+        let tall = HEAD + asked.size().y + 10.0 + shown + pad::IN;
+        let bottom = below.top() - pad::APART;
+        let place = Rect::from_min_max(pos2(below.left(), bottom - tall), pos2(below.right(), bottom));
         let card = ui.interact(place, Id::unique("aside"), Sense::click_and_drag());
         let state = if self.answer.is_none() { words.say(WAIT) } else { words.say(TITLE) };
         card.widget_info(|| WidgetInfo::labeled(Role::Group, true, format!("{state}: {}", self.question)));
@@ -82,8 +84,10 @@ impl Aside {
             StrokeKind::Inside,
         );
         let title = set.line(words.say(TITLE), Theme::text(Face::Title, TEXT_BODY, theme.foreground), width);
-        ui.painter().galley(pos2(place.left() + 14.0, place.top() + 10.0), title, theme.foreground);
-        let mut right = pos2(place.right() - 20.0, place.top() + 20.0);
+        let middle = place.top() + HEAD / 2.0;
+        let from = pos2(place.left() + pad::IN, middle - title.size().y / 2.0);
+        ui.painter().galley(from, title, theme.foreground);
+        let mut right = pos2(place.right() - pad::SIGN, middle);
         if menu::small(ui, set, Id::unique("close aside"), right, icon::CLOSE, words.say(CLOSE)).clicked() {
             orders.push(Order::Unaside);
         }
@@ -93,14 +97,14 @@ impl Aside {
         {
             orders.push(Order::fork::<ForkAside>(self.about.clone()));
         }
-        let top = place.top() + 38.0;
-        let under = pos2(place.left() + 14.0, top + asked.size().y + 10.0);
+        let top = place.top() + HEAD;
+        let under = pos2(place.left() + pad::IN, top + asked.size().y + 10.0);
         ui.painter().galley(pos2(under.x, top), asked, theme.muted);
         if self.answer.is_none() {
             spinner(ui, under + vec2(7.0, 10.0), 4.75, theme.accent_text);
             let wait = set.line(words.say(WAIT), Theme::text(Face::Text, TEXT_META, theme.muted), width);
             ui.painter().galley(under + vec2(22.0, 10.0 - wait.size().y / 2.0), wait, theme.muted);
-            return tall + 8.0;
+            return tall + pad::APART;
         }
         let room = Rect::from_min_size(under, vec2(width + 8.0, shown));
         ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("aside"), |ui| {
@@ -109,6 +113,6 @@ impl Aside {
                 said.draw(ui, Id::unique("aside said"), at, orders);
             });
         });
-        tall + 8.0
+        tall + pad::APART
     }
 }

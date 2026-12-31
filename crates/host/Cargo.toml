@@ -12,6 +12,7 @@ name = "host"
 [dependencies]
 anyhow.workspace = true
 bytes.workspace = true
+flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 # What names the adapter of an address.
@@ -19,6 +20,7 @@ if-addrs = "0.15"
 libloading = "0.8"
 serde.workspace = true
 serde_json.workspace = true
+tinyasr.workspace = true
 tokio = { workspace = true, features = ["io-std"] }
 
 [target.'cfg(unix)'.dependencies]

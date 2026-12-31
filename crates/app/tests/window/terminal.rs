@@ -129,6 +129,12 @@ fn a_person_works_in_several_shells() {
     let mut window = core.window();
     window.until("both", |window| screen(window, "Terminal 1").is_some() && screen(window, "Terminal 2").is_some());
     window.reads("$ name=first");
+    // A panel that has all of the window leaves none of them under it.
+    window.click("Panel");
+    window.click("Maximize the panel");
+    window.until("the panel alone", |window| screen(window, "Terminal 1").is_none());
+    window.click("Restore the panel");
+    window.reads("$ name=first");
 }
 
 #[test]

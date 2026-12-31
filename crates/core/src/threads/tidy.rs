@@ -90,7 +90,7 @@ impl Old {
     }
 }
 
-/// Something was put away, and its time will come.
+/// Something was put away or said, and its time will come.
 pub fn watch(tx: &mut Tx) -> Result<()> {
     let at = tx.now + LOOK;
     timers::set_first(tx, &Timer::Tidy, at)
@@ -105,13 +105,22 @@ pub fn hasten(tx: &mut Tx) -> Result<()> {
 pub fn due(tx: &mut Tx) -> Result<()> {
     watch(tx)?;
     tx.then(|app| {
-        host::task::spawn_blocking(move || {
-            if let Err(error) = tidy(app) {
-                log!("threads: what was put away long ago stays an hour more: {error:?}");
-            }
+        host::task::spawn(async move {
+            // An update that fails takes back what it changed, but not the files that it erased.
+            app.store.kept().await;
+            host::task::spawn_blocking(move || look(app));
         });
     });
     Ok(())
+}
+
+fn look(app: &'static App) {
+    if let Err(error) = tidy(app) {
+        log!("threads: what was put away long ago stays an hour more: {error:?}");
+    }
+    if let Err(error) = messages::fade(app) {
+        log!("messages: what nobody reads any more stays an hour more: {error:?}");
+    }
 }
 
 /// Looks now, and says how many went for good.

@@ -7,7 +7,7 @@ use crate::{
     sheet::{Look, Setter, Sheet, meta},
     store::{Request, Store},
     texts::{NEXT_QUESTION, PREVIOUS_QUESTION, Text},
-    theme::{Face, TEXT_META, Theme, icon},
+    theme::{Face, TEXT_META, Theme, icon, pad},
 };
 use api::{
     QuestionId, ThreadId, Time,
@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 const WHICH: Text = Text("Question {at} of {all}", "Question {at} sur {all}");
 const THEN: Text = Text("Next: {}", "Ensuite : {}");
 /// How high the row over a question is, when others wait with it.
-pub(super) const PAGER: f32 = 38.0;
+pub(super) const PAGER: f32 = 42.0;
 const ARROW: f32 = 32.0;
 
 /// What the person made of the questions so far.
@@ -252,7 +252,7 @@ pub(super) fn pager(set: &Setter, store: &Store, (thread, on): (ThreadId, &Reque
         sheet.mark(Align2::CENTER_CENTER, place.center(), set.icon(mark, 16.0, theme.muted));
         place.right()
     };
-    let left = arrow(6.0, icon::CHEVRON_LEFT, PREVIOUS_QUESTION, at + all.len() - 1, &mut sheet);
+    let left = arrow(pad::IN - 8.0, icon::CHEVRON_LEFT, PREVIOUS_QUESTION, at + all.len() - 1, &mut sheet);
     let which = words.say(WHICH).replace("{at}", &(at + 1).to_string()).replace("{all}", &all.len().to_string());
     let which = meta(set, which, theme.muted);
     let left = left + 4.0;
@@ -261,7 +261,7 @@ pub(super) fn pager(set: &Setter, store: &Store, (thread, on): (ThreadId, &Reque
     let right = arrow(right, icon::CHEVRON_RIGHT, NEXT_QUESTION, at + 1, &mut sheet) + 8.0;
     if let Some(next) = all.get(at + 1).and_then(|asked| asked.question()) {
         let format = Theme::text(Face::Text, TEXT_META, theme.subtle);
-        let then = set.line(words.fill(THEN, told::head(&next.text)), format, (width - right - 12.0).max(0.0));
+        let then = set.line(words.fill(THEN, told::head(&next.text)), format, (width - right - pad::IN).max(0.0));
         sheet.text(pos2(right, middle - then.size().y / 2.0), then);
     }
     sheet.size.y = PAGER;

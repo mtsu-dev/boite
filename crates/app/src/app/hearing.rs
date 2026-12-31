@@ -4,6 +4,7 @@
 use super::{App, HOME, Order, Shown, keeping, regions::Region, standing, telling};
 use crate::{
     desk::{away::Away, update::Updater},
+    drafts::KNOWN,
     export::{self, Export, To},
     facts::Fact,
     kept::talks,
@@ -52,6 +53,16 @@ impl App {
                 if ends && matches!(change, Change::Away(Away::Refused)) {
                     self.grouped(&None);
                 }
+                if matches!(change, Change::Away(Away::Refused)) {
+                    let gone = self.composer.drafts.knows_no_more();
+                    let file = standing::unsent(&self.folder, (self.hub.seat, &self.store.core));
+                    if let Some(file) = file.filter(|_| vault::TALKS) {
+                        self.link.later(move || async move {
+                            let _ = gone.write(&file.with_file_name(KNOWN)).await;
+                            News::Inside
+                        });
+                    }
+                }
                 self.store.apply(change);
                 if keeping::is_on(&self.store) != keeps {
                     self.ask_apps();
@@ -64,10 +75,13 @@ impl App {
                 self.catch_up(ctx);
             }
             News::Said(thread, said) => self.store.said(thread, said),
-            News::Connected(core, principal) => {
+            News::Connected(welcome) => {
                 pictures::again(ctx);
-                self.connected(*core);
-                self.store.guest = principal == Principal::Session;
+                self.connected(welcome.core);
+                self.store.guest = welcome.principal == Principal::Session;
+                self.store.link = welcome.link;
+                #[cfg(target_os = "android")]
+                self.wakes(ctx, false);
                 self.ask_again(ctx);
             }
             News::Refused(reason) => {
@@ -132,7 +146,15 @@ impl App {
                 self.store.facts.settle(mark, taken);
                 self.hear(ctx, *news);
             }
-            News::Learned(fact) => self.learned(fact),
+            News::Learned(fact) => {
+                // A rule may have come or gone, and with it who tells this phone.
+                #[cfg(target_os = "android")]
+                if self.hub.seat == HOME && fact.read::<api::policy::Get>().is_some() {
+                    self.learned(fact);
+                    return self.wakes(ctx, false);
+                }
+                self.learned(fact);
+            }
             News::Limits(heard) => {
                 if matches!(heard, Heard::All(..)) {
                     logo::again(ctx);
@@ -187,6 +209,9 @@ impl App {
             News::Answered(shown, id) => drop(self.composer.drafts.of(shown).freed(&id)),
             News::NotSentAgain(thread, prompt, files, reason) => {
                 self.give_back(ctx, Shown::Thread(thread), prompt, files);
+                if self.shown == Shown::Thread(thread) {
+                    self.timeline.returns();
+                }
                 self.store.problems.say(reason);
             }
             News::Chosen(thread, problem) => self.chosen(thread, problem),
@@ -194,6 +219,7 @@ impl App {
                 // One that was deleted or left with its project can come back, and so does what was typed there.
                 if for_good {
                     self.store.typed.forget(thread);
+                    self.composer.drafts.erased(Shown::Thread(thread));
                 }
                 self.store.apply(Change::ThreadGone(thread));
                 if let Some(folder) = self.front().filter(|_| vault::TALKS) {
@@ -209,9 +235,15 @@ impl App {
             News::Elsewhere(thread) => self.found_here(thread),
             News::Stood(open) => self.stood_open(ctx, open),
             // A phone went to another machine while that was being read: it stays there for the one before.
-            News::Held(file, _)
+            // That of this one is on its way.
+            News::Held(file, ..)
                 if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
-            News::Held(_, held) => {
+            News::Held(_, held, known) => {
+                // A machine that let go of this device has it show nothing of what was there. One that another refused
+                // meanwhile is as it was.
+                if self.composer.drafts.recalls() {
+                    self.composer.knew(&self.link, known);
+                }
                 self.composer.held(&self.link, held);
                 self.shown = self.composer.drafts.named(self.shown);
             }
@@ -230,13 +262,13 @@ impl App {
             }
             // Of a conversation that is not on screen.
             News::Turned(_) | News::Stirred(_) => {}
-            News::Team(thread, team) => {
-                self.store.said(thread, Said::Team(team));
-                self.works(thread);
-            }
+            News::Team(thread, team) => self.store.said(thread, Said::Team(team)),
 
             News::Box(heard) => {
                 let problem = self.composer.hear(ctx, (&self.link, self.store.connected), *heard);
+                if problem.is_some() && self.composer.drafts.going(self.shown, self.store.open.as_ref()).is_empty() {
+                    self.timeline.returns();
+                }
                 problem.into_iter().for_each(|why| self.store.problems.say(why));
                 self.shown = self.composer.drafts.named(self.shown);
                 self.hand_on();
@@ -245,7 +277,10 @@ impl App {
                 records.into_iter().for_each(|record| self.composer.drafts.hear(record));
                 self.shown = self.composer.drafts.named(self.shown);
                 self.composer.drafts.carried.has_boxes |= last.is_none();
-                last.into_iter().for_each(|last| self.unsent(Some(last)));
+                match last {
+                    Some(last) => self.unsent(Some(last)),
+                    None => self.composer.is_whole(&self.link),
+                }
             }
             News::Exported(export, Some(before)) => export.read(&self.link, Some(before)),
             News::Exported(export, None) => drop(self.exported(ctx, &export)),
@@ -336,7 +371,7 @@ impl App {
 
     /// A draft that waited for its machine is a conversation by now: what the person wrote there since goes along, and
     /// the page too if it shows it.
-    fn goes_on(&mut self, ctx: &Context) {
+    pub(super) fn goes_on(&mut self, ctx: &Context) {
         while let Some((from, thread)) = self.composer.drafts.begun(|id| self.store.thread(id).is_some()) {
             let to = Shown::Thread(thread);
             let is_shown = self.shown == from;
@@ -373,6 +408,7 @@ impl App {
         self.drawer.again();
         self.store.shells.again(&self.link);
         self.looks.again();
+        self.notices.known.again();
         self.store.introduced.clear();
         self.introduce();
         if self.hub.seat == HOME {

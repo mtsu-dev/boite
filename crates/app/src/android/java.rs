@@ -1,13 +1,17 @@
 //! What the window asks of `android/java`, and what that one tells it: Android gives some things to nothing but Java.
 
-use super::{keys, page};
-use crate::{dialogs, files::Given};
+use super::{
+    keys, page, push, reader,
+    sealed::{self, Shows},
+};
+use crate::{dialogs, files::Given, notices::system, words::Words};
 use jni::{
     Env, EnvUnowned, JValue, JavaVM,
     errors::{LogErrorAndDefault, Result},
     jni_sig, jni_str,
     objects::{JByteArray, JClass, JObject, JObjectArray, JString},
     refs::Global,
+    strings::JNIStr,
     sys::jint,
 };
 use std::{
@@ -66,6 +70,11 @@ pub fn goes() {
 /// Says that the first picture is there.
 pub fn drawn() {
     ask(|env, activity| env.call_method(activity, jni_str!("drawn"), jni_sig!("()V"), &[]).map(drop));
+}
+
+/// Has the window be drawn as often as the screen can for a while.
+pub fn moves() {
+    ask(|env, activity| env.call_method(activity, jni_str!("moves"), jni_sig!("()V"), &[]).map(drop));
 }
 
 /// Whether what the bars are drawn over is light.
@@ -164,13 +173,86 @@ pub fn saves(file: &Path) -> io::Result<PathBuf> {
     Ok(Path::new(DOWNLOADS).join(saved))
 }
 
+/// Whether the phone has what brings notifications to an app that is closed.
+pub fn carries() -> bool {
+    ask(|env, activity| env.call_method(activity, jni_str!("carries"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
+}
+
+/// Whether this app may show notifications.
+pub fn may() -> bool {
+    ask(|env, activity| env.call_method(activity, jni_str!("may"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
+}
+
+/// Asks the person for that when they did not say yet, which `push::allowed` hears of.
+pub fn allows() {
+    let asked = ask(|env, activity| env.call_method(activity, jni_str!("allows"), jni_sig!("()V"), &[]).map(drop));
+    if asked.is_none() {
+        push::allowed(None);
+    }
+}
+
+/// Has Google take what this core sends to the one with this name, which `push::reached` hears of, or take no more of it.
+pub fn reaches(sender: &str, name: &str, gone: bool) {
+    let asked = ask(|env, activity| {
+        let (sender, name) = (JString::from_str(env, sender)?, JString::from_str(env, name)?);
+        let given = [JValue::Object(&sender), JValue::Object(&name), JValue::Int(gone.into())];
+        env.call_method(activity, jni_str!("reaches"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;I)V"), &given)
+            .map(drop)
+    });
+    if asked.is_none() && !gone {
+        push::reached(name, None);
+    }
+}
+
+/// Gives a text to a method of the notifications.
+fn notes(method: &'static JNIStr, what: &str) {
+    ask(|env, activity| {
+        let what = JString::from_str(env, what)?;
+        env.call_method(activity, method, jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&what)]).map(drop)
+    });
+}
+
+pub fn shows(notice: &Shows) {
+    notes(jni_str!("shows"), &written(notice));
+}
+
+/// Takes the notification with this name away.
+pub fn hides(tag: &str) {
+    notes(jni_str!("hides"), tag);
+}
+
+/// The same for all that lead to this conversation.
+pub fn seen(thread: &str) {
+    notes(jni_str!("seen"), thread);
+}
+
+/// The same for what waited for an answer on this machine, but for these.
+pub fn settles(core: &str, waiting: Option<&str>) {
+    ask(|env, activity| {
+        let core = JString::from_str(env, core)?;
+        let waiting = waiting.map_or_else(|| Ok(JString::null()), |waiting| JString::from_str(env, waiting))?;
+        let given = [JValue::Object(&core), JValue::Object(&waiting)];
+        let about = jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V");
+        env.call_method(activity, jni_str!("settles"), about, &given).map(drop)
+    });
+}
+
 /// How many letters are before a place in a text of Java.
 fn letters(text: &str, halves: jint) -> usize {
     let mut before = 0;
     text.chars().take_while(|letter| (before < halves, before += letter.len_utf16() as jint).0).count()
 }
 
-/// The natives of `Main.java`, by the names that Java looks for.
+/// A notification as Java reads it.
+fn written(notice: &Shows) -> String {
+    serde_json::to_string(notice).unwrap_or_default()
+}
+
+fn text(env: &mut Env, given: &JString) -> Result<Option<String>> {
+    if given.is_null() { Ok(None) } else { given.try_to_string(env).map(Some) }
+}
+
+/// The natives of `Main.java` and `Push.java`, by the names that Java looks for.
 #[expect(unsafe_code, reason = "Java finds them by their names")]
 mod natives {
     use super::*;
@@ -264,6 +346,32 @@ mod natives {
         page::is_dark(dark != 0);
     }
 
+    /// Somebody reads the screen, from this view, or nobody does any more.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_heard<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        view: JObject<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            reader::over(env, &view);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_rests(
+        _: EnvUnowned,
+        _: JClass,
+        left: jint,
+        top: jint,
+        right: jint,
+        bottom: jint,
+    ) {
+        reader::rests([left, top, right, bottom]);
+    }
+
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_leaves(_: EnvUnowned, _: JClass) {
         page::hides();
@@ -283,6 +391,64 @@ mod natives {
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_back(_: EnvUnowned, _: JClass) {
         page::went();
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_allowed(_: EnvUnowned, _: JClass, is: jint) {
+        push::allowed((is >= 0).then_some(is != 0));
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_reached<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        name: JString<'a>,
+        given: JString<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            push::reached(&name.try_to_string(env)?, text(env, &given)?);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    /// A notification was pressed, on a conversation or on the limits.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_leads<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        thread: JString<'a>,
+        core: JString<'a>,
+        tag: JString<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            system::leads(text(env, &thread)?, text(env, &core)?, text(env, &tag)?);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    /// What Google brought to the one with this name, as the phone is to show it, given the folder of this app: its window
+    /// may never have been there. Nothing when it was not sealed for this phone, and no text when the person reads there.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Push_opens<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        folder: JString<'a>,
+        name: JString<'a>,
+        sealed: JByteArray<'a>,
+    ) -> JString<'a> {
+        let opened = env.with_env(|env| -> Result<JString<'a>> {
+            let (folder, name) = (folder.try_to_string(env)?, name.try_to_string(env)?);
+            let sealed = env.convert_byte_array(&sealed)?;
+            let own = page::own(Path::new(&folder), &name);
+            match own.and_then(|(own, words)| sealed::reads(&own.opens(&sealed)?, words)) {
+                Some(shows) if system::is_read(&shows) => JString::from_str(env, ""),
+                Some(shows) => JString::from_str(env, written(&shows)),
+                None => Ok(JString::null()),
+            }
+        });
+        opened.resolve::<LogErrorAndDefault>()
     }
 
     #[unsafe(no_mangle)]

@@ -1,7 +1,7 @@
 //! Where a thing stands that an agent published, a page, a picture, a film or a file: on the line of its answer that
 //! names it, or after all it said. What an answer names and nobody has is told on a card, and is never a mere link.
 
-use super::{AROUND, IN, Scene, Shapes};
+use super::{Scene, Shapes};
 use crate::{
     markdown::{cut, target},
     plan,
@@ -107,6 +107,12 @@ pub(super) fn is_elsewhere(scene: &Scene, message: &Message) -> bool {
             let has = |place: &Place| matches!(place.what, What::Made((id, _), _) if id == message.head.id);
             placing.places.iter().any(has) || placing.is_over && !scene.wave
         }
+}
+
+/// Whether something stands among the words of a part.
+pub(super) fn is_within(scene: &Scene, message: &Message, index: usize) -> bool {
+    let placing = scene.shapes.placing(scene.open, message.head.turn_id);
+    placing.places.iter().any(|place| place.of == (message.head.id, index))
 }
 
 impl Placing {
@@ -248,13 +254,9 @@ fn meant<'a, 'b>(all: &'a [Made<'b>], wanted: &[String]) -> Option<&'a Made<'b>>
 
 /// What an agent made, as it stands in the answer: a page live, where the system draws them, and a card or a picture.
 pub(super) fn made(scene: &Scene, of: Which, part: &Part) -> Option<Sheet> {
-    let width = scene.width - IN;
+    let width = scene.width;
     let page = if let Part::Artifact(file) = part { live(scene, of, file, width) } else { None };
-    let made = page.or_else(|| file(scene, of.0, of.1, part, vec2(width.min(560.0), 480.0)))?;
-    let mut sheet = Sheet::default();
-    sheet.place(&made, vec2(0.0, AROUND));
-    sheet.size.y += AROUND;
-    Some(sheet)
+    page.or_else(|| file(scene, of.0, of.1, part, vec2(width.min(560.0), 480.0)))
 }
 
 /// What stands at a place of an answer.
@@ -266,17 +268,15 @@ pub(super) fn stand(scene: &Scene, place: &Place, waits: bool) -> Option<Sheet> 
     let mut sheet = made(scene, which, scene.open.part(which.0, which.1)?)?;
     if !caption.is_empty() {
         let format = Theme::text(Face::Text, TEXT_META, scene.set.theme.muted);
-        let said = scene.set.text(&**caption, format, (scene.width - IN).min(560.0));
-        let top = sheet.size.y - AROUND + 14.0;
-        sheet.text(pos2(0.0, top), said.clone());
-        sheet.size.y = top + said.size().y + AROUND - 2.0;
+        let said = scene.set.text(&**caption, format, scene.width.min(560.0));
+        sheet.text(pos2(0.0, sheet.size.y + 8.0), said);
     }
     Some(sheet)
 }
 
 /// The card of what an answer names and nobody has here: its name, why it does not show, and the way to it.
 fn missing(scene: &Scene, one: &Named, waits: bool) -> Sheet {
-    let (set, width) = (scene.set, (scene.width - IN).min(480.0));
+    let (set, width) = (scene.set, scene.width.min(480.0));
     let mut sheet = Sheet::default();
     let place = Rect::from_min_size(Pos2::ZERO, vec2(width, 60.0));
     sheet.fill(place, RADIUS_LG, set.theme.card, set.theme.edge);

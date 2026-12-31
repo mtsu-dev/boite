@@ -1,7 +1,7 @@
 //! The words of a message: in their bubble, or as the plan they are.
 
 use super::{
-    GAP, IN, Laid, PAD, Scene,
+    Kind, Laid, PAD, Scene, Stack,
     placed::{stand, told},
 };
 use crate::{
@@ -45,13 +45,8 @@ pub(super) fn words(scene: &Scene, message: &Message, index: usize, text: &str, 
     let placing = scene.shapes.placing(scene.open, message.head.turn_id);
     let streams = message.streams() && index + 1 == message.parts.len();
     let said = if streams { begun(&said) } else { &said[..] };
-    let (mut sheet, mut from, mut last) = (Sheet::default(), 0, 0);
-    let mut add = |part: Sheet| {
-        if part.size.y > 0.0 {
-            let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
-            sheet.place(&part, vec2(0.0, top));
-        }
-    };
+    let (mut stack, mut from, mut last) = (Stack::default(), 0, 0);
+    let mut add = |part: Sheet| stack.put(Kind::Answer, &part);
     for (nth, place) in placing.places.iter().filter(|place| place.of == of).enumerate() {
         // Two pictures of one link have the same line.
         add(bubble(scene, (of.0, index + nth * BITS), &said[from..place.line.start.max(from)], bare, false, laid));
@@ -60,7 +55,7 @@ pub(super) fn words(scene: &Scene, message: &Message, index: usize, text: &str, 
         last = nth + 1;
     }
     add(bubble(scene, (of.0, index + last * BITS), &said[from..], bare, streams, laid));
-    sheet
+    stack.sheet
 }
 
 /// What is drawn of words that still come: the line that is to be a picture is no link until it is one.
@@ -79,7 +74,7 @@ fn bubble(scene: &Scene, from: Which, said: &str, bare: bool, streams: bool, lai
     let begins = streams && !laid.prose.contains_key(&from.1);
     let known = laid.prose.entry(from.1).or_default();
     let told = Told { from: Some(from), folds: scene.folds, streams, begins, tier: Tier::Answer, files: names(scene) };
-    let words = markdown::answer(set, said, scene.width - IN - PAD.x * 2.0, ink, known, Some(&told));
+    let words = markdown::answer(set, said, scene.width - PAD.x * 2.0, ink, known, Some(&told));
     let mut sheet = Sheet::default();
     let bubble = Rect::from_min_size(Pos2::ZERO, words.size + PAD * 2.0);
     if !bare {
@@ -106,7 +101,7 @@ fn writing(set: &Setter, sheet: &mut Sheet, left: f32, top: f32) {
 
 /// A plan, in the text without a box: it is read, and can be copied and kept.
 pub(super) fn plan(scene: &Scene, message: &Message, index: usize, text: &str, laid: &mut Laid) -> Sheet {
-    let (set, width, from) = (scene.set, scene.width - IN, (message.head.id, index));
+    let (set, width, from) = (scene.set, scene.width, (message.head.id, index));
     let (theme, middle) = (set.theme, HEAD / 2.0 + 2.0);
     let told = Told {
         from: Some(from),
