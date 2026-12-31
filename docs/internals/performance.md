@@ -1826,7 +1826,8 @@ limits expensive work while streaming, typing and scrolling:
 - An approval grows in when it is asked for on screen. One that waited comes
   whole with its conversation (`lib/arrival.ts`): growing, it moved the page for
   200 ms at every opening.
-- The outline rail updates once per frame and animates transforms. Message
+- The marks of the outline rail keep their places and animate transforms: their
+  number follows its height and not the number of prompts. Message
   heights come from `ResizeObserver`; reading anchors are captured after the
   scroll render so immediate navigation restores the same message.
 - Wheel listeners are passive: they release bottom following without

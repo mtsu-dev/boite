@@ -173,13 +173,20 @@ fn every_prompt_of_a_long_conversation_is_a_press_away() {
     long(&core);
     let mut window = core.window();
     window.click("A long one");
-    // The page it opens on has the last twenty. The bars open under the pointer, and all of them are there.
-    window.hover("Go to message 30: Station 129 of all");
-    for prompt in 1..=30 {
-        window.see(&format!("Go to message {prompt}: Station {} of all", prompt + 99));
+    // The page it opens on has the last twenty. All of them are there under the pointer, which moves none.
+    window.see("Go to message 30: Station 129 of all");
+    let marks: Vec<_> = (1..=30).map(|prompt| window.mark(prompt, 30).unwrap()).collect();
+    for (at, mark) in marks.iter().enumerate() {
+        window.points(mark.center(), None);
+        window.see(&format!("Go to message {}: Station {} of all", at + 1, at + 100));
+        assert_eq!(window.mark(at + 1, 30), Some(*mark));
     }
+    // A press that goes along them says each, and only its release goes there.
+    window.points(marks[29].center(), Some(true));
+    window.points(marks[9].center(), None);
+    window.see("Go to message 10: Station 109 of all");
     assert!(!window.says("Station 100 of all"));
-    window.press("Go to message 1: Station 100 of all");
+    window.points(marks[0].center(), Some(false));
     let first = || kittest::By::new().role(Role::Label).label_contains("Station 100 of all");
     window.until("the first prompt", |window| window.query_all(first()).next().is_some());
 }

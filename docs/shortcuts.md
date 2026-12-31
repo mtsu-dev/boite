@@ -194,6 +194,11 @@ The Keyboard page and the shortcuts file both refuse these keys.
   button, so it opens faster, most of all on a remote machine. A drag or a
   press you cancel loads nothing. On a slow or data-saving connection, a tap
   waits for its release.
+- The marks at the left of a conversation are the messages you sent, from the
+  first to the last. They stay where they are: point at one to read its message,
+  or hold the button and move along them to read each, and release it to go
+  there. Tab reaches them too: the arrows, Home and End choose a message and
+  Enter goes to it. A phone has no room for them.
 
 ## Going further
 
