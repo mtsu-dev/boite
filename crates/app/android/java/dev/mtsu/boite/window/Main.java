@@ -287,6 +287,7 @@ public final class Main extends NativeActivity {
                 }
                 place = now;
             }
+            rests(place.left, place.top, place.right, place.bottom);
         }
 
         /** Where the reader is, in this view. Empty when it is at nothing. */
