@@ -20,7 +20,10 @@ use crate::{
     theme::{Ground, Theme},
 };
 use api::Time;
-use egui::{Color32, Id, Pos2, Rangef, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
+use egui::{
+    Color32, Event, Id, InputState, Pos2, Rangef, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo, accesskit::Action,
+    vec2,
+};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -188,6 +191,15 @@ impl Default for Page {
     }
 }
 
+/// Whether a person goes elsewhere in the page: by hand, or by what reads the window to them.
+fn goes_elsewhere(input: &InputState) -> bool {
+    let scrolls = |event: &Event| {
+        matches!(event, Event::AccessKitActionRequest(asked)
+            if matches!(asked.action, Action::ScrollUp | Action::ScrollDown | Action::ScrollIntoView))
+    };
+    input.smooth_scroll_delta().y != 0.0 || input.pointer.any_pressed() || input.events.iter().any(scrolls)
+}
+
 impl Page {
     /// Whether something is open that is closed at first.
     pub fn is_open(&self, key: &str) -> bool {
@@ -299,7 +311,7 @@ impl Page {
     /// Where the rows have to be, if not where they are: at the one that was asked for, or at the one that was in view
     /// when those above it changed.
     fn stays(&mut self, ui: &Ui, changed: bool) -> Option<f32> {
-        self.goal.take_if(|_| ui.input(|input| input.smooth_scroll_delta().y != 0.0 || input.pointer.any_pressed()));
+        self.goal.take_if(|_| ui.input(goes_elsewhere));
         let (goal, first) = (self.goal.as_ref(), self.first.as_ref().filter(|_| changed && self.seen.min > 0.0));
         let is = |item: &Item| match goal {
             Some(goal) => item.name.0 == *goal,
@@ -405,5 +417,31 @@ impl Item {
     /// Its button, in the page with this name.
     fn named(&self, scope: Id) -> Id {
         scope.with(&self.name).with(whole())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{
+        Context, RawInput,
+        accesskit::{ActionRequest, NodeId, TreeId},
+    };
+
+    #[test]
+    fn a_reader_goes_away_from_the_row_that_the_page_was_brought_to() {
+        let mut page = Page::default();
+        page.reach("row");
+        let ctx = Context::default();
+        let mut asks = |action: Option<Action>| {
+            let (target_tree, target_node) = (TreeId::ROOT, NodeId(1));
+            let asked = action.map(|action| ActionRequest { action, target_tree, target_node, data: None });
+            let events = asked.into_iter().map(Event::AccessKitActionRequest).collect();
+            _ = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| _ = page.stays(ui, false));
+            page.goal().is_some()
+        };
+        assert!(asks(None));
+        assert!(asks(Some(Action::Focus)));
+        assert!(!asks(Some(Action::ScrollDown)));
     }
 }
