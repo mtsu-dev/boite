@@ -263,7 +263,8 @@ fn steps(place: Rect, seen: Rect, [across, down]: [bool; 2]) -> impl Iterator<It
             if place.min < seen.min { (back, seen.min - place.min) } else { (on, place.max - seen.max) };
         repeat_n(action, if is_out { ((far + EDGE) / TURN).ceil() as usize } else { 0 })
     };
-    let beside = way(across, place.x_range(), seen.x_range(), [Action::ScrollLeft, Action::ScrollRight]);
+    // egui moves what is in the page, and not where it stands, when it goes across.
+    let beside = way(across, place.x_range(), seen.x_range(), [Action::ScrollRight, Action::ScrollLeft]);
     beside.chain(way(down, place.y_range(), seen.y_range(), [Action::ScrollUp, Action::ScrollDown]))
 }
 

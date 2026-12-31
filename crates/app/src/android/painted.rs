@@ -1,9 +1,9 @@
 //! What is painted in the window and is no widget: a title, a number on a button, a line of a card. A reader of the screen
 //! has it from here, so that no page has to say again what it shows.
 
-use super::{Heard, Known, Place, is_field};
+use super::{Heard, Known, Page, Place, is_field};
 use egui::{
-    Context, Id, LayerId, Rect, Shape,
+    Context, Id, LayerId, Rangef, Rect, Shape,
     accesskit::{self, Node, NodeId, Role, TreeUpdate},
 };
 use std::collections::{HashMap, HashSet};
@@ -14,6 +14,8 @@ const LARGE: f32 = 0.25;
 const APART: f32 = 24.0;
 /// What is left out by less than this shows.
 const OFF: f32 = 1.0;
+/// How far past its edge a page lets what is in it be painted.
+const MARGIN: f32 = 8.0;
 
 pub struct Painted {
     text: String,
@@ -23,11 +25,13 @@ pub struct Painted {
     layer: LayerId,
 }
 
-/// What the text says, without the icons, which are letters of a font of ours.
+/// What the text says, without the icons, which are letters of a font of ours. A dot between two others says nothing.
 fn said(text: &str) -> Option<String> {
     let text = text.replace(|one: char| ('\u{e000}'..='\u{f8ff}').contains(&one), " ");
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.contains(char::is_alphanumeric).then_some(text)
+    let speaks =
+        |one: char| one.is_alphanumeric() || matches!(one, '\u{2600}'..='\u{27bf}' | '\u{1f000}'..='\u{1ffff}');
+    text.contains(speaks).then_some(text)
 }
 
 fn texts(shape: &Shape, found: &mut impl FnMut(&str, Rect)) {
@@ -64,12 +68,20 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|one: char| !one.is_alphanumeric()).filter(|word| !word.is_empty())
 }
 
-/// Whether all of this is said of it already.
+/// Whether this is said there already: as it is, or each of its words when it has several.
+fn is_in(text: &str, all: &str) -> bool {
+    let (text, all) = (text.to_lowercase(), all.to_lowercase());
+    let ends = |rest: Option<char>| !rest.is_some_and(char::is_alphanumeric);
+    let mut found = all.match_indices(&text);
+    found.any(|(at, _)| ends(all[..at].chars().next_back()) && ends(all[at + text.len()..].chars().next())) || {
+        let told: HashSet<_> = words(&all).collect();
+        words(&text).nth(1).is_some() && words(&text).all(|word| told.contains(word))
+    }
+}
+
 fn has(node: &Node, text: &str) -> bool {
     let all = [node.label(), node.value(), node.description(), node.placeholder()];
-    let (all, text) = (all.into_iter().flatten().collect::<Vec<_>>().join("\n").to_lowercase(), text.to_lowercase());
-    let told: HashSet<_> = words(&all).collect();
-    all.contains(&text) || words(&text).all(|word| told.contains(word))
+    all.into_iter().flatten().any(|all| !all.is_empty() && is_in(text, all))
 }
 
 const fn holds(role: Role) -> bool {
@@ -92,48 +104,146 @@ fn is_before(one: Rect, other: Rect) -> bool {
     if apart(one, other).is_some() { one.left() < other.left() } else { one.center().y < other.center().y }
 }
 
+/// One that egui knows, where it is and what shows of it.
+struct There {
+    nth: usize,
+    layer: LayerId,
+    all: Rect,
+    seen: Rect,
+}
+
+/// A text beside the things there, which is said by itself.
+struct Beside {
+    over: usize,
+    layer: LayerId,
+    text: String,
+    all: Rect,
+    seen: Rect,
+}
+
 /// How large the window is, what egui knows of the things in it, and which of them nobody reaches.
 pub type Around<'a> = (Rect, &'a Known<'a>, &'a HashSet<NodeId>);
 
 impl Heard {
+    /// This one and all that it is in.
+    fn over(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+        std::iter::successors(Some(id), |id| self.holds.get(id).copied())
+    }
+
     /// Has what is painted on a thing be in its name, and what is painted beside them be a text of its own, in its place
     /// among them. What the thing or another one there says already is left.
-    pub(super) fn paints(&mut self, update: &mut TreeUpdate, (window, known, behind): Around, painted: &[Painted]) {
-        let nodes = &mut update.nodes;
-        let is_there =
-            |id: NodeId| !std::iter::successors(Some(&id), |id| self.holds.get(id)).any(|id| behind.contains(id));
-        let seen = nodes.iter().enumerate().filter(|(_, (id, node))| !node.is_hidden() && is_there(*id));
-        let mut there: Vec<_> = seen
-            .filter_map(|(nth, (id, _))| known.get(id).map(|one| (nth, one.layer_id, one.rect)))
-            .filter(|(.., all)| all.is_finite() && all.is_positive())
-            .collect();
-        // The smallest thing that something is painted on is the one it is for.
-        there.sort_by(|(.., one), (.., other)| one.area().total_cmp(&other.area()));
-        // A page can paint past what it says it takes: all of it is in the part of the window that is over the others there.
-        let mut outer: HashMap<LayerId, usize> = HashMap::new();
-        for (nth, (id, node)) in nodes.iter().enumerate().filter(|(_, (id, _))| is_there(*id)) {
-            let on = |id: &NodeId| known.get(id).map(|one| one.layer_id);
-            if let Some(layer) = on(id).filter(|_| holds(node.role()))
-                && self.holds.get(id).and_then(on) != Some(layer)
-            {
-                outer.entry(layer).or_insert(nth);
-            }
-        }
-        let mut places: HashMap<NodeId, Rect> = there.iter().map(|(nth, _, all)| (nodes[*nth].0, *all)).collect();
-        // The texts that were added, by the layer they are in.
-        let mut added: Vec<(usize, LayerId, Rect)> = Vec::new();
+    pub(super) fn paints(&mut self, update: &mut TreeUpdate, around: Around, painted: &[Painted]) {
+        let (nodes, known) = (&mut update.nodes, around.1);
+        let beside = self.beside(nodes, around, painted);
+        let mut places: HashMap<NodeId, Rect> = known.iter().map(|(id, one)| (*id, one.rect)).collect();
+        places.extend(self.pages.iter().map(|(id, page)| (*id, page.seen)));
         let mut names = HashSet::new();
-        for Painted { text, all, clip, layer } in painted {
-            let on = |(_, on, one): &&(usize, LayerId, Rect)| on == layer && one.contains(all.center());
-            let under: Vec<_> = there.iter().filter(on).map(|(nth, _, all)| (*nth, *all)).collect();
-            let mut told = under.iter().map(|(nth, _)| nth).chain(added.iter().filter(on).map(|(nth, ..)| nth));
-            if told.any(|nth| has(&nodes[*nth].1, text)) {
+        for Beside { over, layer, text, all, seen } in beside {
+            // The number of a line is read with it, wherever the page has each of them.
+            let is_next = |id: &NodeId| {
+                known.get(id).is_some_and(|one| {
+                    one.layer_id == layer
+                        && one.interact_rect.is_positive()
+                        && one.rect.height() < all.height() * 2.0
+                        && apart(all, one.rect).is_some_and(|by| (0.0..=APART).contains(&by))
+                })
+            };
+            let line =
+                nodes.iter_mut().find(|(id, node)| node.role() == Role::Label && !node.is_hidden() && is_next(id));
+            if let Some((_, line)) = line {
+                line.set_value(format!("{text}, {}", line.value().unwrap_or_default()));
                 continue;
             }
-            let role = |nth: usize| nodes[nth].1.role();
-            let is_thing = |(nth, one): &&(usize, Rect)| !holds(role(*nth)) && one.area() < window.area() * LARGE;
-            if let Some((nth, _)) = under.iter().take_while(|(nth, _)| !holds(role(*nth))).find(is_thing) {
-                let node = &mut nodes[*nth].1;
+            let parent = nodes[over].0;
+            // It is the same one in the next frame, also when it counts or its page moved.
+            let kind = if text.starts_with(char::is_numeric) { "" } else { &text };
+            let kind: String = kind.chars().filter(|one| !one.is_numeric()).collect();
+            let named = |nth: usize| Id::unique(("painted", parent.0, &kind, nth)).accesskit_id();
+            let Some(id) = (0..).map(named).find(|id| names.insert(*id)) else { continue };
+            let mut inside = nodes[over].1.children().to_vec();
+            let is_after = |id: &NodeId| places.get(id).is_some_and(|one| one.is_positive() && is_before(all, *one));
+            inside.insert(inside.iter().position(is_after).unwrap_or(inside.len()), id);
+            nodes[over].1.set_children(inside);
+            let mut node = Node::new(Role::Label);
+            node.set_value(text);
+            let [x0, y0, x1, y1] = [all.left(), all.top(), all.right(), all.bottom()].map(f64::from);
+            node.set_bounds(accesskit::Rect { x0, y0, x1, y1 });
+            nodes.push((id, node));
+            places.insert(id, all);
+            self.holds.insert(id, parent);
+            self.places.push(Place { id, all, shows: seen, told: all });
+        }
+    }
+
+    /// Gives each thing what is painted on it, and says what is left.
+    fn beside(
+        &self,
+        nodes: &mut [(NodeId, Node)],
+        (window, known, behind): Around,
+        painted: &[Painted],
+    ) -> Vec<Beside> {
+        let mut there = Vec::new();
+        // A page can paint past what it says it takes: that is in the part of the window that is over the others there.
+        let mut outer: HashMap<LayerId, usize> = HashMap::new();
+        for (nth, (id, node)) in nodes.iter().enumerate() {
+            let Some(one) = known.get(id).filter(|_| !node.is_hidden()) else { continue };
+            if self.over(*id).any(|id| behind.contains(&id)) {
+                continue;
+            }
+            let layer = one.layer_id;
+            let is_in_it =
+                self.holds.get(id).and_then(|over| known.get(over)).is_some_and(|over| over.layer_id == layer);
+            if holds(node.role()) && !is_in_it {
+                outer.entry(layer).or_insert(nth);
+            }
+            if one.rect.is_finite() && one.rect.is_positive() {
+                there.push(There { nth, layer, all: one.rect, seen: one.interact_rect });
+            }
+        }
+        // The smallest thing that something is painted on is the one it is for.
+        let size = |one: &There| (one.all.area(), holds(nodes[one.nth].1.role()));
+        there.sort_by(|one, other| {
+            let ((one, holds), (other, held)) = (size(one), size(other));
+            one.total_cmp(&other).then(holds.cmp(&held))
+        });
+        let mut beside: Vec<Beside> = Vec::new();
+        for Painted { text, all, clip, layer } in painted {
+            let seen = all.intersect(*clip);
+            // What is out of sight is there if its page can bring it. Anything else that hides it has folded it away.
+            let is_its = |id: &NodeId| known.get(id).is_some_and(|one| one.layer_id == *layer);
+            // egui cuts what is in a page only in the ways that it goes.
+            let is_cut = |page: &Page| {
+                let [across, down] = page.goes;
+                let room = page.seen.expand(MARGIN);
+                let is_within = |is: bool, one: Rangef, all: Rangef| !is || all.min <= one.min && one.max <= all.max;
+                clip.expand(OFF).contains_rect(page.seen)
+                    && is_within(across, clip.x_range(), room.x_range())
+                    && is_within(down, clip.y_range(), room.y_range())
+            };
+            let pages = || self.pages.iter().filter(|(id, page)| is_its(id) && is_cut(page)).map(|(id, _)| *id);
+            let deep = |id: NodeId| self.over(id).count();
+            let page = if seen.is_positive() { None } else { pages().max_by_key(|id| deep(*id)) };
+            if page.is_none() && !seen.is_positive() {
+                continue;
+            }
+            let is_on = |one: &&There| {
+                one.layer == *layer
+                    && page.map_or_else(
+                        || one.seen.contains(seen.center()),
+                        |page| one.all.contains(all.center()) && self.over(nodes[one.nth].0).any(|id| id == page),
+                    )
+            };
+            let under: Vec<_> = there.iter().filter(is_on).collect();
+            let told = beside.iter().filter(|one| one.layer == *layer && one.all.contains(all.center()));
+            if under.iter().any(|one| has(&nodes[one.nth].1, text))
+                || told.into_iter().any(|one| is_in(text, &one.text))
+            {
+                continue;
+            }
+            let role = |one: &There| nodes[one.nth].1.role();
+            let things = under.iter().take_while(|one| !holds(role(one)));
+            if let Some(thing) = things.into_iter().find(|one| one.all.area() < window.area() * LARGE) {
+                let node = &mut nodes[thing.nth].1;
                 if !is_told(node.role()) {
                     let name = node.label().filter(|name| !name.is_empty());
                     let both = name.map_or_else(|| text.clone(), |name| format!("{name}, {text}"));
@@ -142,52 +252,24 @@ impl Heard {
                 continue;
             }
             // What a page shows is smaller than all that is in it, which is in there.
-            let deep = |nth: &usize| std::iter::successors(Some(&nodes[*nth].0), |id| self.holds.get(id)).count();
-            let around = under.iter().map(|(nth, _)| *nth).filter(|nth| holds(role(*nth)));
-            let Some(over) = around.max_by_key(deep).or_else(|| outer.get(layer).copied()) else { continue };
-            let parent = nodes[over].0;
-            // What is out of sight is there if its page can bring it. Anything else that hides it has folded it away.
-            let page = std::iter::successors(Some(&parent), |id| self.holds.get(id)).find_map(|id| self.pages.get(id));
-            if !all.intersect(*clip).is_positive()
-                && !page.is_some_and(|page| clip.expand(OFF).contains_rect(page.seen))
-            {
-                continue;
-            }
+            let over = under.iter().filter(|one| holds(role(one))).max_by_key(|one| deep(nodes[one.nth].0));
+            let over = over.map(|one| one.nth).or_else(|| match page {
+                Some(page) => nodes.iter().position(|(id, _)| *id == page),
+                None => outer.get(layer).copied(),
+            });
+            let Some(over) = over else { continue };
             // Two in a row are read at once.
-            if let Some((nth, _, before)) = added.last_mut()
-                && self.holds.get(&nodes[*nth].0) == Some(&parent)
-                && apart(*before, *all).is_some_and(|by| (0.0..=APART).contains(&by))
+            if let Some(before) = beside.last_mut()
+                && before.over == over
+                && apart(before.all, *all).is_some_and(|by| (0.0..=APART).contains(&by))
             {
-                *before = before.union(*all);
-                let (id, node) = &mut nodes[*nth];
-                node.set_value(format!("{}, {text}", node.value().unwrap_or_default()));
-                places.insert(*id, *before);
-                if let Some(place) = self.places.iter_mut().find(|place| place.id == *id) {
-                    (place.all, place.told) = (*before, *before);
-                    place.shows = place.shows.union(all.intersect(*clip));
-                }
+                before.text = format!("{}, {text}", before.text);
+                (before.all, before.seen) = (before.all.union(*all), before.seen.union(seen));
                 continue;
             }
-            // It is the same one in the next frame, also when it counts or its page moved.
-            let kind: String = text.chars().filter(|one| !one.is_numeric()).collect();
-            let named = |nth: usize| Id::unique(("painted", parent.0, &kind, nth)).accesskit_id();
-            let Some(id) = (0..).map(named).find(|id| names.insert(*id)) else { continue };
-            let mut inside = nodes[over].1.children().to_vec();
-            let is_after = |id: &NodeId| places.get(id).is_some_and(|one| is_before(*all, *one));
-            inside.insert(inside.iter().position(is_after).unwrap_or(inside.len()), id);
-            nodes[over].1.set_children(inside);
-            let mut node = Node::new(Role::Label);
-            node.set_value(text.clone());
-            added.push((nodes.len(), *layer, *all));
-            nodes.push((id, node));
-            places.insert(id, *all);
-            self.holds.insert(id, parent);
-            self.places.push(Place { id, all: *all, shows: all.intersect(*clip), told: *all });
+            beside.push(Beside { over, layer: *layer, text: text.clone(), all: *all, seen });
         }
-        for (nth, _, all) in added {
-            let [x0, y0, x1, y1] = [all.left(), all.top(), all.right(), all.bottom()].map(f64::from);
-            nodes[nth].1.set_bounds(accesskit::Rect { x0, y0, x1, y1 });
-        }
+        beside
     }
 }
 
@@ -294,5 +376,73 @@ mod tests {
         let _ = frame(asked);
         let (_, heard) = frame(Vec::new());
         assert!(heard.shows(far).is_some(), "it stays out of sight at {at}");
+    }
+
+    #[test]
+    fn a_page_that_moved_keeps_its_texts_from_the_head_and_the_foot() {
+        let ctx = Context::default();
+        let scrolls = |by: f32| {
+            found(&ctx, |ui| {
+                let (window, all) = (ui.max_rect(), Id::unique("all"));
+                let page = window.shrink2(vec2(0.0, 60.0));
+                let part = |ui: &mut Ui, place: Rect, name: &str| {
+                    let pressed = ui.interact(place, all.with(name), Sense::click());
+                    pressed.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, name));
+                };
+                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(page));
+                ScrollArea::vertical().auto_shrink(false).scroll_offset(vec2(0.0, by)).show(&mut inner, |ui| {
+                    for nth in 0..40 {
+                        let (_, line) = ui.allocate_space(vec2(380.0, 50.0));
+                        part(ui, line, &format!("row {nth}"));
+                        writes(ui, [line.left() + 5.0, line.top() + 15.0], &format!("row {nth}"));
+                        writes(ui, [line.left() + 200.0, line.top() + 15.0], &format!("{nth} h ago"));
+                    }
+                });
+                writes(ui, [10.0, 20.0], "Conversations");
+                part(ui, Rect::from_min_size(pos2(200.0, 550.0), vec2(150.0, 40.0)), "Limits");
+                // The lines of a menu that another one took the place of.
+                ui.painter().with_clip_rect(Rect::NOTHING).text(
+                    pos2(210.0, 560.0),
+                    egui::Align2::LEFT_TOP,
+                    "Gone",
+                    FontId::default(),
+                    Color32::WHITE,
+                );
+            })
+            .0
+        };
+        for by in [0.0, 0.0, 330.0, 330.0, 345.0, 360.0] {
+            let all = read(&scrolls(by));
+            assert_eq!(all[0], "Conversations", "{all:?}");
+            assert_eq!(all.last().map(String::as_str), Some("Limits"), "{all:?}");
+            assert_eq!(all[1..41], (0..40).map(|nth| format!("row {nth}, {nth} h ago")).collect::<Vec<_>>());
+            assert_eq!(all.len(), 42, "{all:?}");
+        }
+    }
+
+    #[test]
+    fn the_number_of_a_line_is_read_with_it() {
+        let (update, _) = found(&Context::default(), |ui| {
+            for nth in 0..3 {
+                let top = 50.0 + 20.0 * nth as f32;
+                writes(ui, [10.0, top], &format!("{}", 10 + nth));
+                writes(ui, [40.0, top], &format!("{}", 11 + nth));
+            }
+            let inner = ui.new_child(egui::UiBuilder::new().id_salt("lines").max_rect(ui.max_rect()));
+            for nth in 0..3 {
+                let place = Rect::from_min_size(pos2(70.0, 50.0 + 20.0 * nth as f32), vec2(200.0, 18.0));
+                let line = inner.interact(place, Id::unique(("line", nth)), Sense::hover());
+                line.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, format!("let {nth}")));
+            }
+        });
+        assert_eq!(read(&update), ["10, 11, let 0", "11, 12, let 1", "12, 13, let 2"]);
+    }
+
+    #[test]
+    fn what_is_said_is_known_by_its_words() {
+        assert!(is_in("Fix it", "fix it, 3 h") && is_in("mark done", "Mark as done") && is_in("3", "3 unread"));
+        assert!(!is_in("3", "13 unread") && !is_in("Do", "Done"));
+        assert_eq!([said("\u{b7}"), said("\u{e000}")], [None, None]);
+        assert_eq!(said("\u{1f44d}").as_deref(), Some("\u{1f44d}"));
     }
 }
