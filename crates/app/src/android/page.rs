@@ -286,11 +286,11 @@ pub fn cores() -> Vec<String> {
 }
 
 /// Keeps what lets this phone in at this address from now on, unless it went to another one. There is no way back to the
-/// machine before.
-pub fn keep(origin: &str, token: &str) {
+/// machine before, which `is_same` says that this one is, at another address.
+pub fn keep(origin: &str, token: &str, is_same: bool) {
     turns(|all| {
         if all.get(ORIGIN).is_some_and(|now| now == origin) {
-            ways::stays(all);
+            ways::stays(all, is_same);
             all.insert(TOKEN.into(), token.into());
         }
     });

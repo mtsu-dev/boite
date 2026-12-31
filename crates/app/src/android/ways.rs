@@ -37,8 +37,11 @@ pub fn goes_to(all: &mut Kept, origin: &str) {
     } else if all.get(ORIGIN).is_none_or(|now| now != origin) {
         // One that never let the phone in is not worth going back to.
         if all.contains_key(TOKEN) {
-            stays(all);
+            stays(all, false);
             renames(all, |name| is_way(name).then(|| format!("{WAS}{name}")));
+        } else {
+            // It may be the same one at another address, which let go of the phone.
+            renames(all, |name| (name == PUSH).then(|| format!("{WAS}{name}")));
         }
         all.retain(|name, _| !is_way(name));
         all.insert(ORIGIN.into(), origin.into());
@@ -53,8 +56,11 @@ pub fn goes_back(all: &mut Kept) {
     }
 }
 
-/// Forgets the machine before: this one let the phone in.
-pub fn stays(all: &mut Kept) {
+/// Forgets the machine before: this one let the phone in. One that is the same goes on with its notifications.
+pub fn stays(all: &mut Kept, is_same: bool) {
+    if is_same {
+        renames(all, |name| (name == format!("{WAS}{PUSH}")).then(|| PUSH.into()));
+    }
     all.retain(|name, _| !name.starts_with(WAS));
 }
 
@@ -98,11 +104,26 @@ mod tests {
         let mut all = kept(&[("origin", "http://one"), ("push", "p"), ("token", "a"), ("token.two", "b")]);
         goes_to(&mut all, "http://two");
         assert_eq!(all.keys().filter(|name| is_push(name)).collect::<Vec<_>>(), ["was.push"]);
-        stays(&mut all);
+        stays(&mut all, false);
         all.insert(TOKEN.into(), "c".into());
         assert_eq!(all, kept(&[("origin", "http://two"), ("token", "c")]));
         // A new link of the same machine takes nothing away.
         goes_to(&mut all, "http://two");
         assert_eq!(all, kept(&[("origin", "http://two"), ("token", "c")]));
+    }
+
+    #[test]
+    fn a_machine_that_changed_its_address_goes_on_with_its_notifications() {
+        for token in [Some("a"), None] {
+            for push in ["p", "off"] {
+                let mut all = kept(&[("origin", "http://one"), ("push", push)]);
+                all.extend(token.map(|token| (TOKEN.into(), token.into())));
+                goes_to(&mut all, "http://none");
+                goes_to(&mut all, "http://two");
+                assert_eq!(all.get(PUSH), None);
+                stays(&mut all, true);
+                assert_eq!(all, kept(&[("origin", "http://two"), ("push", push)]));
+            }
+        }
     }
 }

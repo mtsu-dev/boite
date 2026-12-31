@@ -143,7 +143,7 @@ pub fn by_itself(notices: &kept::Notices, may: bool, first: bool) -> Order {
     Order::Ask(Ask::of::<Status>(Empty {}, move |answer| match answer {
         Ok(now) => {
             push::is_heard(now.subscribed);
-            if may && push::is_idle() && (first || push::is_due()) {
+            if may && push::is_idle() && (first || push::is_kept() && push::is_due()) {
                 News::Then(Box::new(wakes(now.public_key, None)))
             } else if now.subscribed && now.wanted.phone_kinds != last().phone_kinds {
                 News::Then(Box::new(Order::Ask(Ask::of::<Kinds>(last(), |_| News::Done))))
