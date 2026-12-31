@@ -156,13 +156,22 @@ fn a_turn_at_work_shows_all_that_it_does() {
         "it stays where it stood"
     );
     assert_eq!(on(&json!({}), AGENT), ["Running the tests."]);
-    let opens = |parts: &[Value], reads| {
+    let opens_past = |parts: &[Value], after: Option<Value>, reads| {
         let open = Talk::default().turn("w", MINE, &live()).says("w", "assistant", 1, parts);
+        let open = after.into_iter().fold(open, |open, wrote| open.says("w", "user", 2, &[wrote]));
         let turn = open.id("w");
         shapes(&open.open(), reads, &[]).is_closed(turn)
     };
+    let opens = |parts: &[Value], reads| opens_past(parts, None, reads);
     assert!(opens(&work, AGENT) && opens(&work, MOCHI));
     assert!(opens(&[call("c1"), call("c2")], AGENT) && !opens(&[text("Hm."), call("c1")], AGENT), "one shows already");
+    // A thought alone shows until the agent says something else, and nothing counts it then.
+    let thought = json!({ "type": "thinking", "text": "It is the disk.", "startedAt": 0, "finishedAt": 5000 });
+    assert!(!opens(&[text("Hm."), thought.clone()], AGENT));
+    assert!(!opens_past(std::slice::from_ref(&thought), Some(text("And?")), AGENT), "it still shows");
+    for said in ["", "It is"] {
+        assert!(opens(&[thought.clone(), text(said)], AGENT), "{said:?}");
+    }
 }
 
 #[test]

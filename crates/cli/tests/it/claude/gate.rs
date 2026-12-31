@@ -189,7 +189,9 @@ async fn a_turn_that_begins_after_a_power_cut_goes_back_whole() {
     slow.core.prompt(slow.thread, "take your time").await;
     slow.core.queue_up(slow.thread, "make a file").await;
     soon("the model has the prompt", async || slow.stage.asked().len() > 1).await;
-    let copies = "SELECT count(*) FROM checkpoints";
+    // And known to be: a core that goes before that has the next one make it again.
+    let copies = "SELECT count(*) FROM checkpoints
+                   WHERE NOT EXISTS (SELECT 1 FROM documents WHERE id GLOB 'copying/*')";
     let is_copied = async || slow.folder.journal().query_row(copies, [], |row| row.get::<_, u32>(0)).unwrap() > 1;
     soon("its files are copied", is_copied).await;
     slow.core.crash().await;
