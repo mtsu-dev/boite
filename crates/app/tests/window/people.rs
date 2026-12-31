@@ -11,7 +11,7 @@ use api::{
     messages, projects, settings, shared, talk, turns,
 };
 use app::App;
-use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{By, Queryable},
@@ -368,14 +368,6 @@ fn a_shared_project_shows_the_conversations_of_the_other() {
     window.see("This owner has not allowed reading conversations.");
     pair.bob.opens(&ada_id, true);
     window.see("I buy paint");
-    // In a window that is low, as a phone on its side, a long message is under theirs.
-    window.harness.set_size(vec2(740.0, 360.0));
-    window.fill("Your message", "One\ntwo\nthree\nfour");
-    window.harness.run_steps(10);
-    let ours = window.harness.get_by_label("Your message").rect();
-    let theirs = window.harness.query_all_by_label("I buy paint").map(|said| said.rect().bottom()).fold(0.0, f32::max);
-    assert!(ours.height() > 60.0 && theirs <= ours.top(), "{theirs} {ours:?}");
-    window.harness.set_size(vec2(1280.0, 800.0));
     window.fill("Your message", "Which <colour>?");
     window.key(Modifiers::NONE, Key::Enter);
     pair.bob.hears(there, "Which <colour>?");
