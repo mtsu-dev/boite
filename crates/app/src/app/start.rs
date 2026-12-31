@@ -127,6 +127,8 @@ impl App {
                 shown => shown.draft().flatten().is_none_or(|project| self.store.project(project).is_some()),
             };
             if !is_there {
+                #[cfg(target_os = "android")]
+                crate::browser::handed(|handed| handed.loses((self.hub.seat, self.shown)));
                 self.shown = Shown::Nothing;
                 self.land();
             }

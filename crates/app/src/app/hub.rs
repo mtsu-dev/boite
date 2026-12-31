@@ -303,6 +303,8 @@ impl App {
         (self.sidebar.later, self.sidebar.leaving) = Default::default();
         (self.looked, self.large, self.visit, self.sidebar.kept.last) = (None, None, None, None);
         (self.hub.handing, self.hub.pressed, self.hub.opens, self.hub.grouped) = (None, None, None, false);
+        #[cfg(target_os = "android")]
+        crate::browser::handed(|handed| handed.departs(self.hub.seat));
         self.go(Shown::Nothing);
         if !self.hub.beside {
             self.timeline.leave();
@@ -376,6 +378,8 @@ impl App {
         for mut side in self.hub.sides.extract_if(.., |side| gone(side.store())) {
             // It has yet to take some of what was written there, and may come back.
             side.has.composer.drafts.leave();
+            #[cfg(target_os = "android")]
+            crate::browser::handed(|handed| handed.departs(side.seat));
             let file = standing::unsent(&self.folder, (side.seat, &side.has.store.core));
             let known = side.has.composer.drafts.knows_no_more();
             // A phone that is of that machine itself now has taken up what was there.

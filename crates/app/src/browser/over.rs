@@ -2,7 +2,7 @@
 //! nothing less: the corrections, the accents, what is dictated, and the menu that pastes.
 
 pub use crate::browser::page::back;
-pub use crate::browser::{is_touched, typed as is_typed};
+pub use crate::browser::{is_touched, taps, typed as is_typed};
 use crate::{
     app::{Seat, Shown},
     composer::{both, caret, field, put_caret},

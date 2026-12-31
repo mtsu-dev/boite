@@ -18,10 +18,34 @@ use crate::{
     tip,
     undo::Offer,
 };
+#[cfg(target_os = "android")]
+use crate::{browser::Wants, texts::FILES};
 use api::ThreadId;
 use egui::{Area, Color32, Id, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, accesskit::Live, pos2, vec2};
 
 const MEMORY: Text = Text("Memory settings", "Réglages mémoire");
+
+#[cfg(target_os = "android")]
+const HANDED: Text = Text(
+    "Open the conversation it is for, or begin a new one.",
+    "Ouvrez la conversation à laquelle l'ajouter, ou commencez-en une.",
+);
+#[cfg(target_os = "android")]
+const ADD_HERE: Text = Text("Add here", "Ajouter ici");
+#[cfg(target_os = "android")]
+const READING: Text = Text("Added to the message once it is read.", "Ajouté au message dès que c'est lu.");
+#[cfg(target_os = "android")]
+const ELSEWHERE: Text = Text("Goes in the conversation that you chose.", "Ira dans la conversation choisie.");
+#[cfg(target_os = "android")]
+const PART_LOST: Text = Text(
+    "Some of it was too long, or was lost when Android closed Boite. Open the conversation that the rest is for.",
+    "Une partie était trop longue, ou a été perdue quand Android a fermé Boite. Ouvrez la conversation à laquelle ajouter le reste.",
+);
+#[cfg(target_os = "android")]
+const ALL_LOST: Text = Text(
+    "What you shared was lost when Android closed Boite. Share it again.",
+    "Ce que vous avez partagé a été perdu quand Android a fermé Boite. Partagez-le de nouveau.",
+);
 
 /// How wide a card is at most, and that of an error.
 const WIDE: f32 = 440.0;
@@ -181,6 +205,8 @@ impl Toasts {
                 None => {}
             }
         }
+        #[cfg(target_os = "android")]
+        self.is_handed(ui, view, &mut top);
         self.of_path(ui, set, &mut top, orders);
         self.of_files(ui, set, &mut top);
         who_asks(ui, view, &mut top, orders);
@@ -206,6 +232,39 @@ impl Toasts {
             self.held = Some(of);
         }
         self.closes.take_if(|closes| *closes == of).map(|_| Pressed::Close).or(pressed)
+    }
+
+    /// What another app gave, which goes in the box of the conversation that is opened next.
+    #[cfg(target_os = "android")]
+    fn is_handed(&mut self, ui: &Ui, view: &View, top: &mut f32) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        let (set, Some(about)) = (view.set, crate::browser::handed(|handed| handed.about(pass))) else { return };
+        let is_none = about.is_cut && about.first.is_none() && about.files == 0;
+        let title = if about.files > 1 { Some(set.words.fill(FILES, about.files)) } else { about.first };
+        let said = match about.wants {
+            _ if is_none => ALL_LOST,
+            Wants::Place if about.is_cut => PART_LOST,
+            Wants::Place => HANDED,
+            Wants::Time => READING,
+            Wants::Return => ELSEWHERE,
+        };
+        let add = set.words.say(ADD_HERE);
+        let card = Card {
+            of: "handed",
+            mark: (icon::PAPERCLIP, set.theme.accent_text),
+            ground: set.theme.overlay(),
+            title: title.as_deref(),
+            said: set.words.say(said),
+            info: None,
+            act: (about.is_here && !is_none).then_some((add, add)),
+            wide: WIDE,
+            short: false,
+        };
+        match self.shows(ui, set, &card, top) {
+            Some(Pressed::Act) => crate::browser::handed(|handed| handed.adds()),
+            Some(Pressed::Close) => crate::browser::handed(|handed| handed.leaves()),
+            None => {}
+        }
     }
 
     /// Where a path of an answer was looked for and is not.

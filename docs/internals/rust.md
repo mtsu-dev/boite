@@ -1828,6 +1828,25 @@ away from a phone whose window is closed. What a delegated
 agent asks leads to the conversation it works for. Texts are in the language chosen in
 Boite, and the names of the two kinds in that of the phone.
 
+Another application shares a text, a picture or files with this one (`Main.takes`,
+`handed.rs`). The list of conversations comes, with a card that says to open the one it is
+for or to begin a new one, and what was shared goes in the box of that one. Where the list
+is beside a conversation, the card also has a button that adds it to that one. The card is
+there before the files are read, which one that is far takes its time for: they go in the
+box once all of them are. Up to 50 files are read, of 64 MB each, and 128 MB of them and a
+million letters wait at most. Nothing is sent until the person sends it, and to close the
+card drops it. What waits comes back when Android ended the application meanwhile, but for
+a text of 100,000 letters or more: the card says so. Only an address that a
+provider serves is read, never a path of the disk, with the rights that this application
+has: it can be one that the person opened here before.
+
+The other way, `Share` is beside `Copy` and `Download` for a file, a picture, a
+conversation and words that are lit (`outside::SENDS`). A file goes in the downloads
+first, and the other application gets its address there. A page has no such button.
+
+A finger that is held gives a short tap back when a menu opens, a word lights or the
+field offers to paste (`over::taps`). The settings of the phone turn it off.
+
 TalkBack reads the window as a screen reader does on a computer, from what egui says of it.
 `Main` lays a view that shows nothing over the window while Android says that somebody reads
 the screen, and `src/android/reader.rs` answers for it. `heard.rs` adds what Android wants to
@@ -1866,8 +1885,8 @@ that turns out to be the same machine goes on with its notifications.
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), films, the copy of a picture,
 dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
-reach the terminal. The tests of `change.rs`, `heard.rs`, `sealed.rs` and `ways.rs` run
-on a computer. The rest is seen on an emulator.
+reach the terminal. The tests of `change.rs`, `handed.rs`, `heard.rs`, `sealed.rs` and
+`ways.rs` run on a computer. The rest is seen on an emulator.
 
 ## Phones and tablets
 
