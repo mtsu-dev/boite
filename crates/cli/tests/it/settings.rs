@@ -161,6 +161,7 @@ async fn a_setting_that_went_is_dropped_wherever_it_is_left() {
     drop(journal);
     let core = Core::start(&folder).await;
     let settings = told(&core.call::<Get>(Empty {}).await);
+    assert!(settings.get("shortAnswers").is_none(), "{settings}");
     assert_eq!(json!([settings["muteAgents"], settings["boiteInstructions"]]), rest);
     assert_eq!(open(&core).await, 0, "nobody could apply it");
     core.stop().await;
