@@ -1873,8 +1873,8 @@ that turns out to be the same machine goes on with its notifications.
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), films, the copy of a picture,
 dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
-reach the terminal. The tests of `change.rs`, `heard.rs`, `sealed.rs` and `ways.rs` run
-on a computer. The rest is seen on an emulator.
+reach the terminal. The tests of `change.rs`, `handed.rs`, `heard.rs`, `sealed.rs` and
+`ways.rs` run on a computer. The rest is seen on an emulator.
 
 ## Phones and tablets
 
