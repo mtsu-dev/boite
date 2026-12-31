@@ -2,7 +2,7 @@
 // Apart from acp-paused-queue.test.ts for the same deadline (docs/internals/ci.md).
 import { afterEach, test } from 'bun:test';
 import { closeAcpCore } from './acp-fixture.ts';
-import { leavesQueuePaused } from './acp-paused-queue-fixture.ts';
+import { leavesQueuePaused, LEAVES_QUEUE_PAUSED_MS } from './acp-paused-queue-fixture.ts';
 
 afterEach(closeAcpCore);
 
@@ -29,4 +29,4 @@ test.each([
   ['core restart of a workflow step', 'completed with terminal persistence unavailable'],
   ['core restart of a paused workflow step', 'completed with terminal persistence unavailable'],
   ['core restart of a workflow step', 'explicit stop before acknowledgement with terminal persistence unavailable'],
-] as const)('ACP leaves the queue paused after cancellation during %s (%s)', leavesQueuePaused, 20_000);
+] as const)('ACP leaves the queue paused after cancellation during %s (%s)', leavesQueuePaused, LEAVES_QUEUE_PAUSED_MS);

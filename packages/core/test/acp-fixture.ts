@@ -15,6 +15,7 @@ export const FAKE_AGENT = fileURLToPath(new URL('./fixtures/acp-agent.ts', impor
 // The core a test started; each test file closes it after each test with `closeAcpCore`.
 export let harness: TestCore | null = null;
 export let logFile = '';
+const reopened: TestCore[] = [];
 let restoreDriver: (() => void) | null = null;
 let unsubscribeWorkflow: (() => void) | null = null;
 
@@ -26,6 +27,19 @@ export function replaceDriver(restore: () => void): void {
 /** For a test that stopped its core itself. */
 export function releaseHarness(): void {
   harness = null;
+}
+
+/**
+ * A second core on the folder of the test's first one. A test cut by its time limit never reaches the line that
+ * stops it, so `closeAcpCore` does: left alive on a removed folder, it fails the test after. Asked for once the
+ * test has ended, it stays silent like `waitFor`.
+ */
+export function reopenCore(first: TestCore): Promise<TestCore> {
+  if (harness !== first) return new Promise(() => undefined);
+  return startTestCore({ dataDir: first.dataDir }).then(core => {
+    reopened.push(core);
+    return core;
+  });
 }
 
 export async function closeAcpCore(): Promise<void> {
@@ -53,6 +67,7 @@ export async function closeAcpCore(): Promise<void> {
   delete process.env['ACP_FAKE_COST_PER_PROCESS'];
   delete process.env['ACP_FAKE_OPENCODE2'];
   try {
+    for (const core of reopened.splice(0).reverse()) await core.stop();
     if (open !== null) await open.stop();
   } finally {
     restoreDriver?.();

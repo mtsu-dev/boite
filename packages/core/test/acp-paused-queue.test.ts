@@ -4,11 +4,11 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import type { ImageAttachment } from '@boite/contracts';
 import { CAPACITY_CONTINUE_PROMPT, CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
-import { startTestCore, startTurn, waitFor } from './harness.ts';
+import { startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { countLogLines } from './scripted-provider.ts';
-import { closeAcpCore, fakeLog, harness, logFile, startThread, writeDescriptor } from './acp-fixture.ts';
-import { closeForHandoff, leavesQueuePaused } from './acp-paused-queue-fixture.ts';
+import { closeAcpCore, fakeLog, harness, logFile, reopenCore, startThread, writeDescriptor } from './acp-fixture.ts';
+import { closeForHandoff, leavesQueuePaused, LEAVES_QUEUE_PAUSED_MS } from './acp-paused-queue-fixture.ts';
 
 afterEach(closeAcpCore);
 
@@ -35,7 +35,7 @@ test.each([
   ['core restart', 'rejected with terminal persistence unavailable'],
   ['core restart', 'rejected with a blocked working-folder check'],
   ['direct Stop', 'explicit stop before acknowledgement'],
-] as const)('ACP leaves the queue paused after cancellation during %s (%s)', leavesQueuePaused, 20_000);
+] as const)('ACP leaves the queue paused after cancellation during %s (%s)', leavesQueuePaused, LEAVES_QUEUE_PAUSED_MS);
 
 test.each([
   'the final checkpoint', 'a persistence retry', 'the final checkpoint before restart', 'the final checkpoint before a post-settlement restart',
@@ -101,7 +101,7 @@ test.each([
   try {
     if (restart) {
       await closeForHandoff(first);
-      next = await startTestCore({ dataDir: first.dataDir });
+      next = await reopenCore(first);
       core = next.core;
       client = await next.connect();
     }
@@ -145,7 +145,7 @@ test.each(['restart', 'agent update on the warm process', 'manual recovery', 'ma
   let next = first;
   if (method === 'restart') {
     await closeForHandoff(first);
-    next = await startTestCore({ dataDir: first.dataDir });
+    next = await reopenCore(first);
   } else if (updateInFollowUp) {
     spyOn(first.core.updates, 'wantsPause').mockReturnValueOnce(true);
     expect(first.core.threads.runner.requestPause(threadId, 'acp-fake')).toBe(true);
@@ -259,7 +259,7 @@ test('two ACP restarts recover the source attachment after the first resume acqu
   delete process.env['ACP_FAKE_HANG_INIT'];
   const hold = `${logFile}.hold-prompt`;
   writeFileSync(hold, 'ready');
-  const second = await startTestCore({ dataDir: first.dataDir });
+  const second = await reopenCore(first);
   let third: TestCore | undefined;
   try {
     await waitFor(() => fakeLog().includes('waiting for cancel') && second.core.threads.require(threadId).sessionId !== null);
@@ -268,7 +268,7 @@ test('two ACP restarts recover the source attachment after the first resume acqu
     expect(countLogLines(fakeLog(), imageLog)).toBe(1);
     await closeForHandoff(second);
     rmSync(hold);
-    third = await startTestCore({ dataDir: first.dataDir });
+    third = await reopenCore(first);
     await waitFor(() => third!.core.journal.listTurns(threadId)[2]?.status === 'done');
     expect(countLogLines(fakeLog(), `loaded:${sessionId}`)).toBe(1);
     expect(countLogLines(fakeLog(), imageLog)).toBe(2);

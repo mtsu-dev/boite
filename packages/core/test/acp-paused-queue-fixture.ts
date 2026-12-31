@@ -6,10 +6,17 @@ import { hasComposerResult } from '../src/delegation/composer-results.ts';
 import { withVacantCheckout } from '../src/checkout-removal.ts';
 import * as threadCwd from '../src/threads/cwd.ts';
 import { STOP_DEADLINE } from '../src/threads/turn-attempts.ts';
-import { startTestCore, startTurn, waitFor } from './harness.ts';
+import { startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { countLogLines } from './scripted-provider.ts';
-import { acpSubagent, acpThread, acpWorkflowStep, fakeLog, harness, logFile, setModeCount, startCore } from './acp-fixture.ts';
+import { acpSubagent, acpThread, acpWorkflowStep, fakeLog, harness, logFile, reopenCore, setModeCount, startCore } from './acp-fixture.ts';
+
+/**
+ * How long one interruption may take. Nearly every wait inside has a limit of its own, 5 s, and fails on its line;
+ * this one bounds their sum. The usual 2 to 5 s took 19.8, 18.8 and over 20 s on an Intel Mac beside files that draw in
+ * Chrome (jobs 163528274839 and 164073997459, 2026-12-30 and 31).
+ */
+export const LEAVES_QUEUE_PAUSED_MS = 60_000;
 
 /** One interruption while a prompt is being cancelled, with what the agent answers to it: the queue stays paused and nothing is sent twice. */
 export async function leavesQueuePaused(interruption: string, outcome: string): Promise<void> {
@@ -175,7 +182,7 @@ export async function leavesQueuePaused(interruption: string, outcome: string): 
           const closing = first.core.close();
           try { await waitFor(() => core.stopping); }
           finally { settling.resolve(); await closing; }
-          last = await startTestCore({ dataDir: first.dataDir });
+          last = await reopenCore(first);
           core = last.core;
           if (unavailable) {
             expect(core.delegation.config(rootId)).toMatchObject({ paused: true, pausedBy: 'restart' });
@@ -198,7 +205,7 @@ export async function leavesQueuePaused(interruption: string, outcome: string): 
         folder.resolve(true);
         await waitFor(() => first.core.scheduler.state().running.length === 0);
       }
-      next = await startTestCore({ dataDir: first.dataDir });
+      next = await reopenCore(first);
       core = next.core;
       client = await next.connect();
     } else await waitFor(() => core.journal.getTurn(id)?.finishedAt != null);
@@ -267,7 +274,7 @@ export async function leavesQueuePaused(interruption: string, outcome: string): 
         const admitted = core.journal.listTurns(threadId).at(-1)!;
         expect(admitted).toMatchObject({ status: 'queued', startedAt: null });
         await closeForHandoff(next!);
-        last = await startTestCore({ dataDir: first.dataDir });
+        last = await reopenCore(first);
         core = last.core;
         await waitFor(() => ['done', 'error', 'stopped'].includes(core.journal.getTurn(admitted.id)?.status ?? ''));
         expect(core.journal.getTurn(admitted.id)?.status).toBe('done');
@@ -296,7 +303,7 @@ export async function leavesQueuePaused(interruption: string, outcome: string): 
         await setPaused(false);
         await closing.promise;
       } finally { off(); }
-      last = await startTestCore({ dataDir: first.dataDir });
+      last = await reopenCore(first);
       core = last.core;
       expect(core.activity.get(threadId).goal).toMatchObject({ status: 'paused', iterations: 0 });
       expect(core.workflows.get(workflow.rootId, workflow.runId)).toMatchObject({ status: 'running', nodes: [{ instances: [{ status: 'running' }] }] });
@@ -328,7 +335,7 @@ export async function leavesQueuePaused(interruption: string, outcome: string): 
           settling.resolve();
           await closing;
         } finally { settling.resolve(); settle.mockRestore(); }
-        last = await startTestCore({ dataDir: first.dataDir });
+        last = await reopenCore(first);
         core = last.core;
         client = await last.connect();
         if (restartPausedTeam) {
