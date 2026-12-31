@@ -8,7 +8,7 @@ where: [CI](docs/internals/ci.md).
 
 ```sh
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
-cargo test            # `-p boite-cli --test it todos::` for one file
+cargo test            # `cargo it todos::` for one file of those that play the program
 bun install --frozen-lockfile
 bun run check         # UI, contract and scripts
 bun run test

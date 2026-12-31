@@ -19,7 +19,6 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use blake2::{Blake2b512, Digest};
-use boite_core::update::JOURNAL;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
 use std::{env::consts, fs, os::unix, path::PathBuf};
@@ -27,6 +26,9 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
 };
+
+// The journal of the program, `JOURNAL`.
+include!(concat!(env!("OUT_DIR"), "/journal.rs"));
 
 /// Their names and what they hold.
 type Files<'a> = [(&'a str, &'a [u8])];

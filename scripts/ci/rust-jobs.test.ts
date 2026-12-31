@@ -12,7 +12,7 @@ const failure = (...names: string[]) => [
   'failures:', '', `---- ${names[0]} stdout ----`, "thread 'main' panicked at a line:", '    an_answer_of_one_word', '',
   'failures:', ...names.map((name) => `    ${name}`), '', 'test result: FAILED. 3 passed; 1 failed; 0 ignored', '',
 ].join('\n');
-const target = '\u001b[1m\u001b[91merror\u001b[0m: test failed, to rerun pass `-p boite-cli --test it`\n';
+const target = '\u001b[1m\u001b[91merror\u001b[0m: test failed, to rerun pass `-p boite-it --test it`\n';
 
 /** What the part does when its first run says this and fails, and the second one ends with this code. */
 function part(name: string, says: string, { again = '1', second = 0 } = {}) {
@@ -22,8 +22,8 @@ function part(name: string, says: string, { again = '1', second = 0 } = {}) {
   writeFileSync(join(at, 'cargo'), `#!/usr/bin/env bash
 case "$*" in
   *--list*) printf 'chat::a: test\\nchat::b: test\\ngit::c: test\\n' ;;
-  *'--test it'*--exact*) echo "$*" >> "$AT/again"; exit ${second} ;;
-  *'--test it'*) cat "$AT/says"; exit 101 ;;
+  'it '*--exact*) echo "$*" >> "$AT/again"; exit ${second} ;;
+  'it '*) cat "$AT/says"; exit 101 ;;
 esac
 `);
   chmodSync(join(at, 'cargo'), 0o755);
@@ -37,7 +37,7 @@ esac
 inBash('a test that failed in the merge queue runs once more, by its name', () => {
   const says = failure('chat::a', 'git::c') + target;
   const run = part('once', says);
-  expect(run.again).toBe('test --locked --quiet --package boite-cli --test it --no-fail-fast -- --exact chat::a git::c');
+  expect(run.again).toBe('it --locked --quiet --no-fail-fast -- --exact chat::a git::c');
   expect(run.code).toBe(0);
   expect(run.said).toContain('Failed once, run again::chat::a git::c');
   expect(part('twice', says, { second: 101 }).code).toBe(1);
@@ -56,8 +56,19 @@ inBash('what failed stays failed on a pull request, and when a program died or d
     // Its child told its failure, then it died itself.
     diedAfter: part('diedAfter', `${says}\nCaused by:\n  process didn't exit successfully: \`target/debug/deps/it\` (signal: 11, SIGSEGV)\n`),
     example: part('example', says + failure('src/lib.rs - foo (line 10)') + target),
-    compiles: part('compiles', 'error: could not compile `boite-cli` (test "it") due to 1 previous error\n'),
+    compiles: part('compiles', 'error: could not compile `boite-it` (test "it") due to 1 previous error\n'),
   })) expect([run.code, run.again], name).toEqual([1, '']);
+});
+
+test('the tests that play the program are built without the core, and `cargo it` builds the program', () => {
+  const root = join(import.meta.dir, '../..');
+  const manifest = Bun.TOML.parse(readFileSync(join(root, 'crates/it/Cargo.toml'), 'utf8')) as Record<string, object>;
+  const names = ['dependencies', 'dev-dependencies', 'build-dependencies'].flatMap((kind) => Object.keys(manifest[kind] ?? {}));
+  expect(names).toContain('api');
+  // An edit in the core would build them again, a third of the wait (docs/internals/development.md#the-tests-of-the-core).
+  expect(names.filter((name) => /^boite[-_](core|cli)$/.test(name))).toEqual([]);
+  const { alias } = Bun.TOML.parse(readFileSync(join(root, '.cargo/config.toml'), 'utf8')) as { alias: { it: string } };
+  expect(alias.it.split(' ')).toEqual(expect.arrayContaining(['boite-cli', 'program', 'boite-it', 'it']));
 });
 
 test('the plan knows every file outside crates that the Rust sources read, and what its jobs run', () => {

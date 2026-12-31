@@ -27,7 +27,7 @@ interface Said {
 /** Runs the integration tests with a recording on, and gives where it is. */
 function listen(folder: string): string {
   const recording = join(folder, 'tests.tsv');
-  const command = ['cargo', 'test', '--quiet', '--package', 'boite-cli', '--test', 'it'];
+  const command = ['cargo', 'it', '--quiet'];
   const tests = Bun.spawnSync(command, { cwd: ROOT, env: { ...process.env, BOITE_WIRE: recording }, stdout: 'inherit', stderr: 'inherit' });
   if (tests.exitCode !== 0) throw new Error(`the integration tests failed (${tests.exitCode})`);
   return recording;

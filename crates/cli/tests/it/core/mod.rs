@@ -1,5 +1,6 @@
 //! A core for one test: how it starts, how a client speaks to it, how it ends.
 
+mod built;
 mod folder;
 mod script;
 mod story;

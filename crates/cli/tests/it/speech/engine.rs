@@ -49,7 +49,7 @@ impl Shelf {
         let built = Command::new("rustc")
             .args(["--edition=2024", "--crate-type=cdylib", "--crate-name=library", "-Awarnings", "-o"])
             .arg(runtime.join(format!("{DLL_PREFIX}sherpa-onnx-c-api{DLL_SUFFIX}")))
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/speech/library.rs"))
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../cli/tests/it/speech/library.rs"))
             .status();
         assert!(built.unwrap().success());
         shelf

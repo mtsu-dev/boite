@@ -19,6 +19,7 @@ pub struct Folder(PathBuf, pub Story);
 
 impl Folder {
     pub fn new() -> Self {
+        super::built::check();
         static MADE: AtomicU32 = AtomicU32::new(0);
         // Where it really is, for an agent in it says so.
         let folder = host::real(env::temp_dir()).unwrap().join(format!(
