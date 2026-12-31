@@ -358,7 +358,7 @@ impl App {
 
     /// A draft that waited for its machine is a conversation by now: what the person wrote there since goes along, and
     /// the page too if it shows it.
-    fn goes_on(&mut self, ctx: &Context) {
+    pub(super) fn goes_on(&mut self, ctx: &Context) {
         while let Some((from, thread)) = self.composer.drafts.begun(|id| self.store.thread(id).is_some()) {
             let to = Shown::Thread(thread);
             let is_shown = self.shown == from;

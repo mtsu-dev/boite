@@ -181,9 +181,15 @@ impl Drafts {
         std::mem::take(&mut self.known_here.heard).into_iter().for_each(|record| self.hear(record));
     }
 
-    /// What was held of this box is over: the core said something else of it since.
+    /// The box is no more, and what was held of it neither.
     pub(super) fn drops_held(&mut self, key: &Key) {
         self.known_here.heard.retain(|record| record.key != *key);
+    }
+
+    /// The core answered with this, after what was held of the same box, but for what it passed on faster.
+    pub(super) fn outdates_held(&mut self, answer: &Record) {
+        let is_later = |one: &Record| one.revision > answer.revision && one.updated_at > answer.updated_at;
+        self.known_here.heard.retain(|one| one.key != answer.key || is_later(one));
     }
 
     /// Puts there what the core had the last time, as if this window had heard it, and then what it said since. Gives those
@@ -210,7 +216,15 @@ impl Drafts {
             }
         }
         self.hears_held();
-        if self.known_here.is_whole { self.is_whole() } else { Vec::new() }
+        if !self.known_here.is_whole {
+            return Vec::new();
+        }
+        // The core was to be given what was written there, and that is erased by now.
+        let link = self.links;
+        let is_unasked =
+            |written: &&mut Written| written.told != link && written.sent.is_none() && !written.is_unsure();
+        self.boxes.values_mut().filter(is_unasked).for_each(|written| written.asked = false);
+        self.is_whole()
     }
 
     /// The core said all that it has. Gives those that it said nothing of and had before, to be asked for: it lets go of a

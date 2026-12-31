@@ -211,6 +211,11 @@ impl App {
         }
         self.begin_waiting(&ctx);
         self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
+        // That may have heard what the core said while the disk was being read.
+        self.shown = self.composer.drafts.named(self.shown);
+        if !self.is_beside() {
+            self.goes_on(&ctx);
+        }
         self.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         self.composer.drafts.prepare(&self.link, &self.store, self.shown);
         self.settle_carried(&ctx);

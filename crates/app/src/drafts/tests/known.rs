@@ -347,6 +347,40 @@ fn a_slow_disk_leaves_a_draft_where_the_core_has_it() {
     assert!(drafts.boxes.keys().all(|shown| shown.draft() == Some(Some(then))));
 }
 
+/// It was to be given to the core as that came back.
+#[test]
+fn a_box_that_was_emptied_before_the_disk_was_read_is_asked_for() {
+    let (shown, mut drafts) = (thread(), Drafts::default());
+    let key = drafts.missing(shown).unwrap();
+    let writes = |drafts: &mut Drafts, text: &str| {
+        let written = drafts.of(shown);
+        written.text = text.into();
+        written.typed(0.0);
+    };
+    writes(&mut drafts, "One");
+    drafts.known_here.last.reads.store(true, Relaxed);
+    drafts.again();
+    writes(&mut drafts, "");
+    assert!(drafts.is_whole().is_empty(), "the disk is still being read");
+    let asked: Vec<_> = drafts.knew(vec![record(&key, 5, "Two")]).into_iter().map(|key| key.id).collect();
+    assert_eq!(asked, [key.id]);
+}
+
+/// The window goes and comes back while the disk is being read, and another device writes there as the core answers.
+#[test]
+fn what_another_device_wrote_after_an_answer_is_not_lost_with_what_was_before() {
+    let (shown, mut drafts) = (thread(), slow());
+    let key = drafts.missing(shown).unwrap();
+    drafts.of(shown).text = "One".into();
+    drafts.of(shown).typed(0.0);
+    let (letter, _) = drafts.due(f64::MAX).0.remove(0);
+    let at = |revision, text| Record { updated_at: Time(revision as i64), ..record(&key, revision, text) };
+    drafts.hear(at(2, "Two"));
+    drafts.kept(letter, Ok(PutAnswer { accepted: true, record: at(1, "One") }));
+    drafts.knew(Vec::new());
+    assert_eq!(drafts.of(shown).text, "Two");
+}
+
 /// The core came back from a copy of a moment before: it counts up from there, and the box here has what was lost.
 #[test]
 fn what_a_core_lost_of_a_box_stays_with_what_was_written_there_since() {

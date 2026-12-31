@@ -543,7 +543,7 @@ impl Drafts {
         // Another device may have had it begin elsewhere meanwhile.
         let shown = self.moved(shown).unwrap_or(shown);
         if let Ok(answer) = &answer {
-            self.drops_held(&answer.record.key);
+            self.outdates_held(&answer.record);
         }
         let link = self.links;
         let written = self.of(shown);
