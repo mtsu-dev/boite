@@ -183,7 +183,11 @@ impl Old {
         // Whether a child is over is only known with its turns and its letters.
         team::sweep(self.app);
         let whole = self.whole()?;
-        self.app.write(|tx| tx.put_document(DONE, &whole))?;
+        self.app.write(|tx| {
+            // What was spent comes with no conversation.
+            self.lacks_some(tx)?;
+            tx.put_document(DONE, &whole)
+        })?;
         log!(Info, "import: the words of {} conversations in the trash come now", coming.asleep());
         Ok(brought)
     }

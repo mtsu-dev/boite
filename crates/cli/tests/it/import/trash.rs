@@ -200,6 +200,20 @@ async fn what_nobody_reads_any_more_of_one_in_the_trash_never_comes() {
     core.stop().await;
 }
 
+/// What was spent comes behind the last conversation, and what is damaged of it counts with the rest.
+#[tokio::test]
+async fn what_could_not_be_read_is_counted_to_the_end() {
+    let folder = Folder::new();
+    let before = Before::in_place(&folder);
+    four(&before);
+    before.db.execute("INSERT INTO removed_turn_usage VALUES (1, 'echo', NULL, 'torn', 0)", []).unwrap();
+    before.left();
+    let core = Core::start(&folder).await;
+    all_here(&folder).await;
+    assert_eq!(mark(&folder, "unread"), 1);
+    core.stop().await;
+}
+
 /// The next one starts over with the one that was coming in, and has all others too.
 #[tokio::test]
 async fn a_core_that_ends_while_words_come_in_loses_none() {

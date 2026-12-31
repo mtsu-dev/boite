@@ -13,7 +13,7 @@ use crate::{
 use api::{ThreadId, announcements::Announcement};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     mem,
     sync::mpsc,
     time::{Duration, Instant},
@@ -47,8 +47,8 @@ struct Now {
     listed: Vec<ThreadId>,
     /// Those whose words are being written. One can have another come first.
     under_way: Vec<ThreadId>,
-    /// These could not come in. They are tried again after the next rest, or when somebody asks.
-    failed: HashSet<ThreadId>,
+    /// These could not come in, and since when. They are tried again a rest later, or when somebody asks.
+    failed: HashMap<ThreadId, Instant>,
     /// One more is on the list since the last rest.
     has_more: bool,
     /// Why it last stopped.
@@ -196,7 +196,7 @@ impl Coming {
         self.wanted().or_else(|| self.asked(|now| &mut now.listed)).map(|id| (id, true)).or_else(|| {
             let Now { left, order, awaited, failed, .. } = &mut *self.now.lock();
             order.retain(|id| left.contains(id));
-            let next = order.iter().rposition(|id| (all || awaited.contains(id)) && !failed.contains(id))?;
+            let next = order.iter().rposition(|id| (all || awaited.contains(id)) && !failed.contains_key(id))?;
             Some((order.remove(next), false))
         })
     }
@@ -210,7 +210,7 @@ impl Coming {
     /// One in the trash that nobody asked for.
     pub(super) fn sleeper(&self) -> Option<ThreadId> {
         let now = self.now.lock();
-        now.asleep.iter().find(|id| !now.under_way.contains(id) && !now.failed.contains(id)).copied()
+        now.asleep.iter().find(|id| !now.under_way.contains(id) && !now.failed.contains_key(id)).copied()
     }
 
     /// The conversations on the list that are still to come.
@@ -218,7 +218,7 @@ impl Coming {
         self.now.lock().left.iter().copied().collect()
     }
 
-    /// How many could not come in since the last rest that went to its end.
+    /// How many could not come in, and are not to be tried again yet.
     pub(super) fn failed(&self) -> usize {
         self.now.lock().failed.len()
     }
@@ -229,7 +229,7 @@ impl Coming {
         let Now { under_way, order, wanted, listed, held, failed, .. } = &mut *now;
         [under_way, order, wanted, listed].into_iter().for_each(|ids| ids.retain(|one| *one != id));
         order.insert(0, id);
-        failed.insert(id);
+        failed.insert(id, Instant::now());
         let (told, others) = mem::take(held).into_iter().partition::<Vec<_>, _>(|(ids, _)| ids.contains(&id));
         *held = others;
         drop(now);
@@ -324,15 +324,14 @@ impl Coming {
         self.ring(now, true);
     }
 
-    /// Waits until somebody asks for one, until one more is on the list, or for `pause`.
+    /// Waits until somebody asks for one, until one more is on the list, or for `pause`. Those that failed that long ago
+    /// are tried again, however often it was cut short.
     pub(super) fn rest(&self, pause: Duration) {
         let mut now = self.now.lock();
-        let until = Instant::now() + pause;
-        while !now.is_asked() && !now.has_more {
-            if self.bell.wait_until(&mut now, until).timed_out() {
-                now.failed.clear();
-                break;
-            }
+        let until = now.failed.values().min().copied().unwrap_or_else(Instant::now) + pause;
+        while !now.is_asked() && !now.has_more && !self.bell.wait_until(&mut now, until).timed_out() {}
+        if until <= Instant::now() {
+            now.failed.clear();
         }
         now.has_more = false;
     }
@@ -453,6 +452,15 @@ mod tests {
         coming.rest(Duration::ZERO);
         assert_eq!((coming.next(true), coming.sleeper()), (Some((fails, false)), Some(asleep)), "or after a rest");
         assert!(coming.begin(fails), "nobody is at it any more");
+        coming.fails(fails, "a reason");
+        let (began, pause) = (Instant::now(), Duration::from_millis(50));
+        while coming.failed() > 0 {
+            coming.once_here(vec![asleep], false, |_| {});
+            coming.rest(pause);
+            assert_eq!(coming.next(true), Some((asleep, true)));
+            assert!(began.elapsed() < Duration::from_secs(20), "it waits for as long as somebody asks for others");
+        }
+        assert!(began.elapsed() >= pause, "it is tried again too soon");
     }
 
     fn id(number: u8) -> ThreadId {

@@ -17,8 +17,8 @@ impl Old {
         let Some(since) = came.filter(|came| *came >= WORDS && *came < there.updated_at && here.is_some()) else {
             return Ok(());
         };
-        let said = self.all_said(id, Some(since), &[])?;
         let mut turns = self.turns(there)?;
+        let said = self.all_said(id, Some(since), &turns)?;
         turns.retain(|turn| turn.queued_at > since);
         // Its agent ended with that Boite, and what was said here is news to it: a person says whether it goes on.
         for turn in turns.iter_mut().filter(|turn| turn.finished_at.is_none()) {

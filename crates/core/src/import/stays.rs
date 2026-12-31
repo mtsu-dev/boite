@@ -52,7 +52,7 @@ impl Old {
         Ok(())
     }
 
-    /// Notes with a conversation that came in how much could not be read since the one before.
+    /// Notes how much could not be read since the last time, with a conversation that came in or at the end of all.
     pub(super) fn lacks_some(&self, tx: &mut Tx) -> Result<()> {
         let unread = self.unread.get();
         let more = unread - self.noted.replace(unread);
