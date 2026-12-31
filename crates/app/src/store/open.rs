@@ -27,7 +27,7 @@ use std::{
 pub struct Conversation {
     pub thread: ThreadId,
     pub messages: Vec<Message>,
-    /// It is as this device kept it: the machine has yet to say what it is.
+    /// It is as this device kept it, or as it was before the line was cut: the machine has yet to say what it is now.
     pub stood: bool,
     /// Where the page before these ends.
     pub before: Option<MessageId>,
@@ -171,6 +171,7 @@ impl Conversation {
         Self {
             thread,
             messages,
+            stood: false,
             before: None,
             prompts: None,
             turns,

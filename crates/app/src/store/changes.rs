@@ -86,7 +86,10 @@ impl Store {
             Change::Steps(turns) => return self.did(turns),
             Change::Stepped(stepped) => return self.step(stepped),
 
-            Change::Lost => self.connected = false,
+            Change::Lost => {
+                self.connected = false;
+                self.open.iter_mut().for_each(|open| open.stood = true);
+            }
             Change::Away(away) => {
                 if away == Away::Refused {
                     self.unstand();

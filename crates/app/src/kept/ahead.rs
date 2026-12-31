@@ -56,6 +56,8 @@ pub struct Ahead {
     failed: BTreeMap<(ThreadId, i64), u8>,
     /// Something came since the index was written down.
     has_new: bool,
+    /// What is there was looked at since the window opened.
+    is_swept: bool,
 }
 
 /// What becomes of the one whose turn it is.
@@ -104,7 +106,10 @@ impl Ahead {
 
     /// Nothing of this one is kept any more.
     pub fn lost(&mut self, thread: ThreadId) {
-        self.has_new |= self.index.as_mut().is_some_and(|index| index.remove(&thread).is_some());
+        if self.index.as_mut().is_some_and(|index| index.remove(&thread).is_some()) {
+            // The disk is to say so soon: it may come back as it was.
+            (self.has_new, self.due) = (true, None);
+        }
     }
 
     /// The next one to ask for. One where an agent is at work changes all the time: it waits for its end.
@@ -127,19 +132,23 @@ async fn read(folder: &Path) -> Index {
     read.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
+async fn write(folder: &Path, index: &Index) {
+    if let Ok(text) = serde_json::to_vec(index) {
+        // Without it all of them are asked for again, and nothing else.
+        let _ = vault::write(&folder.join(FOLDER).join(FILE), text).await;
+    }
+}
+
 /// Lets go of the conversations that are no more to be there, and writes down what the others are.
-async fn settle(folder: PathBuf, stays: BTreeSet<ThreadId>, index: Index) {
-    let folder = folder.join(FOLDER);
+async fn settle(home: PathBuf, stays: BTreeSet<ThreadId>, index: Index) {
+    let folder = home.join(FOLDER);
     for name in vault::names(&folder).await {
         let thread = name.split('.').next().and_then(|name| name.parse::<ThreadId>().ok());
         if thread.is_some_and(|thread| !stays.contains(&thread)) {
             vault::forget(&folder.join(name));
         }
     }
-    if let Ok(text) = serde_json::to_vec(&index) {
-        // Without it all of them are asked for again, and nothing else.
-        let _ = vault::write(&folder.join(FILE), text).await;
-    }
+    write(&home, &index).await;
 }
 
 /// Writes one down, without what is only so while the machine is there. Says whether that is done with.
@@ -188,9 +197,14 @@ impl Store {
             // The phone may have gone to another machine meanwhile.
             Step::Came(thread, ..) if self.thread(thread).is_none() => {}
             Step::Came(thread, at, snapshot) => {
-                let folder = folder.to_owned();
+                let (folder, mut index) = (folder.to_owned(), self.ahead.index.clone().unwrap_or_default());
                 return link.later(move || async move {
                     let is_kept = keep(&folder, thread, &snapshot).await;
+                    if is_kept {
+                        // The phone may end the application long before the last one of them.
+                        index.insert(thread, at);
+                        write(&folder, &index).await;
+                    }
                     Change::Ahead(Came::Kept(thread, at, is_kept)).into()
                 });
             }
@@ -200,7 +214,7 @@ impl Store {
             self.ahead.due = Some(now + EVERY);
             self.ahead.failed.retain(|_, tries| *tries == REFUSED);
             let stays: BTreeSet<_> = last(self).into_iter().take(STAY).map(|thread| thread.id).collect();
-            let has_new = std::mem::take(&mut self.ahead.has_new);
+            let has_new = std::mem::take(&mut self.ahead.has_new) || !std::mem::replace(&mut self.ahead.is_swept, true);
             // One that was deleted while this phone was away is said by nobody.
             let has_old = |index: &Index| index.keys().any(|thread| !stays.contains(thread));
             if let Some(index) = self.ahead.index.as_mut().filter(|index| has_new || has_old(index)) {

@@ -69,11 +69,14 @@ fn joined(opened: Snapshot, mut came: Snapshot) -> Snapshot {
     let first = came.shown.messages.first().and_then(id);
     // Without the first of these there, something is missing between the two.
     if let Some(at) = first.and_then(|first| opened.shown.messages.iter().position(|one| id(one) == Some(first))) {
-        came.shown.messages.splice(..0, opened.shown.messages.into_iter().take(at));
+        let older: Vec<_> = opened.shown.messages.into_iter().take(at).collect();
+        let of: Vec<_> = older.iter().filter_map(|one| Some(one.read().ok()?.head.turn_id)).collect();
+        came.shown.messages.splice(..0, older);
         came.shown.messages_before = opened.shown.messages_before;
         let turns = &mut came.shown.turns;
-        let before: Vec<_> =
-            opened.shown.turns.into_iter().filter(|one| turns.iter().all(|turn| turn.id != one.id)).collect();
+        // One that is of none of these was taken back since.
+        let is_before = |one: &api::turns::Turn| of.contains(&one.id) && turns.iter().all(|turn| turn.id != one.id);
+        let before: Vec<_> = opened.shown.turns.into_iter().filter(is_before).collect();
         turns.splice(..0, before);
     }
     came
