@@ -222,13 +222,9 @@ impl App {
             News::Elsewhere(thread) => self.found_here(thread),
             News::Stood(open) => self.stood_open(ctx, open),
             // A phone went to another machine while that was being read: it stays there for the one before.
+            // That of this one is on its way.
             News::Held(file, ..)
-                if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) =>
-            {
-                if self.composer.drafts.recalls() {
-                    self.composer.knew(&self.link, Vec::new());
-                }
-            }
+                if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
             News::Held(_, held, known) => {
                 // A machine that let go of this device has it show nothing of what was there. One that another refused
                 // meanwhile is as it was.
