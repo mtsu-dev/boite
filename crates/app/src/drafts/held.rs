@@ -606,6 +606,7 @@ impl Drafts {
     pub fn writes_again(&mut self) {
         let mark = &mut self.kept_here;
         mark.of = if mark.times > mark.file.done.load(Relaxed) { 1 } else { mark.of.min(1) };
+        self.knows_again();
     }
 
     /// Puts there what the page before this one held. Gives the files that are to be read again.

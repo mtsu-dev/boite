@@ -826,9 +826,59 @@ fn what_the_core_has_shows_in_a_window_that_opens_without_it() {
     wait(late.write(&file)).unwrap();
     drafts.hear(record(&key, 6, "Another"));
     let last = drafts.knows(f64::MAX).unwrap();
-    drafts.knows_no_more();
+    let gone = drafts.knows_no_more();
     wait(last.write(&file)).unwrap();
     assert!(!file.exists(), "one came after the last, and one after the machine let go of this device");
+    fs::write(&file, "[]").unwrap();
+    wait(gone.write(&file)).unwrap();
+    assert!(!file.exists(), "one was being written as it let go");
+}
+
+/// The window went while the disk had yet to take what was given to it a moment before.
+#[test]
+fn what_the_core_has_is_written_again_when_the_window_goes_before_the_disk_has_it() {
+    let (folder, shown) = (Folder::new(), thread());
+    let mut drafts = folder.next();
+    drafts.hear(record(&key(shown).unwrap(), 1, "Look"));
+    drafts.is_whole();
+    let first = drafts.knows(f64::MAX).unwrap();
+    drafts.writes_again();
+    let last = drafts.knows(f64::MAX).unwrap();
+    wait(first.write(&folder.0.join(KNOWN))).unwrap();
+    wait(last.write(&folder.0.join(KNOWN))).unwrap();
+    drafts.writes_again();
+    assert!(drafts.knows(f64::MAX).is_err(), "the disk has it");
+}
+
+/// The box of a project has one name for ever: the core let go of it, and somebody wrote there again.
+#[test]
+fn a_box_that_begins_again_takes_the_place_of_the_one_before() {
+    let shown = Shown::draft_of(Some(ProjectId::new()));
+    let anew = |text| {
+        let mut drafts = Drafts::default();
+        let key = drafts.missing(shown).unwrap();
+        drafts.knew(vec![record(&key, 5, "Sent since")]);
+        if text != "" {
+            writes(&mut drafts, shown, text, 0.0);
+        }
+        drafts.hear(Record { updated_at: Time(1 << 40), ..record(&key, 1, "Another") });
+        drafts.of(shown).text.clone()
+    };
+    assert_eq!(anew(""), "Another");
+    let both = anew("Mine");
+    assert!(both.contains("Another") && both.contains("Mine"), "{both}");
+}
+
+/// The core lost what it had, too soon to have let go of it: this window has the last copy.
+#[test]
+fn a_draft_that_the_core_lost_is_given_back() {
+    let shown = Shown::draft_of(Some(ProjectId::new()));
+    let mut drafts = Drafts::default();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(Record { updated_at: Time::now(), ..record(&key, 5, "Half a sentence") });
+    drafts.hear(Record { value: None, ..record(&key, 0, "") });
+    let written = drafts.of(shown);
+    assert_eq!((&*written.text, written.due), ("Half a sentence", Some(0.0)));
 }
 
 /// It was sent from another device while this one was off, or its conversation was erased, and the core let go of it.

@@ -28,7 +28,7 @@ pub use written::{Written, failure};
 
 use crate::{app::Shown, commands, files::File, kept::Carried, link, store::Conversation};
 use api::{
-    MessageId, Problem, ProjectId, ThreadId, code,
+    MessageId, Problem, ProjectId, ThreadId, Time, code,
     composer::{Key, PutAnswer, PutParams, Queued, Record, Section},
 };
 use aside::Aside;
@@ -39,6 +39,9 @@ use std::{
     path::Path,
 };
 use written::Sent;
+
+/// How long the core knows of a draft that was sent or deleted, in milliseconds.
+const STAYS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// A conversation that is not sent yet, besides the first one of each project. It is the same one wherever it begins,
 /// which another device may change.
@@ -438,6 +441,13 @@ impl Drafts {
         self.boxes.values().any(|written| written.asked && is_soon(written))
     }
 
+    /// The conversation of this box was erased for good. What the core never heard of stays.
+    pub fn erased(&mut self, shown: Shown) {
+        if self.boxes.get(&shown).is_some_and(Written::is_all_heard) {
+            self.forget(shown);
+        }
+    }
+
     /// A record as the core has it now.
     pub fn hear(&mut self, record: Record) {
         if let Some((from, thread)) = self.begins(&record) {
@@ -449,8 +459,18 @@ impl Drafts {
             let written = self.of(shown);
             written.told = link;
             let is_recalled = std::mem::take(&mut written.recalled);
-            if record.revision == 0 && written.base.as_ref().is_some_and(|base| base.revision > 0) {
-                if (record.key.section == Section::Drafts || is_recalled) && written.is_all_heard() {
+            let is_over = written.base.as_ref().and_then(|base| {
+                if record.revision > 0 {
+                    // It let go of that box, and there is another one since.
+                    let is_later = record.revision <= base.revision && record.updated_at > base.updated_at;
+                    return is_later.then_some(true);
+                }
+                let is_old = Time::now().0 - base.updated_at.0 >= STAYS;
+                let is_over = if record.key.section == Section::Drafts { is_old } else { is_recalled };
+                (base.revision > 0).then_some(is_over)
+            });
+            if let Some(is_over) = is_over {
+                if is_over && written.is_all_heard() {
                     // It was sent or deleted long ago, or its conversation was erased, and nobody wrote there since.
                     *written = Written { asked: true, told: link, ..Written::default() };
                 } else {

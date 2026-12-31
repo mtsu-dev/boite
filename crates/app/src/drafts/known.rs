@@ -35,6 +35,8 @@ pub(super) struct Mark {
 #[derive(Default)]
 struct Last {
     nth: AtomicU64,
+    /// The last one that is on the disk.
+    done: AtomicU64,
     writes: Mutex<()>,
 }
 
@@ -53,9 +55,12 @@ impl Known {
             return Ok(());
         }
         if self.all.is_empty() {
-            return vault::remove(file).await;
+            vault::remove(file).await?;
+        } else {
+            vault::write(file, serde_json::to_vec(&self.all)?).await?;
         }
-        vault::write(file, serde_json::to_vec(&self.all)?).await
+        self.last.done.store(self.nth, Relaxed);
+        Ok(())
     }
 }
 
@@ -110,10 +115,19 @@ impl Drafts {
         Ok(Known { nth: last.nth.fetch_add(1, Relaxed) + 1, last, all: self.all_known().cloned().collect() })
     }
 
-    /// Nothing of it is written down from now on: that machine let go of this device, or this device of it.
-    pub fn knows_no_more(&mut self) {
-        self.known_here.last.nth.fetch_add(1, Relaxed);
-        self.known_here = Mark::default();
+    /// Nothing of it is written down from now on: that machine let go of this device, or this device of it. Gives what
+    /// takes the file away, for one that was being written.
+    pub fn knows_no_more(&mut self) -> Known {
+        let last = std::mem::take(&mut self.known_here).last;
+        Known { nth: last.nth.fetch_add(1, Relaxed) + 1, last, all: Vec::new() }
+    }
+
+    /// The window goes, and what is being written may go with it.
+    pub(super) fn knows_again(&mut self) {
+        let last = &self.known_here.last;
+        if last.done.load(Relaxed) != last.nth.load(Relaxed) {
+            self.known_here.of = None;
+        }
     }
 
     /// Puts there what the core had the last time, before it answers: from then on it is as if this window had heard it.
@@ -142,7 +156,7 @@ impl Drafts {
         let left = |written: &&mut Written| !written.asked && written.told != link && written.known().is_some();
         let left = self.boxes.values_mut().filter(left);
         left.filter_map(|written| {
-            written.asked = true;
+            (written.asked, written.recalled) = (true, true);
             Some(written.base.as_ref()?.key.clone())
         })
         .collect()

@@ -4,6 +4,7 @@
 use super::{App, HOME, Order, Shown, keeping, regions::Region, standing, telling};
 use crate::{
     desk::{away::Away, update::Updater},
+    drafts::KNOWN,
     export::{self, Export, To},
     facts::Fact,
     kept::talks,
@@ -53,7 +54,14 @@ impl App {
                     self.grouped(&None);
                 }
                 if matches!(change, Change::Away(Away::Refused)) {
-                    self.composer.drafts.knows_no_more();
+                    let gone = self.composer.drafts.knows_no_more();
+                    let file = standing::unsent(&self.folder, (self.hub.seat, &self.store.core));
+                    if let Some(file) = file.filter(|_| vault::TALKS) {
+                        self.link.later(move || async move {
+                            let _ = gone.write(&file.with_file_name(KNOWN)).await;
+                            News::Inside
+                        });
+                    }
                 }
                 self.store.apply(change);
                 if keeping::is_on(&self.store) != keeps {
@@ -197,6 +205,7 @@ impl App {
                 // One that was deleted or left with its project can come back, and so does what was typed there.
                 if for_good {
                     self.store.typed.forget(thread);
+                    self.composer.drafts.erased(Shown::Thread(thread));
                 }
                 self.store.apply(Change::ThreadGone(thread));
                 if let Some(folder) = self.front().filter(|_| vault::TALKS) {

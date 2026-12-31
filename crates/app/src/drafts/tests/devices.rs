@@ -587,8 +587,10 @@ impl World {
                 "takes back what waits"
             }
             39 => {
-                // The box of one that is alone, and knows all that the core has of it.
-                let knows = written.base.as_ref().is_some_and(|base| base.revision == self.cores[on].record.revision);
+                // The box of one that is alone, and heard all that the core has of it. What a window only read from its disk is let
+                // go of with the core: its conversation may be erased.
+                let is_same = |base: &Record| base.revision == self.cores[on].record.revision;
+                let knows = !written.recalled && written.base.as_ref().is_some_and(is_same);
                 if self.devices.len() == 1 && knows && self.devices[at].held.is_empty() {
                     let core = &mut self.cores[on];
                     let updated_at = Time(core.record.updated_at.0 + 1);

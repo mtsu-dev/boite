@@ -98,7 +98,7 @@ pub struct Written {
     pub(super) asked: bool,
     /// Which connection the core last said on what it has of this one.
     pub(super) told: u64,
-    /// What the core has of it is what the window before this one heard.
+    /// What the core has of it is what the window before this one heard, or what this one heard before it was away.
     pub(super) recalled: bool,
     /// When something was first written here, for a draft: the list has the newest first.
     pub(super) since: i64,
