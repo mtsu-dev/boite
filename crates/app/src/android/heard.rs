@@ -268,6 +268,12 @@ impl Heard {
                 role if is_field(role) => heard.fields.push(*id),
                 // The page is what is asked to move.
                 Role::ScrollBar => node.set_hidden(),
+                // What a finger pulls and nobody presses, as the grip of a sheet, says nothing to a reader.
+                Role::Unknown
+                    if node.label().is_none() && node.children().is_empty() && !node.supports_action(Action::Click) =>
+                {
+                    node.set_hidden();
+                }
                 Role::GenericContainer => {
                     if let Some(page) = page(*id, node, &known, &last) {
                         heard.pages.insert(*id, page);
@@ -665,7 +671,10 @@ mod tests {
                         let button = ui.button("Opens");
                         (0..40).for_each(|line| drop(ui.button(format!("line {line}"))));
                         let popup = Popup::from_response(&button).open(is_open).at_position(pos2(0.0, 400.0));
-                        popup.show(|ui| (0..3).for_each(|one| drop(ui.button(format!("in {one}")))));
+                        popup.show(|ui| {
+                            ui.allocate_response(vec2(40.0, 9.0), Sense::drag());
+                            (0..3).for_each(|one| drop(ui.button(format!("in {one}"))));
+                        });
                     });
                 });
                 if is_open {
@@ -699,6 +708,9 @@ mod tests {
         }
         assert_eq!(finds(&update, root, at.center()).as_deref(), Some(UNDER.1));
         assert_eq!(heard.shows(line), None, "it is behind");
+        let mut unnamed =
+            update.nodes.iter().filter(|(_, node)| node.role() == Role::Unknown && node.label().is_none());
+        assert!(unnamed.all(|(_, node)| node.is_hidden() || !node.children().is_empty()), "a grip is read");
         let (update, heard) = frame(false);
         assert!(named(&update, "line 2").is_some() && heard.shows(line).is_some(), "it is back");
     }
