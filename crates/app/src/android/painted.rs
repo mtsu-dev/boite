@@ -285,16 +285,19 @@ impl Heard {
             let seen = all.intersect(*clip);
             // What is out of sight is there if its page can bring it. Anything else that hides it has folded it away.
             let is_its = |id: &NodeId| known.get(id).is_some_and(|one| one.layer_id == *layer);
-            // egui cuts what is in a page only in the ways that it goes.
+            // Past an end of its page it comes as the page goes. Past another, as that of a head that stays over the lines
+            // of its file, it is hidden for now.
             let is_cut = |page: &Page| {
                 let [across, down] = page.goes;
-                let is_by = |is: bool, one: Rangef, page: Rangef| match is {
-                    true => (one.min - page.min).abs().max((one.max - page.max).abs()) <= MARGIN,
-                    false => page.contains(one.center()),
+                let is_end = |one: f32, page: f32| (one - page).abs() <= MARGIN;
+                let is_by = |goes: bool, text: Rangef, clip: Rangef, page: Rangef| {
+                    let is_before = text.max <= clip.min && !is_end(clip.min, page.min);
+                    let is_after = text.min >= clip.max && !is_end(clip.max, page.max);
+                    page.contains(clip.center()) && !(goes && (is_before || is_after))
                 };
                 clip.is_positive()
-                    && is_by(across, clip.x_range(), page.seen.x_range())
-                    && is_by(down, clip.y_range(), page.seen.y_range())
+                    && is_by(across, all.x_range(), clip.x_range(), page.seen.x_range())
+                    && is_by(down, all.y_range(), clip.y_range(), page.seen.y_range())
             };
             let is_behind = |id: &NodeId| self.over(*id).any(|id| behind.contains(&id));
             let is_one = |(id, page): &(&NodeId, &Page)| is_its(id) && is_cut(page) && !is_behind(id);
@@ -441,9 +444,13 @@ mod tests {
                     ui.input_mut(|input| input.events.extend(events));
                 }
                 let page = ScrollArea::vertical().auto_shrink(false).animated(false).show(ui, |ui| {
+                    // A head stays over the first of them.
+                    let head = ui.clip_rect().min.y + 40.0;
+                    let mut under = ui.new_child(egui::UiBuilder::new());
+                    under.shrink_clip_rect(ui.clip_rect().with_min_y(head));
                     for nth in 0..40 {
                         let (_, line) = ui.allocate_space(vec2(300.0, 40.0));
-                        writes(ui, line.min.into(), &format!("line {}", ["a", "b"][nth % 2].repeat(nth + 1)));
+                        writes(&under, line.min.into(), &format!("line {}", ["a", "b"][nth % 2].repeat(nth + 1)));
                     }
                     let folded = ui.painter().with_clip_rect(Rect::from_min_size(ui.min_rect().min, vec2(300.0, 0.0)));
                     folded.text(ui.min_rect().min, egui::Align2::LEFT_TOP, "folded", FontId::default(), Color32::WHITE);
@@ -454,7 +461,7 @@ mod tests {
         let _ = frame(Vec::new());
         let (update, heard) = frame(std::mem::take(&mut events));
         let all = read(&update);
-        assert!(!all.iter().any(|one| one.contains("folded")), "{all:?}");
+        assert!(!all.iter().any(|one| one.contains("folded") || one == "line a"), "{all:?}");
         let last = format!("line {}", "b".repeat(40));
         let far = update.nodes.iter().find(|(_, node)| node.value() == Some(&last)).expect("it is not there").0;
         assert!(heard.shows(far).is_none());

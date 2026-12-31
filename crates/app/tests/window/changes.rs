@@ -25,7 +25,7 @@ impl Core {
 
 impl Window<'_> {
     fn chooses(&mut self, way: &str) {
-        self.click("View");
+        self.press("View: ");
         let choice = |window: &egui_kittest::Harness<app::App>| {
             window.query_by_role_and_label(Role::CheckBox, way).map(|choice| choice.rect())
         };
