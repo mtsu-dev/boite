@@ -218,7 +218,7 @@ fn tools(ui: &mut Ui, set: &Setter, shape: &Shape) {
         let name = set.line(&*tool.name, Theme::text(Face::Mono, TEXT_META, theme.foreground), f32::INFINITY);
         let middle = place.center().y - name.size().y / 2.0;
         let bar = Rect::from_min_max(
-            pos2(place.right() - 190.0, place.center().y - 2.5),
+            pos2(place.right() - 70.0 - (place.width() * 0.3).min(120.0), place.center().y - 2.5),
             pos2(place.right() - 70.0, place.center().y + 2.5),
         );
         let text = Rect::from_min_max(pos2(place.left(), middle), pos2(bar.left() - 12.0, place.bottom()));

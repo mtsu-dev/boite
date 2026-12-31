@@ -150,6 +150,7 @@ fn a_person_changes_a_file_that_somebody_else_writes_too() {
     window.click("Save");
     window.see("Nothing was saved.");
     assert!(says("coffee\n"));
+    window.fits(&["Save mine", "Take the new one"]);
     window.click("Take the new one");
     window.until("the new one", |window| text_of(window).as_deref() == Some("coffee\n"));
     window.gone("Unsaved changes");

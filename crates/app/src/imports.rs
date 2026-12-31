@@ -7,7 +7,7 @@ use crate::{
     experiments::{Experiment, Experiments},
     folders::{end, room, whole},
     menu,
-    sheet::{Look, Setter, meta, press},
+    sheet::{Look, Setter, press},
     store::{News, Store},
     texts::{ACCOUNTS, CLOSE, Text},
     theme::{Face, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
@@ -217,10 +217,13 @@ impl Row<'_> {
             None => words.ago(one.updated_at),
         };
         let account = if is_many { words.fill(ACCOUNTS, accounts.len()) } else { label(accounts[0]) };
-        let agent = self.is_mixed.then(|| view.store.agent(&one.provider_id).to_string());
+        // The title comes first in a dialog that is narrow.
+        let is_narrow = place.width() < 420.0;
+        let agent = (self.is_mixed && !is_narrow).then(|| view.store.agent(&one.provider_id).to_string());
+        let most = if is_narrow { place.width() * 0.3 } else { f32::INFINITY };
         let mut right = place.right() - PAD;
         for text in [Some(hint), Some(account), agent].into_iter().flatten() {
-            let text = meta(set, text, theme.muted);
+            let text = set.line(text, Theme::text(Face::Text, TEXT_META, theme.muted), most);
             right -= text.size().x;
             ui.painter().galley(pos2(right, place.center().y - text.size().y / 2.0), text, theme.muted);
             right -= PAD;

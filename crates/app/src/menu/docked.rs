@@ -2,7 +2,7 @@
 //! closed. Elsewhere it stays by what was pressed.
 
 use crate::{
-    motion::{SLIDE, takes},
+    motion::{Comes, SLIDE, comes, takes},
     phone,
     theme::{Theme, raised},
 };
@@ -86,6 +86,8 @@ fn grip(ui: &mut Ui, head: Rect) {
 /// The page under it takes no finger.
 fn waits(ctx: &Context, id: Id, room: Rect, share: f32) {
     let under = Area::new(id.with("under")).order(Order::Foreground).fixed_pos(room.min);
+    // It darkens with the way that the menu went.
+    comes(ctx, id.with("under"), Comes::AtOnce);
     under.show(ctx, |ui| {
         ui.allocate_rect(room, Sense::click_and_drag());
         ui.painter().rect_filled(room, 0, Theme::of(ctx).scrim().gamma_multiply(share));

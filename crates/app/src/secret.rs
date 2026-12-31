@@ -17,7 +17,7 @@ use crate::{
     lit, menu,
     sheet::{Look, meta},
     store::{News, Store},
-    texts::{DECLINE, FOLD_QUESTION, NEXT_QUESTION, OPEN, PREVIOUS_QUESTION, Text, UNFOLD_QUESTION},
+    texts::{DECLINE, FOLD_QUESTION, NEXT_QUESTION, OPEN, PREVIOUS_QUESTION, SEND, Text, UNFOLD_QUESTION},
     theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
     tip,
 };
@@ -315,8 +315,12 @@ impl Card {
         let middle = place.top() + 21.0;
         let mark = set.icon(icon::KEY, 16.0, theme.live);
         ui.painter().galley(pos2(place.left() + PAD, middle - mark.size().y / 2.0), mark, theme.live);
+        let said = words.fill(PLACE, at + 1).replace("{all}", &all.len().to_string());
+        let said = meta(set, said, theme.muted);
+        let ways = if all.len() < 2 { 44.0 } else { said.size().x + 114.0 };
         let name = Theme::text(Face::Mono, TEXT_BODY, theme.foreground);
-        let name = set.line(&all[at].name, name, place.width() - 366.0);
+        // The sign beside it has its room too.
+        let name = set.line(&all[at].name, name, (place.width() - PAD - 53.0 - ways).max(40.0));
         let from = pos2(place.left() + PAD + 25.0, middle);
         let right = from.x + name.size().x;
         ui.painter().galley(from - vec2(0.0, name.size().y / 2.0), name, theme.foreground);
@@ -335,8 +339,6 @@ impl Card {
             return;
         }
         end.x -= 36.0;
-        let said = words.fill(PLACE, at + 1).replace("{all}", &all.len().to_string());
-        let said = meta(set, said, theme.muted);
         let ways =
             [(icon::CHEVRON_RIGHT, NEXT_QUESTION, at + 1), (icon::CHEVRON_LEFT, PREVIOUS_QUESTION, at + all.len() - 1)];
         for (nth, (sign, name, to)) in ways.into_iter().enumerate() {
@@ -372,7 +374,9 @@ impl Card {
             late::hides(ui.ctx(), id, true);
         }
         let entered = held && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-        let send = words.say(lasts::send(self.lifetime));
+        // How long the key is lent is chosen right under.
+        let whole = words.say(lasts::send(self.lifetime));
+        let send = if room.width() < 400.0 { words.say(SEND) } else { whole };
         let (place, button_place) = room.split_left_right_at_x(room.right() - button_wide(set, send) - 8.0);
         let edge = if held { theme.composer_focus } else { theme.edge };
         ui.painter().rect(place, RADIUS_MD, theme.card, Theme::hairline(edge), StrokeKind::Inside);
@@ -400,7 +404,11 @@ impl Card {
         let ready = !self.sent && view.store.connected && (1..=LARGEST).contains(&self.value.len());
         let rest = UiBuilder::new().max_rect(button_place).id_salt("send");
         let pressed = ui.scope_builder(if ready { rest } else { rest.disabled() }, |ui| {
-            button(ui, set, button_place.with_min_x(button_place.left() + 8.0), ("secret", send), Look::Primary)
+            let place = button_place.with_min_x(button_place.left() + 8.0);
+            let pressed = button(ui, set, place, ("secret", send), Look::Primary);
+            let id = ui.scope_id().with(("button", "secret", send));
+            ui.ctx().accesskit_node_builder(id, |node| node.set_label(whole));
+            pressed
         });
         if ready && (pressed.inner || entered) {
             orders.push(answer(asked, false));

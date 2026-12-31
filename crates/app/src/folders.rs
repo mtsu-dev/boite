@@ -162,20 +162,31 @@ pub fn room(ctx: &Context) -> Vec2 {
 /// scrolls.
 pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T) -> ModalResponse<T> {
     let tall = room(ui.ctx()).y;
-    Modal::new(id).frame(frame).show(ui.ctx(), |ui| {
-        let page = ScrollArea::vertical().max_height(tall).min_scrolled_height(tall);
+    let modal = Modal::new(id).frame(frame);
+    let is_new = !ui.memory(|memory| memory.areas().visible_last_frame(&modal.area.layer()));
+    modal.show(ui.ctx(), |ui| {
+        let mut page = ScrollArea::vertical().max_height(tall).min_scrolled_height(tall);
+        if is_new {
+            page = page.vertical_scroll_offset(0.0);
+        }
         let shown = page.show(ui, |ui| {
             let inner = inside(ui);
-            follow(ui, id.with("written"), tall);
+            follow(ui, id.with("written"), is_new, tall);
             inner
         });
         shown.inner
     })
 }
 
-/// Brings what has the keyboard in view, once, as it takes it or as the room changes: the keyboard of a phone takes half
-/// of it.
-fn follow(ui: &Ui, id: Id, tall: f32) {
+/// Brings what has the keyboard in view, once, as it takes it, as the dialog comes or as the room changes: the keyboard
+/// of a phone takes half of it.
+fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
+    if is_new {
+        ui.data_mut(|data| data.remove::<(Id, u32)>(id));
+    }
+    if ui.is_sizing_pass() {
+        return;
+    }
     let Some(focused) = ui.memory(|memory| memory.focused()) else { return };
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
     let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
