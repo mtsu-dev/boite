@@ -228,7 +228,8 @@ impl Store {
             Came::Kept(thread, at, true) => {
                 ahead.has(thread, at);
                 (ahead.step, ahead.rests) = (Step::None, true);
-                return drop(ahead.failed.remove(&(thread, at)));
+                ahead.failed.remove(&(thread, at));
+                return;
             }
             Came::One(thread, at, Err(is_cut)) => (thread, at, is_cut),
             Came::Kept(thread, at, false) => (thread, at, false),
