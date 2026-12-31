@@ -7,6 +7,7 @@ use crate::{
     store::News,
     texts::{CANCEL, MACHINE, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
+    wheel,
 };
 use api::projects::{Add, AddParams, Browsed};
 use egui::{
@@ -214,11 +215,13 @@ fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
     // A long text goes on past its box: what is written there is at the caret.
     let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect.expand(8.0)));
     let place = caret.unwrap_or(drawn.rect);
-    let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
+    let (time, is_held, leaves) =
+        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(wheel::is_reader)));
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
-        data.insert_temp(id, before.unwrap_or((focused, tall, time)));
-        before.map_or(time, |before| before.2)
+        let since = if leaves { f64::NEG_INFINITY } else { before.map_or(time, |before| before.2) };
+        data.insert_temp(id, (focused, tall, since));
+        since
     });
     // A page in the dialog moves it meanwhile, and a hand goes before both.
     if time - since < BROUGHT && !is_held && !ui.clip_rect().contains_rect(place) {

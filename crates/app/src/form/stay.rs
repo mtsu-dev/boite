@@ -1,5 +1,6 @@
 //! A page stays where it is under the eyes of its person when what is above them comes late, grows or goes.
 
+use crate::wheel;
 use egui::{
     Align, AsIdSalt, Context, Id, IdSalt, Rangef, Rect, ScrollArea, Ui, scroll_area::State, style::ScrollAnimation,
 };
@@ -75,7 +76,8 @@ pub fn scroll(ui: &mut Ui, id: impl AsIdSalt, inside: impl FnOnce(&mut Ui)) {
         area = area.vertical_scroll_offset(offset);
     }
     // Who scrolls goes where they want.
-    let (time, scrolls) = ui.input(|input| (input.time, input.smooth_scroll_delta().y != 0.0));
+    let (time, scrolls) = ui
+        .input(|input| (input.time, input.smooth_scroll_delta().y != 0.0 || input.events.iter().any(wheel::is_reader)));
     let mut goal = goal.filter(|_| !scrolls);
     let before = goal.map(|goal| goal.before).or_else(|| State::load(ui.ctx(), ui.make_persistent_id(salt)));
     let shown = area.show(ui, |ui| {

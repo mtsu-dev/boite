@@ -18,12 +18,10 @@ use crate::{
     order::State,
     sheet::{Act, Setter, Sheet, Sign, meta, whole},
     theme::{Ground, Theme},
+    wheel,
 };
 use api::Time;
-use egui::{
-    Color32, Event, Id, InputState, Pos2, Rangef, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo, accesskit::Action,
-    vec2,
-};
+use egui::{Color32, Id, InputState, Pos2, Rangef, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -193,11 +191,7 @@ impl Default for Page {
 
 /// Whether a person goes elsewhere in the page: by hand, or by what reads the window to them.
 fn goes_elsewhere(input: &InputState) -> bool {
-    let scrolls = |event: &Event| {
-        matches!(event, Event::AccessKitActionRequest(asked)
-            if matches!(asked.action, Action::ScrollUp | Action::ScrollDown | Action::ScrollIntoView))
-    };
-    input.smooth_scroll_delta().y != 0.0 || input.pointer.any_pressed() || input.events.iter().any(scrolls)
+    input.smooth_scroll_delta().y != 0.0 || input.pointer.any_pressed() || input.events.iter().any(wheel::is_reader)
 }
 
 impl Page {
@@ -424,8 +418,8 @@ impl Item {
 mod tests {
     use super::*;
     use egui::{
-        Context, RawInput,
-        accesskit::{ActionRequest, NodeId, TreeId},
+        Context, Event, RawInput,
+        accesskit::{Action, ActionRequest, NodeId, TreeId},
     };
 
     #[test]

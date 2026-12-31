@@ -2,7 +2,9 @@
 //! the wheel is asked at each turn, so a change in its settings counts at once.
 
 use crate::{desk::calm, motion};
-use egui::{Context, Event, Id, Key, Modifiers, MouseWheelUnit, Plugin, RawInput, Ui, Vec2, ViewportId, vec2};
+use egui::{
+    Context, Event, Id, Key, Modifiers, MouseWheelUnit, Plugin, RawInput, Ui, Vec2, ViewportId, accesskit::Action, vec2,
+};
 use std::collections::HashMap;
 
 /// How far one line of the wheel goes, across and down.
@@ -83,6 +85,12 @@ fn far(lines: Vec2, reach: Reach, tall: f32) -> Vec2 {
 /// and has a momentum of its own. macOS tells the two apart by itself.
 fn has_notches(lines: Vec2) -> bool {
     cfg!(target_os = "macos") || (lines.x.fract() == 0.0 && lines.y.fract() == 0.0)
+}
+
+/// Whether what reads the window to a person scrolls a page for them.
+pub fn is_reader(event: &Event) -> bool {
+    matches!(event, Event::AccessKitActionRequest(asked)
+        if matches!(asked.action, Action::ScrollUp | Action::ScrollDown | Action::ScrollIntoView))
 }
 
 /// Whether the keys of this frame moved what is under the pointer.
