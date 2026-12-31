@@ -5,14 +5,14 @@
 //! is all it can ask for.
 
 use super::{
-    Asks, Pane,
+    Asks, Pane, lost,
     page::{Mark, Page, Row, Rows},
 };
 use crate::{
     app::{Order, Shown, View},
     desk::sure::Sure,
     sheet::{Look, Setter, press},
-    shown::{NOT_HAD, live},
+    shown::live,
     texts::{ALLOW, DELETE, Text},
     theme::{Face, TEXT_META, Theme, icon},
     web::{self, Deed, Opening, Profile, Source},
@@ -284,12 +284,10 @@ impl Pane for App {
         if web::draws() && !self.failed {
             return;
         }
-        let said = view.set.words.say(if web::draws() { NOT_HAD } else { web::MISSING });
-        let text = view.set.text(said, Theme::text(Face::Text, TEXT_META, view.set.theme.muted), room.width() - 32.0);
-        let place = Rect::from_min_size(room.min + vec2(16.0, 12.0), text.size());
-        let held = ui.interact(place, Id::unique("no app"), Sense::hover());
-        held.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, said));
-        ui.painter().galley(place.min, text, view.set.theme.muted);
+        if lost::show(ui, view.set, room) {
+            (self.failed, self.begins) = (false, false);
+            ui.ctx().request_repaint();
+        }
     }
 }
 

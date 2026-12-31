@@ -1,15 +1,14 @@
 //! The pages that are open. One is made when it is first looked at, stays as it is behind another, and goes with its tab.
 
 use super::{
-    DESIGNS, Deed, Event, Ground, Known, OURS, Profile, Room, Seen, Site, Source, Spared, Stand, Stands, View, ground,
-    known, native,
+    DESIGNS, Deed, Event, FAILED, Ground, Known, OURS, Profile, Room, Seen, Site, Source, Spared, Stand, Stands, View,
+    ground, known, native,
     pick::{self, Picked},
     profile, spared, stands,
 };
 use crate::{sheet::Setter, texts::Text};
 use api::{ThreadId, references::PreviewReference};
 use egui::{Context, Rect};
-use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
 use web_time::{Duration, Instant};
 
@@ -143,7 +142,7 @@ impl Webs {
                 held.hold(false);
             }
             if held.wait(ctx) && held.is_ours() {
-                tell(held.page.clone(), Event::Said(json!("failed").to_string()));
+                tell(held.page.clone(), Event::Said(FAILED.into()));
             }
         }
     }
@@ -198,7 +197,7 @@ impl Webs {
         let (page, says) = (stand.page.clone(), tell.clone());
         let view = View::open(window, ground, &stand.what, move |event| says(page.clone(), event));
         if view.is_err() && matches!(stand.what.source, Source::Ours { .. }) {
-            tell(stand.page.clone(), Event::Said(json!("failed").to_string()));
+            tell(stand.page.clone(), Event::Said(FAILED.into()));
         }
         let problem = view.as_ref().err().cloned();
         let seen = Seen { loads: problem.is_none(), problem, ..Seen::default() };
@@ -290,6 +289,16 @@ impl Webs {
             return None;
         }
         let held = self.of(page)?;
+        let has_failed = held.is_ours() && matches!(event, Event::Said(said) if said == FAILED);
+        if held.seen.holds && (has_failed || *event == Event::Broke) {
+            // The system would keep the keyboard for what is gone.
+            held.hold(false);
+        }
+        if has_failed {
+            // What it stood in shows something else, or asks for another one.
+            self.held.retain(|held| held.page != page);
+            return None;
+        }
         if let Ok(view) = &mut held.view {
             match event {
                 Event::Began(_) => view.begins(),
@@ -325,6 +334,7 @@ impl Webs {
             | Event::Said(_)
             | Event::Changed
             | Event::Drawn
+            | Event::Unframed
             | Event::Broke
             | Event::Again
             | Event::Erased(_) => {}
@@ -437,8 +447,30 @@ impl Held {
 
 #[cfg(test)]
 mod tests {
-    use super::{Deed, TRIES, Webs};
+    use super::{Deed, Event, FAILED, Held, Instant, OURS, Seen, Site, TRIES, Told, Webs};
     use std::path::PathBuf;
+
+    #[test]
+    fn a_page_of_ours_that_ended_makes_room_for_another_and_a_site_says_that_it_did() {
+        let mut webs = Webs::new(PathBuf::new());
+        let ours = format!("{OURS}one");
+        let now = Instant::now();
+        let holds = |page: &str| Held {
+            page: page.into(),
+            view: Err(String::new()),
+            seen: Seen { holds: true, ..Seen::default() },
+            since: now,
+            stood: now,
+            told: Told::default(),
+            picks: None,
+        };
+        webs.held = vec![holds(&ours), holds("site")];
+        let _ = webs.hear(&ours, &Event::Said(FAILED.into()), &mut Site::default());
+        let _ = webs.hear("site", &Event::Broke, &mut Site::default());
+        let left = webs.held.iter().map(|held| (&*held.page, held.seen.holds, held.seen.problem.is_some()));
+        let left: Vec<_> = left.collect();
+        assert_eq!(left, [("site", false, true)]);
+    }
 
     #[test]
     fn a_profile_that_is_still_in_use_is_erased_again() {
