@@ -16,7 +16,10 @@ use std::{
     path::PathBuf,
     sync::{
         Condvar, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{
+            AtomicBool,
+            Ordering::{Relaxed, SeqCst},
+        },
     },
     time::{Duration, Instant},
 };
@@ -38,6 +41,8 @@ static SIDES: Mutex<[i32; 4]> = Mutex::new([0; 4]);
 static BACK: Notify = Notify::const_new();
 /// Whether what is in the window is to be written down, and who waits for it.
 static LEFT: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+/// Whether a frame began since all of it was written down.
+static DREW: AtomicBool = AtomicBool::new(false);
 /// Whether a link, or the way back from it, leads to a machine that was not looked for yet.
 static LED: AtomicBool = AtomicBool::new(false);
 static DOWNLOADS: OnceLock<PathBuf> = OnceLock::new();
@@ -310,9 +315,13 @@ pub fn is_dark(dark: bool) {
 /// Hears that the window is put away, and comes back once it wrote down what is in it: the system may end it then
 /// without a word, and has it draw nothing more.
 pub fn hides() {
-    HIDDEN.store(true, Relaxed);
+    HIDDEN.store(true, SeqCst);
     let Some(ctx) = CTX.get() else { return };
     let Ok(mut due) = LEFT.0.lock() else { return };
+    // The person left in the instant they came back: there is no frame to wait for, and nothing new to write down.
+    if keys::is_heard() && !DREW.load(SeqCst) {
+        return;
+    }
     *due = true;
     ctx.request_repaint();
     let _ = LEFT.1.wait_timeout_while(due, LEAVES, |due| *due);
@@ -324,11 +333,11 @@ pub fn goes(writes: impl FnOnce()) {
         return;
     }
     // Held until all of it is written: once that began, the system waits for its end.
-    if let Ok(mut due) = LEFT.0.lock()
-        && *due
-    {
+    let Ok(mut due) = LEFT.0.lock() else { return };
+    if *due {
         writes();
         *due = false;
+        DREW.store(false, Relaxed);
         LEFT.1.notify_all();
     }
 }
@@ -394,6 +403,13 @@ pub fn hears(input: &mut RawInput, own: &str) {
     paces(input);
     STEP.set(WENT.swap(false, Relaxed));
     pastes(input);
+    // Before the keys are taken: who leaves looks for them first.
+    let says = |event: &Event| !matches!(event, Event::WindowFocused(_));
+    // It is said first, for who leaves in between.
+    let drew = DREW.swap(true, SeqCst);
+    if HIDDEN.load(SeqCst) && keys::is_heard() && !input.events.iter().any(says) {
+        DREW.store(drew, SeqCst);
+    }
     keys::gives(ctx, input, own, super::pasting::given());
 }
 

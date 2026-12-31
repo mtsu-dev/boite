@@ -33,7 +33,7 @@ impl App {
         self.at(HOME, Self::settle_own);
         let mut answered = Vec::new();
         self.each(|app| {
-            let is_other = app.hub.seat != HOME && app.store.is_heard();
+            let is_other = app.hub.seat != HOME && app.store.is_heard() && !app.composer.drafts.is_held();
             if is_other && std::mem::take(&mut app.composer.drafts.carried.has_boxes) {
                 answered.push(app.hub.seat);
             }
@@ -89,7 +89,7 @@ impl App {
         }
         // Once, and not at each frame for what is of other machines and stays. A draft of a conversation that is not heard
         // of yet would be taken for one that is gone.
-        let is_heard = self.store.listed && self.store.heard[2];
+        let is_heard = self.store.listed && self.store.heard[2] && !self.composer.drafts.is_held();
         if is_heard && std::mem::take(&mut self.composer.drafts.carried.has_boxes) {
             let (archives, boxes) = (self.composer.drafts.carried.archives(), self.composer.drafts.carried.boxes());
             self.archive_carried(archives);
