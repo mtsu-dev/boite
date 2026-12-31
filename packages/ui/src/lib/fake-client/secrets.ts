@@ -54,9 +54,9 @@ function refused(message: string, data: Record<string, unknown> = {}): RpcFailur
   return new RpcFailure({ code: RpcErrorCode.Refused, message, data });
 }
 
-/** As the core's `connection.encrypted`: a phone over plain HTTP carries no value. */
-function encrypted(ctx: FakeContext): boolean {
-  return !ctx.plainLink;
+/** As the core's `connection.carries`: a phone on plain HTTP outside a private network carries no value. */
+export function sendsKeys(ctx: FakeContext): boolean {
+  return ctx.link === 'encrypted' || ctx.link === 'private';
 }
 
 const turnBound = (copy: FakeSecretTransit): boolean => copy.lifetime === 'once' || copy.lifetime === 'turn';
@@ -166,7 +166,7 @@ export function secretMethods(ctx: FakeContext) {
     'secrets.protect': async params => {
       const error = secretScopeError(params);
       if (error) throw refused(`secrets.protect: ${error.field} expected ${error.expected}`, error);
-      if (!encrypted(ctx)) throw refused('secrets.protect: expected an encrypted link');
+      if (!sendsKeys(ctx)) throw refused('secrets.protect: a value does not travel in plain outside a private network', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
       const thread = 'threadId' in params ? ctx.thread(params.threadId) : null;
       const projectId = 'threadId' in params ? thread!.projectId : params.projectId;
       if (thread?.archived || (!thread && !ctx.projects.some(p => p.id === projectId))) throw refused('expected an active conversation or project');
@@ -260,7 +260,7 @@ export function secretMethods(ctx: FakeContext) {
         settle(ctx, thread, card, 'declined', null);
         return { ok: true };
       }
-      if (!encrypted(ctx)) throw refused('secrets.answer: a value travels only over an encrypted link; answer from the PC or over HTTPS', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+      if (!sendsKeys(ctx)) throw refused('secrets.answer: a value does not travel in plain outside a private network; answer from the PC or over HTTPS', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
       const raw = 'value' in params ? params.value : undefined;
       if (typeof raw !== 'string') throw refused('value: expected text', { field: 'value', expected: 'a string' });
       // Validate the bytes, then discard them: the fake never executes with a value.
@@ -312,7 +312,7 @@ export function secretMethods(ctx: FakeContext) {
       if ('projectId' in params) {
         if (!ctx.projects.some((project) => project.id === params.projectId)) throw ctx.notFound('project', params.projectId);
       } else ctx.thread(params.threadId);
-      return { secrets: [], storage: STORAGE, encrypted: encrypted(ctx), protectPaste: true };
+      return { secrets: [], storage: STORAGE, encrypted: ctx.link === 'encrypted', protectPaste: true };
     }
   } satisfies Partial<FakeMethods>;
 }

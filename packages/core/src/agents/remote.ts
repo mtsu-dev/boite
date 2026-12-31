@@ -179,7 +179,7 @@ export class AgentRemote {
 
   #get(id: unknown): AgentRemoteAccess { return this.#records.get('remote', text(id, 'accessId', 160)); }
 
-  async save(params: RpcParams<'agents.remote.save'>, encrypted: boolean): Promise<RpcResult<'agents.remote.save'>> {
+  async save(params: RpcParams<'agents.remote.save'>, carries: boolean): Promise<RpcResult<'agents.remote.save'>> {
     this.#open('agents.remote.save');
     object(params.value, 'value');
     const value = params.value as unknown as Record<string, unknown>;
@@ -215,8 +215,8 @@ export class AgentRemote {
       if (!previous && siblings.length >= AGENT_REMOTE_ACCESSES_MAX) throw refused(`remote: a mochi may have at most ${AGENT_REMOTE_ACCESSES_MAX} remote accesses`);
       if (siblings.some(other => other.name.toLowerCase() === name.toLowerCase())) throw refused(`value.name: ${agent.name} already has a remote access named ${name}`, { field: 'value.name' });
       // A token or a header shows once, or is pasted: never over a plain link.
-      if ((!previous || typeof header === 'string') && !encrypted) {
-        throw refused('agents.remote.save: create a remote access or set its notify header over HTTPS, Tailscale or the local app', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+      if ((!previous || typeof header === 'string') && !carries) {
+        throw refused('agents.remote.save: create a remote access or set its notify header over HTTPS, Tailscale, a private network or the local app', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
       }
       const id = previous?.id ?? newId('agt_remote_');
       const secret = previous ? this.#secrets.get(id) : undefined;
@@ -239,10 +239,10 @@ export class AgentRemote {
     return access.token === undefined ? { access: access.saved } : { access: access.saved, token: access.token };
   }
 
-  rotateToken(params: RpcParams<'agents.remote.rotateToken'>, encrypted: boolean): RpcResult<'agents.remote.rotateToken'> {
+  rotateToken(params: RpcParams<'agents.remote.rotateToken'>, carries: boolean): RpcResult<'agents.remote.rotateToken'> {
     this.#open('agents.remote.rotateToken');
     const access = this.#get(params.accessId);
-    if (!encrypted) throw refused('accessId: rotate a remote access token over HTTPS, Tailscale or the local app', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    if (!carries) throw refused('accessId: rotate a remote access token over HTTPS, Tailscale, a private network or the local app', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
     const token = newToken();
     const secret = this.#secrets.get(access.id);
     this.#secrets.set(access.id, secret?.notifyHeader === undefined ? { token } : { token, notifyHeader: secret.notifyHeader });

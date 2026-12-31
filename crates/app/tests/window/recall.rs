@@ -1,8 +1,10 @@
 //! What a person does with what they said before, and with what their agent thinks they say next.
 
 use super::{Core, Window};
+use api::composer::List;
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{self, Queryable};
+use serde_json::json;
 
 const EDITS: &str = "Editing a sent message";
 
@@ -79,6 +81,11 @@ fn one_that_waits_goes_back_where_it_was() {
     // The turn goes on, and the core has both in their order.
     window.see("Stop");
     window.wait();
+    window.until("both with the core", |_| {
+        let all = core.does::<List>(json!({})).read().unwrap();
+        let mut queued = all.iter().filter_map(|record| Some(&record.value.as_ref()?.input.queued));
+        queued.any(|queued| queued.iter().map(|one| &*one.text).eq(["First of all", "Then this"]))
+    });
     let mut other = core.window();
     other.see("Edit this waiting message: First of all");
     other.see("Edit this waiting message: Then this");

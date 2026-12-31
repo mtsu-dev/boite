@@ -195,8 +195,8 @@ export interface McpRpcMethods {
   /**
    * Opens a sign-in: discovers the server's authorization server, registers
    * Boite there when it may, and answers `pending` with the page to open, or
-   * `needsClient`. `client` is one the owner registered; its secret travels
-   * only over an encrypted link. The page comes back to a loopback address of
+   * `needsClient`. `client` is one the owner registered; its secret never
+   * leaves a private network in plain. The page comes back to a loopback address of
    * the core's machine, or to `mcp.oauth.complete`.
    */
   'mcp.oauth.start': { params: { id: string; client?: { id: string; secret?: string } }; result: McpAuthStatus };

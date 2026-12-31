@@ -139,7 +139,7 @@ pub async fn give_client(ctx: Ctx, asked: ClientParams) -> Result<ClientGiven> {
             check_link(
                 app,
                 Some(ctx.client),
-                "agents.mail.client: a client secret travels only over an encrypted link",
+                "agents.mail.client: a client secret does not travel in plain outside a private network",
             )?;
             let given = asked.client.as_ref().map(client::checked).transpose()?.ok_or_else(|| held(""))?;
             signin::keep_client(app, &server.id, to_server(given), true).await?;
@@ -201,7 +201,11 @@ pub async fn connect(ctx: Ctx, asked: ConnectParams) -> Result<Connecting> {
     policy::check(Rule::Mcp)?;
     let given = asked.client.as_ref().map(client::checked).transpose()?;
     if given.is_some() {
-        check_link(app, Some(ctx.client), "agents.mail.connect: a client secret travels only over an encrypted link")?;
+        check_link(
+            app,
+            Some(ctx.client),
+            "agents.mail.connect: a client secret does not travel in plain outside a private network",
+        )?;
     }
     let (mailbox, server) = app.write(|tx| {
         let mailbox = match (asked.mailbox_id, asked.agent_id) {

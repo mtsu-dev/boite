@@ -7,7 +7,10 @@ use crate::{
     store::News,
     texts::Text,
 };
-use api::desktop::{PointerKey, PointerKeyParams};
+use api::{
+    core::Overheard,
+    desktop::{PointerKey, PointerKeyParams},
+};
 
 const KEY: Text = Text("Server key", "Clé du serveur");
 const ABOUT: Text = Text(
@@ -26,10 +29,15 @@ pub fn key(form: &mut Form) {
     form.about(words.say(ABOUT));
     let hint = words.say(if is_saved { SAVED } else { NONE });
     let field = Field { wide: 380.0, secret: true, hint, ..Field::default() };
-    if let Some(key) = form.sends(name, "", "", field, words.say(SAVE)) {
-        let mark = form.entrust(name);
-        save(form, mark, Some(key.trim().into()));
-    }
+    let (link, mut typed) = (form.view.store.link, false);
+    form.part("key", link != Some(Overheard::Anywhere), |form| {
+        if let Some(key) = form.sends(name, "", "", field, words.say(SAVE)) {
+            let mark = form.entrust(name);
+            save(form, mark, Some(key.trim().into()));
+        }
+        typed = form.held(name).is_some_and(|key| !key.is_empty());
+    });
+    form.overheard(link, typed);
     if is_saved && form.sure(words.say(SAVED), words.say(REMOVE)) {
         save(form, Mark::next(), None);
     }

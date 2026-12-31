@@ -680,7 +680,7 @@ mod tests {
         let mut codec = StubCodec { may_wake: true, ..StubCodec::default() };
         assert!(run.takes(&mut codec, (Protocol::Claude, Session::default(), vec![]), || v4(2), &mut Out::default()));
 
-        // Private conversation: its session is written nowhere, so another process would only have its messages.
+        // Private conversation: its session is never resumed, so another process would only have its messages.
         let mut run = sample_run(Some(v4(1)));
         let private = Session { private: true, ..Session::default() };
         run.session = private.clone().running();

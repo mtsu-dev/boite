@@ -5,7 +5,7 @@ use super::{
     about::hostname,
     proxies::passed,
     relay,
-    sealed::{Way, is_sealed},
+    sealed::{Way, is_own, overheard},
 };
 use crate::{
     Caller,
@@ -16,7 +16,7 @@ use crate::{
     settings::settings,
     token,
 };
-use api::core::{DeviceHello, Hello};
+use api::core::{DeviceHello, Hello, Overheard};
 use host::network::{self, Leads};
 use hyper::{
     Response,
@@ -49,17 +49,26 @@ impl Server {
             && token.bytes().zip(self.token.bytes()).fold(0, |wrong, (a, b)| wrong | (a ^ b)) == 0
     }
 
-    /// Whether nobody reads along on the way of a distant client.
-    pub fn is_sealed(&self, headers: &HeaderMap, from: IpAddr) -> bool {
+    /// Who reads along on the way of a client, which is `near` when nothing shows that it is not on this machine.
+    pub fn overheard(&self, headers: &HeaderMap, from: IpAddr, near: bool) -> Overheard {
+        let page = text(headers, ORIGIN);
+        if near && page.is_none_or(is_own) {
+            return Overheard::Never;
+        }
+        let mut speaks_for = passed(headers);
+        if speaks_for.is_empty() {
+            speaks_for = text(headers, HeaderName::from_static("x-real-ip")).unwrap_or_default().into();
+        }
         let public = self.app.read(|view| settings(view)).ok().and_then(|settings| settings.public_url);
         let way = Way {
             from,
             host: text(headers, HOST),
-            page: text(headers, ORIGIN),
+            page,
+            passed: &speaks_for,
             relayed: text(headers, HeaderName::from_static(relay::LINK)),
             is_member: network::addresses().is_ok_and(|all| all.iter().any(|at| at.leads == Leads::Tailnet)),
         };
-        is_sealed(&way, public.as_ref().map(|public| public.0.as_str()), &self.app.reach.own.lock())
+        overheard(&way, public.as_ref().map(|public| public.0.as_str()), &self.app.reach.own.lock())
     }
 
     /// Whether a page that opens a connection is ours: a browser says which site it is on. Programs say nothing.

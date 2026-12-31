@@ -142,14 +142,14 @@ test('MCP edits distinguish environment keys by case on a Linux core', async () 
   expect((await client.call('mcp.list', {})).servers[0]).toMatchObject({ env: { token: 'plain-fixture' }, secretEnvKeys: ['TOKEN'] });
 });
 
-test('McpPage refuses to submit secrets over an unencrypted link and fake-client enforces the same refusal', async () => {
+test('McpPage refuses to submit secrets over plain HTTP from outside and fake-client enforces the same refusal', async () => {
   await mountOnFake('/?fake=1&plainLink=1');
   const client = store.client!;
   expect((await client.call('mcp.list', {})).encrypted).toBe(false);
   await expect(client.call('mcp.save', {
     name: 'Direct', enabled: true, transport: 'stdio', command: 'npx', args: [], scope: 'global', projectIds: [],
     env: {}, secretEnv: { TOKEN: 'secret-value' }, headers: {}, secretHeaders: {},
-  })).rejects.toThrow(/encrypted link/);
+  })).rejects.toThrow(/outside a private network/);
   const plainSaved = await client.call('mcp.save', {
     name: 'Plain Delete', enabled: true, transport: 'stdio', command: 'npx', args: [], scope: 'global', projectIds: [],
     env: {}, secretEnv: { TOKEN: null }, headers: {}, secretHeaders: {},
@@ -175,6 +175,22 @@ test('McpPage refuses to submit secrets over an unencrypted link and fake-client
   await waitFor(() => !!document.querySelector(form + ' .error'));
   expect(text(form + ' .error')).toContain('encrypted connection');
   expect(saves).toEqual([]);
+});
+
+test('McpPage saves secrets over plain HTTP inside a private network, once the form said who could read them', async () => {
+  await mountOnFake('/?fake=1&privateLink=1');
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+  click('[aria-label="Add GitHub"]');
+  await waitFor(() => text(form).includes('someone on your network'));
+  const token = document.querySelector<HTMLInputElement>(form + ' input[type=password]')!;
+  token.value = 'ghp_fixture';
+  token.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  click(form + ' button[type=submit]');
+  await waitFor(() => !document.querySelector(form));
+  expect((await store.client!.call('mcp.list', {})).servers).toHaveLength(1);
 });
 
 test('adding the same catalog preset a second time chooses a unique default name', async ({ app: _app }) => {

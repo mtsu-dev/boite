@@ -7,6 +7,7 @@ use crate::{
 use api::{
     Callers, DEVICE, Done, Method, Problem, ThreadId,
     activity::SuggestionChanged,
+    core::Overheard,
     messages::{Completed, Part},
     questions::Asked,
     secrets::{
@@ -22,6 +23,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use tokio::net::TcpStream;
 
 /// With something in it for everyone who quotes, and longer than a piece of anything.
 const KEY: &str = "sk-live \"51H%\\ü/ 4eC39HqLyjW";
@@ -252,7 +254,11 @@ async fn a_card_closes_without_a_key() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let Some((there, grant)) = from_the_network(&mut core).await else { return };
-    let (phone, _, _events) = Client::open(&there, &Phone::new().offer(&grant)).await.unwrap();
+    // It comes by a name of the internet, so anybody could have read it on the way.
+    let line = TcpStream::connect(there.strip_prefix("http://").unwrap()).await.unwrap();
+    let offer = Phone::new().offer(&grant);
+    let (phone, welcome, _events) = Client::over(line, "http://boite.example", &offer).await.unwrap();
+    assert_eq!(welcome.link, Some(Overheard::Anywhere));
     let scope = || serde_json::from_value(json!({ "threadId": thread })).unwrap();
     let Listed { encrypted, .. } = phone.call::<List>(&scope()).await.unwrap();
     assert!(!encrypted && core.call::<List>(scope()).await.encrypted);
