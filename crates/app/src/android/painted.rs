@@ -81,6 +81,11 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 fn is_in(text: &str, all: &str) -> bool {
     // One that was cut ends in a sign of its own.
     let text = text.strip_suffix('\u{2026}').unwrap_or(text);
+    // A count that has no room for all of it is in the name.
+    let least = text.strip_suffix('+').and_then(|least| least.parse::<u32>().ok());
+    if least.is_some_and(|least| words(all).filter_map(|word| word.parse().ok()).any(|count: u32| count > least)) {
+        return true;
+    }
     // The first letters of a name are its picture.
     let is_picture = !text.is_empty() && text.chars().all(char::is_uppercase);
     let (text, all) = (text.to_lowercase(), all.to_lowercase());
@@ -602,6 +607,7 @@ mod tests {
         assert!(is_in("Fix it", "fix it, 3 h") && is_in("mark done", "Mark as done") && is_in("3", "3 unread"));
         assert!(is_in("Two\u{2026}", "Two, three") && !is_in("50%", "50 tokens") && !is_in("\u{1f44d}", "Sent"));
         assert!(!is_in("3", "13 unread") && !is_in("Do", "Done"));
+        assert!(is_in("99+", "Contacts, 120 unread") && !is_in("99+", "Contacts, 3 unread"));
         assert!(is_in("BP", "Boite page, 3") && !is_in("Do", "Down one"));
         assert_eq!([said("\u{b7}"), said("\u{e000}"), said("E")], [None, None, None]);
         assert_eq!(said("1 file, ").as_deref(), Some("1 file"));

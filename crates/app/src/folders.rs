@@ -181,10 +181,12 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
         if is_new {
             page = page.vertical_scroll_offset(0.0);
         }
+        // What is asked to scroll takes that from the events as it is drawn.
+        let leaves = ui.input(|input| input.events.iter().any(wheel::is_reader));
         let shown = page.show(ui, |ui| {
             ui.spacing_mut().scroll.fade.strength = shade;
             let inner = inside(ui);
-            follow(ui, id.with("written"), is_new, tall);
+            follow(ui, id.with("written"), (is_new, leaves), tall);
             inner
         });
         shown.inner
@@ -199,7 +201,8 @@ type Followed = (Id, f32, f64);
 
 /// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
 /// phone takes half of it. A button that has it from the start stays where it is: the dialog opens on its title.
-fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
+/// `leaves` is whether a reader of the window goes elsewhere in it.
+fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), tall: f32) {
     if is_new {
         ui.data_mut(|data| data.remove::<Followed>(id));
     }
@@ -215,11 +218,10 @@ fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
     // A long text goes on past its box: what is written there is at the caret.
     let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect.expand(8.0)));
     let place = caret.unwrap_or(drawn.rect);
-    let (time, is_held, leaves) =
-        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(wheel::is_reader)));
+    let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
-        let since = if leaves { f64::NEG_INFINITY } else { before.map_or(time, |before| before.2) };
+        let since = before.map_or(time, |before| if leaves { f64::NEG_INFINITY } else { before.2 });
         data.insert_temp(id, (focused, tall, since));
         since
     });
@@ -269,6 +271,7 @@ pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::accesskit::{Action, ActionRequest, TreeId};
 
     #[test]
     fn a_dialog_taller_than_the_window_is_whole_in_it_and_scrolls() {
@@ -348,6 +351,41 @@ mod tests {
                 output.drop_without_applying_deltas();
             }
             assert_eq!(seen.1.contains_rect(seen.0), is_field, "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_reader_goes_away_from_what_took_the_keyboard_unless_the_room_changes() {
+        for changes in [false, true] {
+            let ctx = Context::default();
+            let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
+            let mut field = None;
+            for nth in 0..60 {
+                let tall = if changes && nth >= 10 { 170.0 } else { 180.0 };
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, tall));
+                let asked = field.filter(|_| nth == 10).map(|field: Id| ActionRequest {
+                    action: Action::ScrollUp,
+                    target_tree: TreeId::ROOT,
+                    target_node: field.accesskit_id(),
+                    data: None,
+                });
+                let events = asked.into_iter().map(egui::Event::AccessKitActionRequest).collect();
+                let time = Some(f64::from(nth) / 60.0);
+                let input = egui::RawInput { screen_rect: Some(screen), time, events, ..Default::default() };
+                let output = ctx.run_ui(input, |ui| {
+                    whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                        ui.allocate_space(vec2(300.0, 400.0));
+                        let last = ui.add(TextEdit::singleline(&mut text));
+                        if nth == 2 {
+                            last.request_focus();
+                        }
+                        (field, seen) = (Some(last.id), (last.rect, ui.clip_rect()));
+                    });
+                });
+                output.drop_without_applying_deltas();
+                assert!(nth != 9 || seen.1.contains_rect(seen.0), "it came in view: {seen:?}");
+            }
+            assert_eq!(seen.1.contains_rect(seen.0), changes, "{seen:?}");
         }
     }
 }
