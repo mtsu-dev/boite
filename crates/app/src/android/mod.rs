@@ -10,8 +10,13 @@ pub mod page;
 pub mod pairing;
 #[path = "../browser/pasting.rs"]
 pub mod pasting;
+pub mod push;
+pub mod reader;
 #[path = "../browser/screen.rs"]
 pub mod screen;
+pub mod sealed;
+#[path = "../browser/waking.rs"]
+pub mod waking;
 mod ways;
 
 pub use java::{copied, copies, follow};

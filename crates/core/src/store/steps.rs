@@ -17,6 +17,7 @@ pub(super) const STEPS: &[&str] = &[
     include_str!("schema.sql"),
     include_str!("indexes.sql"),
     include_str!("running.sql"),
+    include_str!("words.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();
@@ -115,7 +116,7 @@ mod tests {
             let db = Db::open(&path, "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;").unwrap();
             migrate(&db, earlier).unwrap();
             db.0.execute("INSERT INTO threads (id, data) VALUES ('one', '{\"projectId\":\"here\"}')", []).unwrap();
-            let shape = |db: &Db| db.one::<String>("SELECT group_concat(name) FROM sqlite_schema", []).unwrap();
+            let shape = |db: &Db| db.one::<String>("SELECT group_concat(sql) FROM sqlite_schema", []).unwrap();
             let before = shape(&db);
             migrate(&db, STEPS).unwrap();
             assert_ne!(shape(&db), before);

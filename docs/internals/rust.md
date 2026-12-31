@@ -326,7 +326,8 @@ that starts again knows nothing of it.
   output takes a `Mask` of its own: a value may come in two pieces.
 - The card is a row, and closes with the turn, with its hour, or when nobody
   waits for it any more.
-- A person answers from this machine or over HTTPS (`State::is_sealed`).
+- A person answers from this machine, from a private network or over HTTPS
+  (`server/sealed.rs`).
 
 ## An MCP server
 
@@ -730,8 +731,8 @@ the row is written every two seconds while an answer grows.
   an active turn, background work, scheduled jobs or unseen delegated work
   (`Codec::may_have_unseen_work`; `Protocol::Muse` always reports unseen work
   and is never reopened) stays open until it rests. The process of a private
-  conversation stays too: its session is written nowhere, so another one would
-  only have the messages. Other conversations that cannot resume replay their
+  conversation stays too: a private session is never resumed, so another one
+  would only have the messages. Other conversations that cannot resume replay their
   history when reopened, and a route change that keeps the same local source
   address is not detected.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
@@ -831,9 +832,11 @@ for is read once, when it is written (`agents/src/deeds.rs`): most agents do
 nearly everything in a shell, so the programs of a command decide, not the name
 of the tool.
 
-A window opens a long conversation at its last messages. `messages.prompts` gives
-the first words of each prompt of all of it, so that the bars at its side are all
-there at once; a press on one reads the pages between, larger ones, and goes there.
+A window opens a long conversation at its last messages. The bars at its side are
+the prompts of those, and ten at least: `messages.prompts` gives the first words of
+the ones on earlier pages, and which number each has. A press on a bar, or on the
+arrow over them, reads the pages between, larger ones, and goes there. The bars
+grow with what was read.
 
 What the core asks a model for itself, a title or a side question, is no turn:
 `ask.rs` runs the agent's own program in an empty folder, with no tool and
@@ -1313,6 +1316,9 @@ places where the Boite before this one had them: nobody downloads one twice.
   once, and it ends two and a half minutes after the last request, or with the
   core. The structures of its C interface are in `os/sherpa.rs`, for version
   1.13.8 and no other: `const` assertions hold them to what a C compiler says.
+- TinyASR needs no library: `vendor/tinyasr` is compiled in our program, and
+  `boite speech` asks it (`crates/host/src/speech/tiny.rs`) in the same process,
+  with the same frames. It is what a machine without a sherpa-onnx starts with.
 - whisper.cpp runs as `whisper-server`, which stays as long, or `whisper-cli`,
   which reads its model for each recording. Both get the sound in memory.
 - Whistle's own program only takes a file. That one is in a folder of this user,
@@ -1401,6 +1407,11 @@ The window is a program of its computer (`app/src/desk/`):
   show again it asks the compositor for a place as a new window does
   (`window/state/presence.rs`). One that starts at sign-in is hidden before its
   first frame, so nobody sees it come and go.
+- A Mac has its menu bar (`menu.rs`). Its **Edit** menu is there only while a page
+  of the web has the keyboard, which copies and pastes through it alone; anywhere
+  else its keys would be taken from the window. **Quit** has its key at the same
+  time only, since such a page says nothing of Cmd+Q: it then quits at once.
+  Anywhere else Cmd+Q stays the one that is held.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.
@@ -1478,12 +1489,24 @@ loaded before a page is in view, and the last one that closes takes it away.
 - `tests/page.rs` opens real pages. On Linux it wants a screen (`xvfb-run`) and
   `cargo build -p boite-page --features webkit` before it, and says so when it runs none.
 
-A conversation shows what `packages/ui` shows of it (`app/src/said/`):
+A conversation shows what `packages/ui` shows of it (`app/src/said/`), but for a turn at work,
+which shows all that it does here and only its last sentence there:
 
+- `stack.rs` gives the room between two things from what they are: a prompt, an
+  answer, a step, the end of a turn, an event, a card. Nothing that is laid out keeps
+  room around itself, so a new block says its `Kind` and has no margin of its own.
+  `conversation/item.rs` puts the parts of an item and two items together the same way.
+- `compacts.rs` is all that shows of a turn that only makes room: one line across the
+  conversation while it goes on and once it is over. What the core wrote for the agent
+  to do it is never shown.
 - `hidden.rs` says of each part whether it stays in sight, stays while the turn
   goes on, or is behind the line of its turn. `folded.rs` makes the shapes of a
   whole conversation from that, once for each change of it, so a frame lays out
   nothing that is hidden.
+- `work.rs` lays out each run of steps of a message once, until something of it changes
+  (`runs::state`), as is each sentence before the words that come (`Laid::keep`). `runs/now.rs` is what comes under the last sentence of a turn at work: its last
+  thought and what it does, the only steps laid out at each word. Each takes the place of the one
+  before it, so that the line of the turn stays where it is.
 - `opener.rs` is the line that opens the steps, "Worked for 51s". What a person
   opened is kept by the turn (`Fold::Steps`), and Find or a link to a message opens
   what it reaches for as long as it is there.
@@ -1495,7 +1518,9 @@ A conversation shows what `packages/ui` shows of it (`app/src/said/`):
 - Of several questions, `composer/asked.rs` keeps which one has the box and what was
   picked for each. `ongoing.rs` is the strip above the box: it stops what the button
   of the box does not stop at that moment.
-- The Wave opens the steps by itself, so with it the line is only the time.
+- The Wave opens the steps by itself, so with it the line is only the time. It
+  stands at the end of its turn, under what the person adds to one at work, and
+  its second line holds the tools and the facts that end an answer otherwise.
 
 The panel shows the pages of the agent and the screens of phones as pictures
 (`app/src/panel/browser/`, `app/src/panel/devices/`):
@@ -1540,6 +1565,11 @@ a device is read, and opens none before a person asks. A test names a WAV file i
 piece at a time when its model streams, else to the last seconds for a preview and to
 the whole at the end, which is also what is left when a stream fails. No event says
 how far the download of a model is: the page asks once a second, while one runs.
+Nobody is recorded who does not see it: a frame without the pill (`pill.rs`), or a
+picture or a page over all of the window, closes the microphone. Where the panel covers
+the box, the pill stands in the corner of the panel and ends the recording itself. A page
+of the web is cut out under it on Windows, ends above it on macOS (`web/cover.rs`), and
+is drawn under it on Linux.
 
 ## What it cost and what went wrong
 
@@ -1738,17 +1768,22 @@ the phone layout is seen in a browser.
 
 ## The window on Android
 
-`crates/app` is an application for Android as well, without a page. It is on trial:
-nothing publishes it, and a phone has [the application of `apps/mobile`](android-native.md).
-Its package has another name, so both can be on one phone.
+`crates/app` is an application for Android as well, without a page. It is on trial
+beside [the application of `apps/mobile`](android-native.md), which stays the one of a
+phone. Its package has another name, so both can be on one phone. The nightly attaches
+it as `boite-window_<version>_android.apk`, signed with the key of the other Android
+applications, and goes out without it when it could not be built. Nothing tells a phone
+that there is a newer one: that of the next nightly is installed over it by hand.
 
 ```sh
 rustup target add aarch64-linux-android
 crates/app/android/build.sh boite.apk          # for a phone; `x86_64` after it for an emulator
 ```
 
-The script needs `zip`, a JDK and an SDK with its NDK, build tools and a platform of 35
+The script needs Bun, `zip`, a JDK and an SDK with its NDK, build tools and a platform of 35
 or later in `ANDROID_HOME`, and no Gradle. It asks for Android 13.
+The licences of what is in the application are in its `assets/`, and one that Boite cannot
+ship stops the build (`package/licenses.ts`).
 
 `src/android/` has under the same names what `src/browser/` has for a page, and the
 two share the rest: the page that pairs, far machines, the layout of a phone.
@@ -1762,25 +1797,70 @@ Java in `android/java/` is what the system gives to nobody else:
   copy to give it. `src/android/keys.rs` keeps the two alike and `change.rs` says what
   changed as the events of an input method. Each text that is given has a number:
   what the keyboard did to an older one is left.
+- `Push` hears what Google Play services brings, whether the window is there or not, and
+  `Notices` shows it.
+
+Notifications come as they do to a page: the core sends them to a push service and
+knows no difference (`src/browser/waking.rs` is the card of both). A browser has a way
+to that service, and the application goes the same way by itself: it gives Google Play
+services the public key of the core and gets an address back, with no account, no key
+of Google and no library. What is sent is sealed for this phone, which opens it in
+`src/android/sealed.rs`. The phone keeps one key for each machine that it is of
+(`push.rs`), and Google is told to take no more for the one that is let go of. Without
+Google Play services the card says so, and there are none.
+
+A person is asked for the permission by that card, or with the first message that they
+send from the phone, once for each machine, and again by the next window if they left
+without an answer. Turned off, they stay off for as long as the phone is of that machine:
+one that was paired with another in between asks again. A machine whose rules allow no push asks nobody: what the window shows
+itself then waits for the settings of the phone. While Google brings them the window
+shows none itself. The settings of the phone have two kinds: what needs an answer, and the
+rest. One that leads to the conversation in front goes away, and so do the requests
+that were answered elsewhere, once the phone is with the machine again: nothing takes one
+away from a phone whose window is closed. What a delegated
+agent asks leads to the conversation it works for. Texts are in the language chosen in
+Boite, and the names of the two kinds in that of the phone.
+
+TalkBack reads the window as a screen reader does on a computer, from what egui says of it.
+`Main` lays a view that shows nothing over the window while Android says that somebody reads
+the screen, and `src/android/reader.rs` answers for it. `heard.rs` adds what Android wants to
+know and egui does not say: which parts scroll and how far, what a button does, and what an
+empty field is for. winit has the system give that view where a finger passes
+(`vendor/winit/Cargo.toml`). The window rings what the reader is at, since Android draws that
+ring only where it draws the window itself: `Main` says where, and `heard.rs` which thing it is,
+for the ring to follow it. A reader goes on to what is just out of sight, which the window then
+brings in view. A text that is painted and is no widget is found where the page has it said
+(`phone::says`, `menu::says`), which many do not do yet. Whether a line is folded is not said
+either.
+
+A screen that can show 90 or 120 pictures a second is asked to while a finger moves what is
+in the window, and for at least three seconds after it for what goes on by itself (`Main.moves`). The
+rest of the time Android chooses, as it does all the time in its battery saver.
 
 What the phone keeps, its keys among it, is in the folder of the application, which no
 other one reads (`page.rs`), and goes to no backup and to no other phone
 (`android/res/xml/stays.xml`). The list, the conversations and what was written and not
 sent are kept by machine: a phone that is paired with another one gives that one nothing
-of them, and has them again with the first.
+of them, and has them again with the first. So is what the machine has of each box
+(`boxes.json`), which shows in a window that opens while the machine is away. The
+conversations are those that were opened, and the last messages of the thirty that
+changed last, opened or not, so that they can be read where there is no network
+(`kept/ahead.rs`): one at a time, when the application opens and every five minutes while
+it is in front.
 
 A link of `http` is taken for a machine on a network of one's own alone, whatever its
 name leads to. The key of the phone goes there in clear at each connection, also to
 whoever has the same address on another network: `https` is the way for a phone that
 leaves the house. A machine that no longer answers is tried again with `Reconnect`,
 which also takes another link: its address may have changed. What let the phone in to
-the machine before stays aside until the one of the link lets it in (`ways.rs`).
+the machine before stays aside until the one of the link lets it in (`ways.rs`). One
+that turns out to be the same machine goes on with its notifications.
 
 What a page has and this does not yet: the camera that reads a code (the link is
-pasted), notifications, a reader of the screen, films, the copy of a picture,
+pasted), films, the copy of a picture,
 dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
-reach the terminal. The tests of `change.rs` and `ways.rs` run on a computer. The
-rest is seen on an emulator.
+reach the terminal. The tests of `change.rs`, `heard.rs`, `sealed.rs` and `ways.rs` run
+on a computer. The rest is seen on an emulator.
 
 ## Phones and tablets
 

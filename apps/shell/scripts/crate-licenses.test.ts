@@ -13,9 +13,9 @@ test('what only tests need is no part of the program', () => {
   const on = (pkg: string, kind: string | null) => ({ pkg, dep_kinds: [{ kind }] });
   const nodes = [
     { id: 'boite-cli', deps: [on('boite-core', null), on('tempfile', 'dev')] },
-    { id: 'boite-core', deps: [on('serde', null), on('cc', 'build')] },
+    { id: 'boite-core', deps: [on('serde', null), on('cc', 'build'), on('tinyasr', null)] },
     { id: 'boite-app', deps: [on('egui', null)] },
   ];
-  const packages = [crate('boite-cli', null), crate('boite-core', null), crate('boite-app', null), ...['tempfile', 'serde', 'cc', 'egui'].map((name) => crate(name, 'registry'))];
-  expect(cratesOf({ packages, resolve: { nodes } }).map(({ name }) => name)).toEqual(['serde', 'cc']);
+  const packages = [crate('boite-cli', null), crate('boite-core', null), crate('boite-app', null), crate('tinyasr', null), ...['tempfile', 'serde', 'cc', 'egui'].map((name) => crate(name, 'registry'))];
+  expect(cratesOf({ packages, resolve: { nodes } }).map(({ name }) => name)).toEqual(['tinyasr', 'serde', 'cc']);
 });

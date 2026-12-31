@@ -50,8 +50,8 @@ impl Devices {
         let under = whole.with_min_y(whole.top() + STRIP);
         ui.painter().hline(under.x_range(), under.top(), Theme::hairline(view.set.theme.border));
         let problem = self.problem.as_ref().map(|why| why.say(words)).or(self.stale.as_deref());
-        let hint = words.say(if one.input { HINT } else { VIEW_ONLY });
-        let (said, ink) = problem.map_or((hint, view.set.theme.muted), |problem| (problem, view.set.theme.danger));
+        let hint = crate::chords::here(words.say(if one.input { HINT } else { VIEW_ONLY }));
+        let (said, ink) = problem.map_or((&*hint, view.set.theme.muted), |problem| (problem, view.set.theme.danger));
         let text = view.set.text(said, Theme::text(Face::Text, TEXT_META, ink), under.width() - 28.0);
         let said = said.to_owned();
         let room = under.with_max_y(under.bottom() - KEYS - text.size().y - 10.0);

@@ -1,6 +1,8 @@
 //! A page stays where it is under the eyes of its person when what is above them comes late, grows or goes.
 
-use egui::{Align, AsIdSalt, Id, IdSalt, Rangef, Rect, ScrollArea, Ui, scroll_area::State, style::ScrollAnimation};
+use egui::{
+    Align, AsIdSalt, Context, Id, IdSalt, Rangef, Rect, ScrollArea, Ui, scroll_area::State, style::ScrollAnimation,
+};
 
 /// What can be found again in the next frame, and how far down the page it is.
 type Lines = Vec<(Id, f32)>;
@@ -40,9 +42,21 @@ pub fn held(ui: &Ui) -> Option<(Id, Rect)> {
     let focused = ui.memory(|memory| memory.focused())?;
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied())?;
     // What is beside the page is not cut where the page is.
-    let is_mine =
-        drawn.layer_id == ui.layer_id() && drawn.interact_rect.intersect(ui.clip_rect()) == drawn.interact_rect;
+    let (seen, clip) = (drawn.interact_rect, ui.clip_rect());
+    // What is out of sight was cut at an end of its own page, and not at one of another over or under this one.
+    let is_cut_here = seen.height() >= 0.0 || seen.top() == clip.top() || seen.bottom() == clip.bottom();
+    let is_mine = drawn.layer_id == ui.layer_id() && seen.intersect(clip) == seen && is_cut_here;
     is_mine.then_some((focused, drawn.rect))
+}
+
+/// Has this page begin at its top, as in a dialog that comes, wherever it was the last time.
+pub fn begin(ctx: &Context, id: impl AsIdSalt) {
+    let salt = IdSalt::new(id);
+    ctx.data_mut(|data| {
+        data.remove::<Lines>(Id::unique(("what is in sight", salt)));
+        data.remove::<Goal>(Id::unique(("where to go", salt)));
+        data.insert_temp(Id::unique(("where to be", salt)), 0.0_f32);
+    });
 }
 
 /// Has what is `inside` scroll.
@@ -130,7 +144,7 @@ pub fn scroll(ui: &mut Ui, id: impl AsIdSalt, inside: impl FnOnce(&mut Ui)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Context, RawInput, pos2, vec2};
+    use egui::{RawInput, pos2, vec2};
 
     /// Which line a page goes to, and how.
     type To = (u32, Option<Align>, ScrollAnimation);

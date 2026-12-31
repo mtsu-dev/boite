@@ -70,6 +70,7 @@ fn a_conversation_goes_and_comes_back_from_its_menu() {
     window.click("Hide until later");
     window.click("Pick a date and time");
     window.see("Hide until");
+    window.fits(&["Hide", "Cancel"]);
     window.key(Modifiers::NONE, Key::Enter);
     window.holds("it put off", || core.titled("Garden 0").snoozed_until.is_some_and(|until| until.0 > Time::now().0));
     window.click("Hidden until later · 1");

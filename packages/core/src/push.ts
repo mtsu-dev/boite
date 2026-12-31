@@ -400,7 +400,9 @@ export class PushStore {
     const { sendNotification } = await import('web-push');
     await sendNotification(subscription, payload, {
       vapidDetails: { ...keys, subject: this.#core.settings.get().publicUrl ?? 'https://github.com/mtsu-dev/boite' },
-      TTL: 300, timeout: 10_000, urgency: 'normal', topic
+      // Half a day, for a phone that was off or without a network for a night. Android keeps anything under high
+      // until the phone is taken in hand, and each of these is for a person to read.
+      TTL: 43_200, timeout: 10_000, urgency: 'high', topic
     });
   };
 

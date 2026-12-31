@@ -67,7 +67,13 @@ impl Row {
         let name = set.line(name, Theme::text(face.0, face.1, theme.foreground), room);
         let detail = Theme::text(Face::Text, TEXT_META, theme.suggestion);
         let detail = set.line(&about.detail, detail, (room - name.size().x - 12.0).max(0.0));
-        Self { bars: wave::settled(&wave::marks(&[step]), WIDE, PIECE), name, detail, changed, time }
+        Self {
+            bars: wave::settled(&wave::marks(&[step]), WIDE, PIECE.on(set.ctx.pixels_per_point())),
+            name,
+            detail,
+            changed,
+            time,
+        }
     }
 
     fn show(&self, on: &Stage, index: usize, bright: bool) -> Response {

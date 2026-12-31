@@ -34,7 +34,7 @@
  */
 
 import type { ServerWebSocket } from 'bun';
-import { BROWSER_STREAM_ROUTE, BROWSER_STREAM_TICKET, FILE_ROUTE, GROUP_RELAY_ROUTE, PROTOCOL_VERSION, RPC_PATH, RpcCloseCode, RpcErrorCode, VIEW_ROUTE, type RpcError } from '@boite/contracts';
+import { BROWSER_STREAM_ROUTE, BROWSER_STREAM_TICKET, FILE_ROUTE, GROUP_RELAY_ROUTE, PROTOCOL_VERSION, RPC_PATH, RpcCloseCode, RpcErrorCode, VIEW_ROUTE, type ClientLink, type RpcError } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { TextSocket } from '../ws-client.ts';
@@ -243,12 +243,11 @@ export class RelayHub implements RelaySink {
   /**
    * A pipe for a socket the server is about to upgrade; `peer` is the address its hello wait counts under, as for the server's own.
    * `remote` when the client asked for a host that is not loopback: its frames are deflated, as a direct remote socket's are.
-   * `encrypted` when nobody reads the client's hop to this machine (`encryptedLink`): the other member is told, and a secret is
-   * answered there only over a link encrypted end to end.
+   * `link` is who can read the client's hop to this machine (`linkOf`): the other member is told, and counts the weaker of the two.
    */
-  pipe(coreId: string, peer: string | null, remote = false, encrypted = false): RelayPipe {
+  pipe(coreId: string, peer: string | null, remote = false, link: ClientLink = 'plain'): RelayPipe {
     this.#arm();
-    const pipe = new RelayPipe(this.#core, this, coreId, peer, this.#authenticate, this.#bounds, remote, encrypted);
+    const pipe = new RelayPipe(this.#core, this, coreId, peer, this.#authenticate, this.#bounds, remote, link);
     this.#pipes.add(pipe);
     return pipe;
   }
@@ -348,7 +347,7 @@ export class RelayPipe {
     authenticate: RelayAuthenticator,
     bounds: RelayBounds,
     readonly remote = false,
-    readonly encrypted = false,
+    readonly link: ClientLink = 'plain',
   ) {
     this.#core = core;
     this.#hub = hub;
@@ -493,7 +492,7 @@ export class RelayPipe {
   /** The first address of the other member that opens a socket (`firstOpen`), or null. */
   async #dial(targets: string[]): Promise<Upstream | null> {
     // The other core deflates what it sends a client that is not on its loopback: offered, as Bun's client did.
-    const headers = { [RELAYED_LINK_HEADER]: this.encrypted ? 'encrypted' : 'plain' };
+    const headers = { [RELAYED_LINK_HEADER]: this.link };
     const won = await firstOpen(
       targets,
       (target, signal) => TextSocket.connect(`${target.replace(/^http/, 'ws')}${RPC_PATH}`, DIAL_MS, { deflate: true, headers, signal }),

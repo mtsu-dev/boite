@@ -105,7 +105,7 @@ test('a model already here is used at once, one that is not downloads, and a lin
     if (method === 'speech.configure') return status({ ready: true, localReady: true, models: models(['small-q5_1', 'base-q5_1']) });
     if (method === 'speech.install') {
       if ((params as { url?: string }).url?.startsWith('http:')) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'speech.url must be an https:// link to a ggml Whisper model' });
-      return status({ ready: true, localReady: true, installing: true, downloading: 'cohere-transcribe', totalBytes: 2888052036 });
+      return status({ ready: true, localReady: true, installing: true, downloading: 'cohere-nano', totalBytes: 517940087 });
     }
     throw new Error(method);
   });
@@ -123,10 +123,10 @@ test('a model already here is used at once, one that is not downloads, and a lin
   expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ model: 'base-q5_1', modelPath: '' }));
   expect(document.querySelector('[data-testid="voice-model-base-q5_1"] [role=radio]')?.getAttribute('aria-checked')).toBe('true');
 
-  click('voice-model-download-cohere-transcribe');
+  click('voice-model-download-cohere-nano');
   await settle();
-  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-transcribe' });
-  expect(text('voice-status')).toContain('Downloading Cohere Transcribe');
+  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-nano' });
+  expect(text('voice-status')).toContain('Downloading Cohere Nano');
 
   const input = document.querySelector<HTMLInputElement>('[data-testid="voice-model-url"]')!;
   input.value = ' http://models.example/ggml-tiny.bin '; input.dispatchEvent(new Event('input'));
@@ -217,23 +217,24 @@ test('the main choices run from the most accurate to the smallest, and Whisper T
   const call = vi.fn(async (method: string) => {
     if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['nemotron-streaming']) });
     if (method === 'speech.config') return { ...config, model: 'nemotron-streaming' };
-    if (method === 'speech.install') return status({ installing: true, downloading: 'cohere-transcribe' });
+    if (method === 'speech.install') return status({ installing: true, downloading: 'cohere-nano' });
     throw new Error(method);
   });
   show(call);
   await settle();
   const choices = [...document.querySelectorAll('[aria-label="Model"] > .model')].map(row => row.textContent);
   expect(choices).toEqual([
-    expect.stringContaining('Cohere Transcribe'), expect.stringContaining('Parakeet v3'), expect.stringContaining('Nemotron 3.5 Streaming'), expect.stringContaining('Whistle'),
+    expect.stringContaining('Cohere Nano'), expect.stringContaining('Parakeet v3'), expect.stringContaining('Nemotron 3.5 Streaming'), expect.stringContaining('TinyASR'),
   ]);
-  expect(choices[0]).toContain('2888 MB · Most accurate · 14 languages');
+  expect(choices[0]).toContain('518 MB · Most accurate · 14 languages');
   expect(choices[1]).toContain('671 MB · Fast and accurate · 25 European languages');
   expect(choices[2]).toContain('682 MB · Live text');
   expect(choices[2]).not.toContain('Live transcription');
-  for (const legacy of ['base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0']) expect(document.querySelector(`[data-testid="voice-model-${legacy}"]`)).toBeNull();
-  click('voice-model-download-cohere-transcribe');
+  expect(choices[3]).toContain('70 MB · Small download · English, Spanish, Italian, Portuguese, French and German, detected');
+  for (const legacy of ['cohere-transcribe', 'whistle', 'base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0']) expect(document.querySelector(`[data-testid="voice-model-${legacy}"]`)).toBeNull();
+  click('voice-model-download-cohere-nano');
   await settle();
-  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-transcribe' });
+  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-nano' });
 });
 
 test('a path typed while the previous path save is on its way stays in its field and is saved after it, in order', async () => {

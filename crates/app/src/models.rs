@@ -284,6 +284,10 @@ impl Picker {
         let body =
             set.text(words.fill(SWITCH_KEEPS, agent), Theme::text(Face::Text, TEXT_META, theme.subtle), inside.width());
         let below = inside.min + vec2(0.0, title.size().y + 8.0);
+        // A reader hears what it is before the buttons.
+        for (what, at, said) in [("switch", inside.min, &title), ("what a switch keeps", below, &body)] {
+            phone::says(ui, what, Rect::from_min_size(at, said.size()), said.text());
+        }
         let mut right = inside.right();
         for (name, look) in [(words.say(SWITCH), Look::Primary), (words.say(CANCEL), Look::Outline)] {
             let ink = if look == Look::Primary { theme.accent_ink } else { theme.foreground };

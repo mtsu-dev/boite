@@ -33,6 +33,7 @@ fn a_person_chooses_what_a_message_to_a_forgotten_conversation_does() {
     window.wait();
     window.write("Go on");
     window.see(ASKS);
+    window.fits(&["Compact, then send", "Send as is", "Cancel"]);
     window.click("Cancel");
     window.gone("Send as is");
     holds(&mut window, "Go on");

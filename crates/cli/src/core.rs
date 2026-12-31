@@ -63,6 +63,7 @@ pub fn run(typed: &[&str]) -> Result<()> {
     host::begin();
     host::share_memory();
     host::name_locale();
+    host::hush_tools();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let program = env::current_exe()?;
     let work = server::run(&folder, &program, start);

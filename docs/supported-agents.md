@@ -6,19 +6,19 @@ you can [choose a model](models.md) and start a conversation.
 
 ## The list
 
-| Agent | Made by | On Windows | On macOS and Linux | Sign in |
-| --- | --- | --- | --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/setup) | Anthropic | Boite installs it | Install it yourself | From Boite |
-| [Codex](https://developers.openai.com/codex/cli) | OpenAI | Boite installs it | Install it yourself | From Boite |
-| [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
-| [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
-| [Muse Code](https://developer.meta.com/ai/products/muse-code/) | Meta | Boite installs it | Install it yourself | From Boite |
-| Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | Personal Google account or [Gemini Enterprise](accounts.md#gemini-enterprise) |
-| [Grok](https://grok.com/build) | xAI | Install it yourself | Install it yourself | From Boite |
-| [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
-| [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
-| [pi](https://github.com/earendil-works/pi) | Earendil Works | Install it yourself | Install it yourself | Type `/login` in Boite's sign-in terminal |
-| [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) | DeepSeek | Use a connected Linux or Mac host | Install it yourself | A subscription with DeepSeek in Douane |
+| Agent | Made by | On Windows | On macOS | On Linux | Sign in |
+| --- | --- | --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/setup) | Anthropic | Boite installs it | Boite installs it | Install it yourself | From Boite |
+| [Codex](https://developers.openai.com/codex/cli) | OpenAI | Boite installs it | Boite installs it | Install it yourself | From Boite |
+| [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
+| [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
+| [Muse Code](https://developer.meta.com/ai/products/muse-code/) | Meta | Boite installs it | Boite installs it | Install it yourself | From Boite |
+| Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon | Boite installs it on x64 | Personal Google account or [Gemini Enterprise](accounts.md#gemini-enterprise) |
+| [Grok](https://grok.com/build) | xAI | Install it yourself | Install it yourself | Install it yourself | From Boite |
+| [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
+| [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
+| [pi](https://github.com/earendil-works/pi) | Earendil Works | Install it yourself | Install it yourself | Install it yourself | Type `/login` in Boite's sign-in terminal |
+| [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) | DeepSeek | Use a connected Linux or Mac host | Install it yourself | Install it yourself | A subscription with DeepSeek in Douane |
 
 ## Connect an agent
 

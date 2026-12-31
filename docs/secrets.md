@@ -108,15 +108,24 @@ view you came from.
 
 ## From a phone or another device
 
-A paired phone or browser can answer the card. The value travels only over
-the local machine, Tailscale or HTTPS. HTTPS counts when it is served on the
-machine that runs Boite, by `tailscale serve` or a reverse proxy there, whether
-Boite listens on loopback or on a private address; HTTPS that another machine
-serves and passes on as plain HTTP does not. When Boite listens on a private
-address, a page opened over HTTPS counts, and the desktop app counts only when
-that HTTPS address is a name, such as `https://boite.example`, not an IP
-address. A phone on plain HTTP can decline but cannot send a value: answer from
-the PC or over HTTPS.
+A paired phone or browser can answer the card. On the machine itself, over
+Tailscale or over HTTPS, nobody can read the value on its way.
+
+Over plain HTTP inside a private network, the card takes the value too and says
+that someone on your network could read it. That is a page opened at a private
+address such as `http://192.168.1.60:3773`, or at a local name such as `nas` or
+`nas.local`. It is also an HTTPS page whose proxy, on another machine or in
+another container, passes it on to Boite as plain HTTP.
+
+Over plain HTTP from anywhere else, the card has no field. It can only be
+declined: open Boite over HTTPS, Tailscale or its local address, or answer on
+the computer it runs on.
+
+HTTPS hides the value all the way when it is served on the machine that runs
+Boite, by `tailscale serve` or a reverse proxy there, whether Boite listens on
+loopback or on a private address. When Boite listens on a private address, a
+page opened over HTTPS counts, and the desktop app counts only when that HTTPS
+address is a name, such as `https://boite.example`, not an IP address.
 
 ## What masking does not cover
 

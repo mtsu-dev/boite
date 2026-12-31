@@ -56,7 +56,8 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Status>(|view, _| {
         let push = devices::own(view, view.caller)?.push;
         let public_key = BASE64.encode(view.app.keys.push.public_key());
-        let subscribed = push.is_some();
+        // One that hears of nothing shows its own notifications.
+        let subscribed = push.is_some() && policy::check(Rule::NetworkPush).is_ok();
         let mut wanted = push.map(|push| push.wanted).unwrap_or_default();
         wanted.kinds = wanted.kinds.or(subscribed.then(|| Kind::ALL.into()));
         Ok(Subscribed { public_key, subscribed, wanted })
@@ -151,30 +152,31 @@ fn note(
 }
 
 pub fn permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), &push::permission(asked), Kind::Approvals)
+    request(tx, asked.thread_id, format!("request-{}", asked.id), &push::permission(asked), Kind::Approvals)
 }
 
 pub fn question(tx: &mut Tx, asked: &Question) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), &told::head(&asked.text), push::question(asked))
+    request(tx, asked.thread_id, format!("request-{}", asked.id), &told::head(&asked.text), push::question(asked))
 }
 
 /// Only that somebody is wanted.
 pub fn secret(tx: &mut Tx, asked: &SecretRequest) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), "", Kind::Questions)
+    request(tx, asked.thread_id, format!("request-{}", asked.id), "", Kind::Questions)
 }
 
-/// An agent wants to look at the window of a program.
+/// An agent wants to look at the window of a program. That is in no list of what waits, by which a device takes away the
+/// others.
 pub fn capture(tx: &mut Tx, thread: ThreadId, asked: &windows::Ask) -> Result<()> {
     let what = format!("Wants to capture {}", asked.process);
-    request(tx, thread, asked.request_id.to_string(), &what, Kind::Approvals)
+    request(tx, thread, format!("window-{}", asked.request_id), &what, Kind::Approvals)
 }
 
-fn request(tx: &mut Tx, thread: ThreadId, id: String, what: &str, kind: Kind) -> Result<()> {
+fn request(tx: &mut Tx, thread: ThreadId, tag: String, what: &str, kind: Kind) -> Result<()> {
     let (body, label) = match excerpt(what) {
         empty if empty.is_empty() => ("Needs your answer".into(), Some(Label::NeedsYou)),
         body => (body, None),
     };
-    let note = note(Some(thread), format!("request-{id}"), body, label, Some(kind));
+    let note = note(Some(thread), tag, body, label, Some(kind));
     tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: true, covered: vec![] })
 }
 
@@ -236,6 +238,8 @@ fn is_heard(tx: &Tx) -> Result<bool> {
 fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
     if is_heard(tx)? {
         let about = news.thread_id.map(|thread| tx.get::<Thread>(thread)).transpose()?;
+        // What a helper asks is answered in the conversation it works for.
+        news.note.thread_id = about.as_ref().and_then(|thread| thread.parent_thread_id).or(news.thread_id);
         if about.is_some_and(|thread| thread.is_private()) {
             // A device keeps what it showed for longer than such a conversation lasts.
             let label = if news.note.kind == Some(Kind::Finished) { Label::Done } else { Label::NeedsYou };
@@ -275,8 +279,10 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
         let read = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
         for (seq, news) in tx.all("SELECT seq, data FROM news ORDER BY seq", [], read)? {
             let news: News = serde_json::from_str(&news)?;
+            // What a helper asks leads to the conversation that it works for, and is said there too.
+            let shown = [news.thread_id, news.note.thread_id].into_iter().flatten();
             let looks: Vec<_> =
-                news.thread_id.map_or_else(Vec::new, |thread| tx.app.hub.lock().looking(thread).collect());
+                shown.flat_map(|thread| tx.app.hub.lock().looking(thread).collect::<Vec<_>>()).collect();
             if let Some(until) = looks.iter().map(|(_, until)| *until).max().filter(|_| !news.urgent) {
                 next = Some(next.map_or(until, |next| next.min(until)));
                 continue;
@@ -359,8 +365,10 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
         .header(AUTHORIZATION, seal::sign(&app.keys.push, &format!("https://{service}"), owner)?)
         .header(CONTENT_ENCODING, "aes128gcm")
         .header(CONTENT_TYPE, "application/octet-stream")
-        .header("ttl", "300")
-        .header("urgency", "normal")
+        // Half a day, for a phone that was off or without a network for a night.
+        .header("ttl", "43200")
+        // Android keeps any other one until the phone is taken in hand, and each of these is for a person to read.
+        .header("urgency", "high")
         // It takes the place of an older one about the same thing that still waits there.
         .header("topic", &BASE64.encode(digest(&SHA256, note.tag.as_bytes()))[..32])
         .body(sealed)?;

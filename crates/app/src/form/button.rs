@@ -3,9 +3,10 @@
 use super::{CONTROL, Form};
 use crate::{
     sheet::{Look, Setter, press},
-    texts::Text,
+    texts::{PLAIN_LINK, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme},
 };
+use api::core::Overheard;
 use egui::{
     Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
     epaint::RectShape, pos2, vec2,
@@ -138,14 +139,24 @@ fn pressed(ui: &Ui, set: &Setter, place: Rect, (of, name): (&str, &str), look: L
 
 impl Form<'_> {
     /// A small button that ends there, maybe with a sign before its name. The next one ends before it.
-    pub fn end(&mut self, right: &mut f32, middle: f32, (sign, name): (Option<char>, &str), look: Look) -> Response {
+    pub fn end(&mut self, right: &mut f32, middle: f32, what: (Option<char>, &str), look: Look) -> Response {
+        self.end_in(right, (middle, f32::INFINITY), what, look)
+    }
+
+    fn end_in(
+        &mut self,
+        right: &mut f32,
+        (middle, most): (f32, f32),
+        (sign, name): (Option<char>, &str),
+        look: Look,
+    ) -> Response {
         let (set, theme) = (self.view.set, self.view.set.theme);
         let ink = match look {
             Look::Primary => theme.accent_ink,
             Look::Outline | Look::Pill => theme.foreground,
             Look::Drawn | Look::Bare | Look::Link => theme.muted,
         };
-        let said = set.line(name, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY);
+        let said = set.line(name, Theme::text(Face::Text, TEXT_META, ink), most);
         let sign = sign.map(|sign| set.icon(sign, 14.0, ink));
         let before = if sign.is_some() { 20.0 } else { 0.0 };
         // The one that a line is there for is as tall as a button of a page.
@@ -175,11 +186,32 @@ impl Form<'_> {
 
     /// The same that begins there. The next one begins after it.
     pub fn start(&mut self, left: &mut f32, middle: f32, what: (Option<char>, &str), look: Look) -> Response {
-        let said = self.view.set.line(what.1, Theme::text(Face::Text, TEXT_META, Color32::WHITE), f32::INFINITY);
+        self.start_in(left, (middle, f32::INFINITY), what, look)
+    }
+
+    /// The same whose name is cut where it is wider than `most`.
+    pub fn start_in(
+        &mut self,
+        left: &mut f32,
+        (middle, most): (f32, f32),
+        what: (Option<char>, &str),
+        look: Look,
+    ) -> Response {
+        let said = self.view.set.line(what.1, Theme::text(Face::Text, TEXT_META, Color32::WHITE), most);
         let before = if what.0.is_some() { 20.0 } else { 0.0 };
         let mut right = *left + said.size().x + before + if look == Look::Bare { 20.0 } else { 26.0 };
         *left = right + 4.0;
-        self.end(&mut right, middle, what, look)
+        self.end_in(&mut right, (middle, most), what, look)
+    }
+
+    /// How wide one of them is, without a sign.
+    pub fn end_room(&self, name: &str) -> f32 {
+        self.view.set.line(name, Theme::text(Face::Text, TEXT_META, Color32::WHITE), f32::INFINITY).size().x + 26.0
+    }
+
+    /// How wide the one that asks once more is while it asks, with its sign.
+    pub fn sure_room(&self, does: &str) -> f32 {
+        self.end_room(&self.view.set.words.fill(SURE, does)) + 20.0
     }
 
     /// The same for what cannot be taken back: it asks once more before it does it.
@@ -188,6 +220,18 @@ impl Form<'_> {
         let look = if asked { Look::Outline } else { Look::Bare };
         let pressed = self.start(left, middle, (Some(sign), &does), look);
         answers(self.ui, (id, asked), &pressed)
+    }
+
+    /// The same for what is answered by a credential, which the core gives to nobody whom anyone could overhear.
+    pub fn start_secret(&mut self, left: &mut f32, middle: f32, sign: char, what: (&str, &str)) -> bool {
+        if self.view.store.link != Some(Overheard::Anywhere) {
+            return self.start_sure(left, middle, sign, what);
+        }
+        let why = self.view.set.words.say(PLAIN_LINK);
+        self.part(("secret", what.1), false, |form| {
+            form.start(left, middle, (Some(sign), what.1), Look::Bare).on_disabled_hover_text(why);
+        });
+        false
     }
 
     /// Whether the next one was pressed once: what it does can be said before the second time.

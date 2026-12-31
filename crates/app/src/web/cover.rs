@@ -7,10 +7,11 @@ use egui::{Context, DragAndDrop, Rect};
 const CORNER: f32 = 10.0;
 
 impl Stand {
-    /// Ends before what is drawn over it.
+    /// Ends before what is drawn over it. What stands on a layer above is cut out of it instead, where that can be.
     pub fn spare(&mut self, spared: &Spared) {
         for (layer, over) in spared {
-            if *layer != self.layer || !over.intersects(self.place) {
+            let is_above = !native::CUTS && layer.order > self.layer.order;
+            if *layer != self.layer && !is_above || !over.intersects(self.place) {
                 continue;
             }
             if over.center().y > self.place.center().y {
@@ -68,6 +69,16 @@ mod tests {
     use super::*;
     use crate::web::{Opening, Profile, Source};
     use egui::{Area, Id, LayerId, Order, RawInput, pos2, vec2};
+
+    #[test]
+    fn a_page_ends_before_what_stays_over_it_unless_that_is_cut_out() {
+        let whole = Rect::from_min_size(pos2(100.0, 40.0), vec2(400.0, 300.0));
+        let what = Opening { source: Source::Address(String::new()), profile: Profile::Private };
+        let mut stand = Stand { page: String::new(), what, whole, place: whole, layer: LayerId::background() };
+        let pill = Rect::from_min_size(pos2(280.0, 286.0), vec2(204.0, 38.0));
+        stand.spare(&vec![(LayerId::new(Order::Foreground, Id::unique("pill")), pill)]);
+        assert_eq!(stand.place.bottom(), if native::CUTS { whole.bottom() } else { pill.top() });
+    }
 
     #[test]
     fn what_goes_over_a_page_hides_it_and_a_corner_of_the_window_does_not() {

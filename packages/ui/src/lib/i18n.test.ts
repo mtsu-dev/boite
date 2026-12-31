@@ -15,7 +15,8 @@ import {
   readLocaleSetting,
   setLocaleSetting,
   startLocale,
-  strings
+  strings,
+  withCmd
 } from './i18n.svelte';
 
 /**
@@ -255,4 +256,10 @@ test('the clock picked in Appearance wins over the region and the desktop, and S
   setClockSetting('system');
   expect(formatLocale()).toBe('en-FR-u-hc-h23');
   expect(window.localStorage.getItem(CLOCK_STORAGE_KEY)).toBeNull();
+});
+
+test('a Mac reads Cmd in the sentences that name a chord', () => {
+  const told = withCmd({ quit: 'Hold Ctrl+Q to quit', undo: (what: string) => `${what} (Ctrl+Z)`, list: ['Ctrl', 'Ctrl+C'] });
+  expect(withCmd('Hold Ctrl, Alt or Win with the key.')).toBe('Hold Cmd, Alt or Ctrl with the key.');
+  expect([told.quit, told.undo('Archived'), told.list]).toEqual(['Hold Cmd+Q to quit', 'Archived (Cmd+Z)', ['Ctrl', 'Cmd+C']]);
 });

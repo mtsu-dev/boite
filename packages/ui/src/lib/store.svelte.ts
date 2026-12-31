@@ -235,6 +235,7 @@ export class Store {
   get clockOffset() { return this.#ctx.connection.clockOffset; }
   get principal() { return this.#ctx.connection.principal; }
   set principal(value) { this.#ctx.connection.principal = value; }
+  get link() { return this.#ctx.connection.link; }
   get endpointUrl() { return this.#ctx.connection.endpointUrl; }
   set endpointUrl(value) { this.#ctx.connection.endpointUrl = value; }
   get attached() { return this.#ctx.connection.attached; }

@@ -103,9 +103,13 @@ impl App {
         let written = self.composer.drafts.of(Shown::Thread(thread));
         match answer {
             Ok(open) => {
+                let id = prompt.id.clone();
                 written.replaced(prompt);
                 if self.opened(ctx, open) {
-                    self.timeline.go_to_end();
+                    let open = self.store.open.as_ref();
+                    self.timeline.sends(open);
+                    let last = open.and_then(|open| open.messages.last()).map(|last| last.head.id);
+                    self.composer.drafts.of(Shown::Thread(thread)).goes(id, last);
                 }
             }
             Err((is_gone, reason)) => {
@@ -170,7 +174,7 @@ impl App {
     pub(super) fn again(&mut self, ctx: &Context, open: Box<Conversation>, prompt: Prompt, files: Vec<Attachment>) {
         back::again(&self.link, open.thread, prompt, files);
         if self.opened(ctx, open) {
-            self.timeline.go_to_end();
+            self.timeline.sends(self.store.open.as_ref());
         }
     }
 }

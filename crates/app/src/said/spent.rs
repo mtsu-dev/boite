@@ -66,7 +66,7 @@ mod tests {
         opener::at_work,
         talk::{Talk, painted, text},
     };
-    use crate::{sheet::Sheet, store::Conversation};
+    use crate::store::Conversation;
     use api::Time;
     use serde_json::{Value, json};
 
@@ -85,11 +85,7 @@ mod tests {
     }
 
     fn line(open: &Conversation) -> Vec<String> {
-        painted(open, |scene| {
-            let mut sheet = Sheet::default();
-            at_work(scene, None, &mut sheet);
-            sheet
-        })
+        painted(open, |scene| at_work(scene, None))
     }
 
     #[test]

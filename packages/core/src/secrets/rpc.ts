@@ -1,7 +1,7 @@
 /**
  * The `secrets.*` methods. Agents ask, use, list and revoke for their own thread
  * (`AGENT_METHODS`); answering with a value from a paired device needs a link
- * nobody reads on the way (`Connection.encrypted`).
+ * that may carry one (`Connection.carries`).
  */
 import { secretScopeError } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -11,7 +11,7 @@ export function registerSecretMethods(core: Core): void {
   core.router.register('secrets.protect', (params, ctx) => {
     const error = secretScopeError(params);
     if (error) throw refused(`secrets.protect: ${error.field} expected ${error.expected}`, error);
-    return core.secrets.protect(params, ctx.connection.encrypted === true);
+    return core.secrets.protect(params, ctx.connection.carries === true);
   });
   core.router.register('secrets.pending', (params) => {
     if ('threadId' in params) {
@@ -21,7 +21,7 @@ export function registerSecretMethods(core: Core): void {
     return core.secrets.pending(params.threadId);
   });
   core.router.register('secrets.ask', (params, ctx) => core.secrets.ask(params, ctx.connection));
-  core.router.register('secrets.answer', (params, ctx) => core.secrets.answer(params, ctx.connection.encrypted === true));
+  core.router.register('secrets.answer', (params, ctx) => core.secrets.answer(params, ctx.connection.carries === true));
   core.router.register('secrets.use', (params, ctx) => core.secrets.use(params, ctx.connection, ctx.signal));
   core.router.register('secrets.held', (params) => {
     if (params.threadId !== undefined) {

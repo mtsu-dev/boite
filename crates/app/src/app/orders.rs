@@ -193,8 +193,6 @@ pub enum Order {
     PutBack(MessageId),
     /// The same prompt once more.
     Again(TurnId),
-    /// Opens the score of the team, or closes it.
-    Score,
     Panel(panel::Wish),
     /// Shows a workflow of this conversation in the panel.
     Follow(ThreadId, RunId),
@@ -258,6 +256,10 @@ pub enum Order {
 impl App {
     /// Does what a person asked for, unless what it is about went away.
     pub(super) fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
+        #[cfg(target_os = "android")]
+        if matches!(order, Order::Send(..)) {
+            self.wakes(ctx, true);
+        }
         match order {
             Order::Show(to) => self.head(self.holder(to), self.vacant(to)),
             Order::Reopen(thread) => self.reopen(thread),
@@ -287,6 +289,7 @@ impl App {
                 let written = self.composer.drafts.of(shown);
                 // One at work has it wait over the box.
                 if let Some(open) = open.filter(|open| open.running().is_none()) {
+                    self.timeline.sends(Some(open));
                     written.goes(prompt.id.clone(), open.messages.last().map(|last| last.head.id));
                 }
                 written.send(*prompt, now);
@@ -322,7 +325,7 @@ impl App {
             Order::TakeOut(number) => self.composer.take_out(ctx, number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
-            Order::ToEnd => self.timeline.go_to_end(),
+            Order::ToEnd => self.timeline.leaves_for_end(),
             Order::Reply => self.composer.reply(ctx),
             Order::Stop => self.stop()?,
             Order::Back => self.back(),
@@ -415,9 +418,9 @@ impl App {
             }
             Order::Limits => self.read_limits(true),
             Order::Profile(profile) => self.profile(profile),
-            // There is one page of the machines, that of this computer.
-            Order::Setting(Page::Machines, key) if self.hub.seat != HOME => {
-                self.obey_at(ctx, HOME, Order::Setting(Page::Machines, key))?;
+            // There is one page of the machines, that of this computer, and one of what this device is told of.
+            Order::Setting(page @ (Page::Machines | Page::Notices), key) if self.hub.seat != HOME => {
+                self.obey_at(ctx, HOME, Order::Setting(page, key))?;
             }
             Order::Preview(wanted) => {
                 self.pages.previews(*wanted);
@@ -444,7 +447,6 @@ impl App {
                 back::take(&self.link, self.shown.thread()?, prompt, false);
             }
             Order::PutBack(message) => back::give(&self.link, self.shown.thread()?, message),
-            Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
             Order::Follow(thread, run) => {
                 let brought = Brought { thread, surface: Surface::Agents, at: Some(run.to_string()) };

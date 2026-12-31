@@ -212,6 +212,10 @@ async fn what_boite_may_not_erase_is_named() {
     write(&release, "image.raw", "an image");
     let set = |mode| fs::set_permissions(&release, fs::Permissions::from_mode(mode)).unwrap();
     set(0o555);
+    if host::can_write(&release) {
+        // An administrator writes anywhere.
+        return core.stop().await;
+    }
     archive(&core, thread.id).await;
     long_ago(&folder);
 
