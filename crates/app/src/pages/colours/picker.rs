@@ -2,6 +2,7 @@
 
 use crate::{
     form::{Field, Form},
+    sheet::steps,
     texts::Text,
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, mix},
 };
@@ -58,7 +59,11 @@ fn label(form: &Form, left: f32, middle: f32, name: &str) {
 }
 
 /// The arrows that were pressed on what has the keyboard, by one step or by ten.
-fn arrows(form: &Form, on: &Response) -> egui::Vec2 {
+fn arrows(form: &Form, on: &Response, most: f64) -> egui::Vec2 {
+    let asked = steps(form.ui, on, Some(0.0..=most));
+    if asked != 0 {
+        return vec2(asked as f32 * 0.05, 0.0);
+    }
     if !on.has_focus() {
         return egui::Vec2::ZERO;
     }
@@ -95,7 +100,7 @@ fn plane_moves(form: &mut Form, place: Rect, name: &str, [hue, strong, light]: [
     let at = place.lerp_inside(vec2(strong, 1.0 - light));
     painter.circle_stroke(at, 5.0, Stroke::new(2.0, Color32::WHITE));
     painter.circle_stroke(at, 6.5, Theme::hairline(Color32::BLACK));
-    let by = arrows(form, &held);
+    let by = arrows(form, &held, 100.0);
     focused(form, &held, place, RADIUS_MD);
     if let Some(at) = held.interact_pointer_pos().filter(|_| held.is_pointer_button_down_on()) {
         let to = (at - place.min) / place.size();
@@ -122,7 +127,7 @@ fn hue_moves(form: &mut Form, place: Rect, name: &str, hue: f32) -> Option<f32> 
     painter.rect_stroke(place, 5, Stroke::new(3.0, ground), StrokeKind::Outside);
     let at = pos2(place.left() + place.width() * hue, place.center().y);
     painter.circle(at, 7.0, theme.foreground, Stroke::new(2.0, theme.background));
-    let by = arrows(form, &held);
+    let by = arrows(form, &held, 360.0);
     focused(form, &held, place.expand(3.0), 8);
     if let Some(at) = held.interact_pointer_pos().filter(|_| held.is_pointer_button_down_on()) {
         return Some(((at.x - place.left()) / place.width()).clamp(0.0, 0.997));

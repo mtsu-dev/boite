@@ -15,6 +15,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -34,6 +35,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -79,6 +83,8 @@ public final class Main extends NativeActivity {
     private boolean moves;
     /** Whether the person had said no to notifications as they were asked again. */
     private boolean refusedBefore;
+    /** What says to a reader of the screen what is in the window, while there is one. */
+    private View heard;
     /** Whether the first picture of the window is there. */
     private volatile boolean drawn;
 
@@ -107,6 +113,12 @@ public final class Main extends NativeActivity {
     private static native void reaches();
 
     private static native void back();
+
+    /** Somebody reads the screen, from this view, or nobody does any more. */
+    private static native void heard(View all);
+
+    /** Where the reader of the screen is in that view, or a place without a size when it is nowhere. */
+    private static native void rests(int left, int top, int right, int bottom);
 
     private static native void files(String[] names, byte[][] all);
 
@@ -175,6 +187,14 @@ public final class Main extends NativeActivity {
                     }
                 });
         looks(getResources().getConfiguration());
+        AccessibilityManager readers = getSystemService(AccessibilityManager.class);
+        readers.addAccessibilityStateChangeListener(this::reads);
+        reads(readers.isEnabled());
+        readers.addTouchExplorationStateChangeListener(by -> {
+            if (heard != null) {
+                heard.invalidate();
+            }
+        });
         getOnBackInvokedDispatcher()
                 .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, Main::back);
         getSystemService(ConnectivityManager.class)
@@ -185,6 +205,62 @@ public final class Main extends NativeActivity {
                                 reaches();
                             }
                         });
+    }
+
+    private void reads(boolean somebody) {
+        if (somebody == (heard != null)) {
+            return;
+        }
+        View had = heard;
+        heard = somebody ? new Heard(this) : null;
+        if (somebody) {
+            int all = ViewGroup.LayoutParams.MATCH_PARENT;
+            addContentView(heard, new ViewGroup.LayoutParams(all, all));
+        } else {
+            ((ViewGroup) had.getParent()).removeView(had);
+        }
+        heard(heard);
+    }
+
+    /**
+     * What a reader of the screen has of the window. The phone rings the thing that the reader is at in what it draws of a
+     * view, and it draws nothing of this window: it has this one drawn again each time, which is when it is told where.
+     */
+    private static final class Heard extends View {
+        Heard(Main window) {
+            super(window);
+        }
+
+        @Override
+        public void invalidate() {
+            super.invalidate();
+            Rect place = at();
+            // A frame may end between both, and with it another thing be where that one was.
+            for (int turn = 0; turn < 3; turn++) {
+                rests(place.left, place.top, place.right, place.bottom);
+                Rect now = at();
+                if (now.equals(place)) {
+                    return;
+                }
+                place = now;
+            }
+        }
+
+        /** Where the reader is, in this view. Empty when it is at nothing. */
+        private Rect at() {
+            AccessibilityNodeProvider all = getAccessibilityNodeProvider();
+            // Who does not explore by touch is no such reader, as for the ring of Android.
+            boolean by = getContext().getSystemService(AccessibilityManager.class).isTouchExplorationEnabled();
+            AccessibilityNodeInfo at = all == null || !by ? null : all.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+            Rect place = new Rect();
+            if (at != null) {
+                at.getBoundsInScreen(place);
+                int[] own = new int[2];
+                getLocationOnScreen(own);
+                place.offset(-own[0], -own[1]);
+            }
+            return place;
+        }
     }
 
     private void around(WindowInsets insets) {

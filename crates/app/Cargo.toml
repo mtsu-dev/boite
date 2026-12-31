@@ -57,8 +57,8 @@ vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_
 web-time.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
 
-# What each has but a phone, whose reader of the screen speaks to no window of this kind, and whose keyboard, clipboard and
-# links are asked of Java (`src/android`).
+# What each has but a phone, whose keyboard, clipboard and links are asked of Java (`src/android`), and whose reader of the
+# screen speaks to no window of the kind that eframe knows.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "x11"] }
 fontique = { version = "0.13", default-features = false, features = ["fontconfig-dlopen"] }
@@ -71,6 +71,8 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 # The window of a phone, whose core is on another machine as that of a page is.
 [target.'cfg(target_os = "android")'.dependencies]
+# What says to its reader of the screen what is in the window, in `src/android/reader.rs` alone. Its Java comes with it.
+accesskit_android = { version = "0.10", features = ["embedded-dex"] }
 eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
 # What `src/android/java.rs` speaks to its activity with. The way to it is the one that eframe opened, of this version.
 jni = "0.22"

@@ -197,6 +197,7 @@ fn folds(ui: &mut Ui, set: &Setter, display: &mut Display, has_idle: bool) {
         let place = room(ui, 30.0 + about.size().y);
         let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
         pressed.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *on, name));
+        ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(set.words.say(says)));
         let left = place.left() + LEFT;
         ui.painter().galley(pos2(left, place.top() + 14.0 - said.size().y / 2.0), said, theme.foreground);
         ui.painter().galley(pos2(left, place.top() + 24.0), about, theme.muted);
@@ -219,7 +220,9 @@ fn after(ui: &mut Ui, set: &Setter, project: &Project) -> Response {
     ui.painter().galley(pos2(place.right() - 17.0, middle) - sign.size() / 2.0, sign, theme.muted);
     let on = [project.auto_archive_merged_pr, project.auto_remove_worktrees];
     let on = on.iter().filter(|on| **on != Some(false));
-    let on = set.line(words.fill(ON, on.count()), Theme::text(Face::Text, TEXT_META, theme.muted), WIDE);
+    let on = words.fill(ON, on.count());
+    ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(format!("{}, {on}", project.name)));
+    let on = set.line(on, Theme::text(Face::Text, TEXT_META, theme.muted), WIDE);
     let right = place.right() - 34.0 - on.size().x;
     ui.painter().galley(pos2(right, middle - on.size().y / 2.0), on, theme.muted);
     for (said, size, ink, at) in
@@ -234,8 +237,9 @@ fn after(ui: &mut Ui, set: &Setter, project: &Project) -> Response {
 
 /// The name of the lines that follow.
 fn label(ui: &mut Ui, set: &Setter, name: &str) {
-    let name = set.line(name, Theme::text(Face::Title, LABEL, set.theme.muted), WIDE);
+    let (said, name) = (name, set.line(name, Theme::text(Face::Title, LABEL, set.theme.muted), WIDE));
     let place = room(ui, 28.0);
+    phone::says(ui, said, place, said);
     ui.painter().galley(pos2(place.left() + LEFT, place.top() + 15.0 - name.size().y / 2.0), name, set.theme.muted);
 }
 

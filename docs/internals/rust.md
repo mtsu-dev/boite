@@ -1850,6 +1850,18 @@ away from a phone whose window is closed. What a delegated
 agent asks leads to the conversation it works for. Texts are in the language chosen in
 Boite, and the names of the two kinds in that of the phone.
 
+TalkBack reads the window as a screen reader does on a computer, from what egui says of it.
+`Main` lays a view that shows nothing over the window while Android says that somebody reads
+the screen, and `src/android/reader.rs` answers for it. `heard.rs` adds what Android wants to
+know and egui does not say: which parts scroll and how far, what a button does, and what an
+empty field is for. winit has the system give that view where a finger passes
+(`vendor/winit/Cargo.toml`). The window rings what the reader is at, since Android draws that
+ring only where it draws the window itself: `Main` says where, and `heard.rs` which thing it is,
+for the ring to follow it. A reader goes on to what is just out of sight, which the window then
+brings in view. A text that is painted and is no widget is found where the page has it said
+(`phone::says`, `menu::says`), which many do not do yet. Whether a line is folded is not said
+either.
+
 A screen that can show 90 or 120 pictures a second is asked to while a finger moves what is
 in the window, and for at least three seconds after it for what goes on by itself (`Main.moves`). The
 rest of the time Android chooses, as it does all the time in its battery saver.
@@ -1874,10 +1886,10 @@ the machine before stays aside until the one of the link lets it in (`ways.rs`).
 that turns out to be the same machine goes on with its notifications.
 
 What a page has and this does not yet: the camera that reads a code (the link is
-pasted), a reader of the screen, films, the copy of a picture,
+pasted), films, the copy of a picture,
 dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
-reach the terminal. The tests of `change.rs`, `sealed.rs` and `ways.rs` run on a
-computer. The rest is seen on an emulator.
+reach the terminal. The tests of `change.rs`, `heard.rs`, `sealed.rs` and `ways.rs` run
+on a computer. The rest is seen on an emulator.
 
 ## Phones and tablets
 
