@@ -196,7 +196,7 @@ pub async fn follow(server: &'static Server, is_told: bool) {
     };
     let mut doors = Doors { server, open: BTreeMap::new(), refused: BTreeSet::new() };
     app.reach.contacts.send_modify(|near| near.is_told = is_told);
-    let (mut told, mut is_first) = (None, true);
+    let (mut told, mut is_first, mut is_grouped) = (None, true, false);
     let only = server.info.endpoint.host.parse::<IpAddr>().ok().filter(|_| is_told);
     let mut asked = JoinSet::new();
     loop {
@@ -206,7 +206,13 @@ pub async fn follow(server: &'static Server, is_told: bool) {
             (asked, told) = (JoinSet::new(), None);
         }
         let addresses: BTreeSet<IpAddr> = network.now().collect();
-        let is_grouped = group::is_in(app) || group::is_entering(app);
+        is_grouped = is_concerned(app, is_grouped);
+        if !is_grouped {
+            // These doors are about to close. Whoever takes the machine into a group waits for others from here on, and
+            // whoever began before this line is seen by the second look.
+            app.reach.grouped.send_replace(false);
+            is_grouped = is_concerned(app, false);
+        }
         let is_group = is_grouped && !policy::forbids(Rule::NetworkGroups);
         // What the firewall says decides on the doors: until then the others keep the addresses they know. An answer
         // that comes while the doors are set is for the next turn.
@@ -260,6 +266,13 @@ pub async fn follow(server: &'static Server, is_told: bool) {
             () = sleep(AGAIN), if is_group && asked.is_empty() => drop(asked.spawn(ask(app))),
         }
     }
+}
+
+/// Whether a group needs the doors, for this machine is in one or on its way. A journal that cannot be read now
+/// changes nothing.
+fn is_concerned(app: &'static App, before: bool) -> bool {
+    let (is_entering, roster) = group::standing(app);
+    is_entering || roster.map_or(before, |roster| roster.is_some())
 }
 
 /// What the doors of a group depend on, and only the system knows.

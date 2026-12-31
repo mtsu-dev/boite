@@ -5,8 +5,9 @@
 //! minute, at one address and once, which the other machine makes a token of its own from.
 
 use super::{
-    begin, change, ensure, for_owner, is_entering, join, required, roster,
+    begin, change, ensure, for_owner, join, required, roster,
     roster::{self as list, Admission, Device, Paired as Listed, Roster},
+    standing,
     tickets::{for_keys, ticket},
     view::show,
 };
@@ -133,8 +134,9 @@ pub fn sign_in(app: &'static App, id: &str, at: Time, nonce: &str, sig: &str, cl
         return Err(Error::Invalid("device.id must be the SHA-256 of the key of the device".into()));
     }
     let own = &app.keys.id;
-    let Some(roster) = app.read(|view| roster(view))? else {
-        if is_entering(app) {
+    let (is_entering, roster) = standing(app);
+    let Some(roster) = roster? else {
+        if is_entering {
             return Err(Error::Unheard);
         }
         // It keeps its key: another group that has this machine may know it.
