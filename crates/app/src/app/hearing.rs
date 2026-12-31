@@ -252,10 +252,7 @@ impl App {
             }
             // Of a conversation that is not on screen.
             News::Turned(_) | News::Stirred(_) => {}
-            News::Team(thread, team) => {
-                self.store.said(thread, Said::Team(team));
-                self.works(thread);
-            }
+            News::Team(thread, team) => self.store.said(thread, Said::Team(team)),
 
             News::Box(heard) => {
                 let problem = self.composer.hear(ctx, (&self.link, self.store.connected), *heard);

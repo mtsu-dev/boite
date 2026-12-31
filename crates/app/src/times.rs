@@ -18,24 +18,10 @@ impl Words {
         }
     }
 
-    /// A round moment on a ruler.
-    pub fn minutes(&self, seconds: f32) -> String {
-        match (seconds as u32 / 3600, seconds as u32 % 3600 / 60) {
-            (0, minutes) => self.either(format!("{minutes}m"), format!("{minutes}\u{a0}min")),
-            (hours, 0) => self.either(format!("{hours}h"), format!("{hours}\u{a0}h")),
-            _ => self.lasted(seconds),
-        }
-    }
-
     /// When in a turn something began.
     pub fn since(&self, seconds: f32) -> String {
         let time = self.lasted(seconds);
         self.either(format!("at {time}"), format!("à {time}"))
-    }
-
-    pub fn done_in(&self, seconds: f32) -> String {
-        let time = self.lasted(seconds);
-        self.either(format!("Done in {time}"), format!("Terminé en {time}"))
     }
 
     /// How long something took.

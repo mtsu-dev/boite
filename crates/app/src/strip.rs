@@ -9,7 +9,6 @@ use crate::{
     sheet::{Setter, Sheet},
     steps::List,
     store::Message,
-    team::Team,
     texts::Text,
     tool::{self, About},
     wave::{self, Bar, SIGN, TURN},
@@ -58,8 +57,6 @@ pub struct Turn<'a> {
     pub waits: bool,
     /// What it is at when it does nothing yet.
     pub phase: Option<&'static str>,
-    /// Those it gave work to, as long as they show in its place.
-    pub team: Option<&'a Team>,
 }
 
 #[derive(Default)]

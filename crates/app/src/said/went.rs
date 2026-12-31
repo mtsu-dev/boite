@@ -17,7 +17,6 @@ use api::{
     agent::ThreadLink,
     messages::{Part, Role},
     moves::Notice,
-    threads::Thread,
     turns::TurnStatus,
 };
 use egui::{Align2, Color32, Rect, pos2, vec2};
@@ -32,7 +31,6 @@ const BY_AGENT: Text = Text("Moved by the agent to {}", "Déplacé par l'agent v
 const BEGAN: Text = Text("The agent started {}", "L'agent a lancé {}");
 const BEGAN_IN: Text = Text("The agent started {} in {project}", "L'agent a lancé {} dans {project}");
 const SENT_BY: Text = Text("Sent by the agent of", "Envoyé par l'agent de");
-const GIVEN_BY: Text = Text("Given by", "Confié par");
 const SESSION: Text = Text("New session, requested by you", "Nouvelle session, demandée par vous");
 const SESSION_BY: Text = Text("New session, requested by {}", "Nouvelle session, demandée par {}");
 const NOTE: Text = Text("Handoff note", "Note de passation");
@@ -156,43 +154,31 @@ pub(super) fn warm(scene: &Scene, message: &Message, times: usize) -> Sheet {
     sheet
 }
 
-/// The work that a conversation gave, or a prompt that its agent wrote.
-pub(super) fn given(scene: &Scene, message: &Message, parent: Option<&Thread>) -> Option<Sheet> {
+/// A prompt that the agent of another conversation wrote.
+pub(super) fn given(scene: &Scene, message: &Message) -> Option<Sheet> {
     let texts = message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text) } else { None });
-    if let Some(parent) = parent {
-        let words = texts.map(|text| &*text.text).collect::<Vec<_>>().join("\n");
-        // What the core tells every subagent comes first, and is not the work.
-        let work = words.split_once("supplied as JSON data:\n").and_then(|(_, work)| serde_json::from_str(work).ok());
-        let from = (GIVEN_BY, parent.id, &*parent.title, None);
-        return Some(entrusted(scene, message, from, &work.unwrap_or(words)));
-    }
     let link = carried::<ThreadLink>(message, "startedBy").filter(|_| message.head.role == Role::User)?;
     let words = texts.map(points::shown).collect::<Vec<_>>().join("\n");
-    Some(entrusted(scene, message, (SENT_BY, link.thread_id, &*link.title, place(&link)), &words))
+    Some(entrusted(scene, message, &link, &words))
 }
 
 /// Who gave the work, and the work itself: nobody said it here, so it is no bubble.
-fn entrusted(
-    scene: &Scene,
-    message: &Message,
-    (lead, from, title, place): (Text, ThreadId, &str, Option<String>),
-    work: &str,
-) -> Sheet {
+fn entrusted(scene: &Scene, message: &Message, link: &ThreadLink, work: &str) -> Sheet {
     let Scene { set, width, .. } = *scene;
     let theme = set.theme;
     let mut sheet = Sheet::default();
     let text = |face, ink| Theme::text(face, TEXT_BODY, ink);
-    let lead = set.line(set.words.say(lead), text(Face::Text, theme.foreground), width);
-    let name = set.line(title, text(Face::Title, theme.foreground), width - lead.size().x - 120.0);
+    let lead = set.line(set.words.say(SENT_BY), text(Face::Text, theme.foreground), width);
+    let name = set.line(&link.title, text(Face::Title, theme.foreground), width - lead.size().x - 120.0);
     let time = set.words.moment(message.head.created_at);
     sheet.mark(Align2::CENTER_CENTER, pos2(8.0, 14.0), set.icon(icon::TEAM, 16.0, theme.suggestion));
-    let time = [place, Some(time)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let time = [place(link), Some(time)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let place = Rect::from_min_size(pos2(30.0 + lead.size().x, 4.0), name.size());
     let time = set.line(time, Theme::text(Face::Text, TEXT_META, theme.suggestion), width - place.right() - 9.0);
     sheet.text(pos2(25.0, 14.0 - lead.size().y / 2.0), lead);
     sheet.mark(Align2::LEFT_CENTER, pos2(place.right() + 9.0, 14.0), time);
-    if is_there(scene.store, from) {
-        sheet.press(place, title, Look::Link, Order::Show(Shown::Thread(from)));
+    if is_there(scene.store, link.thread_id) {
+        sheet.press(place, &*link.title, Look::Link, Order::Show(Shown::Thread(link.thread_id)));
     }
     sheet.mark(Align2::LEFT_CENTER, pos2(place.left(), 14.0), name);
     let task = markdown::prose(set, work, width - 32.0, theme.foreground, &mut Vec::new());
