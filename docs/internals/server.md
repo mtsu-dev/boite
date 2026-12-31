@@ -548,7 +548,7 @@ link becomes travels in the first frame, and `ws://` carries it in the clear.
 Anything on that network can still knock, so the core bounds what an
 unauthenticated peer costs it. A socket gets 5 seconds to say hello, and a
 frame over 64 KB before hello closes it unread. At most 32 sockets from other
-machines may wait for their hello at once, and 8 from any one address; the
+machines may wait for their hello, or for the answer to it, at once, and 8 from any one address; the
 next upgrade gets a 429, and so does an address that was wrong 20 times within a
 minute (`crates/core/src/server/strangers.rs`). The address is the TCP peer's, so
 it cannot be forged.

@@ -31,11 +31,11 @@ use api::{
 use bytes::Bytes;
 use futures_util::{
     FutureExt, SinkExt, Stream, StreamExt,
-    stream::{SplitSink, SplitStream},
+    stream::{Peekable, SplitSink, SplitStream},
 };
 use hyper::{Request, Response, StatusCode, body::Incoming, header::ORIGIN};
 use serde_json::{Value, json, value::RawValue};
-use std::{future, net::IpAddr, ops::RangeInclusive, time::Duration};
+use std::{future, net::IpAddr, ops::RangeInclusive, pin::Pin, time::Duration};
 use tokio::{
     sync::watch,
     time::{Instant, sleep_until, timeout},
@@ -107,13 +107,13 @@ pub fn upgrade(
 async fn converse(
     server: &'static Server,
     mut to: Sender,
-    (quiet, mut from): (Quiet, impl Stream<Item = WebFrame> + Unpin),
+    (quiet, from): (Quiet, impl Stream<Item = WebFrame> + Unpin),
     knock: Option<Knock>,
     overheard: Overheard,
     mut door: watch::Receiver<()>,
 ) {
     let (near, began) = (knock.is_none(), Instant::now());
-    let mut news = group::changes(server.app);
+    let (mut from, mut news) = (from.peekable(), group::changes(server.app));
     let greeting = timeout(HELLO, from.next()).await.ok().flatten();
     let mut greeted = greeting.as_ref().map(|it| greet(server, it));
     // A device goes to every machine of its group as soon as one lets it in, and can be faster than the news of it.
@@ -122,6 +122,7 @@ async fn converse(
         let told = tokio::select! {
             told = news.changed() => told.is_ok(),
             () = sleep_until(began + HELLO) => false,
+            () = hung_up(&mut from) => false,
             _ = door.changed() => false,
         };
         if !told {
@@ -222,6 +223,13 @@ async fn converse(
     attachments::forget(server.app, client);
     drafts::forget(server.app, client);
     server.app.news.notify_one();
+}
+
+/// Until a client is gone. What it says meanwhile is left for whoever reads it next.
+async fn hung_up(from: &mut Peekable<impl Stream<Item = WebFrame> + Unpin>) {
+    if Pin::new(from).peek().await.is_some_and(|frame| frame.opcode() != OpCode::Close) {
+        future::pending().await
+    }
 }
 
 fn ask(server: &'static Server, caller: Caller, client: ClientId, said: &[u8]) {
