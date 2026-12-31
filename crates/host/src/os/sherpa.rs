@@ -126,7 +126,12 @@ impl Recognizer {
         // Never let go of: threads of its own run its code until this process ends.
         let library = Box::leak(Box::new(library));
         let file = |name: &str| words(&model.join(name));
-        let (encoder, decoder) = (file("encoder.int8.onnx")?, file("decoder.int8.onnx")?);
+        // Under the name its maker gave it, which leads to the weights beside it.
+        let part = |name: &str| {
+            let short = format!("{name}.onnx");
+            if model.join(&short).is_file() { file(&short) } else { file(&format!("{name}.int8.onnx")) }
+        };
+        let (encoder, decoder) = (part("encoder")?, part("decoder")?);
         let (joiner, tokens) = (file("joiner.int8.onnx")?, file("tokens.txt")?);
         let transducer = Transducer { encoder: encoder.as_ptr(), decoder: decoder.as_ptr(), joiner: joiner.as_ptr() };
         let none = Transducer { encoder: null(), decoder: null(), joiner: null() };

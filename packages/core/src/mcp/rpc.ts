@@ -12,8 +12,8 @@ export function registerMcpMethods(core: Core): void {
   });
   core.router.register('mcp.save', (input, { connection }) => {
     const sendsSecret = (map: unknown) => typeof map === 'object' && map !== null && Object.values(map).some(value => value !== null && value !== undefined);
-    if (connection.encrypted !== true && (sendsSecret(input?.secretEnv) || sendsSecret(input?.secretHeaders))) {
-      throw refused('mcp.save: credentials travel only over an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    if (connection.carries !== true && (sendsSecret(input?.secretEnv) || sendsSecret(input?.secretHeaders))) {
+      throw refused('mcp.save: credentials do not travel in plain outside a private network', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
     }
     return core.mcp.save(input);
   });
@@ -28,8 +28,8 @@ export function registerMcpMethods(core: Core): void {
   core.router.register('mcp.oauth.status', input => core.mcp.oauth.status(input?.id));
   core.router.register('mcp.oauth.start', (input, { connection }) => {
     const secret = (input?.client as { secret?: unknown } | undefined)?.secret;
-    if (connection.encrypted !== true && typeof secret === 'string' && secret.length > 0) {
-      throw refused('mcp.oauth.start: a client secret travels only over an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    if (connection.carries !== true && typeof secret === 'string' && secret.length > 0) {
+      throw refused('mcp.oauth.start: a client secret does not travel in plain outside a private network', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
     }
     return core.mcp.oauth.start(input?.id, input?.client);
   });

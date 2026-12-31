@@ -14,8 +14,8 @@ use api::speech::{Backend, Config, Install, InstallParams, Model, Status, Tier, 
 use egui::{Key, Rect, Role, Stroke, UiBuilder, WidgetInfo, pos2, vec2};
 
 pub const ABOUT: Text = Text(
-    "Cohere Transcribe makes the fewest mistakes. Parakeet is four times faster and needs a third of the memory. Nemotron writes the text while you speak. Whistle is the smallest download. Whisper remains under Advanced for compatibility.",
-    "Cohere Transcribe fait le moins d'erreurs. Parakeet est quatre fois plus rapide et prend trois fois moins de mémoire. Nemotron écrit le texte pendant que vous parlez. Whistle est le plus petit téléchargement. Whisper reste dans Avancé pour la compatibilité.",
+    "Cohere Nano makes the fewest mistakes and is as fast as Parakeet. Parakeet detects the language and knows more of the European ones. Nemotron writes the text while you speak. Whistle is the smallest download. Cohere Transcribe and Whisper remain under Advanced for compatibility.",
+    "Cohere Nano fait le moins d'erreurs et va aussi vite que Parakeet. Parakeet détecte la langue et connaît plus de langues européennes. Nemotron écrit le texte pendant que vous parlez. Whistle est le plus petit téléchargement. Cohere Transcribe et Whisper restent dans Avancé pour la compatibilité.",
 );
 const FAST: Text = Text("Small download", "Petit téléchargement");
 const BALANCED: Text = Text("Fast and accurate", "Rapide et précis");

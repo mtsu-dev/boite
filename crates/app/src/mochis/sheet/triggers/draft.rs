@@ -15,6 +15,7 @@ use crate::{
 };
 use api::{
     MailboxId, MochiId, ProjectId, TriggerId,
+    core::Overheard,
     triggers::{Draft, Moment, Save, SaveParams, Source, Trigger},
 };
 use egui::UiBuilder;
@@ -278,6 +279,12 @@ impl Plan {
         if self.now.kind == Kind::Mail && self.mail.chosen(here).is_none() {
             form.remark(words.say(mailbox::SAVE_WAITS), theme.muted);
         }
+        // The core answers with its secret, and gives that to nobody whom anyone could overhear.
+        let hides = self.now.kind == Kind::Webhook && self.before.as_ref().is_none_or(|before| !before.has_secret);
+        let is_open = hides && form.view.store.link == Some(Overheard::Anywhere);
+        if hides {
+            form.overheard(form.view.store.link, false);
+        }
         let cancel = ("trigger", words.say(if written { DISCARD } else { CANCEL }));
         let save = ("trigger", words.say(SAVE));
         let wide = |form: &Form, what: (&str, &str), sure| {
@@ -289,7 +296,7 @@ impl Plan {
             true => sure_button(form.ui, set, places[0], cancel),
             false => button(form.ui, set, places[0], cancel, Look::Bare),
         };
-        let source = self.source(form, here).filter(|_| self.sent.is_none());
+        let source = self.source(form, here).filter(|_| self.sent.is_none() && !is_open);
         let value = source.and_then(|source| self.value(source));
         let mut ui = form.ui.new_child(UiBuilder::new().max_rect(places[1]).id_salt("save"));
         if value.is_none() {

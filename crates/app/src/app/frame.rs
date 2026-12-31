@@ -56,6 +56,13 @@ impl eframe::App for App {
         input.events.extend(crate::browser::pasting::given());
     }
 
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut egui::RawInput) {
+        if crate::web::holds(ctx) {
+            input.events.retain(|event| !crate::web::is_of_page(event));
+        }
+    }
+
     /// What is selected is copied after all else of a frame.
     #[cfg(target_os = "android")]
     fn output_hook(&mut self, _: &Context, output: &mut egui::FullOutput) {

@@ -13,7 +13,9 @@ use crate::{
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
-    Empty, ProjectId, projects,
+    Empty, ProjectId,
+    core::Overheard,
+    projects,
     secrets::{Lifetime, SecretRef},
 };
 use egui::{
@@ -46,6 +48,10 @@ const ANYWAY: Text = Text("Paste anyway (not good)", "Coller quand même (pas bi
 const FAILED: Text = Text(
     "Couldn't protect the key. Nothing was pasted. Check your connection and update Boite on the host.",
     "Impossible de protéger la clé. Rien n'a été collé. Vérifiez la connexion et mettez Boite à jour sur la machine hôte.",
+);
+const ELSEWHERE: Text = Text(
+    "This connection is not encrypted. To protect the key, open Boite on its computer, by its local address, over HTTPS or Tailscale.",
+    "Cette connexion n'est pas chiffrée. Pour protéger la clé, ouvrez Boite sur son ordinateur, par son adresse locale, en HTTPS ou par Tailscale.",
 );
 /// How many keys the core takes at once.
 const MOST: usize = 64;
@@ -202,16 +208,22 @@ impl Pasted {
             let lasts = rest(ui, !self.sent, "lasts");
             // A part that takes room of its own would put what follows at the top again.
             lasts::choose(&ui.new_child(lasts), set, room.min, width, &mut self.lifetime);
-            let problem = if count > MOST {
-                Some(words.fill(TOO_MANY, MOST))
+            let way = view.store.link;
+            let note = if count > MOST {
+                Some((words.fill(TOO_MANY, MOST), theme.danger))
+            } else if way == Some(Overheard::Anywhere) {
+                Some((words.say(ELSEWHERE).into(), theme.danger))
+            } else if self.failed {
+                Some((words.say(FAILED).into(), theme.danger))
             } else {
-                self.failed.then(|| words.say(FAILED).to_string())
+                (way == Some(Overheard::Nearby)).then(|| (words.say(super::NEAR).into(), theme.muted))
             };
-            if let Some(problem) = problem {
-                let text = set.text(&problem, Theme::text(Face::Text, TEXT_BODY, theme.danger), width);
-                say(ui, text, &problem, true);
+            if let Some((note, ink)) = note {
+                let text = set.text(&note, Theme::text(Face::Text, TEXT_BODY, ink), width);
+                say(ui, text, &note, ink == theme.danger);
             }
-            self.answer(ui, set, (width, rest), orders).or(closed.then_some(false))
+            let may = !self.sent && view.store.connected && count <= MOST && way != Some(Overheard::Anywhere);
+            self.answer(ui, set, (width, rest), may, orders).or(closed.then_some(false))
         });
         shown.inner.or(shown.should_close().then_some(false))
     }
@@ -222,6 +234,7 @@ impl Pasted {
         ui: &mut Ui,
         set: &Setter,
         (width, rest): (f32, impl Fn(&Ui, bool, &'static str) -> UiBuilder),
+        may: bool,
         orders: &mut Vec<Order>,
     ) -> Option<bool> {
         let words = set.words;
@@ -233,7 +246,6 @@ impl Pasted {
         let at = |wide: f32, end: f32, line: f32| {
             Rect::from_min_size(pos2(foot.rect.right() - end - wide, foot.rect.top() + line), vec2(wide, CONTROL))
         };
-        let may = !self.sent && self.keys.len() <= MOST;
         let part = ui.new_child(rest(ui, may, "protect"));
         if ui.is_sizing_pass() {
             // What is only measured cannot hold the keyboard.

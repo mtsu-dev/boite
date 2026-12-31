@@ -39,11 +39,11 @@ silence. Finish waits for the current chunk, sends the remaining audio and
 drains the decoder's lookahead. It does not transcribe the recording again.
 Provisional text replaces the preview and never edits the typed draft.
 
-Cohere Transcribe, Parakeet, Whistle, Whisper and API mode use separate
+The Cohere models, Parakeet, Whistle, Whisper and API mode use separate
 preview transcriptions. Whistle refreshes approximately every second over the
-latest four seconds. Parakeet and Whisper refresh every 1.5 seconds over at
-most twelve seconds, Cohere every 3 seconds, since it decodes twelve seconds
-in about two on four threads; API mode every 2.5 seconds. Only one request runs at a time and silence skips batch previews.
+latest four seconds. Cohere Nano, Parakeet and Whisper refresh every 1.5
+seconds over at most twelve seconds, Cohere Transcribe every 5 seconds, since
+it takes more than three for twelve on four threads, with the silence added after them; API mode every 2.5 seconds. Only one request runs at a time and silence skips batch previews.
 Finish cancels and drains a batch preview before transcribing the full
 recording. API mode sends these additional requests while recording. A failed
 preview pauses further previews and shows the error; the recording remains
@@ -66,8 +66,7 @@ top says whether dictation works now and, when it does not, offers the one
 action that fixes it: Set up dictation downloads the local engine, Try again
 restarts a failed download, Save to repair rewrites an unreadable
 `speech.json`, Update replaces a runtime installed before whisper-server was
-part of it. New configurations use Local with Cohere Transcribe on a machine
-with at least 12 GiB of memory (a container's limit counts when lower), Parakeet v3 below that, and Whistle where
+part of it. New configurations use Local with Cohere Nano, and Whistle where
 sherpa-onnx has no build (Windows ARM64); existing choices remain selected. On supported platforms a single click downloads the
 model and native runtime. The microphone beside Send links to this page
 when the engine is not ready. Explanations sit behind the (i) beside each
@@ -92,7 +91,7 @@ read local paths.
 ## Engines
 
 - Local runs the selected engine on the core's machine, with no cloud fallback.
-  Cohere Transcribe, Parakeet and Nemotron share one sherpa-onnx 1.13.8 runtime
+  The Cohere models, Parakeet and Nemotron share one sherpa-onnx 1.13.8 runtime
   on Windows x64, Linux x64/ARM64 and macOS x64/ARM64; the first of them
   downloads it. Whistle downloads Needle on Windows x64/ARM64, Linux x64/ARM64 and
   macOS ARM64. Whisper downloads its pinned CPU runtime v1.9.2 on Windows x64;
@@ -108,26 +107,29 @@ read local paths.
 ## Models
 
 The Model card offers four main choices, from the fewest errors to the
-smallest download: Cohere Transcribe, Parakeet v3, Nemotron Streaming and
-Whistle. Whisper Large v3 Turbo, Base and Small remain under Advanced once
-selected or installed, which opens when one is selected. Their files, saved
+smallest download: Cohere Nano, Parakeet v3, Nemotron Streaming and Whistle.
+Cohere Transcribe and Whisper Large v3 Turbo, Base and Small remain under
+Advanced once selected or installed, which opens when one is selected. Their files, saved
 selections and removal controls remain available; new configurations do not
 offer them as main choices.
 Each artifact is pinned by immutable revision or version, size and SHA-256:
 
 | Model | Files | Size | French WER | Resident |
 | --- | --- | --- | --- | --- |
-| Cohere Transcribe (int8) | Encoder and its weights, decoder, tokens | 2888 MB | 4.0 % | 3.4 GiB |
-| Parakeet TDT 0.6B v3 (int8) | Encoder, decoder, joiner, tokens | 671 MB | 5.3 % | 1.0 GiB |
-| Nemotron 3.5 Streaming (int8) | Encoder, decoder, joiner, tokens | 682 MB | 9.4 % | |
-| Whistle | `whistle.cact` | 17 MB | not published | |
-| Whisper Large v3 Turbo (q5_0) | `ggml-large-v3-turbo-q5_0.bin` | 574 MB | 6.7 % | |
+| Cohere Transcribe 2 Nano (int8) | Encoder and decoder, each with its weights, tokens | 518 MB | 5.8 % | 0.8 GiB |
+| Parakeet TDT 0.6B v3 (int8) | Encoder, decoder, joiner, tokens | 671 MB | 8.1 % | 1.3 GiB |
+| Nemotron 3.5 Streaming (int8) | Encoder, decoder, joiner, tokens | 682 MB | not measured | |
+| Whistle | `whistle.cact` | 17 MB | 20.2 % | |
+| Cohere Transcribe 03-2026 (int8) | Encoder and its weights, decoder, tokens | 2888 MB | 6.9 % | 3.7 GiB |
+| Whisper Large v3 Turbo (q5_0) | `ggml-large-v3-turbo-q5_0.bin` | 574 MB | not measured | |
 
-French word error rates come from the Open ASR Leaderboard's French tab
-(2026-11). Resident memory was read with four threads on Linux x64
-(2026-11-30). The earlier Base and Small models weigh 60 MB and 190 MB.
+French word error rates and peak memory were measured on Linux x64 with four
+threads (2026-12-30), on FLEURS test clips: 60 for Cohere Nano and Parakeet,
+the first 30 of them for Cohere Transcribe and 20 for Whistle, so only the
+first two compare to a point. On an 11-second clip Cohere Nano took 0.55 s,
+Parakeet 0.53 s and Cohere Transcribe 2.2 s. The earlier Base and Small models weigh 60 MB and 190 MB.
 
-The three sherpa-onnx models run their native decoder in a separate traced
+The sherpa-onnx models run their native decoder in a separate traced
 process, limited to four CPU threads, so inference cannot block the core's RPC
 event loop. It loads lazily, stays resident between dictations and stops
 after 150 seconds idle, on cancel, disconnect, model changes or core shutdown.
@@ -147,7 +149,20 @@ language outside its 14 is refused with the list, when it is saved with
 Cohere or when Cohere is installed; when a finished download or a removal
 still makes Cohere the model in use, the status is not ready and names the
 problem. Parakeet is CC-BY-4.0 by
-NVIDIA, Cohere Transcribe Apache 2.0 by Cohere Labs.
+NVIDIA, both Cohere models Apache 2.0 by Cohere Labs. Cohere Nano comes as the
+int8 export `Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8`, whose files
+are named `encoder.onnx` and `decoder.onnx`: `os/sherpa.rs` takes those names
+where the folder has them. sherpa-onnx 1.13.8 decodes it like the model before
+it: it is told the language, although the model could detect it, and it writes
+at most six tokens per second of sound. That cut the end of fast speech, and of
+languages that take more tokens, so `boite speech` adds half as much silence
+after each piece it gives to Cohere. Word errors of Cohere Nano went from 13.2 %
+to 6.4 % on 40 French clips played 1.35 times faster, from 8.2 % to 5.9 % in
+Polish, 16.2 % to 8.5 % in Greek and 8.2 % to 3.7 % in Arabic (24 clips each,
+2026-12-30), and moved by less than a point in German, English and Japanese and
+on pieces of 28 seconds. Cohere Transcribe went from 15.8 % to 6.5 % on 24 of the
+same French clips. The silence can go with a sherpa-onnx that has
+k2-fsa/sherpa-onnx#4481.
 
 [Whistle](https://cactuscompute.com/blog/whistle) supports English, German,
 French, Spanish, Italian, Dutch and Polish. It is a batch engine rather than
@@ -216,8 +231,8 @@ median of five runs over RPC: the final transcription after Stop went from
 
 ## Language
 
-An empty language selects automatic detection, except with Cohere
-Transcribe, which uses the interface language (see [Models](#models)). A
+An empty language selects automatic detection, except with the Cohere
+models, which use the interface language (see [Models](#models)). A
 two-letter code such as `fr` or `en` requests that language. Every change is written to this core at once.
 Changing it invalidates recordings started under the previous configuration, so
 a local recording cannot silently become a cloud request.

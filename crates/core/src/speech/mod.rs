@@ -117,8 +117,7 @@ fn shelf(app: &App) -> Shelf {
 
 /// What a machine that nobody chose for uses.
 fn first_choice() -> &'static str {
-    let memory = host::machine::usable_memory().unwrap_or_default();
-    catalogue::first_choice(memory, Runtime::of(Some(Backend::Parakeet), OS, ARCH).is_some())
+    catalogue::first_choice(Runtime::of(Some(Backend::Cohere), OS, ARCH).is_some())
 }
 
 /// Reads the choice. One that makes no sense stays there until somebody chooses again.
@@ -264,8 +263,8 @@ fn status(app: &App) -> Status {
             // A service is paid for each of them.
             _ if !is_local => 2500,
             Some(Backend::Whistle) => 1000,
-            // It takes two seconds for twelve, and leaves the machine some rest.
-            Some(Backend::Cohere) => 3000,
+            // It takes more than three seconds for twelve, and leaves the machine some rest.
+            Some(Backend::Cohere) if config.model == "cohere-transcribe" => 5000,
             _ => 1500,
         },
         models: Models {

@@ -142,6 +142,8 @@ mod panel;
 mod people;
 #[path = "window/pictured.rs"]
 mod pictured;
+#[path = "window/plain.rs"]
+mod plain;
 #[path = "window/points.rs"]
 mod points;
 #[cfg(unix)]

@@ -426,11 +426,7 @@ export const strings = {
     /** What a picture left on the core says until it is fetched: "Loading 240 kB". */
     partLoading: 'Loading {size}',
     outline: 'Messages in this conversation',
-    messageGroup: 'Browse {count} messages',
     earlierMessages: 'Load earlier messages',
-    /** The rail's own chevrons: they move its window over the conversation without moving the timeline. */
-    outlineEarlier: 'Show earlier messages in the rail',
-    outlineLater: 'Show later messages in the rail',
     goToMessage: 'Go to message {number}: {text}',
     copied: 'Copied',
     /** The card an agent's proposed plan is read in, before it starts editing. */

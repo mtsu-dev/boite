@@ -23,6 +23,7 @@ pub mod talk;
 mod went;
 mod woken;
 mod words;
+mod work;
 
 use crate::{
     agents,
@@ -56,6 +57,7 @@ use std::{
     sync::Arc,
 };
 pub use tail::tail;
+use work::Work;
 
 const EDIT: Text = Text("Edit and send again from here", "Modifier et renvoyer depuis ici");
 const COMPACTED: Text =
@@ -101,19 +103,29 @@ pub struct Scene<'a> {
 #[derive(Default)]
 pub struct Laid {
     prose: HashMap<usize, Vec<markdown::Block>>,
-    /// By their first step, with what they were laid out from.
-    runs: HashMap<usize, (u64, Rc<Sheet>)>,
+    /// What no word more changes, by its first part, with what it was laid out from.
+    kept: HashMap<usize, (u64, Rc<Sheet>)>,
 }
 
 impl Laid {
+    /// What was laid out from the same, or that again.
+    fn keep(&mut self, first: usize, from: u64, lay: impl FnOnce(&mut Self) -> Sheet) -> Rc<Sheet> {
+        if let Some((_, known)) = self.kept.get(&first).filter(|(of, _)| *of == from) {
+            return known.clone();
+        }
+        let sheet = Rc::new(lay(self));
+        self.kept.insert(first, (from, sheet.clone()));
+        sheet
+    }
+
     /// Something was opened, or closed.
     pub fn refold(&mut self) {
-        self.runs.clear();
+        self.kept.clear();
     }
 
     /// Everything is laid out again. Which words were there stays known: they do not come a second time.
     pub fn forget(&mut self) {
-        self.runs.clear();
+        self.kept.clear();
         self.prose.values_mut().for_each(|blocks| *blocks = Vec::new());
     }
 }
@@ -297,51 +309,74 @@ fn prose(column: f32) -> f32 {
 
 /// What the agent said, and what it did in between.
 fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
-    let Scene { open, width, wave, shapes, .. } = *scene;
-    let turn = message.head.turn_id;
-    // A page stands elsewhere than its message does, and so does a file that the answer names.
-    let page = placed::is_elsewhere(scene, message);
-    let named = !wave && shapes.under(turn).is_some_and(|under| under.named == Some(message.head.id));
-    let done = open.messages.iter().filter(|other| other.head.turn_id == turn).map(|message| message.done).max();
+    let Scene { width, wave, shapes, .. } = *scene;
     let pieces = runs::pieces(&message.parts, shapes.left(message.head.id), scene.store.reading.grouped);
-    // Its last words are the answer. Those before a step, and those that still come, only accompany the work.
-    let worked = pieces.iter().rposition(|piece| matches!(piece, Piece::Run(_)));
-    let on = message.streams() || goes_on(scene, message);
-    let late = hidden::late(open, message);
-    let mut sheet = Sheet::default();
-    for (nth, piece) in pieces.iter().enumerate() {
-        let part = match piece {
-            Piece::Run(_) if wave => continue,
-            Piece::Part(_) if page => continue,
-            Piece::Run(run) => {
-                let mut from = DefaultHasher::new();
-                (done, run, shapes.is_closed(turn)).hash(&mut from);
-                let from = from.finish();
-                let known = laid.runs.get(&run[0]).filter(|(of, _)| *of == from).map(|(_, sheet)| sheet.clone());
-                let known = known.unwrap_or_else(|| Rc::new(runs::run(scene, message, run, width - IN)));
-                laid.runs.insert(run[0], (from, known.clone()));
-                known
-            }
-            Piece::Part(index) => {
-                let comes = message.streams() && index + 1 == message.parts.len();
-                let accompanies = on || worked.is_some_and(|worked| nth < worked);
-                let bare = if late == Some(*index) { comes } else { accompanies };
-                Rc::new(said(scene, message, *index, bare, laid).unwrap_or_default())
-            }
+    let said = spoken(scene, message, &pieces, laid);
+    let after = said.iter().rposition(Option::is_some).map_or(0, |last| last + 1);
+    let work = Work::of(scene, message, &pieces[after..]);
+    let (mut sheet, mut gap) = (Sheet::default(), 0.0);
+    for (piece, said) in pieces.iter().zip(said) {
+        let (part, is_said) = match (piece, said) {
+            (_, Some(said)) => (said, true),
+            (Piece::Run(run), None) if !wave => (work.run(scene, message, run, laid), false),
+            _ => continue,
         };
         if part.size.y > 0.0 {
-            let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
-            match piece {
-                Piece::Run(_) => sheet.beside(part, vec2(IN, top)),
-                Piece::Part(_) => sheet.part(part, vec2(IN, top)),
+            let at = vec2(IN, sheet.size.y + if sheet.size.y > 0.0 { GAP } else { 0.0 });
+            if is_said {
+                sheet.part(part, at)
+            } else {
+                sheet.beside(part, at)
             }
+            gap = if is_said { GAP } else { runs::GAP };
         }
+    }
+    if let Some(now) = work.now(scene, message, width - IN).filter(|now| !wave && now.size.y > 0.0) {
+        let top = sheet.size.y + gap;
+        sheet.beside(Rc::new(now), vec2(IN, top));
     }
     for under in placed::others(scene, message).into_iter().chain(choices::note(scene, message)) {
         let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
         sheet.place(&under, vec2(IN, top));
     }
     end(scene, message, &mut sheet);
+    signed(scene, message, sheet)
+}
+
+/// What a message says, by the place of each among its pieces.
+fn spoken(scene: &Scene, message: &Message, pieces: &[Piece], laid: &mut Laid) -> Vec<Option<Rc<Sheet>>> {
+    // A page stands elsewhere than its message does, and so does a file that the answer names.
+    if placed::is_elsewhere(scene, message) {
+        return pieces.iter().map(|_| None).collect();
+    }
+    // Its last words are the answer. Those before a step, and those that still come, only accompany the work.
+    let worked = pieces.iter().rposition(|piece| matches!(piece, Piece::Run(_)));
+    let on = message.streams() || goes_on(scene, message);
+    let late = hidden::late(scene.open, message);
+    let say = |(nth, piece): (usize, &Piece)| {
+        let Piece::Part(index) = *piece else { return None };
+        let comes = message.streams() && index + 1 == message.parts.len();
+        let accompanies = on || worked.is_some_and(|worked| nth < worked);
+        let bare = if late == Some(index) { comes } else { accompanies };
+        let said = match &message.parts[index] {
+            // All that was said before the words that come: there may be much of it.
+            Part::Text(text) if message.streams() && !comes && !placed::is_within(scene, message, index) => {
+                let mut from = DefaultHasher::new();
+                (&text.text, bare).hash(&mut from);
+                let lay = |laid: &mut Laid| words::words(scene, message, index, &text.text, bare, laid);
+                laid.keep(index, from.finish(), lay)
+            }
+            _ => Rc::new(said(scene, message, index, bare, laid)?),
+        };
+        Some(said).filter(|said| said.size.y > 0.0)
+    };
+    pieces.iter().enumerate().map(say).collect()
+}
+
+/// Puts who speaks over a message, when that is told there.
+fn signed(scene: &Scene, message: &Message, sheet: Sheet) -> Sheet {
+    let under = scene.shapes.under(message.head.turn_id);
+    let named = !scene.wave && under.is_some_and(|under| under.named == Some(message.head.id));
     if !named || sheet.size.y == 0.0 {
         return sheet;
     }
@@ -349,7 +384,7 @@ fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
     whole.place(&sheet, vec2(0.0, NAME));
     let name = name(scene, message);
     // A mochi signs what it says. Which model answers is only of interest to who looks, but a finger points at nothing.
-    if phone::is_on(scene.set.ctx) || scene.store.mochis.iter().any(|mochi| mochi.thread == Some(open.thread)) {
+    if phone::is_on(scene.set.ctx) || scene.store.mochis.iter().any(|mochi| mochi.thread == Some(scene.open.thread)) {
         whole.place(&name, Vec2::ZERO);
     } else {
         whole.aside(Rect::from_min_size(Pos2::ZERO, whole.size), name);

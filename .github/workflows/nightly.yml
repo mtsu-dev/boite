@@ -186,6 +186,22 @@ jobs:
       release: ${{ !inputs.dry-run }}
       version: ${{ needs.prepare.outputs.version }}
 
+  # The window of crates/app as an application for Android, on trial beside the one above under a name of its own
+  # (docs/internals/rust.md#the-window-on-android). Without it, a nightly is still one.
+  window-apk:
+    name: Window on Android
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/window-apk.yml
+    secrets:
+      ANDROID_KEYSTORE: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE || '' }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+    with:
+      optional: true
+      ref: ${{ needs.prepare.outputs.sha }}
+      release: ${{ !inputs.dry-run }}
+      version: ${{ needs.prepare.outputs.version }}
+
   image:
     name: Server image
     needs: [prepare, page]
@@ -208,8 +224,12 @@ jobs:
   # from being deleted, so one taken before them outlived every failed build.
   publish:
     name: Publish release
-    needs: [prepare, desktop, rust, image, android-server, mobile]
-    if: ${{ !inputs.dry-run }}
+    needs: [prepare, desktop, rust, image, android-server, mobile, window-apk]
+    # Each by its name but window-apk, whose end is waited for and not judged: `continue-on-error` there says nothing of
+    # a job that ends cancelled, for want of a runner or of time.
+    if: >-
+      ${{ !cancelled() && !inputs.dry-run && needs.desktop.result == 'success' && needs.rust.result == 'success'
+      && needs.image.result == 'success' && needs.android-server.result == 'success' && needs.mobile.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -294,6 +314,15 @@ jobs:
         with:
           name: mobile-apk
           path: mobile
+      # A pattern, which may match nothing: the job above may have made none.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        id: window
+        if: steps.reserve.outputs.published != 'true'
+        continue-on-error: true
+        with:
+          pattern: window-apk
+          merge-multiple: true
+          path: window
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: steps.reserve.outputs.published != 'true'
         with:
@@ -309,9 +338,13 @@ jobs:
           RELEASE_ANNOUNCEMENT: ${{ inputs.announcement }}
           NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
           NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
+          WINDOW_APK: ${{ steps.window.outcome }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
-          bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts android-server mobile
+          # Half a file is none.
+          [[ "$WINDOW_APK" == success ]] || rm -rf window
+          mkdir -p window
+          bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts android-server mobile window
           bun scripts/ci/updater-manifest.ts artifacts
           existing=$(jq --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] | first // empty' released.json)
           cd artifacts
@@ -325,6 +358,13 @@ jobs:
           test "${#mobile_apks[@]}" -eq 1 && test -f "${mobile_apks[0]}"
           (cd ../mobile && sha256sum ./boite-mobile_*_android.apk) >> SHA256SUMS.txt
           apks+=("${mobile_apks[@]}")
+          window_apks=(../window/boite-window_*_android.apk)
+          if [[ -f "${window_apks[0]}" ]]; then
+            (cd ../window && sha256sum ./boite-window_*_android.apk) >> SHA256SUMS.txt
+            apks+=("${window_apks[@]}")
+          else
+            echo '::warning::This nightly has no window on Android: see the job of that name.'
+          fi
           if [[ -n "$existing" ]]; then
             echo "$existing" | jq -e '.draft == true' >/dev/null
             if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then

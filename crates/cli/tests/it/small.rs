@@ -79,6 +79,17 @@ async fn an_announcement_is_read_once() {
     core.stop().await;
 }
 
+#[tokio::test]
+async fn nothing_published_yet_is_no_trouble() {
+    let folder = Folder::new();
+    let internet = Internet::new().await;
+    let mut core = internet.core(&folder).await;
+    core.call::<announcements::List>(Empty {}).await;
+    let told = core.hear::<announcements::State>(|_| true).await;
+    assert_eq!((told.items.len(), told.error), (0, None));
+    core.stop().await;
+}
+
 /// What was heard stays, and ends when it should, although nothing new is looked for.
 #[tokio::test]
 async fn an_announcement_ends_by_itself_and_the_policy_stops_the_look() {

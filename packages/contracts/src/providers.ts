@@ -166,7 +166,11 @@ export interface OsProfile {
   detect: { command?: string; file?: string };
   executable: ExecutableCandidate[];
   launch?: { args?: string[] };
-  /** A release the core downloads on request. Absent when the agent ships another way. */
+  /**
+   * A release the core downloads on request. Absent when the agent ships
+   * another way. A descriptor file may hold a list, one release per processor:
+   * the core keeps the one this machine runs.
+   */
   install?: ProviderInstall;
   /** How the user's own install updates itself. Absent when the agent has no updater Boite can run. */
   update?: ProviderSelfUpdate;

@@ -149,7 +149,8 @@ pub struct Profile {
     pub detect: Detect,
     pub executable: Vec<Place>,
     pub launch: Launch,
-    /// The release that Boite can install itself.
+    /// The release that Boite can install itself: the one for this machine, where the file has one for each processor.
+    #[serde(deserialize_with = "install::for_here")]
     pub install: Option<Install>,
     pub update: Update,
     pub env: Values,
@@ -286,7 +287,9 @@ mod tests {
             ("/protocoll", json!("acp"), "protocoll", ""),
             ("/profiles/linux/executable/0/kind", json!("snap"), "profiles.linux.executable[0].kind", ""),
             ("/profiles/linux/executable/0/value", json!(3), "profiles.linux.executable[0].value", ""),
-            ("/profiles/linux/install", archive, "profiles.linux.install.url", "an http or https url"),
+            ("/profiles/linux/install", archive.clone(), "profiles.linux.install.url", "an http or https url"),
+            ("/profiles/linux/install", json!([archive]), "profiles.linux.install[0].url", "an http or https url"),
+            ("/profiles/linux/install", json!([]), "profiles.linux.install", "a release, or one for each processor"),
         ];
         for (at, value, field, expected) in cases {
             let mut file = right.clone();

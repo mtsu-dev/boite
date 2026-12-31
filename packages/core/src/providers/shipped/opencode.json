@@ -44,9 +44,28 @@
       "detect": {},
       "update": { "args": ["upgrade"], "latestNpm": "opencode-ai" },
       "executable": [
+        { "kind": "file", "value": "{agentsDir}/opencode" },
         { "kind": "path", "value": "opencode", "major": 1 },
         { "kind": "file", "value": "{npmRoot}/opencode-ai/bin/opencode.exe" },
         { "kind": "file", "value": "{home}/.opencode/bin/opencode", "major": 1 }
+      ],
+      "install": [
+        {
+          "arch": "arm64",
+          "version": "1.19.6",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-darwin-arm64.zip",
+          "sha256": "c0be3f34dde2fdcb31b25120f303c6ed5b69b828f16e5e0fbecff21a882adda1",
+          "archiveBytes": 64493115,
+          "files": [{ "path": "opencode", "bytes": 182133568 }]
+        },
+        {
+          "arch": "x64",
+          "version": "1.19.6",
+          "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-darwin-x64.zip",
+          "sha256": "39aabb10005059f80f007a119a33405dcd46325300993eb6cbcc961c7243dd31",
+          "archiveBytes": 69315249,
+          "files": [{ "path": "opencode", "bytes": 195440480 }]
+        }
       ],
       "launch": { "args": ["acp", "--port", "0"] },
       "isolation": { "XDG_DATA_HOME": "{isolationDir}", "XDG_CONFIG_HOME": "{isolationDir}" },
