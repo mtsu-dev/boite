@@ -187,7 +187,7 @@ mod tests {
         let (name, room) = (Id::unique("sheet"), Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0)));
         let dialog = || egui::Modal::new(Id::unique("dialog"));
         let mut comes = |(is_sheet, is_open): (bool, bool)| {
-            let input = egui::RawInput { screen_rect: Some(room), ..Default::default() };
+            let input = RawInput { screen_rect: Some(room), ..Default::default() };
             let output = ctx.run_ui(input, |ui| {
                 dialog().show(ui.ctx(), |ui| {
                     let menu = Popup::new(name, ui.ctx().clone(), room, ui.layer_id());
