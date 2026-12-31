@@ -5,7 +5,7 @@
 use super::talks;
 use crate::{
     link::{Link, is_cut},
-    store::{Change, News, Store},
+    store::{Change, Store},
     vault,
 };
 use api::{
@@ -85,6 +85,8 @@ pub enum Came {
     Kept(ThreadId, i64, Result<(), bool>),
     /// One that is on screen was kept as it was then.
     Opened(ThreadId, i64),
+    /// Those that are no more to be there are gone.
+    Settled,
 }
 
 /// Those that may be kept, the last ones first. What a subagent says is in no list.
@@ -116,6 +118,20 @@ impl Ahead {
             // The disk is to say so soon: it may come back as it was.
             (self.has_new, self.due) = (true, None);
         }
+    }
+
+    /// What the disk is to be made to say once no other is to come, when it says something else. Nothing is asked for
+    /// until it does: one that came meanwhile would be let go of as it is written down.
+    fn left(&mut self, stays: &BTreeSet<ThreadId>) -> Option<Index> {
+        let has_new = std::mem::take(&mut self.has_new) || !std::mem::replace(&mut self.is_swept, true);
+        // One that was deleted while this phone was away is said by nobody.
+        let has_old = |index: &Index| index.keys().any(|thread| !stays.contains(thread));
+        let index = self.index.as_mut().filter(|index| has_new || has_old(index));
+        self.step = if index.is_some() { Step::Waits } else { Step::None };
+        index.map(|index| {
+            index.retain(|thread, _| stays.contains(thread));
+            index.clone()
+        })
     }
 
     /// The next one to ask for. One where an agent is at work changes all the time: it waits for its end.
@@ -225,19 +241,14 @@ impl Store {
             }
         }
         let Some((thread, at)) = self.ahead.next(self) else {
-            self.ahead.step = Step::None;
             self.ahead.due = Some(now + EVERY);
             self.ahead.cut.retain(|_, (_, until)| *until > now);
             let stays: BTreeSet<_> = last(self).into_iter().take(STAY).map(|thread| thread.id).collect();
-            let has_new = std::mem::take(&mut self.ahead.has_new) || !std::mem::replace(&mut self.ahead.is_swept, true);
-            // One that was deleted while this phone was away is said by nobody.
-            let has_old = |index: &Index| index.keys().any(|thread| !stays.contains(thread));
-            if let Some(index) = self.ahead.index.as_mut().filter(|index| has_new || has_old(index)) {
-                index.retain(|thread, _| stays.contains(thread));
-                let (folder, index) = (folder.to_owned(), index.clone());
+            if let Some(index) = self.ahead.left(&stays) {
+                let folder = folder.to_owned();
                 link.later(move || async move {
                     settle(folder, stays, index).await;
-                    News::Inside
+                    Change::Ahead(Came::Settled).into()
                 });
             }
             return;
@@ -255,6 +266,7 @@ impl Store {
         let ahead = &mut self.ahead;
         let (thread, at, is_cut) = match came {
             Came::Index(index) => return ahead.index = Some(index),
+            Came::Settled => return ahead.step = Step::None,
             Came::Opened(thread, at) => {
                 return if is_there {
                     ahead.has(thread, at)
@@ -358,6 +370,22 @@ mod tests {
         assert_eq!(run.block_on(keep(&folder, one.id, &newer)), Err(false));
         assert!(opened.exists(), "nothing says that a secret was asked for there");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// One that came while the others were let go of was let go of too.
+    #[test]
+    fn nothing_is_asked_for_while_the_disk_is_put_in_order() {
+        let (gone, stays) = (ThreadId::new(), ThreadId::new());
+        let mut store = Store::default();
+        store.came_ahead(Came::Index(Index::from([(gone, 1), (stays, 2)])));
+        let left = BTreeSet::from([stays]);
+        assert_eq!(store.ahead.left(&left), Some(Index::from([(stays, 2)])));
+        store.ahead.anew();
+        assert!(matches!(store.ahead.step, Step::Waits), "whatever the machine says meanwhile");
+        store.came_ahead(Came::Settled);
+        assert!(matches!(store.ahead.step, Step::None));
+        assert_eq!(store.ahead.left(&left), None, "it is as it is to be");
+        assert!(matches!(store.ahead.step, Step::None), "so nothing is waited for");
     }
 
     #[test]
