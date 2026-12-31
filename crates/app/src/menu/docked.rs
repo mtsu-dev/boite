@@ -30,10 +30,11 @@ pub fn shows(menu: Popup<'_>, inside: impl FnOnce(&mut Ui)) -> bool {
 
 /// The same with this much free at the sides of a sheet.
 pub fn within(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool {
+    if phone::is_on(menu.ctx()) { sheet(menu, sides, inside) } else { menu.show(inside).is_some() }
+}
+
+fn sheet(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool {
     let ctx = menu.ctx().clone();
-    if !phone::is_on(&ctx) {
-        return menu.show(inside).is_some();
-    }
     let (id, room) = (menu.get_id(), ctx.content_rect());
     let share = ctx.animate_bool_with_time_and_easing(
         id.with("rises"),
@@ -48,6 +49,9 @@ pub fn within(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool 
     let frame = raised(&ctx.style_of(ctx.theme())).corner_radius(round).inner_margin(margin);
     let wide = room.width() - 2.0 * (f32::from(sides) + frame.stroke.width);
     let most = room.height() * MOST - f32::from(HEAD) - f32::from(FOOT);
+    if menu.is_open() {
+        waits(&ctx, id, room, share);
+    }
     let menu = menu.anchor(foot).align(RectAlign::TOP_START).align_alternatives(&[]).gap(0.0).width(room.width());
     let shown = menu.frame(frame).show(|ui| {
         ui.set_width(wide);
@@ -58,8 +62,9 @@ pub fn within(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool 
             inside(ui);
         });
     });
-    if shown.is_some() {
-        waits(&ctx, id, room, share);
+    if let Some(shown) = &shown {
+        // Both are over a dialog that it was opened from, and it is over the page that waits, which came first.
+        ctx.move_to_top(shown.response.layer_id);
     }
     shown.is_some()
 }
@@ -77,8 +82,7 @@ fn grip(ui: &mut Ui, head: Rect) {
 
 /// The page under it takes no finger.
 fn waits(ctx: &Context, id: Id, room: Rect, share: f32) {
-    let under = Area::new(id.with("under")).order(Order::Middle).fixed_pos(room.min);
-    // A panel that came since the last time would be over it.
+    let under = Area::new(id.with("under")).order(Order::Foreground).fixed_pos(room.min);
     ctx.move_to_top(under.layer());
     under.show(ctx, |ui| {
         ui.allocate_rect(room, Sense::click_and_drag());
@@ -91,26 +95,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_sheet_that_comes_again_is_over_a_panel_that_came_since() {
+    fn a_sheet_is_over_the_dialog_that_it_is_opened_from_and_so_is_what_it_darkens() {
         let ctx = Context::default();
-        let (sheet, room) = (Id::unique("sheet"), Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0)));
-        let panel = || Area::new(Id::unique("panel")).order(Order::Middle);
-        let comes = |is_sheet: bool| {
+        let (name, room) = (Id::unique("sheet"), Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0)));
+        let dialog = || egui::Modal::new(Id::unique("dialog"));
+        let mut comes = |is_open: bool| {
             let input = egui::RawInput { screen_rect: Some(room), ..Default::default() };
             let output = ctx.run_ui(input, |ui| {
-                if is_sheet {
-                    waits(ui.ctx(), sheet, room, 1.0);
-                }
-                if !is_sheet {
-                    ui.ctx().move_to_top(panel().layer());
-                }
-                panel().show(ui.ctx(), |ui| ui.label("What it shows"));
+                dialog().show(ui.ctx(), |ui| {
+                    let menu = Popup::new(name, ui.ctx().clone(), room, ui.layer_id());
+                    sheet(menu.open(is_open), SIDES, |ui| drop(ui.label("One")))
+                });
             });
             output.drop_without_applying_deltas();
+            let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
+            let at = |id: Id| layers.iter().position(|one| *one == egui::LayerId::new(Order::Foreground, id));
+            let all = [dialog().area.layer().id, name.with("under"), name].map(at);
+            assert!(!is_open || all.is_sorted() && all.iter().all(Option::is_some), "{all:?}");
         };
-        [true, false, true].into_iter().for_each(comes);
-        let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
-        let at = |layer| layers.iter().position(|one| *one == layer);
-        assert!(at(Area::new(sheet.with("under")).order(Order::Middle).layer()) > at(panel().layer()));
+        [true, true, false, true, true].into_iter().for_each(&mut comes);
     }
 }

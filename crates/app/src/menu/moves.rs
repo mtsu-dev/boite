@@ -3,7 +3,7 @@
 
 use crate::{
     app::Order,
-    folders::{end, end_id, ends, room},
+    folders::{end, end_id, ends, room, whole},
     sheet::{Look, Setter},
     store::{News, Store},
     texts::{CANCEL, MOVE_LATER, Text},
@@ -16,7 +16,7 @@ use api::{
     projects::{Add, AddParams},
     threads::{BackgroundKind, Thread, ThreadStatus},
 };
-use egui::{Frame, Id, Margin, Modal, Role, Sense, Ui, WidgetInfo, vec2};
+use egui::{Frame, Id, Margin, Role, Sense, Ui, WidgetInfo, vec2};
 
 const STOP_FIRST: Text = Text(
     "A subagent is working; stop it before moving this conversation",
@@ -104,7 +104,7 @@ impl Leaving {
     pub fn show(&self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
         let (theme, words) = (set.theme, set.words);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
-        let shown = Modal::new(Id::unique("leaving")).frame(frame).show(ui.ctx(), |ui| {
+        let shown = whole(ui, Id::unique("leaving"), frame, |ui| {
             let wide = WIDE.min(room(ui.ctx()).x);
             ui.set_width(wide);
             ui.spacing_mut().item_spacing.y = 0.0;

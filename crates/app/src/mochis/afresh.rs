@@ -3,7 +3,7 @@
 use crate::{
     app::{Order, View},
     facts::Mark,
-    folders::{end, room},
+    folders::{end, ends, room, whole},
     form::named,
     menu,
     sheet::{Look, Setter},
@@ -15,7 +15,7 @@ use api::{
     MochiId, ThreadId,
     mochis::{NewSession, NewSessionParams, Who},
 };
-use egui::{Frame, Id, Margin, Modal, Rect, Role, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2};
+use egui::{Frame, Id, Margin, Rect, Role, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2};
 
 const NEW_SESSION: Text = Text("New session", "Nouvelle session");
 const TITLE: Text = Text("New session with {}?", "Nouvelle session avec {}\u{a0}?");
@@ -68,9 +68,10 @@ impl Afresh {
         }
         let (name, works) = (&*mochi.name, mochi.thread.is_some_and(|thread| works(view, thread)));
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20));
-        let shown = Modal::new(Id::unique("afresh"))
-            .frame(frame.fill(view.set.theme.overlay()))
-            .show(ui.ctx(), |ui| self.inside(ui, view, (name, works), orders));
+        let shown = {
+            let frame = frame.fill(view.set.theme.overlay());
+            whole(ui, Id::unique("afresh"), frame, |ui| self.inside(ui, view, (name, works), orders))
+        };
         !(shown.inner || shown.should_close())
     }
 
@@ -112,17 +113,18 @@ impl Afresh {
         let long = self.note.chars().count();
         let count = if long > 0 { format!(" · {long} / {MOST}") } else { String::new() };
         read(ui, set, &format!("{}{count}", words.say(NOTE_HINT)), small, theme.muted);
-        let foot = ui.allocate_response(vec2(wide, 40.0), Sense::hover()).rect;
-        let does = words.say(if works { AFTER } else { NEW_SESSION });
-        let does = end(ui, set, foot.right_bottom(), does, Look::Primary);
-        let stays = end(ui, set, does.0 - vec2(8.0, 0.0), words.say(CANCEL), Look::Bare);
-        if does.1 && self.sent.is_none() {
+        let names = [if works { AFTER } else { NEW_SESSION }, CANCEL].map(|name| words.say(name));
+        let (places, tall) = ends(set, &names, wide);
+        let foot = ui.allocate_response(vec2(wide, tall + 6.0), Sense::hover()).rect.right_bottom();
+        let does = end(ui, set, foot, names[0], Look::Primary).1;
+        let stays = end(ui, set, foot + places[1], names[1], Look::Bare).1;
+        if does && self.sent.is_none() {
             let who = Who { agent_id: Some(self.mochi), thread_id: None };
             let note = Some(self.note.trim()).filter(|note| !note.is_empty()).map(Into::into);
             let mark = *self.sent.insert(Mark::next());
             orders.push(Order::hands::<NewSession>(mark, NewSessionParams { who, note }, |_| News::Done));
         }
-        stays.1
+        stays
     }
 }
 

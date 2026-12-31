@@ -3,7 +3,7 @@
 use super::{aside, further, grave, item, line, told};
 use crate::{
     app::{Order, View},
-    folders::{end, room},
+    folders::{HIGH, end, ends, room, whole},
     form::named,
     pages::archived::DELETED,
     sheet::{Look, Setter},
@@ -19,7 +19,7 @@ use api::{
     threads::{Archive, Pin, PinParams, Snooze, SnoozeParams, Thread},
 };
 use chrono::{DateTime, Datelike, Days, Local, NaiveDateTime, NaiveTime, Weekday};
-use egui::{Frame, Id, Key, Margin, Modal, Rect, Response, Sense, StrokeKind, TextEdit, Ui, vec2};
+use egui::{Frame, Id, Key, Margin, Rect, Response, Sense, StrokeKind, TextEdit, Ui, vec2};
 
 const DELETE_NAMED: Text = Text("Delete \"{}\"", "Supprimer « {} »");
 pub const SNOOZE: Text = Text("Hide until later", "Masquer jusqu'à plus tard");
@@ -205,8 +205,19 @@ impl Later {
             return false;
         };
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
-        let shown = Modal::new(Id::unique("later")).frame(frame).show(ui.ctx(), |ui| {
-            let area = ui.allocate_response(SIZE.min(room(ui.ctx())), Sense::hover()).rect;
+        let shown = whole(ui, Id::unique("later"), frame, |ui| {
+            let wide = SIZE.x.min(room(ui.ctx()).x);
+            let names = [HIDE, CANCEL].map(|name| words.say(name));
+            let (places, tall) = ends(set, &names, wide);
+            let until = self.until(Time::now());
+            let (says, ink) = match until {
+                Some(until) => (words.back(until), theme.muted),
+                None => (words.say(REFUSED).into(), theme.danger),
+            };
+            let says = set.text(says, Theme::text(Face::Text, TEXT_META, ink), wide);
+            let one = says.rows.first().map_or(0.0, |row| row.height());
+            let size = vec2(wide, SIZE.y + tall - HIGH + says.size().y - one);
+            let area = ui.allocate_response(size, Sense::hover()).rect;
             let write = |ui: &Ui, text: &str, face, size, ink, top: f32| {
                 let text = set.line(text, Theme::text(face, size, ink), area.width());
                 ui.painter().galley(area.left_top() + vec2(0.0, top), text, ink);
@@ -223,13 +234,9 @@ impl Later {
             if !std::mem::replace(&mut self.begun, true) {
                 field.request_focus();
             }
-            let until = self.until(Time::now());
-            match until {
-                Some(until) => write(ui, &words.back(until), Face::Text, TEXT_META, theme.muted, 124.0),
-                None => write(ui, words.say(REFUSED), Face::Text, TEXT_META, theme.danger, 124.0),
-            }
+            ui.painter().galley(area.left_top() + vec2(0.0, 124.0), says, ink);
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-            let (left, pressed) = end(ui, set, area.right_bottom(), words.say(HIDE), Look::Primary);
+            let pressed = end(ui, set, area.right_bottom(), names[0], Look::Primary).1;
             if let Some(until) = until.filter(|_| entered || pressed) {
                 orders.push(snooze(self.thread, Some(until)));
                 return true;
@@ -237,7 +244,7 @@ impl Later {
             if entered {
                 field.request_focus();
             }
-            end(ui, set, left - vec2(8.0, 0.0), words.say(CANCEL), Look::Bare).1
+            end(ui, set, area.right_bottom() + places[1], names[1], Look::Bare).1
         });
         !(shown.inner || shown.should_close())
     }

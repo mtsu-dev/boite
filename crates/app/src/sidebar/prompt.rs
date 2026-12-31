@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::{Order, Seat, View},
-    folders::{end, end_id, room},
+    folders::{HIGH, end, end_id, ends, room, whole},
     form::named,
     naming,
     order::key,
@@ -19,8 +19,7 @@ use api::{
     projects::{Category, RenameCategory, RenameCategoryParams},
 };
 use egui::{
-    Align2, Frame, Id, Key, Margin, Modal, Rect, Sense, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
-    accesskit::Role, vec2,
+    Align2, Frame, Id, Key, Margin, Rect, Sense, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo, accesskit::Role, vec2,
 };
 
 const NAME: Text = Text("Category name", "Nom de la catégorie");
@@ -69,9 +68,10 @@ impl Prompt {
         };
         let id = Id::unique("category name");
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
-        let shown = Modal::new(id.with("asked")).frame(frame).show(ui.ctx(), |ui| {
+        let shown = whole(ui, id.with("asked"), frame, |ui| {
             let wide = WIDE.min(room(ui.ctx()).x);
-            let area = ui.allocate_response(vec2(wide, 138.0), Sense::hover()).rect;
+            let (places, tall) = ends(set, &[does, CANCEL].map(|name| words.say(name)), wide);
+            let area = ui.allocate_response(vec2(wide, 138.0 + tall - HIGH), Sense::hover()).rect;
             let bold = Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground);
             let plain = Theme::text(Face::Text, TEXT_META, theme.foreground);
             for (text, look, top) in [(title, bold, 0.0), (NAME, plain, 36.0)] {
@@ -100,8 +100,8 @@ impl Prompt {
                 foot.disable();
                 foot.set_opacity(0.5);
             }
-            let (left, kept) = end(&foot, set, area.right_bottom(), words.say(does), Look::Primary);
-            let stays = end(ui, set, left - vec2(8.0, 0.0), words.say(CANCEL), Look::Bare).1;
+            let kept = end(&foot, set, area.right_bottom(), words.say(does), Look::Primary).1;
+            let stays = end(ui, set, area.right_bottom() + places[1], words.say(CANCEL), Look::Bare).1;
             // What was written goes nowhere else: the message box behind it waits for a keyboard that nothing has.
             ui.memory_mut(|memory| {
                 let own = [id, end_id(words.say(does)), end_id(words.say(CANCEL))];

@@ -10,6 +10,7 @@ use crate::{
     app::{Order, View},
     desk::sure::Sure,
     facts::Mark,
+    folders::{room, whole},
     form::{self, Written},
     menu,
     sheet::{Look, icon_button},
@@ -24,7 +25,7 @@ use api::{
     },
     mochis::{Get, Profile, Snapshot, Standing, State},
 };
-use egui::{Align2, Area, Frame, Id, Margin, Modal, Order as Layer, Rect, Sense, Ui, WidgetInfo};
+use egui::{Align2, Area, Frame, Id, Margin, Order as Layer, Rect, Sense, Ui, WidgetInfo};
 use egui::{accesskit::Role, pos2, vec2};
 
 const ITEM: Text = Text("Merge into one", "Regrouper dans un seul");
@@ -41,6 +42,7 @@ const TO_MERGE: Text = Text("Back to the merge", "Revenir au regroupement");
 const LONGEST: usize = 80;
 const WIDE: f32 = 860.0;
 const TALL: f32 = 620.0;
+const NARROW: f32 = 560.0;
 
 /// The dialog while it is open.
 pub struct Merging {
@@ -159,14 +161,20 @@ impl Merging {
         }
         let theme = view.set.theme;
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
-        let size = (ui.ctx().content_rect().size() - vec2(72.0, 72.0)).min(vec2(WIDE, TALL));
-        let shown = Modal::new(Id::unique("merge")).frame(frame).show(ui.ctx(), |ui| {
+        let room = room(ui.ctx());
+        // One side is under the other where both have no room beside it.
+        let is_narrow = room.x < NARROW;
+        let size = vec2(room.x.min(WIDE), room.y.clamp(if is_narrow { 520.0 } else { 300.0 }, TALL));
+        let shown = whole(ui, Id::unique("merge"), frame, |ui| {
             let place = ui.allocate_response(size, Sense::hover()).rect;
-            let shuts = self.head(ui, view, place);
-            let top = place.top() + 76.0;
-            let half = (place.width() - 16.0) * 0.46;
-            let left = Rect::from_min_max(pos2(place.left(), top), pos2(place.left() + half, place.bottom()));
-            let right = Rect::from_min_max(pos2(left.right() + 16.0, top), place.max);
+            let (shuts, under) = self.head(ui, view, place);
+            let rest = place.with_min_y(under.max(place.top() + 76.0));
+            let (left, right) = if is_narrow {
+                rest.split_top_bottom_at_fraction(0.42)
+            } else {
+                rest.split_left_right_at_x(rest.left() + (rest.width() - 16.0) * 0.46)
+            };
+            let right = if is_narrow { right } else { right.with_min_x(right.left() + 16.0) };
             self.left(ui, view, left, orders);
             self.right(ui, view, right, orders);
             shuts
@@ -179,11 +187,13 @@ impl Merging {
         self.merges.is_some() || self.undoes.is_some()
     }
 
-    fn head(&self, ui: &mut Ui, view: &View, place: Rect) -> bool {
+    /// Says whether it is closed, and where what follows begins.
+    fn head(&self, ui: &mut Ui, view: &View, place: Rect) -> (bool, f32) {
         let (set, theme) = (view.set, view.set.theme);
         let wide = place.width() - 48.0;
         let title = set.line(set.words.say(TITLE), Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground), wide);
         let intro = set.text(set.words.say(INTRO), Theme::text(Face::Text, TEXT_META, theme.muted), wide);
+        let under = place.top() + 28.0 + intro.size().y + 12.0;
         for (at, said) in [(place.min, title), (place.min + vec2(0.0, 28.0), intro)] {
             let read =
                 ui.interact(Rect::from_min_size(at, said.size()), Id::unique(("merge", said.text())), Sense::hover());
@@ -191,7 +201,7 @@ impl Merging {
             ui.painter().galley(at, said, theme.foreground);
         }
         let close = pos2(place.right() - 14.0, place.top() + 12.0);
-        icon_button(ui, set, close, icon::CLOSE, 16.0, set.words.say(CLOSE), true)
+        (icon_button(ui, set, close, icon::CLOSE, 16.0, set.words.say(CLOSE), true), under)
     }
 
     /// Only a bar while the person reads or answers one of them. Coming back asks again who can be merged.

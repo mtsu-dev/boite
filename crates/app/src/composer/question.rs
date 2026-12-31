@@ -3,11 +3,11 @@
 use super::Composer;
 use crate::{
     app::{Order, View},
-    folders::{end, ends, room},
+    folders::{end, ends, room, whole},
     sheet::{Look, Setter},
     theme::{Face, TEXT_BODY, TEXT_META, Theme},
 };
-use egui::{Frame, Id, Margin, Modal, Sense, Ui, vec2};
+use egui::{Frame, Id, Margin, Sense, Ui, vec2};
 
 const WIDE: f32 = 440.0;
 
@@ -31,7 +31,7 @@ pub fn show<W: Clone>(
 ) -> Option<Option<W>> {
     let theme = set.theme;
     let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
-    let shown = Modal::new(Id::unique(name)).frame(frame).show(ui.ctx(), |ui| {
+    let shown = whole(ui, Id::unique(name), frame, |ui| {
         let wide = WIDE.min(room(ui.ctx()).x);
         ui.set_width(wide);
         ui.spacing_mut().item_spacing.y = 0.0;

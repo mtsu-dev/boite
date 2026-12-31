@@ -3,15 +3,14 @@
 use super::{Wish, away::RESTART};
 use crate::{
     app::Order,
-    folders::{end, end_id, ends, room},
+    folders::{end, end_id, ends, room, whole},
     form,
     sheet::{Look, Setter},
     texts::{CANCEL, DELETE, STOP, Text},
     theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme},
 };
 use egui::{
-    FontId, Frame, Id, Key, Margin, Modal, Rect, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, accesskit::Role, pos2,
-    vec2,
+    FontId, Frame, Id, Key, Margin, Rect, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 
 const AGENTS_STAY: Text = Text(
@@ -167,7 +166,7 @@ impl Sure {
     pub fn show(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
         let (theme, words) = (set.theme, set.words);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
-        let shown = Modal::new(Id::unique("sure")).frame(frame).show(ui.ctx(), |ui| {
+        let shown = whole(ui, Id::unique("sure"), frame, |ui| {
             let wide = WIDE.min(room(ui.ctx()).x);
             let title = set.text(&*self.title, Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground), wide);
             let body = set.text(&*self.body, Theme::text(Face::Text, TEXT_META, theme.muted), wide);

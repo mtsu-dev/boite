@@ -10,8 +10,8 @@ use crate::{
 };
 use api::projects::{Add, AddParams, Browsed};
 use egui::{
-    Align2, Color32, Context, FontId, Frame, Galley, Id, Key, Margin, Modal, Pos2, Rect, ScrollArea, Sense, StrokeKind,
-    TextEdit, Ui, Vec2, pos2, vec2,
+    Align2, Color32, Context, FontId, Frame, Galley, Id, Key, Margin, Modal, ModalResponse, Pos2, Rect, ScrollArea,
+    Sense, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -19,6 +19,8 @@ const CHOOSE_FOLDER: Text = Text("Choose this folder", "Choisir ce dossier");
 const FOLDER_PATH: Text = Text("Path of a folder", "Chemin d'un dossier");
 const FOLDER_ABOVE: Text = Text("Folder above", "Dossier parent");
 const SIZE: Vec2 = vec2(520.0, 440.0);
+/// How tall it is at least: one that has less room scrolls.
+const LEAST: f32 = 260.0;
 const LINE: f32 = 36.0;
 const FIELD: f32 = 38.0;
 /// How tall a button is at the end of a dialog, and what is between two.
@@ -44,25 +46,29 @@ impl Folders {
         let (set, theme) = (view.set, view.set.theme);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
         let mut chosen = false;
-        let shown = Modal::new(Id::unique("folders")).frame(frame).show(ui.ctx(), |ui| {
-            let size = SIZE.min(room(ui.ctx()));
+        let shown = whole(ui, Id::unique("folders"), frame, |ui| {
+            let room = room(ui.ctx());
+            let size = vec2(SIZE.x.min(room.x), room.y.clamp(LEAST, SIZE.y));
             let area = ui.allocate_response(size, Sense::hover()).rect;
             // The machine has a line of its own where one has no room for all.
-            let above = if view.machines.is_several() && size.x < SIZE.x { HIGH + GAP } else { 0.0 };
+            let has_line = view.machines.is_several() && size.x < SIZE.x;
+            let names = [CHOOSE_FOLDER, CANCEL].map(|name| set.words.say(name));
+            let (places, tall) = ends(set, &names, size.x);
+            let foot = if has_line { tall + GAP + HIGH } else { tall };
             self.field(ui, set, area.with_max_y(area.top() + FIELD), orders);
             let list = Rect::from_min_max(
                 pos2(area.left(), area.top() + FIELD + 8.0),
-                pos2(area.right(), area.bottom() - 44.0 - above),
+                pos2(area.right(), area.bottom() - foot - 10.0),
             );
             self.list(ui, set, list, orders);
-            machine(ui, view, area.left_bottom() - vec2(0.0, above), orders);
+            machine(ui, view, (area.left_bottom() - vec2(0.0, foot - HIGH), size.x), orders);
             let path = self.at.as_ref().map(|at| at.path.clone());
-            let choose = end(ui, set, area.right_bottom(), set.words.say(CHOOSE_FOLDER), Look::Primary);
-            if let Some(path) = path.filter(|_| choose.1) {
+            let choose = end(ui, set, area.right_bottom(), names[0], Look::Primary).1;
+            if let Some(path) = path.filter(|_| choose) {
                 orders.push(Order::ask::<Add>(AddParams { path, name: None }, News::Begun));
                 chosen = true;
             }
-            end(ui, set, choose.0 - vec2(GAP, 0.0), set.words.say(CANCEL), Look::Bare).1
+            end(ui, set, area.right_bottom() + places[1], names[1], Look::Bare).1
         });
         !(chosen || shown.inner || shown.should_close())
     }
@@ -119,14 +125,14 @@ impl Folders {
 }
 
 /// Whose folders these are, and those of which other machine a person can have instead.
-fn machine(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) {
+fn machine(ui: &Ui, view: &View, (at, wide): (Pos2, f32), orders: &mut Vec<Order>) {
     let (set, machines) = (view.set, view.machines);
     if !machines.is_several() {
         return;
     }
     let ink = set.theme.foreground;
     let name = machines.name(view.seat);
-    let text = set.line(name, Theme::text(Face::Text, TEXT_META, ink), 180.0);
+    let text = set.line(name, Theme::text(Face::Text, TEXT_META, ink), 180.0_f32.min(wide - 66.0));
     let place = Align2::LEFT_BOTTOM.anchor_size(at, vec2(text.size().x + 66.0, HIGH));
     let said = format!("{}: {name}", set.words.say(MACHINE));
     let pressed = press(ui, end_id("machine"), place, &said, Look::Outline, set.theme);
@@ -149,7 +155,16 @@ fn machine(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) {
 
 /// How large what is in a dialog can be. Something of the window shows on each side of it.
 pub fn room(ctx: &Context) -> Vec2 {
-    ctx.content_rect().size() - vec2(72.0, 72.0)
+    (ctx.content_rect().size() - vec2(72.0, 72.0)).max(vec2(120.0, 60.0))
+}
+
+/// Draws a dialog over the window. One that is taller than the window, as over the keyboard of a phone on its side,
+/// scrolls.
+pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T) -> ModalResponse<T> {
+    let tall = room(ui.ctx()).y;
+    Modal::new(id)
+        .frame(frame)
+        .show(ui.ctx(), |ui| ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, inside).inner)
 }
 
 /// Where the lower right corners of these buttons are from that of their dialog, in lines that are no wider than this, and
@@ -187,4 +202,39 @@ pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bo
     let pressed = press(ui, end_id(name), place, name, look, set.theme).clicked();
     ui.painter().galley(place.center() - text.size() / 2.0, text, ink);
     (place.left_bottom(), pressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dialog_taller_than_the_window_is_whole_in_it_and_scrolls() {
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
+        let mut frame = |by: f32| {
+            let scrolls = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, by),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = vec![egui::Event::PointerMoved(screen.center()), scrolls];
+            let (mut ends, mut shows) = (Rect::NOTHING, Rect::NOTHING);
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let output = ctx.run_ui(input, |ui| {
+                whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                    shows = ui.clip_rect();
+                    ui.allocate_space(vec2(300.0, 400.0));
+                    ends = ui.allocate_space(vec2(300.0, HIGH)).1;
+                });
+            });
+            output.drop_without_applying_deltas();
+            (ends, shows)
+        };
+        let (ends, shows) = [0.0, 0.0].map(&mut frame)[1];
+        assert!(screen.contains_rect(shows) && !shows.intersects(ends), "{shows:?} {ends:?}");
+        let (ends, shows) = [-2000.0; 30].map(&mut frame)[29];
+        assert!(shows.contains_rect(ends), "{shows:?} {ends:?}");
+    }
 }

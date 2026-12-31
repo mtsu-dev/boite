@@ -5,7 +5,7 @@ use crate::{
     ask::Ask,
     cut,
     experiments::{Experiment, Experiments},
-    folders::end,
+    folders::{end, room, whole},
     menu,
     sheet::{Look, Setter, meta, press},
     store::{News, Store},
@@ -18,7 +18,7 @@ use api::{
     projects::{Project, ProjectParams},
     threads::Thread,
 };
-use egui::{Frame, Id, Margin, Modal, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Frame, Id, Margin, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 
 const ITEM: Text = Text("Import a session", "Importer une session");
 const TITLE: Text = Text("Import a session into {}", "Importer une session dans {}");
@@ -108,13 +108,14 @@ impl Imports {
     pub fn show(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) -> bool {
         let (set, theme) = (view.set, view.set.theme);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
-        let room = ui.ctx().content_rect().size() - vec2(64.0, 64.0);
-        let shown = Modal::new(Id::unique("imports")).frame(frame).show(ui.ctx(), |ui| {
+        let room = room(ui.ctx());
+        let shown = whole(ui, Id::unique("imports"), frame, |ui| {
             let width = WIDE.min(room.x);
             ui.set_width(width);
             self.head(ui, view, width);
             let lines = self.found.as_ref().and_then(|found| found.as_ref().ok()).map_or(1, |all| all.len().max(1));
             let left = TALL.min(room.y) - ui.min_rect().height() - 54.0;
+            let left = left.max(LINE * 3.0);
             let list = ui.allocate_response(vec2(width, (lines as f32 * LINE).min(left)), Sense::hover()).rect;
             ui.scope_builder(UiBuilder::new().max_rect(list), |ui| self.list(ui, view, orders));
             if let Some(problem) = &self.problem {
