@@ -11,7 +11,7 @@ use crate::{
 use api::projects::{Add, AddParams, Browsed};
 use egui::{
     Align2, Color32, Context, FontId, Frame, Galley, Id, Key, Margin, Modal, ModalResponse, Pos2, Rect, ScrollArea,
-    Sense, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    Sense, StrokeKind, TextEdit, Ui, Vec2, pos2, text_edit::TextEditState, vec2,
 };
 use std::sync::Arc;
 
@@ -199,7 +199,7 @@ fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
     let Some(focused) = ui.memory(|memory| memory.focused()) else { return };
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
     let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
-    if is_new && !drawn.sense.senses_drag() {
+    if is_new && TextEditState::load(ui.ctx(), focused).is_none() {
         ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY)));
     }
     if ui.is_sizing_pass() {

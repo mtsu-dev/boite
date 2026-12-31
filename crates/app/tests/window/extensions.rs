@@ -225,6 +225,14 @@ fn a_person_starts_and_stops_the_program_of_an_extension() {
     window.page("Plugins");
     window.click("Settings of CLOCK");
     window.see("Service · Running");
+    // On a phone its buttons leave these words their room.
+    let wide = window.harness.get_by_label("Service · Running").rect().width();
+    window.harness.set_size(vec2(360.0, 740.0));
+    window.until("whole words", |window| {
+        window.ctx.content_rect().width() == 360.0
+            && window.query_by_label("Service · Running").is_some_and(|said| said.rect().width() >= wide)
+    });
+    window.harness.set_size(vec2(1280.0, 800.0));
     window.reach("Stop");
     window.until("it ends", |_| app().status == AppStatus::Stopped);
     window.see("Service · Stopped");

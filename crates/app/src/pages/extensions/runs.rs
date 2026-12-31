@@ -72,6 +72,12 @@ impl Logins {
     }
 }
 
+/// Whether what goes at the end of a line has one of its own under it, as on a phone. It goes by the page and not by the
+/// names, so that nothing moves as a button asks once more.
+fn is_narrow(form: &Form) -> bool {
+    form.wide() < 400.0
+}
+
 /// A line that says how something runs, with its buttons.
 fn state(
     form: &mut Form,
@@ -81,7 +87,9 @@ fn state(
 ) -> Option<Control> {
     let (set, theme) = (form.view.set, form.view.set.theme);
     let place = form.room(52.0);
-    let (mut right, middle, mut asked) = (place.right(), place.center().y, None);
+    let (middle, mut asked) = (place.center().y, None);
+    let acts_at = if is_narrow(form) { form.more(40.0) } else { place };
+    let mut right = acts_at.right();
     let acts: &[_] = match is_live {
         true => &[(icon::SQUARE, STOP, Control::Stop), (icon::AGAIN, RESTART, Control::Restart)],
         false => &[(icon::PLAY, START, Control::Start)],
@@ -89,13 +97,13 @@ fn state(
     form.part("acts", may, |form| {
         for (sign, name, control) in acts {
             let look = if is_live { Look::Bare } else { Look::Outline };
-            if form.end(&mut right, middle, (Some(*sign), set.words.say(*name)), look).clicked() {
+            if form.end(&mut right, acts_at.center().y, (Some(*sign), set.words.say(*name)), look).clicked() {
                 asked = Some(*control);
             }
         }
     });
     form.ui.painter().circle_filled(pos2(place.left() + 3.0, middle), 3.0, ink);
-    let ends = right - 8.0 - tip::ROOM;
+    let ends = if acts_at == place { right - 8.0 } else { place.right() } - tip::ROOM;
     let line = format!("{} · {said}", set.words.say(what));
     let line = set.line(line, Theme::text(Face::Medium, TEXT_META, theme.foreground), ends - place.left() - 12.0);
     let (at, wide) = (pos2(place.left() + 12.0, middle - line.size().y / 2.0), line.size().x);
@@ -149,8 +157,8 @@ pub fn show(form: &mut Form, plugin: &Plugin, acts: &mut Acts) {
         if gateway.status == GatewayStatus::Running && !form.view.store.afar {
             let place = form.more(40.0);
             let opens = words.fill(OPEN_IT, &plugin.name);
-            let what = (Some(icon::OUT), &*opens);
-            if form.start(&mut (place.left() - 10.0), place.top() + 16.0, what, Look::Bare).clicked() {
+            let (what, at) = ((Some(icon::OUT), &*opens), (place.top() + 16.0, place.width() - 30.0));
+            if form.start_in(&mut (place.left() - 10.0), at, what, Look::Bare).clicked() {
                 form.orders.push(Order::Visit(format!("http://127.0.0.1:{}/admin/", gateway.port)));
             }
         }
@@ -196,7 +204,14 @@ fn one(form: &mut Form, plugin: &Plugin, pool: &Pool, logins: &mut Logins, acts:
     };
     let place = form.room(48.0);
     let (mut right, middle) = (place.right(), place.center().y);
-    if form.end(&mut right, middle, (None, words.say(KEEP)), Look::Outline).clicked() {
+    let keep = (None, words.say(KEEP));
+    let kept = if is_narrow(form) {
+        let under = form.more(40.0);
+        form.start(&mut { under.left() }, under.center().y, keep, Look::Outline)
+    } else {
+        form.end(&mut right, middle, keep, Look::Outline)
+    };
+    if kept.clicked() {
         change(form.orders, AccountAction::Add, None);
     }
     let name = form.view.store.provider(&pool.provider).map_or(&pool.provider, |provider| &provider.name);
@@ -233,13 +248,18 @@ fn login(form: &mut Form, account: &PoolAccount, said: &mut HashSet<String>) -> 
     if account.active {
         tag(form.ui, set, pos2(shown.right() + 8.0, middle), words.say(ACTIVE), theme.success);
     }
-    let acts = form.more(36.0);
-    let (mut left, middle, mut action) = (acts.left() - 10.0, acts.top() + 14.0, None);
+    let (mut acts, mut action) = (form.more(36.0), None);
+    let mut left = acts.left() - 10.0;
     let mut all = vec![(icon::CLOSE, FORGET, FORGET_ABOUT, AccountAction::Remove)];
     if !account.active {
         all.insert(0, (icon::CHECK, USE, USE_ABOUT, AccountAction::Switch));
     }
-    for (sign, name, about, does) in all {
+    for (nth, (sign, name, about, does)) in all.into_iter().enumerate() {
+        if nth > 0 && is_narrow(form) {
+            acts = form.more(36.0);
+            left = acts.left() - 10.0;
+        }
+        let middle = acts.top() + 14.0;
         if form.start_sure(&mut left, middle, sign, (&account.email, words.say(name))) {
             action = Some(does);
         }
