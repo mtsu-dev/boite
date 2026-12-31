@@ -70,7 +70,6 @@ pub fn head(ui: &Ui, view: &View, page: Page, (left, right, middle): (f32, f32, 
     let name = set.line(set.words.say(page.name()), Theme::text(Face::Title, 16.0, theme.foreground), right - left);
     let end = pos2(left + name.size().x, middle - up);
     let at = pos2(left, end.y - name.size().y / 2.0);
-    phone::says(ui, "settings page", Rect::from_min_size(at, name.size()), name.text());
     ui.painter().galley(at, name, theme.foreground);
     if let Some(about) = page.about() {
         tip::show(ui, set, end, set.words.say(page.name()), &[("", set.words.say(about))]);

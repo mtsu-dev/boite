@@ -1,12 +1,18 @@
 //! What a reader of the screen is told of the window beyond what egui says of it. Android has no word for what a thing
 //! does or for what an empty field is for, and goes to what is out of sight only where it is told that a page scrolls.
 
+mod painted;
+
 use egui::{
     LayerId, Order, Rangef, Rect, Sense, Ui, Vec2, WidgetRect, WidgetRects,
     accesskit::{self, Action, ActionData, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
-use std::collections::{HashMap, HashSet};
+pub use painted::Painted;
+use std::{
+    collections::{HashMap, HashSet},
+    iter::repeat_n,
+};
 
 /// How far egui goes when it is asked to scroll, and how much of a page is left behind at each turn of it.
 const TURN: f32 = 100.0;
@@ -185,6 +191,7 @@ fn names(node: &mut Node, is_held: bool) {
         let name = node.label().unwrap_or_default();
         let both = if name.contains(&at) { name.to_owned() } else { format!("{name}, {at}") };
         node.set_label(both);
+        node.clear_value();
         if is_held {
             node.set_live(Live::Polite);
         }
@@ -249,6 +256,17 @@ fn layered(
     behind
 }
 
+/// What a page is asked for this to come in view, one step of egui after the other.
+fn steps(place: Rect, seen: Rect, [across, down]: [bool; 2]) -> impl Iterator<Item = Action> {
+    let way = |is_out: bool, place: Rangef, seen: Rangef, [back, on]: [Action; 2]| {
+        let (action, far) =
+            if place.min < seen.min { (back, seen.min - place.min) } else { (on, place.max - seen.max) };
+        repeat_n(action, if is_out { ((far + EDGE) / TURN).ceil() as usize } else { 0 })
+    };
+    let beside = way(across, place.x_range(), seen.x_range(), [Action::ScrollLeft, Action::ScrollRight]);
+    beside.chain(way(down, place.y_range(), seen.y_range(), [Action::ScrollUp, Action::ScrollDown]))
+}
+
 impl Heard {
     /// Reads what egui says of the window, whose layers are these from the back, with the one that asks something before
     /// anything else is done, and says the rest. What is under a sheet and over all of the window has no name, and is given
@@ -258,6 +276,7 @@ impl Heard {
         widgets: &WidgetRects,
         (layers, asks): (&[LayerId], Option<LayerId>),
         (all, closes): (Rect, &str),
+        painted: &[Painted],
     ) -> Self {
         let mut heard = Self::default();
         let (mut known, mut last) = (Known::new(), HashMap::new());
@@ -327,6 +346,7 @@ impl Heard {
                 heard.places.push(Place { id: *id, all: place, shows, told: place });
             }
         }
+        heard.paints(update, (all, &known, &behind), painted);
         let Self { places, holds, pages, .. } = &mut heard;
         places.retain(|place| {
             !std::iter::successors(Some(&place.id), |over| holds.get(over)).any(|one| behind.contains(one))
@@ -369,12 +389,8 @@ impl Heard {
     /// it shows: a finger may be on it, and is not to find another thing there.
     pub fn brings(&self, id: NodeId) -> Vec<ActionRequest> {
         let Some(place) = self.places.iter().find(|one| one.id == id).map(|one| one.all) else { return Vec::new() };
-        let asks = |target_node, data| ActionRequest {
-            action: Action::ScrollIntoView,
-            target_tree: TreeId::ROOT,
-            target_node,
-            data,
-        };
+        let asked = |action, target_node, data| ActionRequest { action, target_tree: TreeId::ROOT, target_node, data };
+        let asks = |target_node, data| asked(Action::ScrollIntoView, target_node, data);
         let is_out = |place: Rangef, seen: Rangef| place.max <= seen.min + HIDDEN || place.min >= seen.max - HIDDEN;
         let (mut all, mut by_egui, mut in_it) = (Vec::new(), Vec::new(), vec![id]);
         for over in std::iter::successors(self.holds.get(&id), |over| self.holds.get(over)) {
@@ -393,8 +409,14 @@ impl Heard {
                     (!is_past || one.height() <= seen.height()) && (!is_beside || one.width() <= seen.width())
                 };
                 let mut parts = below.iter().rev().filter_map(|one| self.parts.get(one));
+                let part = parts.find(|(_, all)| fits(*all)).map(|(asked, _)| *asked);
+                if let (None, false, Some((_, last))) = (part, self.parts.contains_key(&id), turns) {
+                    // egui knows nothing of what is only painted.
+                    all.extend(steps(place, *seen, [is_beside, is_past]).map(|action| asked(action, *last, None)));
+                    continue;
+                }
                 by_egui.push(id);
-                by_egui.extend(parts.find(|(_, all)| fits(*all)).map(|(asked, _)| *asked));
+                by_egui.extend(part);
             } else if is_past {
                 let up = if place.top() < seen.top() {
                     (seen.top() - place.top()).min(seen.bottom() - place.bottom()) + EDGE
@@ -404,8 +426,8 @@ impl Heard {
                 all.push(asks(*over, Some(ActionData::NumericValue(up.into()))));
             }
         }
-        let mut asked = HashSet::new();
-        all.extend(by_egui.into_iter().filter(|one| asked.insert(*one)).map(|one| asks(one, None)));
+        let mut once = HashSet::new();
+        all.extend(by_egui.into_iter().filter(|one| once.insert(*one)).map(|one| asks(one, None)));
         all
     }
 
@@ -436,12 +458,16 @@ mod tests {
         ViewportId, accesskit::TreeId,
     };
 
-    const UNDER: (Rect, &str) = (Rect { min: pos2(0.0, 0.0), max: pos2(400.0, 600.0) }, "Close");
+    pub(super) const UNDER: (Rect, &str) = (Rect { min: pos2(0.0, 0.0), max: pos2(400.0, 600.0) }, "Close");
+
+    pub(super) fn layers(ctx: &Context) -> (Vec<LayerId>, Option<LayerId>) {
+        ctx.memory(|memory| (memory.layer_ids().collect(), memory.top_modal_layer()))
+    }
 
     fn heard(ctx: &Context, update: &mut TreeUpdate) -> Heard {
-        let (layers, asks): (Vec<_>, _) = ctx.memory(|memory| (memory.layer_ids().collect(), memory.top_modal_layer()));
+        let (layers, asks) = layers(ctx);
         ctx.viewport_for(ViewportId::ROOT, |viewport| {
-            Heard::of(update, &viewport.prev_pass.widgets, (&layers, asks), UNDER)
+            Heard::of(update, &viewport.prev_pass.widgets, (&layers, asks), UNDER, &[])
         })
     }
 
