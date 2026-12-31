@@ -71,16 +71,18 @@ impl Window<'_> {
     /// Presses a button of a page, which may be below what is in view.
     #[track_caller]
     pub fn reach(&mut self, name: &str) {
-        self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
-        let place = |window: &Harness<App>| window.get_by_role_and_label(Role::Button, name).rect();
+        let place =
+            |window: &Harness<App>| window.query_by_role_and_label(Role::Button, name).map(|button| button.rect());
         let start = Instant::now();
         loop {
+            // The news of the core can take it away for an instant.
+            self.until(name, |window| place(window).is_some());
             self.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
             let was = place(&self.harness);
             // The page glides there, and ends beside it when something above it comes or goes meanwhile.
             self.harness.run_steps(30);
             let screen = self.harness.ctx.content_rect();
-            if place(&self.harness) == was && screen.contains_rect(was) {
+            if place(&self.harness) == was && was.is_some_and(|was| screen.contains_rect(was)) {
                 break;
             }
             assert!(start.elapsed() < STUCK, "{name} never stays at its place");

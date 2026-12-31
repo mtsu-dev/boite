@@ -123,6 +123,8 @@ fn a_person_has_a_server_follow_nightly() {
     window.see("On each machine");
     // This computer is one of them.
     window.see("(This computer)");
+    // It looks as the window opens, and the choice is grey meanwhile. It cannot look for one, and says so.
+    window.see("Update failed");
     window.take(Role::RadioButton, "Nightly");
     // It is asked once more, and nothing changes before.
     window.click("Stay on Release");
@@ -131,8 +133,7 @@ fn a_person_has_a_server_follow_nightly() {
     window.take(Role::RadioButton, "Nightly");
     window.click("Switch to Nightly");
     window.until("the other channel", |_| other.follows() == Channel::Nightly);
-    // It cannot look for one, and says so where the person looks, with a way to look again.
-    window.see("Update failed");
+    // There is a way to look again where it says that.
     window.click("Retry");
 }
 
