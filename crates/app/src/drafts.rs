@@ -8,6 +8,7 @@ mod early;
 mod going;
 mod held;
 mod instead;
+mod known;
 mod queue;
 pub mod ready;
 mod room;
@@ -20,6 +21,7 @@ pub use aside::DRAFTS;
 pub use came::bring;
 pub use held::Held;
 pub use instead::Instead;
+pub use known::{KNOWN, read as read_known, write as write_known};
 pub use room::Next;
 pub use rows::{Entry, STARTS_LATER, Wish, loose, of, row, tall};
 pub use written::{Written, failure};
@@ -105,6 +107,8 @@ pub struct Drafts {
     pub carried: Carried,
     /// What of it is kept here, for when the core is away.
     kept_here: held::Mark,
+    /// What the core has of it, kept here too.
+    known_here: known::Mark,
     /// The conversations that the core made of drafts that waited for it.
     begun: Vec<(Shown, ThreadId)>,
     /// The conversation that is made ready for what is being written.
@@ -316,6 +320,7 @@ impl Drafts {
     pub fn again(&mut self) {
         self.ready = Ready::default();
         self.links += 1;
+        self.known_here.is_whole = false;
         for written in self.boxes.values_mut() {
             written.answers = false;
             if written.is_private() {
@@ -440,9 +445,16 @@ impl Drafts {
             self.passes_on(from, Shown::Thread(thread), &record);
         }
         if let Some(shown) = self.place(&record) {
+            let link = self.links;
             let written = self.of(shown);
+            written.told = link;
             if record.revision == 0 && written.base.as_ref().is_some_and(|base| base.revision > 0) {
-                written.begins_anew();
+                if record.key.section == Section::Drafts && !written.is_unsure() && !written.has_bytes() {
+                    // It was sent or deleted long ago, and nobody wrote there since.
+                    *written = Written { asked: true, told: link, ..Written::default() };
+                } else {
+                    written.begins_anew();
+                }
             }
             written.take(record);
             // What came may leave a difference that nobody writes.
@@ -497,6 +509,7 @@ impl Drafts {
     pub fn kept(&mut self, (shown, number): Letter, answer: Result<PutAnswer, Problem>) -> Option<String> {
         // Another device may have had it begin elsewhere meanwhile.
         let shown = self.moved(shown).unwrap_or(shown);
+        let link = self.links;
         let written = self.of(shown);
         // Another one may have gone since, for this one was asked of a core that was not there yet.
         let is_last = written.sent.as_ref().is_some_and(|sent| sent.number == number);
@@ -509,6 +522,7 @@ impl Drafts {
         let (is_told, mut news) = (answer.is_ok(), None);
         match answer {
             Ok(PutAnswer { accepted, record }) => {
+                written.told = link;
                 if accepted {
                     written.has(number, &record);
                 } else {

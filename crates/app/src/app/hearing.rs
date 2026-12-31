@@ -209,9 +209,13 @@ impl App {
             News::Elsewhere(thread) => self.found_here(thread),
             News::Stood(open) => self.stood_open(ctx, open),
             // A phone went to another machine while that was being read: it stays there for the one before.
-            News::Held(file, _)
+            News::Held(file, ..)
                 if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
-            News::Held(_, held) => {
+            News::Held(_, held, known) => {
+                // One that is there says what it has itself.
+                if !self.store.connected {
+                    self.composer.drafts.knew(known);
+                }
                 self.composer.held(&self.link, held);
                 self.shown = self.composer.drafts.named(self.shown);
             }
@@ -245,7 +249,10 @@ impl App {
                 records.into_iter().for_each(|record| self.composer.drafts.hear(record));
                 self.shown = self.composer.drafts.named(self.shown);
                 self.composer.drafts.carried.has_boxes |= last.is_none();
-                last.into_iter().for_each(|last| self.unsent(Some(last)));
+                match last {
+                    Some(last) => self.unsent(Some(last)),
+                    None => self.composer.is_whole(&self.link),
+                }
             }
             News::Exported(export, Some(before)) => export.read(&self.link, Some(before)),
             News::Exported(export, None) => drop(self.exported(ctx, &export)),

@@ -96,6 +96,8 @@ pub struct Written {
     /// When the person last wrote here.
     pub(super) wrote: Option<f64>,
     pub(super) asked: bool,
+    /// Which connection the core last said on what it has of this one.
+    pub(super) told: u64,
     /// When something was first written here, for a draft: the list has the newest first.
     pub(super) since: i64,
     /// When what is here was begun. Nothing for an empty box.

@@ -7,7 +7,7 @@ use crate::browser;
 use crate::{
     composer::Composer,
     desk::far,
-    drafts::Drafts,
+    drafts::{self, Drafts, KNOWN},
     kept::{copy::Copy, talks},
     link::Link,
     pictures,
@@ -70,14 +70,18 @@ fn reads(link: &Link, file: PathBuf, seat: Seat, home: &Path, drafts: &Drafts) {
     let left = drafts.left();
     link.later(move || async move {
         let held = left.read(&file, Some(&old)).await;
-        News::Held(file, held)
+        let known = if vault::TALKS { drafts::read_known(&file.with_file_name(KNOWN)).await } else { Vec::new() };
+        News::Held(file, held, known)
     });
 }
 
 impl Composer {
-    /// Writes down here what the core has yet to hear of.
+    /// Writes down here what the core has yet to hear of, and what it has.
     pub(super) fn hold(&mut self, ctx: &Context, now: f64, (link, is_away): (&Link, bool), file: Option<PathBuf>) {
         let Some(file) = file else { return };
+        if let Some(seconds) = self.knows(link, now, &file) {
+            ctx.request_repaint_after_secs(seconds as f32);
+        }
         match self.drafts.holds(now, is_away) {
             // One that did not go through wakes the window, which has it done again. What nobody sees waits to be woken.
             Ok(keep) => link.later(move || async move {
@@ -88,9 +92,30 @@ impl Composer {
         }
     }
 
+    /// Writes down what the core has beside that file. Gives in how many seconds that is, when it is not now.
+    fn knows(&mut self, link: &Link, now: f64, file: &Path) -> Option<f64> {
+        if !vault::TALKS {
+            return None;
+        }
+        let all = match self.drafts.knows(now) {
+            Ok(all) => all,
+            Err(seconds) => return seconds,
+        };
+        let file = file.with_file_name(KNOWN);
+        link.later(move || async move {
+            // Without it a box is empty while that machine is away, and nothing else.
+            let _ = drafts::write_known(&file, &all).await;
+            News::Inside
+        });
+        None
+    }
+
     /// The same as the window goes, or lets go of a machine. A program waits for the disk.
     pub(super) fn hold_last(&mut self, link: &Link, file: Option<PathBuf>) {
         self.drafts.writes_again();
+        if let Some(file) = &file {
+            self.knows(link, f64::MAX, file);
+        }
         let (Some(file), Ok(keep)) = (file, self.drafts.holds(f64::MAX, true)) else { return };
         #[cfg(not(target_arch = "wasm32"))]
         {

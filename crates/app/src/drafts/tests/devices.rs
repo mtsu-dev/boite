@@ -176,6 +176,7 @@ impl World {
                 disk: Disk::Takes,
                 behind: None,
                 drafts: Drafts::default(),
+                known: Vec::new(),
                 folder,
                 said: VecDeque::new(),
                 held: Vec::new(),
@@ -290,6 +291,7 @@ impl World {
                 device.said.push_back(Said::Record(Box::new(core.record.clone())));
             }
         }
+        device.drafts.known_here.is_whole = true;
     }
 
     fn answers(&mut self, at: usize, letter: Letter, asked: PutParams) {
@@ -444,6 +446,8 @@ impl World {
         device.said.clear();
         device.opens();
         if !late {
+            // What the core has is read with the rest, unless it was there first.
+            device.drafts.knew(device.known.clone());
             self.reads(at);
             self.devices[at].behind = None;
         }

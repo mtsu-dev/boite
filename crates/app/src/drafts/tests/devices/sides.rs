@@ -12,6 +12,8 @@ pub(super) struct Device {
     /// Since when the disk does not have all that it was given.
     pub(super) behind: Option<f64>,
     pub(super) drafts: Drafts,
+    /// What the core had, as the disk has it.
+    pub(super) known: Vec<Record>,
     pub(super) said: VecDeque<Said>,
     /// What was asked of a core that starts: it hears of it before all that comes after.
     pub(super) held: Vec<(Letter, PutParams)>,
@@ -45,6 +47,9 @@ impl Device {
     }
 
     pub(super) fn holds(&mut self, now: f64, is_away: bool) {
+        if let Ok(known) = self.drafts.knows(now) {
+            self.known = known;
+        }
         match self.drafts.holds(now, is_away) {
             Ok(keep) => self.keeps.push(keep),
             Err(None) if self.keeps.is_empty() && self.left.is_none() => self.behind = None,

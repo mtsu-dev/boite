@@ -782,3 +782,62 @@ fn a_pin_that_went_with_a_prompt_is_not_in_the_box_of_the_next_window() {
     let pins: Vec<_> = written.points.all().iter().map(|pin| &*pin.id).collect();
     assert_eq!((&*written.text, written.leaving.len(), pins), ("Then\nNow", 1, vec!["2"]));
 }
+
+/// The core had all of it, and was away when the window opened: the box was empty until it was back.
+#[test]
+fn what_the_core_has_shows_in_a_window_that_opens_without_it() {
+    let (folder, shown) = (Folder::new(), Shown::Thread(ThreadId::new()));
+    let private = Shown::Thread(ThreadId::new());
+    let mut drafts = folder.next();
+    drafts.again();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 3, "Half a sentence"));
+    let secret = drafts.missing(private).unwrap();
+    drafts.hear(Record { private_mode: Some(true), ..record(&secret, 1, "Between us") });
+    assert!(drafts.knows(0.0).is_err(), "the core has yet to say the rest");
+    assert!(drafts.is_whole().is_empty(), "it said what it has of both");
+    assert!(drafts.knows(0.0).is_err());
+    let known = drafts.knows(2.0).unwrap();
+    assert!(drafts.knows(9.0).is_err(), "nothing changed");
+    assert_eq!(known.iter().map(|record| &record.key.id).collect::<Vec<_>>(), [&key.id], "what is private is not kept");
+
+    let file = folder.0.join(KNOWN);
+    wait(write_known(&file, &known)).unwrap();
+    let mut next = folder.next();
+    next.knew(wait(read_known(&file)));
+    assert_eq!(next.of(shown).text, "Half a sentence");
+    assert!(matches!(next.holds(9.0, true), Err(None)), "the core has it");
+    next.of(shown).text.push_str(", and the rest");
+    next.of(shown).typed(1.0);
+    next.stays(2.0);
+    next.again();
+    let (puts, _) = next.due(3.0);
+    assert_eq!((puts[0].1.expected_revision, puts.len()), (3, 1));
+    // Nothing is left there once the box is empty.
+    wait(write_known(&file, &[])).unwrap();
+    assert!(!file.exists());
+}
+
+/// It was sent from another device while this one was off, and the core let go of it since.
+#[test]
+fn a_draft_that_is_gone_does_not_come_back_from_a_window_that_was_away() {
+    let folder = Folder::new();
+    let (gone, written) = [(), ()].map(|()| Shown::again(None, Some(MessageId::new().to_string()))).into();
+    let mut drafts = folder.next();
+    let known = [gone, written].map(|shown| record(&drafts.missing(shown).unwrap(), 2, "Sent since"));
+    let mut next = folder.next();
+    let all = [gone, written].map(|shown| next.of(shown).text.clone());
+    assert_eq!(all, ["", ""]);
+    next.knew(known.to_vec());
+    next.of(written).text.push_str(" and more");
+    next.of(written).typed(0.0);
+    next.again();
+    let asked = next.is_whole();
+    assert_eq!(asked.iter().map(|key| &key.id).collect::<Vec<_>>(), [&known[0].key.id], "the other goes by itself");
+    for record in &known {
+        next.hear(Record { revision: 0, value: None, ..record.clone() });
+    }
+    assert!(next.of(gone).is_empty() && next.of(gone).due.is_none());
+    assert_eq!(next.of(written).text, "Sent since and more", "what was written here since is given again");
+    assert!(next.entries().len() == 1);
+}
