@@ -210,7 +210,8 @@ update command and another unmanaged core's tip points to this guide. A core pre
 The server checks eight seconds after startup, then every six hours. An owner
 client that connects, or whose window is shown again, asks it to check at once
 when its last check is more than 15 minutes old; an offer, a download, a wait
-or a failure is left as it is.
+or a failure is left as it is. The native window also asks again after a check
+that failed.
 
 An install goes straight to the newest build. When the check that found the
 offer is more than a minute old, the core asks the channel again before it

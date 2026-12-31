@@ -56,6 +56,13 @@ Its close button, Remind me later, puts off those releases, after a restart
 too. A newer release lights the dot and opens the card again. A press
 elsewhere only closes the card.
 
+In the native window the head of the card also says when the machines last
+looked, and its round arrow has all of them look now: this app, the server and
+the agents of each, but for what a rule of the machine forbids. While the window
+is in front, a machine that nobody asked for 15 minutes looks again by itself.
+What was offered stays on the card meanwhile, and a server that could not look
+says so on its line.
+
 On a phone the card stays closed until the button is pressed, and opens as a
 sheet. Settings, Machines and updates has the same thing as its Update button,
 beside Check for updates.

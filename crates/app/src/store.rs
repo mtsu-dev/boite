@@ -74,6 +74,8 @@ pub struct Store {
     pub broke: Option<String>,
     /// How far the next Boite is, when a package brought this one.
     pub update: Option<crate::desk::update::State>,
+    /// When this window last had the machine look for what is newer by itself.
+    pub looked: Option<api::Time>,
     /// An icon beside the clock brings the window back.
     pub tray: bool,
     /// What the group says of this machine, if there is one.

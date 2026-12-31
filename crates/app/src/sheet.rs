@@ -9,7 +9,7 @@ mod press;
 pub use draw::{COPIED, IS_COPIED, meta, spinner};
 pub use known::whole;
 pub use lines::Lines;
-pub use press::{extent, icon_button, ink, part, press, ring, steps, taken, told_button, turning};
+pub use press::{extent, icon_button, ink, part, press, ring, steps, taken, told_button, turn, turning};
 
 use crate::{
     app::Order,

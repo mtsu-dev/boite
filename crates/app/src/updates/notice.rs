@@ -2,7 +2,8 @@
 //! bring, how far it is, and that it is done.
 
 use super::{
-    ALL, At, BUSY, DESKTOP, OWN, Part, TITLE, asks, brings, each, everything, known, next, offer, parts,
+    ALL, At, BUSY, DESKTOP, OWN, Part, SERVER, TITLE, UNSEEN, all_of, asks, brings, each, known, look, next, offer,
+    parts,
     rows::{Row, Rows, Stands},
     that_answer,
 };
@@ -14,22 +15,23 @@ use crate::{
     motion::{breathes, is_still},
     pages::{
         roster::sign_of,
-        versions::{BLOCKED, CURRENT},
+        versions::{AT, BLOCKED, CURRENT, LOOK},
     },
     popover::{full, hang, meter, settles, tallest},
-    sheet::{Look, Setter, press},
+    sheet::{Look, Setter, ink, press, turn},
     store::Store,
-    texts::{FAILED, RETRY, Text, UPDATE},
+    texts::{FAILED, LOOKS, RETRY, Text, UPDATE},
     theme::{Face, Ground, RADIUS_MD, TEXT_META, Theme, icon},
     words::Words,
 };
 use api::{
     installs::{self, UpdateState},
-    update::{self, AppPhase},
+    update::{self, AppPhase, Phase, Status},
 };
 use egui::{
-    Frame, Id, Margin, Popup, Pos2, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Frame, Galley, Id, Margin, Popup, Pos2, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
+use std::sync::Arc;
 
 const WIDE: f32 = 336.0;
 /// Around the rows, around what is in the card, and from the sign of a row to its name.
@@ -52,6 +54,8 @@ const SOME: Text = Text("{} updates", "{} mises à jour");
 const ALL_DONE: Text = Text("Everything is up to date", "Tout est à jour");
 const FINISH: Text = Text("Boite is ready: restart it to finish.", "Boite est prête\u{a0}: redémarre pour finir.");
 const PROGRESS: Text = Text("Download of {}", "Téléchargement de {}");
+/// When that was not today.
+const PAST: Text = Text("Checked {}", "Vérifié {}");
 const AFTER: Text = Text(
     "Boite downloads its release, then asks to restart. Conversations resume where they were.",
     "Boite télécharge sa version, puis demande à redémarrer. Les conversations reprennent où elles en étaient.",
@@ -74,12 +78,20 @@ struct Sum {
     asked: bool,
     /// This program, where it is one of them.
     app: Option<At>,
+    /// Somebody looks for what is newer on one of the machines.
+    looks: bool,
+    /// That is about this program, which has something to bring.
+    own_looks: bool,
+    /// The same, or about such a server: neither brings anything until then. An agent does right after.
+    holds: bool,
     /// How many of them wait for a button.
     count: usize,
     /// Whether one of them is not this program, and how many of those a button begins failed before.
     others: bool,
     begins: usize,
     failed: usize,
+    /// Of one of them nobody knows, as its machine could not look.
+    unseen: bool,
     goes_on: bool,
     /// Something comes by the second.
     moves: bool,
@@ -92,8 +104,9 @@ struct Sum {
 }
 
 impl Sum {
-    fn of(rows: &Rows, asked: bool) -> Self {
+    fn of(rows: &Rows, asked: bool, looks: bool) -> Self {
         let left = || rows.left();
+        let is_looked_at = |id| rows.all.iter().any(|row| row.looks && row.part.at.begins() && row.part.id == id);
         let app = left().find(|part| part.id == OWN).map(|part| part.at);
         let begins = left().filter(|part| part.at.begins()).count();
         let is_ready = |part: &Part| matches!(part.at, At::Ready(_));
@@ -101,10 +114,14 @@ impl Sum {
         Self {
             asked,
             app,
+            looks,
+            own_looks: is_looked_at(OWN),
+            holds: is_looked_at(OWN) || is_looked_at(SERVER),
             count: begins + left().filter(|part| is_ready(part)).count(),
             others: left().any(|part| part.id != OWN && part.at.begins()),
             begins,
             failed: left().filter(|part| part.at == At::Failed).count(),
+            unseen: left().any(|part| part.at == At::Unseen),
             goes_on: asked || left().any(|part| part.at.goes_on()),
             moves: asked || rows.all.iter().any(Row::moves),
             finished: rows.follows && !asked && left().all(is_ready) && !(is_empty && lost),
@@ -118,8 +135,9 @@ impl Sum {
             _ if self.over => words.say(ALL_DONE).into(),
             _ if self.finished => words.say(FINISH).into(),
             _ if self.goes_on => words.say(BUSY).into(),
+            _ if self.looks => words.say(LOOKS).into(),
             // Only what no button brings.
-            0 => words.say(FAILED).into(),
+            0 => words.say(if self.unseen { UNSEEN } else { FAILED }).into(),
             1 => words.say(ONE).into(),
             count => words.fill(SOME, count),
         }
@@ -127,6 +145,16 @@ impl Sum {
 
     const fn is_ready(&self) -> bool {
         matches!(self.app, Some(At::Ready(_)))
+    }
+
+    /// Whether there may be more than what it says.
+    const fn may_look(&self) -> bool {
+        !self.over && !self.finished
+    }
+
+    /// Whether all that is offered can be asked for: none of it would be refused, or left out without a word.
+    const fn may_bring(&self) -> bool {
+        self.others && !self.asked && !self.holds
     }
 
     /// What the button that brings the most of it says.
@@ -143,12 +171,36 @@ impl Sum {
 /// How a machine stands with a part that it says nothing of. One that answers again does so after a moment.
 fn stands(all: Machines, seat: Seat, part: &Part) -> Stands {
     let Some(store) = all.store(seat) else { return Stands::Gone };
-    let told = store.facts.of::<update::Get>().is_some() && store.facts.of::<installs::Updates>().is_some();
-    if !told || all.reached(seat) != Reached::Ready {
-        return Stands::Away;
+    if part.id == OWN {
+        // No core has a say in that.
+        let looks = store.update.as_ref().is_some_and(|own| own.phase == own::Phase::Checking);
+        return if looks && !part.at.goes_on() { Stands::Looks } else { Stands::There };
     }
-    let agent = known(store).1.iter().find(|agent| agent.provider_id == part.id && agent.state == UpdateState::Failed);
-    if let Some(agent) = agent.filter(|agent| agent.failed_phase == Some(installs::Phase::Install)) {
+    let told = store.facts.of::<update::Get>().is_some() && store.facts.of::<installs::Updates>().is_some();
+    if told && all.reached(seat) == Reached::Ready { stands_on(store, part) } else { Stands::Away }
+}
+
+/// The same with the part of a machine that answers.
+fn stands_on(store: &Store, part: &Part) -> Stands {
+    let (boite, agents) = known(store);
+    let agent = agents.iter().find(|agent| agent.provider_id == part.id);
+    let is_looked_at = match &*part.id {
+        SERVER => boite.is_some_and(|boite| boite.phase == Phase::Checking),
+        _ => agent.is_some_and(|agent| agent.state == UpdateState::Checking),
+    };
+    // What went on is done all the same.
+    if is_looked_at && !part.at.goes_on() {
+        return Stands::Looks;
+    }
+    // It can be the first look of the one that was brought that failed.
+    let failed = |boite: &&Status| part.id == SERVER && look::failed(boite) && boite.current_version != part.to;
+    if let Some(boite) = boite.filter(failed) {
+        return Stands::Unseen(boite.error.clone());
+    }
+    let failed = |agent: &&installs::AgentUpdate| {
+        agent.state == UpdateState::Failed && agent.failed_phase == Some(installs::Phase::Install)
+    };
+    if let Some(agent) = agent.filter(failed) {
         return Stands::Dropped(agent.message.clone());
     }
     // The window of another computer closes to install, and looks for what is newer before it says anything: only the
@@ -182,14 +234,15 @@ pub fn show(ui: &Ui, view: &View, center: Pos2, beside: bool, orders: &mut Vec<O
     let mut rows = kept.unwrap_or_default();
     rows.take(plan, |seat, part| stands(all, seat, part), now);
     let has_answered = |seat, mark| all.store(seat).is_none_or(|store: &Store| store.facts.taken(mark).is_some());
-    let asked = rows.waits(has_answered, now);
-    let sum = Sum::of(&rows, asked);
+    let asked = rows.waits(has_answered, |seat| all.store(seat).is_some_and(look::is_on), now);
+    let sum = Sum::of(&rows, asked, there.iter().any(|(_, store)| look::is_on(store)));
     let is_listed = !rows.all.is_empty() && !sum.gone || sum.finished;
     if !is_listed && moved.is_none() {
         return false;
     }
 
-    let offers: Vec<_> = there.iter().flat_map(|(_, store)| offer::all(store)).collect();
+    let left = rows.all.iter().filter(|row| row.done.is_none());
+    let offers: Vec<_> = left.filter_map(|row| offer::of(all.store(row.seat)?, &row.part)).collect();
     let fresh = offer::fresh(view.store, &offers);
     let name = words.say(match moved {
         _ if sum.goes_on => BUSY,
@@ -228,16 +281,20 @@ pub fn show(ui: &Ui, view: &View, center: Pos2, beside: bool, orders: &mut Vec<O
             left_nightly(ui, view, state, is_listed, orders);
         }
         if is_listed {
-            if head(ui, view, &sum) {
-                orders.extend((!offers.is_empty()).then(|| offer::later(view.store, offers)));
-                rows.follows = false;
-                ui.close();
+            match head(ui, view, &sum) {
+                Some(Head::Later) => {
+                    orders.extend((!offers.is_empty()).then(|| offer::later(view.store, offers)));
+                    rows.follows = false;
+                    ui.close();
+                }
+                Some(Head::Look) => orders.extend(look::everywhere(all)),
+                None => {}
             }
             let mut foot = Foot { asked: Vec::new(), begins: false, wants: Vec::new() };
             let under = foot.tall(view, &sum);
             let most = tallest(above) - ui.min_rect().height() - under;
             list(ui, view, &rows, most, now, orders);
-            foot.show(ui, view, &sum, under);
+            foot.show(ui, view, (&sum, &rows), under);
             // Who goes on from the card that says it has seen it.
             orders.extend((moved.is_some() && !foot.wants.is_empty()).then(|| asks(Step::Seen)));
             orders.append(&mut foot.wants);
@@ -286,10 +343,19 @@ fn tile(ui: &Ui, set: &Setter, at: Pos2, (mark, size): (char, f32), is_done: boo
     ui.painter().galley(place.center() - mark.size() / 2.0, mark, ink);
 }
 
-/// What the card is about, how it stands, and the button that puts it off. Says whether that was pressed.
-fn head(ui: &mut Ui, view: &View, sum: &Sum) -> bool {
+/// The buttons of its head.
+enum Head {
+    /// Has every machine look for what is newer.
+    Look,
+    /// Puts it off.
+    Later,
+}
+
+/// What the card is about, how it stands and when that was last looked at. Says which of its buttons was pressed.
+fn head(ui: &mut Ui, view: &View, sum: &Sum) -> Option<Head> {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let wide = WIDE - 2.0 * INSET - TILE - 10.0 - BUTTON;
+    let buttons = if sum.may_look() { 2.0 } else { 1.0 };
+    let wide = WIDE - 2.0 * INSET - TILE - 10.0 - BUTTON * buttons;
     let title = set.line(words.say(TITLE), Theme::text(Face::Title, TEXT_META, theme.foreground), wide);
     let under = set.line(sum.says(words), Theme::text(Face::Text, TEXT_META, theme.muted), wide);
     let tall = (title.size().y + 1.0 + under.size().y).max(TILE);
@@ -303,14 +369,41 @@ fn head(ui: &mut Ui, view: &View, sum: &Sum) -> bool {
     let said = ui.interact(Rect::from_min_size(below, under.size()), ui.scope_id().with("stands"), Sense::hover());
     said.widget_info(|| WidgetInfo::labeled(Role::Label, true, under.text()));
     ui.painter().galley(at, title, theme.foreground);
+    let after = below + vec2(under.size().x + 8.0, 0.0);
     ui.painter().galley(below, under, theme.muted);
+    let last = look::last(view.machines).filter(|_| sum.may_look() && !sum.looks && !sum.goes_on);
+    if let Some(last) = last {
+        let is_today = words.moment(last) == words.clock(last);
+        let last = if is_today { words.fill(AT, words.clock(last)) } else { words.fill(PAST, words.past(last)) };
+        let last = set.line(last, Theme::text(Face::Text, TEXT_META, theme.subtle), below.x + wide - after.x);
+        let said = ui.interact(Rect::from_min_size(after, last.size()), ui.scope_id().with("last"), Sense::hover());
+        said.widget_info(|| WidgetInfo::labeled(Role::Label, true, last.text()));
+        ui.painter().galley(after, last, theme.subtle);
+    }
     let place = Rect::from_min_size(pos2(room.right() - INSET - BUTTON, top), Vec2::splat(BUTTON));
-    let (name, id) = (words.say(LATER), ui.scope_id().with("later"));
-    let pressed = press(ui, id, place, name, Look::Bare, theme).on_hover_text(name);
-    let ink = crate::sheet::ink(ui, &pressed, theme);
-    let mark = set.icon(icon::CLOSE, 14.0, ink);
-    ui.painter().galley(place.center() - mark.size() / 2.0, mark, ink);
-    pressed.clicked()
+    let button = |place: Rect, sign, name| {
+        let pressed = press(ui, ui.scope_id().with(words.say(name)), place, words.say(name), Look::Bare, theme);
+        let ink = ink(ui, &pressed, theme);
+        (pressed.on_hover_text(words.say(name)), set.icon(sign, 14.0, ink), ink)
+    };
+    let still =
+        |place: Rect, sign: Arc<Galley>, ink| ui.painter().galley(place.center() - sign.size() / 2.0, sign, ink);
+    let (later, sign, ink) = button(place, icon::CLOSE, LATER);
+    still(place, sign, ink);
+    if later.clicked() {
+        return Some(Head::Later);
+    }
+    if !sum.may_look() {
+        return None;
+    }
+    let place = place.translate(vec2(-BUTTON, 0.0));
+    let (again, sign, ink) = button(place, icon::REFRESH, LOOK);
+    if sum.looks {
+        turn(ui, &again, sign, ink);
+        return None;
+    }
+    still(place, sign, ink);
+    again.clicked().then_some(Head::Look)
 }
 
 /// What each machine has to bring, in this height at most.
@@ -402,7 +495,7 @@ fn line(ui: &mut Ui, view: &View, row: &Row, reached: Reached, now: f64) {
     let to = mono(&part.to, if is_done { theme.subtle } else { theme.foreground });
     let mut right = room.right() - 8.0 - to.size().x;
     ui.painter().galley(pos2(right, middle - to.size().y / 2.0), to, theme.foreground);
-    let mut before = |galley: std::sync::Arc<egui::Galley>, ink| {
+    let mut before = |galley: Arc<Galley>, ink| {
         right -= 4.0 + galley.size().x;
         ui.painter().galley(pos2(right, middle - galley.size().y / 2.0), galley, ink);
     };
@@ -418,7 +511,7 @@ fn line(ui: &mut Ui, view: &View, row: &Row, reached: Reached, now: f64) {
     if let Some(state) = state {
         let ink = match part.at {
             _ if is_done => theme.success,
-            At::Failed | At::Dropped => theme.danger,
+            At::Failed | At::Dropped | At::Unseen => theme.danger,
             At::Ready(_) => theme.success,
             _ => theme.muted,
         };
@@ -470,7 +563,7 @@ impl Foot {
         (sum.app.and_then(next), sum.others || sum.app.is_none() && sum.goes_on)
     }
 
-    fn note(view: &View) -> std::sync::Arc<egui::Galley> {
+    fn note(view: &View) -> Arc<Galley> {
         let (set, ink) = (view.set, view.set.theme.subtle);
         set.text(set.words.say(AFTER), Theme::text(Face::Text, TEXT_META, ink), WIDE - 2.0 * INSET)
     }
@@ -483,7 +576,7 @@ impl Foot {
         }
     }
 
-    fn show(&mut self, ui: &mut Ui, view: &View, sum: &Sum, tall: f32) {
+    fn show(&mut self, ui: &mut Ui, view: &View, (sum, rows): (&Sum, &Rows), tall: f32) {
         let (set, theme) = (view.set, view.set.theme);
         let room = ui.allocate_exact_size(vec2(WIDE, tall), Sense::hover()).0;
         if Self::has_note(sum) {
@@ -496,10 +589,10 @@ impl Foot {
         let (own, others) = Self::buttons(sum);
         let mut at = pos2(room.right() - 10.0, room.bottom() - 10.0);
         let own_too = own.filter(|(_, step)| *step == Step::Bring);
-        if others && small(ui, set, &mut at, set.words.say(sum.brings()), Look::Primary, sum.others && !sum.asked) {
+        if others && small(ui, set, &mut at, set.words.say(sum.brings()), Look::Primary, sum.may_bring()) {
             self.wants.extend(own_too.map(|(_, step)| asks(step)));
-            for (seat, store) in that_answer(view.machines) {
-                if let Some(all) = everything(store) {
+            for (seat, _) in that_answer(view.machines) {
+                if let Some(all) = all_of(&rows.left_of(seat)) {
                     let mark = Mark::next();
                     self.wants.push(brings(mark, all).on(seat));
                     self.asked.push((seat, mark));
@@ -509,7 +602,7 @@ impl Foot {
         }
         if let Some((name, step)) = own {
             let look = if others { Look::Outline } else { Look::Primary };
-            let may = !sum.asked && sum.app != Some(At::Ready(false));
+            let may = !sum.asked && !sum.own_looks && sum.app != Some(At::Ready(false));
             if small(ui, set, &mut at, set.words.say(name), look, may) {
                 self.wants.push(asks(step));
                 self.begins |= step == Step::Bring;
@@ -574,6 +667,8 @@ fn left_nightly(ui: &mut Ui, view: &View, state: &own::State, is_listed: bool, o
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::facts::Fact;
+    use serde_json::json;
 
     #[test]
     fn the_head_says_that_all_is_done_only_when_it_is() {
@@ -590,9 +685,55 @@ mod tests {
             let mut rows = Rows { follows: true, ..Rows::default() };
             rows.take(vec![part(At::Updating)], |_, _| Stands::There, 0.0);
             rows.take(vec![], |_, _| stands.clone(), 1.0);
-            let sum = Sum::of(&rows, false);
+            let sum = Sum::of(&rows, false, false);
             assert_eq!((!sum.gone).then(|| sum.says(Words::of("en"))).as_deref(), says, "{stands:?}");
             assert_eq!(sum.over, stands == Stands::There);
+        }
+    }
+
+    #[test]
+    fn a_server_that_has_what_was_brought_is_done_also_when_its_first_look_fails() {
+        let status = |phase: &str, current: &str, error: Option<&str>| {
+            serde_json::from_value::<Status>(json!({
+                "mode": "systemd", "phase": phase, "currentVersion": current, "version": null, "channel": "stable",
+                "choosesChannel": true, "movedToRelease": null, "pendingMove": null, "publishedAt": null,
+                "checkedAt": 0, "received": 0, "total": null, "error": error,
+            }))
+        };
+        let part = |at| Part::boite(SERVER, "1.0", "1.1", at, None);
+        let unseen = Stands::Unseen(Some("No network.".into()));
+        for (phase, current, error, at, stands) in [
+            ("error", "1.1", Some("No network."), At::Restarts, Stands::There),
+            ("error", "1.0", Some("No network."), At::Offered, unseen),
+            ("checking", "1.0", None, At::Offered, Stands::Looks),
+            ("checking", "1.1", None, At::Restarts, Stands::There),
+        ] {
+            let mut store = Store::default();
+            store.facts.keep(Fact::of::<update::Get>(Ok(status(phase, current, error).unwrap())));
+            assert_eq!(stands_on(&store, &part(at)), stands, "{phase} {current}");
+        }
+    }
+
+    #[test]
+    fn what_is_offered_can_be_asked_for_while_its_machine_looks_unless_that_would_be_refused() {
+        let part = |id: &str| {
+            let (id, name, to) = (id.into(), "Boite".into(), "1.1".into());
+            (HOME, Part { id, name, from: None, to, at: At::Offered, why: None })
+        };
+        for (id, holds) in [("claude", false), (SERVER, true), (OWN, true)] {
+            let mut rows = Rows::default();
+            rows.take(vec![part(id)], |_, _| Stands::There, 0.0);
+            rows.take(vec![], |_, _| Stands::Looks, 1.0);
+            let sum = Sum::of(&rows, false, true);
+            assert_eq!((sum.holds, sum.count, sum.gone, sum.over), (holds, 1, false, false), "{id}");
+            assert_eq!(sum.says(Words::of("en")), "Checking for updates");
+            assert_eq!(all_of(&rows.left_of(HOME)).is_some(), id != OWN);
+            // This program would be left out, and the core refuses a release that it looks after.
+            rows.take(vec![part("codex")], |_, _| Stands::Looks, 2.0);
+            assert_eq!(Sum::of(&rows, false, true).may_bring(), id == "claude", "{id}");
+            // One that could not look has nothing to bring, and holds nobody up as it looks again.
+            rows.all[0].part.at = At::Unseen;
+            assert!(Sum::of(&rows, false, true).may_bring(), "{id}");
         }
     }
 }

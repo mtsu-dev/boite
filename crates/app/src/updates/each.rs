@@ -3,7 +3,7 @@
 use super::{
     ALL, At, BUSY, asks, brings,
     card::{CHANNEL, NIGHTLY, RELEASE},
-    everything, is_free, known, of_agent, of_app, of_boite, of_desktop, parts,
+    everything, is_free, known, look, of_agent, of_app, of_boite, of_desktop, parts,
 };
 use crate::{
     app::{HOME, Machines, Order, Reached, Seat, Shown, View},
@@ -21,7 +21,7 @@ use crate::{
     words::Words,
 };
 use api::{
-    Empty, Refresh, ThreadId,
+    Empty, ThreadId,
     installs::{AgentUpdate, UpdateState, Updates},
     policy::Rule,
     update::{self, AppPhase, AppStatus, Channel, FollowParams, Mode, MoveInstall, Phase, Status},
@@ -296,7 +296,7 @@ fn boite(form: &mut Form, status: &Status) {
     if status.phase == Phase::Error {
         fails(form, "Boite", status.error.as_deref());
         if form.button("", "", words.say(RETRY), Look::Outline) {
-            form.orders.push(Order::learn::<update::Get>(Refresh { refresh: true }));
+            form.orders.push(look::at::<update::Get>());
         }
     }
 }

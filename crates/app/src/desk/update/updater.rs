@@ -39,6 +39,8 @@ pub struct Updater {
     tried: bool,
     /// What the core of this computer was told of it last, and when.
     told: Option<(AppStatus, Time)>,
+    /// When it looked last, whatever came of that.
+    looked: Option<Time>,
 }
 
 impl Updater {
@@ -71,6 +73,7 @@ impl Updater {
             wanted: None,
             tried: false,
             told: None,
+            looked: None,
         })
     }
 
@@ -88,7 +91,7 @@ impl Updater {
 
     /// Whether the last look is old enough for one more, now that the person is back.
     pub fn is_stale(&self) -> bool {
-        self.source.soon.is_some() && self.state.checked.is_some_and(|at| Time::now() > at + BACK)
+        self.source.soon.is_some() && self.looked.is_some_and(is_old)
     }
 
     /// Whether it may be installed with nobody there.
@@ -151,16 +154,25 @@ impl Updater {
         }
     }
 
-    fn look(&mut self, by_itself: bool, link: &Link) {
+    /// Whether it looks from now on. One that cannot is not asked again at each frame.
+    fn starts(&mut self, by_itself: bool) -> bool {
         if self.state.is_busy() {
-            return;
+            return false;
         }
+        self.looked = Some(Time::now());
         if let Err(why) = allowed::check(false) {
             // Nobody asked, and the card says who decides.
             self.state.why = (!by_itself).then_some(why);
-            return;
+            return false;
         }
         self.state.phase = Phase::Checking;
+        true
+    }
+
+    fn look(&mut self, by_itself: bool, link: &Link) {
+        if !self.starts(by_itself) {
+            return;
+        }
         let (source, channel, folder) = (self.source.clone(), self.state.channel, self.folder.clone());
         link.aside(move || {
             let found = if channel == Channel::Nightly && !channel::is_asked(&folder) {
@@ -293,6 +305,11 @@ impl Updater {
     }
 }
 
+/// Whether a look made then is to be made again for a person who is back. The clock of another machine can be ahead.
+pub fn is_old(at: Time) -> bool {
+    !(at..=at + BACK).contains(&Time::now())
+}
+
 type Done<T> = Result<T, Option<Why>>;
 
 /// Checks the package, has the core end, then changes the program. Until the last of these nothing is changed.
@@ -331,4 +348,53 @@ fn pin(package: &std::path::Path) -> std::io::Result<std::fs::File> {
 #[cfg(not(windows))]
 fn pin(package: &std::path::Path) -> std::io::Result<std::fs::File> {
     std::fs::File::open(package)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::update::Package;
+
+    #[test]
+    fn a_look_that_failed_is_not_made_again_at_the_next_frame() {
+        let source = Source {
+            version: "2.0.0".into(),
+            package: Package::Image("Boite".into()),
+            feed: String::new(),
+            releases: Vec::new(),
+            key: String::new(),
+            soon: Some(EVERY),
+            again: EVERY,
+        };
+        let long_ago = Time(Time::now().0 - 16 * 60_000);
+        let state = State {
+            phase: Phase::Current,
+            current: "2.0.0".into(),
+            version: None,
+            channel: Channel::Stable,
+            received: 0,
+            total: None,
+            why: None,
+            checked: Some(long_ago),
+            moved: None,
+        };
+        let mut updater = Updater {
+            folder: PathBuf::new(),
+            source,
+            gate: Arc::default(),
+            state,
+            offer: None,
+            ready: None,
+            wanted: None,
+            tried: false,
+            told: None,
+            looked: None,
+        };
+        assert!(!updater.is_stale(), "it looks soon after its start");
+        updater.looked = Some(long_ago);
+        assert!(updater.is_stale() && updater.starts(false) && !updater.starts(false));
+        updater.found(Err(Why::Silent));
+        assert_eq!((updater.state.phase, updater.state.checked), (Phase::Failed, Some(long_ago)));
+        assert!(!updater.is_stale(), "with no network it would look without end");
+    }
 }

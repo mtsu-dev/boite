@@ -7,7 +7,7 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Experiment {
-    /// A turn as the wave of what was done in it, and the results it left.
+    /// A turn as the wave of what was done in it.
     Wave,
     /// The projects in categories that the person names, in their own order.
     Categories,

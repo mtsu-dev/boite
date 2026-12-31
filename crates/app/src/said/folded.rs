@@ -243,10 +243,6 @@ impl Shapes {
         self.before_turn.get(&turn).copied().unwrap_or_default()
     }
 
-    pub(super) fn is_last(&self, message: MessageId, open: &Conversation) -> bool {
-        self.last.is_some_and(|last| open.messages[last].head.id == message)
-    }
-
     pub(super) fn rests(&self, turn: TurnId) -> bool {
         self.rests == Some(turn)
     }

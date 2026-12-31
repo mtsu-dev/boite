@@ -208,11 +208,6 @@ impl Words {
         self.either(format!("Show {count} more line{s}"), format!("Voir {count} ligne{s} de plus"))
     }
 
-    pub fn more_files(&self, count: usize) -> String {
-        let s = plural(count);
-        self.either(format!("{count} more file{s}"), format!("{count} autre{s} fichier{s}"))
-    }
-
     pub fn lines(&self, count: u32) -> String {
         let s = plural(count as usize);
         self.either(format!("{count} line{s}"), format!("{count} ligne{s}"))

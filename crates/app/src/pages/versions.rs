@@ -8,12 +8,12 @@ use crate::{
     popover::meter,
     sheet::Look,
     texts::{CANCEL, COMES, FAILED, INSTALL_IT, LOOKS, OF_ALL, OPEN, Text},
-    updates::{ALL, RESTARTS, WAITS},
+    updates::{ALL, RESTARTS, WAITS, look},
 };
 use api::{
-    Empty, Refresh, installs,
+    Empty,
     policy::Rule,
-    update::{Cancel, Channel, Get, Install, InstallParams, Phase, Status},
+    update::{Cancel, Channel, Install, InstallParams, Phase, Status},
 };
 
 pub const SERVER: Text = Text("Server", "Serveur");
@@ -38,16 +38,11 @@ pub fn card(form: &mut Form, status: &Status) {
     let looked = status.checked_at.filter(|_| !is_off).map(|at| words.fill(AT, words.clock(at)));
     let is_current = (status.phase == Phase::Current && !is_off).then(|| words.say(CURRENT).to_string());
     let under = is_current.into_iter().chain(looked).collect::<Vec<_>>().join(" · ");
-    let may_look = match status.phase {
-        Phase::Checking | Phase::Downloading | Phase::Waiting | Phase::Installing => false,
-        Phase::Available | Phase::Error => status.version.is_none(),
-        Phase::Idle | Phase::Current | Phase::Blocked => true,
-    };
-    if may_look && !is_off {
+    let is_busy = matches!(status.phase, Phase::Checking | Phase::Downloading | Phase::Waiting | Phase::Installing);
+    if !is_busy && !is_off {
         let name = format!("{} {}", words.say(system::VERSION), status.current_version);
         if form.button(&name, &under, words.say(LOOK), Look::Outline) {
-            form.orders.push(Order::learn::<Get>(Refresh { refresh: true }));
-            form.orders.push(Order::learn::<installs::Updates>(Refresh { refresh: true }));
+            form.orders.extend(look::everywhere(form.view.machines));
         }
     } else {
         form.outcome(words.say(system::VERSION), &under, (&status.current_version, theme.muted));

@@ -37,7 +37,6 @@ use crate::{
     store::{Conversation, Message, Store},
     texts::{COPY, Text},
     theme::{COLUMN, Face, LEADING_READING, RADIUS_BUBBLE, TEXT_META, TEXT_READING, Theme, icon},
-    tiles::{self},
     times::local,
     web::points::{self, Points},
 };
@@ -418,7 +417,7 @@ fn goes_on(scene: &Scene, message: &Message) -> bool {
 
 /// One thing that was said. `bare` words have no bubble: they are not the answer.
 fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut Laid) -> Option<Sheet> {
-    let Scene { set, open, wave, .. } = *scene;
+    let Scene { set, open, .. } = *scene;
     let (from, width) = ((message.head.id, index), scene.width);
     Some(match &message.parts[index] {
         Part::Text(text) if message.head.role == Role::System && mail::is(&text.text) => {
@@ -426,7 +425,6 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         }
         Part::Text(text) => words::words(scene, message, index, &text.text, bare, laid),
         part @ Part::Tool(_) => words::plan(scene, message, index, plan::of(part)?, laid),
-        Part::Artifact(_) if wave && tiles::shows(open, from) => return None,
         part @ (Part::Image(_) | Part::File(_) | Part::Artifact(_)) => placed::made(scene, from, part)?,
         Part::Compaction { pre_tokens, post_tokens, .. } => compacts::made(set, [*pre_tokens, *post_tokens], width),
         Part::Notice { detail, .. } => event(set, detail, width),

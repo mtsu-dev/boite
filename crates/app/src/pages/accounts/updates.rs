@@ -13,11 +13,11 @@ use crate::{
     sheet::Look,
     texts::{RETRY, Text, UPDATE},
     theme::{Face, TEXT_META, Theme, icon},
-    updates::{BUSY, each::CHECKING},
+    updates::{BUSY, each::CHECKING, look},
     words::Words,
 };
 use api::{
-    Refresh,
+    Time,
     installs::{
         AgentUpdate, Install, InstallState, ProviderParams, Route, Skip, SkipParams, Update, UpdateState, Updates,
     },
@@ -46,10 +46,11 @@ pub fn show(form: &mut Form, name: &'static str) {
     let known = store.facts.known::<Updates>().unwrap_or(&none);
     let is_off = policy::forbids(store, Rule::UpdatesAgents);
     let is_busy = known.iter().any(|update| update.state == UpdateState::Checking);
-    // Once a person asked, each line says where it stands.
-    let mut asked: bool = form::hand(form.ui.ctx(), store, id);
+    // Once a person asked, each line says where it stands. This is when anybody had looked by then.
+    let mut asked: Option<Time> = form::hand(form.ui.ctx(), store, id);
     let rect = form.room(48.0);
-    if let Some(last) = known.iter().filter_map(|update| update.checked_at).max() {
+    let last = known.iter().filter_map(|update| update.checked_at).max();
+    if let Some(last) = last {
         let ink = form.view.set.theme.muted;
         let said =
             form.view.set.line(words.fill(AT, words.clock(last)), Theme::text(Face::Text, TEXT_META, ink), 300.0);
@@ -60,8 +61,8 @@ pub fn show(form: &mut Form, name: &'static str) {
         // Its words end where the lines do.
         let mut right = rect.right() + 10.0;
         if form.end(&mut right, rect.center().y, does, Look::Bare).clicked() {
-            asked = true;
-            form.orders.push(Order::learn::<Updates>(Refresh { refresh: true }));
+            asked = Some(last.unwrap_or_default());
+            form.orders.push(look::at::<Updates>());
         }
     });
     let of = |agent: &Provider| known.iter().find(|update| update.provider_id == agent.id);
@@ -70,7 +71,9 @@ pub fn show(form: &mut Form, name: &'static str) {
         form.note(words.say(NONE), form.view.set.theme.muted);
     }
     for agent in all {
-        form.part(&agent.id, !is_off && !is_busy, |form| row(form, agent, of(agent), &mut asked));
+        form.part(&agent.id, !is_off && !is_busy, |form| {
+            row(form, agent, of(agent), (&mut asked, last.unwrap_or_default()))
+        });
     }
     form::keep(form.ui.ctx(), store, id, asked);
 }
@@ -142,7 +145,7 @@ struct Stand {
 }
 
 impl Stand {
-    fn of(words: &Words, agent: &Provider, update: Option<&AgentUpdate>, asked: bool) -> Self {
+    fn of(words: &Words, agent: &Provider, update: Option<&AgentUpdate>, asked: Option<Time>) -> Self {
         let update =
             update.filter(|update| agent.available && update.current.is_some() || update.state != UpdateState::Idle);
         let Some(update) = update else { return Self::of_copy(agent) };
@@ -161,9 +164,11 @@ impl Stand {
             UpdateState::Failed if is_newer => (String::new(), vec![Does::Skip, Does::Retry]),
             _ if is_newer => (String::new(), vec![Does::Skip, Does::Update]),
             _ if latest.is_none() && update.route == Route::Own && update.current.is_some() => {
-                (if asked { words.say(BY_ITSELF).into() } else { String::new() }, vec![Does::Blind])
+                (if asked.is_some() { words.say(BY_ITSELF).into() } else { String::new() }, vec![Does::Blind])
             }
-            _ if asked && latest.is_some() => (words.say(CURRENT).into(), Vec::new()),
+            UpdateState::Idle if latest.is_some() && asked.is_some() && update.checked_at > asked => {
+                (words.say(CURRENT).into(), Vec::new())
+            }
             _ => Default::default(),
         };
         Self { version, says, does }
@@ -192,7 +197,7 @@ fn waits(words: &Words, count: usize) -> String {
     }
 }
 
-fn row(form: &mut Form, agent: &Provider, update: Option<&AgentUpdate>, asked: &mut bool) {
+fn row(form: &mut Form, agent: &Provider, update: Option<&AgentUpdate>, (asked, last): (&mut Option<Time>, Time)) {
     let (set, words, theme) = (form.view.set, form.view.set.words, form.view.set.theme);
     let install = agent.install.as_ref().filter(|_| update.is_none_or(|update| update.route != Route::Own));
     let mut stand = Stand::of(words, agent, update, *asked);
@@ -212,7 +217,9 @@ fn row(form: &mut Form, agent: &Provider, update: Option<&AgentUpdate>, asked: &
     let mut right = rect.right();
     for does in stand.does {
         if form.end(&mut right, middle, (None, words.say(does.name())), does.look()).clicked() {
-            *asked |= does == Does::Blind;
+            if does == Does::Blind {
+                asked.get_or_insert(last);
+            }
             form.orders.push(does.order(agent, update.and_then(|update| update.latest.clone())));
         }
     }

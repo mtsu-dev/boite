@@ -143,13 +143,15 @@ fn solo(folder: &Path) -> Vec<(&'static str, String)> {
         fs::create_dir_all(folder).unwrap();
     }
     let text = format!(
-        "#!/bin/sh\ncase \"$1\" in\n--version) echo solo v$(cat '{now}');;\n\
-         check) echo '{{ \"latestVersion\": \"1.2.0\" }}';;\nupdate) sleep 1; echo 1.2.0 > '{now}';;\n\
-         *) exec '{}' \"$@\";;\nesac\n",
+        "#!/bin/sh\ncd '{}'\ncase \"$1\" in\n--version) echo solo v$(cat now);;\n\
+         check) sleep $(cat takes); printf '{{ \"latestVersion\": \"%s\" }}\\n' $(cat latest);;\n\
+         update) sleep 1; cp latest now;;\n*) cd \"$OLDPWD\"; exec '{}' \"$@\";;\nesac\n",
+        bin.display(),
         super::program().unwrap().display(),
-        now = bin.join("now").display(),
     );
-    fs::write(bin.join("now"), "1.0.0").unwrap();
+    for (name, is) in [("now", "1.0.0"), ("latest", "1.2.0"), ("takes", "0")] {
+        fs::write(bin.join(name), is).unwrap();
+    }
     fs::write(bin.join("solo"), text).unwrap();
     fs::set_permissions(bin.join("solo"), fs::Permissions::from_mode(0o755)).unwrap();
     let update = json!({ "args": ["update"], "latestArgs": ["check"] });
@@ -227,6 +229,45 @@ fn the_card_beside_the_list_brings_what_each_machine_has_until_all_of_it_is_done
     window.see("Everything is up to date");
     assert!(!behind(&core, false) && !behind(&other, false));
     window.gone("Updates available");
+}
+
+#[cfg(unix)]
+#[test]
+fn every_machine_looks_for_what_is_newer_when_a_person_comes_and_again_when_they_ask() {
+    let Some(other) = Core::among("look-other", 0, solo) else { return };
+    let Some(core) = Core::among("look", 0, solo) else { return };
+    // The list is put away while there is nothing in it.
+    core.conversation("Build it", "Hello");
+    core.joins(&other);
+    core.calls(&other, "Attic");
+    let mut window = core.window();
+    // The arrow between two versions is in the fonts of the system, which a test has none of.
+    window.harness.ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    let offers = |window: &egui_kittest::Harness<app::App>, version: &str| {
+        window.query_all_by_label(&format!("Solo · 1.0.0 → {version}")).count()
+    };
+    // Nobody did before, on either of them.
+    window.until("both offers", |window| offers(window, "1.2.0") == 2);
+    window.see("2 updates");
+    window.see("Checked at");
+    for core in [&core, &other] {
+        fs::write(core.folder.join("bin/latest"), "1.3.0").unwrap();
+        fs::write(core.folder.join("bin/takes"), "1").unwrap();
+    }
+    window.click("Check for updates");
+    // What was offered stays until they know more.
+    window.until("both offers while they look", |window| {
+        window.query_by_label("Checking for updates").is_some() && offers(window, "1.2.0") == 2
+    });
+    window.until("the newer ones", |window| offers(window, "1.3.0") == 2);
+    window.see("2 updates");
+    // They were seen, so the card does not come back for them once it is closed.
+    for pressed in [true, false] {
+        window.points(egui::pos2(800.0, 300.0), Some(pressed));
+    }
+    window.gone("Check for updates");
+    window.harness.run_steps(8);
+    assert!(window.harness.query_by_label("Check for updates").is_none());
 }
 
 fn git(path: &Path, args: &[&str]) {

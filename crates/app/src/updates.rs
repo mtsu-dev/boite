@@ -3,6 +3,7 @@
 
 pub mod card;
 pub mod each;
+pub mod look;
 mod notice;
 mod offer;
 mod rows;
@@ -35,6 +36,7 @@ const HERE: Text = Text("Downloading {}%", "Téléchargement {}\u{a0}%");
 const UPDATING: Text = Text("Updating", "Mise à jour");
 const HELD_BY_ONE: Text = Text("Waits for a conversation to pause", "Attend la pause d'une conversation");
 const HELD: Text = Text("Waits for {} conversations to pause", "Attend la pause de {} conversations");
+const UNSEEN: Text = Text("The check failed", "La vérification a échoué");
 const APP: Text = Text("Update the app", "Mettre à jour l'app");
 
 /// The parts of a machine that are Boite itself: this program, that of another computer, and the core of a server. Every
@@ -60,6 +62,8 @@ enum At {
     Failed,
     /// It failed, and no button brings it: the core went back to the release there was, and skips this one.
     Dropped,
+    /// It was offered, and its machine could not look again: it brings nothing before it does.
+    Unseen,
 }
 
 impl At {
@@ -70,7 +74,7 @@ impl At {
 
     /// Whether something goes on by itself.
     const fn goes_on(self) -> bool {
-        !matches!(self, Self::Offered | Self::Failed | Self::Dropped | Self::Ready(_))
+        !matches!(self, Self::Offered | Self::Failed | Self::Dropped | Self::Unseen | Self::Ready(_))
     }
 
     fn says(self, words: &Words) -> Option<String> {
@@ -86,6 +90,7 @@ impl At {
             Self::Updating => words.say(UPDATING).into(),
             Self::Restarts => words.say(RESTARTS).into(),
             Self::Failed | Self::Dropped => words.say(FAILED).into(),
+            Self::Unseen => words.say(UNSEEN).into(),
         })
     }
 }
@@ -216,8 +221,9 @@ fn of_agent(agent: &AgentUpdate) -> Option<Part> {
         (UpdateState::Updating, Some(count)) if count > 0 => At::Held(count),
         (UpdateState::Updating, _) => At::Updating,
         _ if !is_offered(agent) => return None,
-        (UpdateState::Failed, _) => At::Failed,
-        (UpdateState::Idle | UpdateState::Checking, _) => At::Offered,
+        // What was found before can be had, also when nobody could look again.
+        (UpdateState::Failed, _) if !look::is_unseen(agent) => At::Failed,
+        _ => At::Offered,
     };
     let why = agent.message.clone().filter(|_| at == At::Failed);
     let (id, name) = (agent.provider_id.clone(), agent.name.clone());
@@ -256,7 +262,10 @@ pub fn count(all: Machines) -> usize {
 
 /// What brings all that a machine has to bring, if there is anything. This program comes by a button of its own.
 fn everything(store: &Store) -> Option<EverythingParams> {
-    let parts = parts(store, Words::of("en"));
+    all_of(&parts(store, Words::of("en")))
+}
+
+fn all_of(parts: &[Part]) -> Option<EverythingParams> {
     let begins = || parts.iter().filter(|part| part.at.begins());
     let version = |id| begins().find(|part| part.id == id).map(|part| part.to.clone());
     let agents: Vec<_> = begins().filter(|part| part.is_agent()).map(|part| part.id.clone()).collect();
@@ -397,17 +406,21 @@ mod tests {
 
     #[test]
     fn an_agent_has_a_line_for_what_a_button_can_bring_or_what_comes() {
-        let part = |state: &str, latest: Option<&str>, skipped: Option<&str>, pending: bool| {
-            let agent = json!({
+        let one = |state: &str, latest: Option<&str>, skipped: Option<&str>, pending: bool| {
+            json!({
                 "providerId": "claude", "name": "Claude", "route": "self", "current": "1.0.0", "latest": latest,
                 "pending": pending, "skipped": skipped, "state": state, "message": "No answer.", "checkedAt": null,
-            });
-            of_agent(&serde_json::from_value(agent).unwrap()).map(|part| (part.at, part.to))
+            })
         };
+        let of = |agent| of_agent(&serde_json::from_value(agent).unwrap()).map(|part| (part.at, part.to));
+        let part = |state: &str, latest, skipped, pending| of(one(state, latest, skipped, pending));
         let newer = Some("1.1.0");
         assert_eq!(part("idle", newer, None, true), Some((At::Offered, "1.1.0".into())));
         assert_eq!(part("failed", newer, None, false), Some((At::Failed, "1.1.0".into())));
         assert_eq!(part("failed", Some("1.0.0"), None, false), None, "only its check failed");
+        let mut unseen = one("failed", newer, None, true);
+        unseen["failedPhase"] = "check".into();
+        assert_eq!(of(unseen), Some((At::Offered, "1.1.0".into())), "what was found before can be had");
         assert_eq!(part("failed", None, None, false), None);
         assert_eq!(part("failed", newer, newer, false), None, "nobody wants to hear of it");
         assert_eq!(part("updating", None, None, false), Some((At::Updating, "1.0.0".into())));
