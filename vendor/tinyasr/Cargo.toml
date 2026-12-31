@@ -1,0 +1,23 @@
+# TinyASR as it is at https://github.com/dkaraush/tinyasr/commit/c2e03f26442ab2e4b9e14c3919a85eede2f86d84, with what
+# only its C interface and programs without a standard library need left out (src/ffi.rs, src/lid/ffi.rs,
+# src/no_std_runtime.rs), and "Boite" in src/lib.rs: our checks are not for these sources.
+#
+# Here for two reasons. Its repository carries more than a gigabyte of models, which cargo would clone. The one on
+# crates.io is older, reads other models, and is under a licence Boite cannot ship.
+
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Speech recognition on the processor, without dependencies."
+repository = "https://github.com/dkaraush/tinyasr"
+
+[lib]
+doctest = false
+test = false
+
+[features]
+default = ["std"]
+std = []

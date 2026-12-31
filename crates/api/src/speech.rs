@@ -183,6 +183,7 @@ pub enum Backend {
     Nemotron,
     Parakeet,
     Cohere,
+    Tinyasr,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

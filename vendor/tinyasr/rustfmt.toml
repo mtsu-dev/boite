@@ -1,0 +1,2 @@
+# These sources stay as their author wrote them: `cargo fmt --all` goes through what a path leads to.
+disable_all_formatting = true

@@ -91,6 +91,7 @@ async fn a_model_is_brought_from_a_link_and_used() {
         ("cohere-transcribe", 2_888_052_036, false),
         ("parakeet-v3", 670_576_784, false),
         ("nemotron-streaming", 682_215_356, false),
+        ("tinyasr", 70_291_291, false),
         ("whistle", 16_919_407, false),
     ];
     assert_eq!(offered, [&first[..], &whisper].concat());
@@ -137,7 +138,7 @@ async fn a_model_is_brought_from_a_link_and_used() {
 
     // Whoever gives it up as it lands gets back what they had, once.
     let back = core.call::<InstallCancel>(Empty {}).await;
-    assert_eq!(back.models.models.len(), 8);
+    assert_eq!(back.models.models.len(), 9);
     let before = used(&core).await;
     assert_eq!(before.1, by_hand.to_string_lossy());
     assert_eq!(there(&folder, "custom"), Vec::<String>::new());
@@ -158,7 +159,7 @@ async fn a_model_on_its_way_is_given_up_or_gone_on_with() {
     let refused = core.refused::<Install>(json!({ "model": "whistle" })).await.message;
     assert!(refused.contains("already running"), "{refused}");
     let gone = core.call::<InstallCancel>(Empty {}).await;
-    assert_eq!((gone.models.installing, gone.models.downloaded_bytes, gone.models.models.len()), (false, 0, 8));
+    assert_eq!((gone.models.installing, gone.models.downloaded_bytes, gone.models.models.len()), (false, 0, 9));
     assert_eq!((used(&core).await, gone.error), (before, None));
     assert_eq!(there(&folder, "custom"), Vec::<String>::new());
 

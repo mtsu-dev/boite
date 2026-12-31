@@ -551,6 +551,8 @@ impl Drafts {
     pub fn left(&self) -> Left {
         let file = &self.kept_here.file;
         file.reading.store(true, Relaxed);
+        // A computer keeps nothing of what its core has.
+        self.known_here.last.reads.store(vault::TALKS || cfg!(test), Relaxed);
         Left(file.clone())
     }
 
@@ -606,6 +608,7 @@ impl Drafts {
     pub fn writes_again(&mut self) {
         let mark = &mut self.kept_here;
         mark.of = if mark.times > mark.file.done.load(Relaxed) { 1 } else { mark.of.min(1) };
+        self.knows_again();
     }
 
     /// Puts there what the page before this one held. Gives the files that are to be read again.

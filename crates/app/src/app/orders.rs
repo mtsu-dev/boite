@@ -193,8 +193,6 @@ pub enum Order {
     PutBack(MessageId),
     /// The same prompt once more.
     Again(TurnId),
-    /// Opens the score of the team, or closes it.
-    Score,
     Panel(panel::Wish),
     /// Shows a workflow of this conversation in the panel.
     Follow(ThreadId, RunId),
@@ -449,7 +447,6 @@ impl App {
                 back::take(&self.link, self.shown.thread()?, prompt, false);
             }
             Order::PutBack(message) => back::give(&self.link, self.shown.thread()?, message),
-            Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
             Order::Follow(thread, run) => {
                 let brought = Brought { thread, surface: Surface::Agents, at: Some(run.to_string()) };

@@ -105,7 +105,6 @@ mod robots;
 mod row;
 mod runs;
 mod said;
-mod score;
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "android/sealed.rs"]
 mod sealed;

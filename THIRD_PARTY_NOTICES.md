@@ -280,6 +280,16 @@ under Apache-2.0, whose text stands under another heading of this file.
 itself, as the head of its `Cargo.toml` says, and stands in the place of the
 one of crates.io for the native window.
 
+## tinyasr
+
+Source: https://github.com/dkaraush/tinyasr at commit
+c2e03f26442ab2e4b9e14c3919a85eede2f86d84, by dkaraush, under Apache-2.0, whose
+text stands under another heading of this file.
+
+`vendor/tinyasr` is that crate without its C interface and the parts for
+programs without a standard library, as the head of its `Cargo.toml` says. Its
+models are not part of Boite: whoever chooses TinyASR downloads them.
+
 ## epaint
 
 Source: https://github.com/emilk/egui (`crates/epaint`) at version 0.38.1,

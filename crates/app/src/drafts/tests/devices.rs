@@ -176,6 +176,7 @@ impl World {
                 disk: Disk::Takes,
                 behind: None,
                 drafts: Drafts::default(),
+                known: Vec::new(),
                 folder,
                 said: VecDeque::new(),
                 held: Vec::new(),
@@ -238,6 +239,20 @@ impl World {
         };
         self.doubt.extend(self.returned.iter().filter(is_new).map(|(word, _)| word));
         self.unread(at);
+        if self.devices[at].left.is_some() {
+            // Nothing that was written meanwhile went to the core: it goes from now on.
+            let now = self.devices[at].now;
+            for shown in self.shown {
+                let here = here(self.devices[at].drafts.of(shown));
+                self.when.extend(here.into_iter().map(|word| (word, (at, now))));
+            }
+            // What the core had is read with the rest, and may come after what it has.
+            let known = self.devices[at].known.clone();
+            for key in self.devices[at].drafts.knew(known) {
+                let core = self.cores.iter().find(|core| core.record.key.id == key.id).unwrap();
+                self.devices[at].said.push_back(Said::Record(Box::new(core.record.clone())));
+            }
+        }
         self.devices[at].reads();
         // A core that lost all it had, and counted up to the same number since, has another text by that number, and others that
         // wait. Nothing but its date tells so, and what goes to it does not have that.
@@ -285,10 +300,12 @@ impl World {
             self.answers(at, letter, asked);
         }
         let device = &mut self.devices[at];
-        for (shown, core) in self.shown.into_iter().zip(&self.cores) {
-            if device.drafts.missing(shown).is_some() {
-                device.said.push_back(Said::Record(Box::new(core.record.clone())));
-            }
+        // One is on screen, and the core is asked for the other once the list of all does not name it.
+        let asked = device.drafts.missing(self.shown[0]).into_iter().collect::<Vec<_>>();
+        let asked = asked.into_iter().chain(device.drafts.is_whole()).chain(device.drafts.missing(self.shown[1]));
+        for key in asked {
+            let core = self.cores.iter().find(|core| core.record.key.id == key.id).unwrap();
+            device.said.push_back(Said::Record(Box::new(core.record.clone())));
         }
     }
 
@@ -582,8 +599,9 @@ impl World {
                 "takes back what waits"
             }
             39 => {
-                // The box of one that is alone, and knows all that the core has of it.
-                let knows = written.base.as_ref().is_some_and(|base| base.revision == self.cores[on].record.revision);
+                // The box of one that is alone, and heard all that the core has of it.
+                let is_same = |base: &Record| base.revision == self.cores[on].record.revision;
+                let knows = written.base.as_ref().is_some_and(is_same);
                 if self.devices.len() == 1 && knows && self.devices[at].held.is_empty() {
                     let core = &mut self.cores[on];
                     let updated_at = Time(core.record.updated_at.0 + 1);
