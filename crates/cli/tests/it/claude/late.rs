@@ -15,6 +15,7 @@ use std::{
     fs,
     time::{Duration, Instant},
 };
+use tokio::time::sleep;
 
 /// The longest that anything is waited for, in milliseconds.
 const PATIENCE: u64 = 1500;
@@ -159,6 +160,35 @@ async fn it_may_sum_up_for_longer_than_it_has_to_start() {
     is_done(&core.turn(thread, "/compact").await);
     assert_eq!(read(&folder, "notes"), ["new", "resumed"]);
     assert_eq!(core.row(thread).await.session_generation, 0);
+    core.stop().await;
+}
+
+/// A turn can be over before its files are copied, and a command waits for that copy with the agent that has it next.
+#[tokio::test]
+async fn it_waits_for_the_copy_of_an_earlier_turn() {
+    let (folder, mut core, thread) = played(PLAYS).await;
+    let (next, held) = (folder.path().join("next"), folder.path().join("held"));
+    // The first copy from then on finds nothing out, and those after it are as fast as ever.
+    let waits = format!(
+        "case \"$*\" in *'stash list'*)
+           mv '{next}' '{held}' 2> /dev/null && while [ -e '{held}' ]; do sleep 0.02; done;;
+         esac",
+        next = sh(&next),
+        held = sh(&held),
+    );
+    let git = sh(&host::locate("git").unwrap());
+    script(&folder.path().join("bin/git"), &format!("{waits}\nexec '{git}' \"$@\""));
+    fs::write(&next, "").unwrap();
+    is_done(&core.turn(thread, "The first question.").await);
+    assert!(held.exists(), "its files are copied already");
+    let turn = core.prompt(thread, "/compact").await;
+    soon("another one is there", async || read(&folder, "notes").len() > 1).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(read(&folder, "notes"), ["new", "resumed"]);
+    assert_eq!(read(&folder, "notes.told").len(), 1, "it was told before the files were copied");
+    fs::remove_file(&held).unwrap();
+    is_done(&core.finished(turn.id).await);
+    assert_eq!(read(&folder, "notes"), ["new", "resumed"]);
     core.stop().await;
 }
 
@@ -489,7 +519,7 @@ continue
         .0;
 
     // Wait past the 3 s grace window: the pending external ask must prevent background_tasks.
-    tokio::time::sleep(Duration::from_millis(3500)).await;
+    sleep(Duration::from_millis(3500)).await;
     assert!(!folder.path().join("notes.asked").exists(), "must not background while waiting on an external ask");
 
     // Answer the secret request: thread.status returns to Running and triggers background_tasks after grace.
