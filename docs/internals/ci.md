@@ -1411,6 +1411,46 @@ volumes ([server](server.md)). The signed native Android app is required too
 with the same key or reused while `apps/android-server` outside `termux/` is
 unchanged ([Android server](android-server.md#publishing-the-app)).
 
+### The bench of a nightly
+
+`nightly-bench.yml` starts when a `boite (de nuit)` run on `main` ends well. It
+takes the core out of the Debian package of that run, makes a journal of 1.2 GB
+and 651 conversations with `bench/heavy-journal.ts --scale 0.08`, and has
+`bench/answers.ts --limits` ask it everything a person asks, five times over. The
+bench is the one of the commit that was built, by the tag of the package. It
+fails when a change holds the journal, or an answer takes, longer than
+`bench/lib/limits.ts` says. It is a workflow of its own, so its result holds
+nothing back: the nightly is out by then, as a draft or for everybody, and a red
+job in the nightly's own run would keep `nightly-retry.yml` from running it again.
+A night that built no package and a dry run are passed over. By hand, for a
+nightly that has this bench:
+`gh workflow run nightly-bench.yml -f run=<the id of a nightly>`.
+
+A runner shares its machine, and anything can be slow there once. So only the best
+of the repeats counts, answers are judged with the journal in memory, and a change
+has to hold the journal in each repeat. A start reads the journal from the disk, as
+a person's does; the questions and the writes are asked of a copy in `/dev/shm`,
+since the disk of a runner held one change for 18 to 104 ms in four repeats of five.
+
+The limits come from hosted machines, on 2026-12-30, at about a minute and a half
+each. The core of this change passed on the six that ran the bench as it is now, and
+no change held the journal over 10 ms there. The core from before `recover` was made
+quick fails on that change alone: 29.5 ms at the best of five starts.
+
+What the bench does not see:
+
+- the upgrade of an older journal, since the core makes the one it is asked about;
+- a conversation as long as the table says: at this scale the one of 5,000 messages
+  has 800;
+- the deleted conversations that leave the journal after a month, since the core
+  looks for them an hour after one is put away;
+- a change that holds the journal during a question asked from the disk, or while
+  agents write (`--only load`, which the job leaves out);
+- a nightly that failed after its release was made: start the job by hand.
+
+An answer that is known to be slow has a ceiling of its own in `KNOWN`. Whoever
+makes it quick takes it off that list.
+
 ## Pull request reviews
 
 mtsu-patrol reviews each ready head; it is not a required check.

@@ -3,13 +3,15 @@
  *
  *   bun bench/heavy-journal.ts <boite> /tmp/heavy
  *   bun bench/answers.ts /tmp/heavy <boite> [<another boite>] [--runs 5] [--agents 16] [--only starts,reads,writes,load]
- *                        [--grep threads] [--json <file>]
+ *                        [--grep threads] [--json <file>] [--limits]
  *
  * Every question that a screen, a command or a phone asks, with what they really send: `cold`, when the system has
  * nothing of the journal in memory, and `warm`. Then every write a person makes, then the same questions while agents
  * write. All along, [another client](lib/steady-client.ts) asks for the settings every 10 ms: its longest wait is what
  * everybody else felt. Given two cores, each has a copy of the folder and they take turns at every question. The folder
  * is changed: make another one, or a copy, for the next time.
+ *
+ * `--limits` fails when the last core named is over [what it may take](lib/limits.ts).
  */
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
@@ -18,6 +20,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, READING_PAGE_BYTES, lightPageFlags, type RpcMethodName, type RpcMethods } from '../packages/contracts/src/index.ts';
 import type { CoreClient } from '../packages/core/src/client.ts';
+import { heldFor, tooLong, tooSlow, unanswered, type Held, type Repeat } from './lib/limits.ts';
 import { median } from './lib/report.ts';
 import { startRustCore, type RustCore } from './lib/rust-core.ts';
 import type { Wait } from './lib/steady-client.ts';
@@ -26,7 +29,7 @@ const { values: options, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     runs: { type: 'string', default: '5' }, agents: { type: 'string', default: '16' }, only: { type: 'string', default: 'starts,reads,writes,load' },
-    grep: { type: 'string', default: '' }, json: { type: 'string' },
+    grep: { type: 'string', default: '' }, json: { type: 'string' }, limits: { type: 'boolean', default: false },
   },
 });
 const [folder, ...binaries] = positionals.map((path) => resolve(path));
@@ -46,6 +49,8 @@ const problems = new Set<string>();
 const spans: { side: string; what: string; from: number; until: number }[] = [];
 const waits = new Map<string, Wait[]>();
 const memory: string[] = [];
+const repeats: (Repeat & { side: string })[] = [];
+const over: string[] = [];
 
 function keep(side: Side, what: string, ms: number, bytes: number, from: number): void {
   const row = table.get(what) ?? table.set(what, new Map()).get(what)!;
@@ -55,15 +60,17 @@ function keep(side: Side, what: string, ms: number, bytes: number, from: number)
   spans.push({ side: side.label, what, from, until: from + ms });
 }
 
+const called = ([method, , note]: Ask): string => note ? `${method} (${note})` : method;
+
 /** Asks one thing, and counts until its answer is here, before anybody reads it. */
-async function ask(side: Side, [method, params, note]: Ask, when: string): Promise<unknown> {
+async function ask(side: Side, each: Ask, when: string): Promise<unknown> {
   const from = now();
   try {
-    const answer = await side.client.call(method, params);
-    keep(side, `${when} ${method}${note ? ` (${note})` : ''}`, side.answer.at - from, side.answer.bytes, from);
+    const answer = await side.client.call(each[0], each[1]);
+    keep(side, `${when} ${called(each)}`, side.answer.at - from, side.answer.bytes, from);
     return answer;
   } catch (error) {
-    problems.add(`${side.label} ${method}${note ? ` (${note})` : ''}: ${error instanceof Error ? error.message : String(error)}`);
+    problems.add(`${side.label} ${called(each)}: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
@@ -257,6 +264,7 @@ if (phases.has('starts')) {
       keep(side, 'start, all it asks at once', now() - asked, 0, asked);
       if (run === 0) weigh(side, 'after its start and the first screen');
       await stop(side);
+      repeats.push({ side: label, phase: 'starts', from, until: now() });
     }
   }
 }
@@ -273,20 +281,30 @@ if (phases.has('reads')) {
   }
   for (const each of asks) {
     for (const side of sides) await side.client.call(each[0], each[1] as never).catch(() => null);
-    for (let run = 0; run < runs; run += 1) for (const side of sides) await ask(side, each, 'warm');
+    for (let run = 0; run < runs; run += 1) for (const side of sides) {
+      const from = now();
+      await ask(side, each, 'warm');
+      repeats.push({ side: side.label, phase: `warm ${called(each)}`, from, until: now() });
+    }
   }
   sides.forEach((side) => weigh(side, 'after every question'));
 }
 if (phases.has('writes')) {
-  for (let run = 0; run < runs; run += 1) for (const side of sides) await writes(side, run);
+  for (let run = 0; run < runs; run += 1) for (const side of sides) {
+    const from = now();
+    await writes(side, run);
+    repeats.push({ side: side.label, phase: 'writes', from, until: now() });
+  }
   sides.forEach((side) => weigh(side, 'after the writes of a person'));
 }
 if (phases.has('load')) {
   for (let run = 0; run < runs; run += 1) {
     for (const side of sides) {
+      const from = now();
       const quiet = await crowd(side);
       for (const each of asks) await ask(side, each, 'crowd');
       await quiet();
+      repeats.push({ side: side.label, phase: 'load', from, until: now() });
     }
   }
   sides.forEach((side) => weigh(side, `after ${options.agents} agents at work`));
@@ -327,12 +345,22 @@ for (const [number, label] of labels.entries()) {
   console.log(`\n${label}: ${longest.length} questions of the other client, ${longest.filter(({ ms }) => ms > 20).length} over 20 ms. The longest:`);
   for (const { at, ms } of longest.slice(0, 12)) console.log(`- ${ms.toFixed(1)} ms during ${during(at, at + ms)}`);
   // The core names each change that every other one waited over 10 ms for.
-  const held = told.flatMap(({ at, message }) => {
-    const [, place, time, unit] = /the change at (\S+) held the journal for ([\d.]+)(m?s)/.exec(message) ?? [];
-    return place ? [{ at, place, ms: Number(time) * (unit === 's' ? 1000 : 1) }] : [];
+  const held: Held[] = told.flatMap(({ at, message }) => {
+    const one = heldFor(message);
+    return one ? [{ at, ...one }] : [];
   });
+  if (number === labels.length - 1) over.push(...tooLong(held.map(({ at, place, ms }) => {
+    // Every write that a client asks for has one of these two places, so what was asked says which it is.
+    const middle = at - ms / 2;
+    const asked = /(?:router|incognito)\.rs/.test(place) ? spans.find((span) => span.side === label && span.what.startsWith('write ') && span.from <= middle && span.until >= middle) : undefined;
+    return { place: asked ? `${place}, ${asked.what},` : place, ms, at: middle };
+  }), repeats.filter(({ side }) => side === label)));
   console.log(`\n${label}: ${held.length} changes held the journal over 10 ms. The longest:`);
   for (const { at, place, ms } of held.sort((one, other) => other.ms - one.ms).slice(0, 12)) console.log(`- ${ms.toFixed(1)} ms at ${place} during ${during(at - ms, at)}`);
 }
 if (problems.size > 0) console.log(`\nNot answered:\n${[...problems].map((problem) => `- ${problem}`).join('\n')}`);
-process.exit(0);
+if (options.limits) {
+  over.push(...tooSlow([...table].map(([what, row]) => ({ what, ms: row.get(labels.at(-1)!)?.ms ?? [] }))), ...unanswered([...problems].filter((problem) => problem.startsWith(`${labels.at(-1)} `))));
+  console.log(over.length > 0 ? `\nOver the limits:\n${over.map((what) => `- ${what}`).join('\n')}` : '\nWithin the limits.');
+}
+process.exit(options.limits && over.length > 0 ? 1 : 0);
