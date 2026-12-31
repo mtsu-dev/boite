@@ -12,6 +12,8 @@ use std::{
 pub const OWN: Option<&str> = if cfg!(afar) { Some("home") } else { None };
 /// Whether what is said in the conversations is kept too.
 pub const TALKS: bool = cfg!(afar);
+/// Whether those that nobody opened yet are kept as well: a phone leaves the network of its machine every day.
+pub const AHEAD: bool = cfg!(target_os = "android");
 
 /// One at a time writes there.
 static WRITES: Mutex<()> = Mutex::new(());

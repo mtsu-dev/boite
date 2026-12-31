@@ -1,6 +1,7 @@
 //! What the window remembers from one opening to the next: how the list is shown, and what is tried. A file of its own,
 //! beside what the core keeps.
 
+pub mod ahead;
 mod carried;
 pub mod copy;
 mod place;

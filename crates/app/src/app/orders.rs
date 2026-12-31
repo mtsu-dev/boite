@@ -291,6 +291,7 @@ impl App {
                 let written = self.composer.drafts.of(shown);
                 // One at work has it wait over the box.
                 if let Some(open) = open.filter(|open| open.running().is_none()) {
+                    self.timeline.sends(Some(open));
                     written.goes(prompt.id.clone(), open.messages.last().map(|last| last.head.id));
                 }
                 written.send(*prompt, now);
@@ -326,7 +327,7 @@ impl App {
             Order::TakeOut(number) => self.composer.take_out(ctx, number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
-            Order::ToEnd => self.timeline.go_to_end(),
+            Order::ToEnd => self.timeline.leaves_for_end(),
             Order::Reply => self.composer.reply(ctx),
             Order::Stop => self.stop()?,
             Order::Back => self.back(),

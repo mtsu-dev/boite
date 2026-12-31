@@ -811,7 +811,10 @@ describe('providers', () => {
     expect(profile?.isolation).toEqual({ CODEX_HOME: '{isolationDir}' });
 
     if (process.platform !== 'win32') {
-      expect(profile?.executable).toEqual([{ kind: 'path', value: 'codex' }]);
+      // A Mac has Boite's own release too, named before the one of the person.
+      const own = join(harness.dataDir, 'agents', 'codex', 'current', 'bin', 'codex');
+      const installed = process.platform === 'darwin' ? [{ kind: 'file' as const, value: own }] : [];
+      expect(profile?.executable).toEqual([...installed, { kind: 'path', value: 'codex' }]);
       return;
     }
     // Boite's own release is named first. npm installs a `.cmd` shim Bun cannot

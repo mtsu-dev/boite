@@ -178,6 +178,9 @@ impl App {
         let is_over = self.shown.thread().is_some() && Reached::of(&self.store).is_away();
         let going = (!is_over).then(|| self.composer.drafts.going(self.shown, self.store.open.as_ref()));
         self.store.going = going.unwrap_or_default();
+        if is_over || self.composer.drafts.get(self.shown).is_some_and(|written| !written.queued.is_empty()) {
+            self.timeline.waits();
+        }
         self.store.drafts = self.composer.drafts.entries();
         self.store.people.beside = self.sidebar.kept.contacts;
         self.before_beside();
