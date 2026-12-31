@@ -174,6 +174,14 @@ impl Handed {
         }
     }
 
+    /// Hears that the machine of this seat is gone: what was chosen there is to be chosen again.
+    pub fn departs(&mut self, seat: Seat) {
+        self.seen = self.seen.filter(|((at, _), _)| *at != seat);
+        if matches!(self.goes, Goes::To((at, _)) if at == seat) {
+            self.goes = Goes::Nowhere;
+        }
+    }
+
     /// All of it, once it is read, when it is for the box of this conversation, which is on screen in this pass.
     pub fn take(&mut self, place: Place, pass: u64) -> Option<Whole> {
         self.seen = Some((place, pass));
@@ -332,5 +340,10 @@ mod tests {
         assert!(handed.gives(share, file("a.png")) && handed.take(draft, 3).is_none());
         let whole = handed.take(begun, 4).unwrap();
         assert_eq!((whole.files.len(), whole.rest), (1, 2));
+        handed.begins("a".into(), (0, 0), false);
+        handed.adds();
+        handed.departs(begun.0);
+        assert_eq!(handed.about(4).map(|about| (about.wants, about.is_here)), Some((Wants::Place, false)));
+        assert!(handed.take(begun, 5).is_none(), "another machine is there now");
     }
 }

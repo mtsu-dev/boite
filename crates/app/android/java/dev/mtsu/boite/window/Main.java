@@ -236,8 +236,12 @@ public final class Main extends NativeActivity {
     /** Hears of a notification that was pressed. The list of the last applications gives an old one again. */
     private static void leads(Intent given) {
         boolean old = (given.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        if (!old && given.hasExtra(Notices.THREAD)) {
-            leads(given.getStringExtra(Notices.THREAD), given.getStringExtra(Notices.CORE), given.getIdentifier());
+        try {
+            if (!old && given.hasExtra(Notices.THREAD)) {
+                leads(given.getStringExtra(Notices.THREAD), given.getStringExtra(Notices.CORE), given.getIdentifier());
+            }
+        } catch (RuntimeException wrong) {
+            // Another app can put in it what does not unpack.
         }
     }
 

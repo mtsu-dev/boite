@@ -438,9 +438,12 @@ impl App {
             return;
         }
         self.composer.drafts.forget(left);
-        #[cfg(target_os = "android")]
-        crate::browser::handed(|handed| handed.loses((self.hub.seat, left)));
         let root = |shown: Shown| shown.thread().map(|thread| self.store.root(thread));
+        // One of its subagents may be in view, and it is still there then.
+        #[cfg(target_os = "android")]
+        if root(left).is_none() || root(left) != root(self.shown) {
+            crate::browser::handed(|handed| handed.loses((self.hub.seat, left)));
+        }
         if let Some(thread_id) = root(left).filter(|root_id| root(self.shown) != Some(*root_id)) {
             self.tell::<Remove>(ThreadParams { thread_id });
         }
