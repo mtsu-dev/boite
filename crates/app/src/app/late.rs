@@ -80,7 +80,7 @@ pub fn is_to_close(ctx: &Context) -> bool {
 }
 
 /// Whether this writes, or changes what is written.
-const fn writes(key: Key) -> bool {
+pub const fn writes(key: Key) -> bool {
     matches!(key, Key::Backspace | Key::Delete | Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End)
 }
 
@@ -89,7 +89,7 @@ const fn is_chord(key: Key, held: Modifiers) -> bool {
     (held.command || held.ctrl || held.alt) && !matches!(key, Key::Enter | Key::Z)
 }
 
-pub const fn is_typed(event: &Event) -> bool {
+const fn is_typed(event: &Event) -> bool {
     matches!(event, Event::Text(_) | Event::Paste(_) | Event::Ime(_) | Event::Key { pressed: true, .. })
 }
 

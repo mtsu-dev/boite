@@ -221,11 +221,8 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     // Past the end of the page there is nothing to go to, and each frame would go further.
     let all = ui.min_rect() + margin;
     let place = caret.unwrap_or(drawn.rect).intersect(all);
-    // Wayland answers a caret that moves on the screen with a word that is empty, which nobody wrote.
-    let is_empty = |event: &Event| matches!(event, Event::Ime(ImeEvent::Preedit { text, .. }) if text.is_empty());
-    let types = |event: &Event| late::is_typed(event) && !is_empty(event);
     let (time, is_held, is_typed) =
-        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(types)));
+        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(is_written)));
     let writes = is_typed && ui.ctx().text_edit_focused();
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
@@ -239,6 +236,19 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     // A page in the dialog moves it meanwhile, and a hand goes before both.
     if time - since < BROUGHT && !is_held && !ui.clip_rect().expand(0.5).contains_rect(place) {
         ui.scroll_to_rect(place.expand(8.0).intersect(all), None);
+    }
+}
+
+/// Whether this changes a field or moves its caret. A key such as Shift or Alt alone does not.
+fn is_written(event: &Event) -> bool {
+    match event {
+        // Wayland answers a caret that moves on the screen with a word that is empty, which nobody wrote.
+        Event::Ime(ImeEvent::Preedit { text, .. }) => !text.is_empty(),
+        Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) => true,
+        Event::Key { key, pressed: true, .. } => {
+            late::writes(*key) || matches!(key, Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::Z)
+        }
+        _ => false,
     }
 }
 
@@ -373,10 +383,15 @@ mod tests {
     fn who_writes_sees_the_caret_in_a_box_that_is_taller_than_the_room_or_out_of_sight() {
         let paste = |text: &str| Event::Paste(text.to_owned());
         let nothing = Event::Ime(ImeEvent::Preedit { text: String::new(), active_range_chars: None });
-        // Some lines at once, or a word once the page was scrolled back to its top, or what nobody wrote.
-        for (above, leaves, event) in
-            [(0.0, false, paste("one\ntwo\nthree\nfour\nfive")), (300.0, true, paste("one")), (300.0, true, nothing)]
-        {
+        let (key, modifiers) = (Key::AltLeft, egui::Modifiers::ALT);
+        let held = Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        // Some lines at once, or a word once the page was scrolled back to its top, or what writes nothing.
+        for (above, leaves, event) in [
+            (0.0, false, paste("one\ntwo\nthree\nfour\nfive")),
+            (300.0, true, paste("one")),
+            (300.0, true, nothing),
+            (300.0, true, held),
+        ] {
             let ctx = Context::default();
             ctx.all_styles_mut(|style| style.scroll_animation = ScrollAnimation::none());
             let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
