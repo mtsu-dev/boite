@@ -2,7 +2,7 @@
 
 use crate::{
     desk::away::Away,
-    kept::talks,
+    kept::{ahead, talks},
     link::Link,
     store::{News, Store},
     vault,
@@ -79,6 +79,7 @@ pub fn forget(folder: &Path) {
     vault::forget(&folder.join(FILE));
     if vault::TALKS {
         vault::forget(&folder.join(talks::FOLDER));
+        vault::forget(&folder.join(ahead::FOLDER));
     }
 }
 

@@ -26,7 +26,10 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.Display;
 import android.view.HapticFeedbackConstants;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -73,7 +76,17 @@ public final class Main extends NativeActivity {
     /** How long a window without a picture is waited for, in milliseconds. */
     private static final int WAITS = 5000;
 
+    /**
+     * How long the window is drawn fast after a finger was last heard of, in milliseconds: what it threw moves on by
+     * itself for up to three seconds, and one that lifts is said up to a second late.
+     */
+    private static final int RESTS = 4000;
+
     private Keys keys;
+    /** What the window is drawn on, and how many pictures a second it asks for, or 0 for as many as Android likes. */
+    private Surface surface;
+    private float pace;
+    private final Runnable rests = () -> paces(0);
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
     /** What another app gave and that is in no box yet: the system can end this one before the person chose. */
@@ -361,6 +374,21 @@ public final class Main extends NativeActivity {
         returns();
     }
 
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        surface = holder.getSurface();
+        pace = 0;
+        super.surfaceCreated(holder);
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        // The same one may come back when the person does so at once.
+        paces(0);
+        surface = null;
+        super.surfaceDestroyed(holder);
+    }
+
     /** The loop of the window begins once in a process: the next activity has a new one. */
     @Override
     protected void onDestroy() {
@@ -378,6 +406,40 @@ public final class Main extends NativeActivity {
     void drawn() {
         drawn = true;
         reportFullyDrawn();
+    }
+
+    /** Hears that a finger moves what is in the window, which is then drawn as often as the screen can. */
+    void moves() {
+        runOnUiThread(() -> {
+            View all = getWindow().getDecorView();
+            all.removeCallbacks(rests);
+            all.postDelayed(rests, RESTS);
+            paces(fastest());
+        });
+    }
+
+    /** How often the screen can show a picture without another size of them. */
+    private float fastest() {
+        Display screen = getDisplay();
+        float most = 0;
+        if (screen != null) {
+            Display.Mode now = screen.getMode();
+            for (Display.Mode one : screen.getSupportedModes()) {
+                boolean same = one.getPhysicalWidth() == now.getPhysicalWidth()
+                        && one.getPhysicalHeight() == now.getPhysicalHeight();
+                most = same ? Math.max(most, one.getRefreshRate()) : most;
+            }
+        }
+        return most;
+    }
+
+    /** What saves the battery, and a person who chose fewer, are heard before this. */
+    private void paces(float wanted) {
+        if (wanted != pace && surface != null && surface.isValid()) {
+            pace = wanted;
+            surface.setFrameRate(
+                    pace, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+        }
     }
 
     /** Leaves the window as the home button does. */

@@ -198,6 +198,9 @@ impl App {
             News::Answered(shown, id) => drop(self.composer.drafts.of(shown).freed(&id)),
             News::NotSentAgain(thread, prompt, files, reason) => {
                 self.give_back(ctx, Shown::Thread(thread), prompt, files);
+                if self.shown == Shown::Thread(thread) {
+                    self.timeline.returns();
+                }
                 self.store.problems.say(reason);
             }
             News::Chosen(thread, problem) => self.chosen(thread, problem),
@@ -250,6 +253,9 @@ impl App {
 
             News::Box(heard) => {
                 let problem = self.composer.hear(ctx, (&self.link, self.store.connected), *heard);
+                if problem.is_some() && self.composer.drafts.going(self.shown, self.store.open.as_ref()).is_empty() {
+                    self.timeline.returns();
+                }
                 problem.into_iter().for_each(|why| self.store.problems.say(why));
                 self.names_shown();
                 self.hand_on();
