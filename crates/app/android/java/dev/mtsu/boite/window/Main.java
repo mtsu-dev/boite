@@ -61,8 +61,11 @@ public final class Main extends NativeActivity {
     /** How long a window without a picture is waited for, in milliseconds. */
     private static final int WAITS = 5000;
 
-    /** How long the window is drawn fast after the last finger, in milliseconds: what it threw moves on by itself. */
-    private static final int RESTS = 3000;
+    /**
+     * How long the window is drawn fast after a finger was last heard of, in milliseconds: what it threw moves on by
+     * itself for up to three seconds, and one that lifts is said up to a second late.
+     */
+    private static final int RESTS = 4000;
 
     private Keys keys;
     /** What the window is drawn on, and how many pictures a second it asks for, or 0 for as many as Android likes. */
@@ -205,6 +208,8 @@ public final class Main extends NativeActivity {
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        // The same one may come back when the person does so at once.
+        paces(0);
         surface = null;
         super.surfaceDestroyed(holder);
     }
