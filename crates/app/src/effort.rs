@@ -111,9 +111,7 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     let id = Id::unique("effort");
     let lever = ui.interact(track, id, Sense::click_and_drag());
     let name = levels.name(view, levels.at);
-    lever.widget_info(|| {
-        WidgetInfo::slider(true, levels.at.unwrap_or(0) as f64, format!("{}: {name}", set.words.say(EFFORT)))
-    });
+    lever.widget_info(|| WidgetInfo::slider(true, levels.at.unwrap_or(0) as f64, set.words.say(EFFORT)));
     ui.ctx().accesskit_node_builder(id, |node| node.set_value(name));
     if lever.hovered() {
         ui.set_cursor_icon(CursorIcon::PointingHand);

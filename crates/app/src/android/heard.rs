@@ -171,8 +171,9 @@ const fn is_field(role: Role) -> bool {
     matches!(role, Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput)
 }
 
-/// The name of a thing, with what it does. What is written in a text is its value.
-fn names(node: &mut Node) {
+/// The name of a thing, with what it does. What is written in a text is its value. The one that is held is the one that
+/// the person is on.
+fn names(node: &mut Node, is_held: bool) {
     if is_field(node.role()) && node.value().is_some_and(|value| !value.is_empty()) {
         // What it is called would be read in the place of what is in it.
         return node.clear_label();
@@ -180,11 +181,13 @@ fn names(node: &mut Node) {
     if node.role() == Role::Slider
         && let Some(at) = node.value().filter(|at| !at.is_empty()).map(str::to_owned)
     {
-        // Where it stands is said with its name, and again as it is moved.
+        // Where it stands is said with its name, and again as the person moves it.
         let name = node.label().unwrap_or_default();
         let both = if name.contains(&at) { name.to_owned() } else { format!("{name}, {at}") };
         node.set_label(both);
-        node.set_live(Live::Polite);
+        if is_held {
+            node.set_live(Live::Polite);
+        }
     }
     let is_text = node.role() == Role::Label;
     let name = if is_text { node.value() } else { node.label() }.filter(|name| !name.is_empty());
@@ -284,8 +287,9 @@ impl Heard {
             }
         }
         let behind = layered(update, &known, layers, [cover, asks]);
+        let held = update.focus;
         for (id, node) in &mut update.nodes {
-            names(node);
+            names(node, *id == held);
             heard.holds.extend(node.children().iter().map(|child| (*child, *id)));
             // The lines of a sheet that led further are gone through where nothing shows.
             let is_unseen = known.get(id).is_some_and(|one| !one.interact_rect.is_finite());
@@ -821,7 +825,7 @@ mod tests {
                 node.set_label(name)
             }
             node.set_description(about);
-            names(&mut node);
+            names(&mut node, false);
             let said = if role == Role::Label { node.value() } else { node.label() };
             said.unwrap_or_default().to_string()
         };
@@ -836,17 +840,20 @@ mod tests {
         field.set_label("Name");
         field.set_description("How others see it");
         let mut written = field.clone();
-        names(&mut field);
+        names(&mut field, true);
         assert_eq!(field.label(), Some("Name, How others see it"));
         written.set_value("Ada");
-        names(&mut written);
+        names(&mut written, true);
         assert_eq!((written.label(), written.value()), (None, Some("Ada")), "its name hides what is in it");
 
         let mut slider = Node::new(Role::Slider);
         slider.set_label("Turns");
         slider.set_value("Monday: 3");
-        names(&mut slider);
-        assert_eq!((slider.label(), slider.live()), (Some("Turns, Monday: 3"), Some(Live::Polite)));
+        let mut held = slider.clone();
+        names(&mut slider, false);
+        assert_eq!((slider.label(), slider.live()), (Some("Turns, Monday: 3"), None), "it speaks by itself");
+        names(&mut held, true);
+        assert_eq!((held.label(), held.live()), (Some("Turns, Monday: 3"), Some(Live::Polite)));
     }
 
     #[test]
