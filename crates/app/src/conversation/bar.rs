@@ -25,7 +25,7 @@ impl Timeline {
             let guess = if self.shapes.1.shows(item) { GUESS } else { 0.0 };
             self.laid.get(&message.head.id).map_or(guess, |laid| laid.height)
         };
-        let heights: Vec<f32> = open.messages.iter().enumerate().map(known).chain([BOTTOM]).collect();
+        let heights: Vec<f32> = open.messages.iter().enumerate().map(known).chain([BOTTOM + self.room.tall]).collect();
         let all: f32 = heights.iter().sum();
         let Some((first, top)) = seen.first() else {
             return;
@@ -114,7 +114,7 @@ impl Timeline {
             press(ui, id, rect, &said, Look::Link, set.theme)
         });
         if pressed.clicked() {
-            self.go_to_end();
+            self.leaves_for_end();
         }
     }
 }
