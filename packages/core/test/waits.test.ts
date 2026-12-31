@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { connect, waitLimit } from '../src/client.ts';
+import { UpgradeError } from '../src/ws-client.ts';
 import { echoThread, openingTwice, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -86,31 +87,28 @@ test('a machine that stands still takes no more than a second from a wait, and a
   expect(performance.now() - started).toBeGreaterThanOrEqual(598);
 });
 
-test('a connection Windows refuses at once is tried once more and logged; a refusal that lasts, a timeout and other systems get no other try', async () => {
-  const h = await startTestCore(); cores.push(h);
-  const gone = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
-  const closed = `http://127.0.0.1:${gone.port}`;
-  await gone.stop(true);
-  const silent = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
-  const refusing = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('no', { status: 403 }) });
+test('a connection Windows refuses at once is tried once more and logged; a refusal that lasts or comes late, a timeout, an answer and other systems get no other try', async () => {
+  const opens = () => Promise.resolve('open');
+  // A real refusal, for the words and the cause that `openingTwice` reads: nothing listens on port 1.
+  const refused = () => connect('http://127.0.0.1:1', 'no token');
+  const failing = (cause: UpgradeError) => () => Promise.reject(new Error(cause.message, { cause }));
   const warned = spyOn(console, 'warn').mockImplementation(() => {});
-  /** Connects to each address in turn; what came of it, the attempts made and the lines logged. */
-  const attempt = async (urls: string[], platform = 'win32', timeoutMs = 5000) => {
+  /** Makes each attempt in turn; what came of it, how many were made and the lines logged. */
+  const run = async (attempts: (() => Promise<unknown>)[], platform = 'win32') => {
     let tries = 0;
     warned.mockClear();
-    const outcome = await openingTwice(() => connect(urls[Math.min(tries++, urls.length - 1)]!, h.token, { timeoutMs }), platform)
-      .then(client => { client.close(); return 'open'; }, (error: Error) => error.message);
+    const outcome = await openingTwice(() => attempts[tries++]!(), platform).catch((error: Error) => error.message);
     return { outcome, tries, logged: warned.mock.calls.length };
   };
+  const message = expect.stringContaining('could not connect to 127.0.0.1:1');
   try {
-    expect(await attempt([closed, h.url])).toEqual({ outcome: 'open', tries: 2, logged: 1 });
-    expect(await attempt([closed])).toEqual({ outcome: expect.stringContaining('could not connect to 127.0.0.1:'), tries: 2, logged: 1 });
-    expect(await attempt([closed, h.url], 'linux')).toEqual({ outcome: expect.stringContaining('could not connect to 127.0.0.1:'), tries: 1, logged: 0 });
-    expect(await attempt([`http://127.0.0.1:${silent.port}`, h.url], 'win32', 100)).toEqual({ outcome: 'timed out opening the socket', tries: 1, logged: 0 });
-    expect(await attempt([`http://127.0.0.1:${refusing.port}`, h.url])).toEqual({ outcome: expect.stringContaining('refused the WebSocket upgrade'), tries: 1, logged: 0 });
+    expect(await run([refused, opens])).toEqual({ outcome: 'open', tries: 2, logged: 1 });
+    expect(await run([refused, refused])).toEqual({ outcome: message, tries: 2, logged: 1 });
+    expect(await run([refused, opens], 'linux')).toEqual({ outcome: message, tries: 1, logged: 0 });
+    expect(await run([() => pause(1100).then(refused), opens])).toEqual({ outcome: message, tries: 1, logged: 0 });
+    expect(await run([failing(new UpgradeError('timed out', true)), opens])).toEqual({ outcome: 'timed out', tries: 1, logged: 0 });
+    expect(await run([failing(new UpgradeError('the server refused the WebSocket upgrade')), opens])).toEqual({ outcome: 'the server refused the WebSocket upgrade', tries: 1, logged: 0 });
   } finally {
     warned.mockRestore();
-    silent.stop(true);
-    await refusing.stop(true);
   }
 });

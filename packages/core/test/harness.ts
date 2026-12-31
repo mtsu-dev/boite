@@ -90,15 +90,17 @@ export function scriptedClaude(harness: TestCore): void {
 /**
  * Windows hands out its local ports in order, and when several processes reach the end of the range together
  * it now and then refuses, at once, a connection to a server that listens. The same connection then passes,
- * so a refused one is tried once more, and says so in the log. A server that is not there refuses both; a
- * timeout or an answer that is no upgrade is never tried again.
+ * so one that fails to connect within a second is tried once more, and says so in the log. A server that is
+ * not there refuses both; a timeout or an answer that is no upgrade is never tried again.
  */
 export async function openingTwice<T>(open: () => Promise<T>, platform: string = process.platform): Promise<T> {
+  const began = performance.now();
   try {
     return await open();
   } catch (error) {
     const cause = error instanceof Error ? error.cause : undefined;
-    if (platform !== 'win32' || !(cause instanceof UpgradeError) || cause.timedOut || !cause.message.startsWith('could not connect to 127.0.0.1:')) throw error;
+    const refused = cause instanceof UpgradeError && !cause.timedOut && cause.message.startsWith('could not connect to 127.0.0.1:');
+    if (platform !== 'win32' || !refused || performance.now() - began > 1000) throw error;
     console.warn(`[harness] second connection attempt: ${cause.message}`);
     return open();
   }
