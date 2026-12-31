@@ -303,7 +303,7 @@ of `packages/core`, the way back. Green there says nothing of the core that ship
 | --- | --- | --- |
 | `Rust core (checks)`: `cargo fmt --all --check`, and `cargo clippy --workspace --all-targets` with no warning allowed, on Linux, for the program that draws the window's pages there (`boite-page`), and for `aarch64-linux-android`, the target of Boite Server on Android | Linux x64 | a merge and a release |
 | `Rust core (Windows x64 checks)`: the same clippy there | Windows x64 | a merge and a release |
-| `cargo test --workspace`: the crates, on Linux with a screen and `boite-page`, and the whole program at work with a data folder of its own, in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a merge and a release |
+| `cargo test --workspace` without `boite-it`: the crates, on Linux with a screen and `boite-page`. `cargo it`: the whole program at work with a data folder of its own. Both in the parts that `scripts/ci/rust-part.sh` makes | Linux x64 (2), Windows x64 (3), macOS arm64 (2) | a merge and a release |
 | `scripts/port/wire.ts`: all that these tests heard, against `packages/contracts` | Linux x64 | a merge and a release |
 | `scripts/port/update.ts`: a server of the TypeScript core updates itself to this one, and goes back | Linux x64 | a merge and a release |
 | `bun test scripts/dev` with this core: `bun run dev:instance`, which `ci.yml` tests with the TypeScript one | Linux x64 | a merge and a release |
