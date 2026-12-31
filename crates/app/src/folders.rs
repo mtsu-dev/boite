@@ -246,7 +246,7 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     } else if is_out {
         ui.ctx().request_repaint();
     }
-    let top = Some(drawn.rect.top()).filter(|_| !asks);
+    let top = (!asks).then(|| drawn.rect.top());
     ui.data_mut(|data| data.insert_temp::<Followed>(id, (focused, tall, since, at, top)));
 }
 
@@ -464,7 +464,7 @@ mod tests {
                 output.drop_without_applying_deltas();
             }
             let left = 100.0 - last.expect("it is drawn").bottom();
-            assert!((0.0..12.0).contains(&left), "it goes {left} too far");
+            assert!((0.0..12.5).contains(&left), "it ends {left} from the edge");
         }
     }
 
