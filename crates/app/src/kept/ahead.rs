@@ -1,9 +1,10 @@
 //! The conversations that somebody spoke in last, kept before a person opens them: a phone that has no network any more
-//! can read them. One is asked for at a time, seldom, and only when something changed there.
+//! can read them. One is asked for at a time, seldom, and only when something changed there. They are beside those that a
+//! person opened (`talks.rs`), which have more of each.
 
 use super::talks;
 use crate::{
-    link::Link,
+    link::{Link, is_cut},
     store::{Change, News, Store},
     vault,
 };
@@ -20,17 +21,24 @@ use std::{
 /// What each of them was like when it was kept, by when it last changed.
 type Index = BTreeMap<ThreadId, i64>;
 
-/// Beside the conversations.
-const FILE: &str = "ahead.json";
+/// Where they are, in the folder of their machine, and what says which.
+pub const FOLDER: &str = "ahead";
+const FILE: &str = "index.json";
 /// How many are kept so, and how much of each: its last messages.
 const MOST: usize = 30;
 const MESSAGES: usize = 40;
 const BYTES: usize = 64 << 10;
-/// How many stay in all, with those that a person opened.
+/// The machine gives the last message whatever its size: one that has more is not kept.
+const LARGEST: usize = 2 << 20;
+/// How many stay.
 const STAY: usize = 100;
 /// How long after the machine said what it has they are looked at, and how long until the next time, in seconds.
 const SOON: f64 = 3.0;
 const EVERY: f64 = 300.0;
+/// How long the line is free between two of them.
+const PAUSE: f64 = 1.0;
+/// How many times one may be cut on its way: it may be too much for the line.
+const TRIES: u8 = 2;
 
 /// Where that stands for one machine.
 #[derive(Default)]
@@ -40,8 +48,10 @@ pub struct Ahead {
     reads: bool,
     due: Option<f64>,
     step: Step,
-    /// Those that did not come as they are now.
-    failed: BTreeSet<(ThreadId, i64)>,
+    /// One came just now.
+    rests: bool,
+    /// How many times those that did not come as they are now were tried.
+    failed: BTreeMap<(ThreadId, i64), u8>,
     /// Something came since the index was written down.
     has_new: bool,
 }
@@ -59,15 +69,18 @@ enum Step {
 /// What the machine or the disk says of them.
 pub enum Came {
     Index(BTreeMap<ThreadId, i64>),
-    /// One as it was then, unless it did not come.
-    One(ThreadId, i64, Option<Box<Json<Snapshot>>>),
+    /// One as it was then, or whether the line was cut before it came.
+    One(ThreadId, i64, Result<Box<Json<Snapshot>>, bool>),
     /// Whether it was kept.
     Kept(ThreadId, i64, bool),
+    /// One that is on screen was kept as it was then.
+    Opened(ThreadId, i64),
 }
 
-/// Those that may be kept, the last ones first.
+/// Those that may be kept, the last ones first. What a subagent says is in no list.
 fn last(store: &Store) -> Vec<&Thread> {
-    let may = |thread: &&Thread| !thread.incognito && !thread.incognito_parent && !thread.archived;
+    let is_private = |thread: &Thread| thread.incognito || thread.incognito_parent;
+    let may = |thread: &&Thread| !is_private(thread) && !thread.archived && thread.parent_thread_id.is_none();
     let mut all: Vec<_> = store.threads.iter().filter(may).collect();
     all.sort_by_key(|thread| std::cmp::Reverse((thread.updated_at, thread.id)));
     all
@@ -75,11 +88,16 @@ fn last(store: &Store) -> Vec<&Thread> {
 
 impl Ahead {
     /// This one is kept as it was then.
-    pub fn has(&mut self, thread: ThreadId, at: i64) {
+    fn has(&mut self, thread: ThreadId, at: i64) {
         // Another machine has another index.
         if let Some(index) = &mut self.index {
             self.has_new |= index.insert(thread, at) != Some(at);
         }
+    }
+
+    /// Nothing of this one is kept any more.
+    pub fn lost(&mut self, thread: ThreadId) {
+        self.has_new |= self.index.as_mut().is_some_and(|index| index.remove(&thread).is_some());
     }
 
     /// The next one to ask for. One where an agent is at work changes all the time: it waits for its end.
@@ -89,7 +107,8 @@ impl Ahead {
         let is_new = |thread: &&Thread| {
             let is_kept = index.get(&thread.id) == Some(&thread.updated_at.0);
             let rests = !matches!(thread.status, ThreadStatus::Queued | ThreadStatus::Running);
-            !is_kept && rests && open != Some(thread.id) && !self.failed.contains(&(thread.id, thread.updated_at.0))
+            let tries = self.failed.get(&(thread.id, thread.updated_at.0)).copied().unwrap_or_default();
+            !is_kept && rests && open != Some(thread.id) && tries < TRIES
         };
         let thread = last(store).into_iter().take(MOST).find(is_new)?;
         Some((thread.id, thread.updated_at.0))
@@ -97,13 +116,13 @@ impl Ahead {
 }
 
 async fn read(folder: &Path) -> Index {
-    let read = vault::read(&folder.join(talks::FOLDER).join(FILE)).await.ok().flatten();
+    let read = vault::read(&folder.join(FOLDER).join(FILE)).await.ok().flatten();
     read.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
 /// Lets go of the conversations that are no more to be there, and writes down what the others are.
 async fn settle(folder: PathBuf, stays: BTreeSet<ThreadId>, index: Index) {
-    let folder = folder.join(talks::FOLDER);
+    let folder = folder.join(FOLDER);
     for name in vault::names(&folder).await {
         let thread = name.split('.').next().and_then(|name| name.parse::<ThreadId>().ok());
         if thread.is_some_and(|thread| !stays.contains(&thread)) {
@@ -114,6 +133,23 @@ async fn settle(folder: PathBuf, stays: BTreeSet<ThreadId>, index: Index) {
         // Without it all of them are asked for again, and nothing else.
         let _ = vault::write(&folder.join(FILE), text).await;
     }
+}
+
+/// Writes one down, without what is only so while the machine is there. Says whether that is done with.
+async fn keep(folder: &Path, thread: ThreadId, came: &Json<Snapshot>) -> bool {
+    let Some(mut snapshot) = Some(came).filter(|came| came.text().len() <= LARGEST).and_then(|came| came.read().ok())
+    else {
+        return false;
+    };
+    if !talks::may_stay(&snapshot) {
+        // What was kept before a secret was asked for goes too.
+        talks::forget(folder, thread);
+        return true;
+    }
+    let shown = &mut snapshot.shown;
+    (shown.background, shown.background_history, shown.memory_events) = Default::default();
+    shown.suggestion = None;
+    talks::write(&folder.join(FOLDER), &snapshot).await.is_ok()
 }
 
 impl Store {
@@ -132,6 +168,9 @@ impl Store {
             return;
         }
         let now = ctx.input(|input| input.time);
+        if std::mem::take(&mut self.ahead.rests) {
+            self.ahead.due = Some(now + PAUSE);
+        }
         let due = *self.ahead.due.get_or_insert(now + SOON);
         if now < due {
             return ctx.request_repaint_after_secs((due - now) as f32);
@@ -144,15 +183,7 @@ impl Store {
             Step::Came(thread, at, snapshot) => {
                 let folder = folder.to_owned();
                 return link.later(move || async move {
-                    let is_kept = match snapshot.read().as_ref().map(talks::may_stay) {
-                        Ok(true) => talks::write(&folder, thread, snapshot.text().into()).await.is_ok(),
-                        // What was kept before a secret was asked for goes too.
-                        Ok(false) => {
-                            talks::forget(&folder, thread);
-                            true
-                        }
-                        Err(_) => false,
-                    };
+                    let is_kept = keep(&folder, thread, &snapshot).await;
                     Change::Ahead(Came::Kept(thread, at, is_kept)).into()
                 });
             }
@@ -161,7 +192,10 @@ impl Store {
             self.ahead.step = Step::None;
             self.ahead.due = Some(now + EVERY);
             let stays: BTreeSet<_> = last(self).into_iter().take(STAY).map(|thread| thread.id).collect();
-            if let Some(index) = self.ahead.index.as_mut().filter(|_| std::mem::take(&mut self.ahead.has_new)) {
+            let has_new = std::mem::take(&mut self.ahead.has_new);
+            // One that was deleted while this phone was away is said by nobody.
+            let has_old = |index: &Index| index.keys().any(|thread| !stays.contains(thread));
+            if let Some(index) = self.ahead.index.as_mut().filter(|index| has_new || has_old(index)) {
                 index.retain(|thread, _| stays.contains(thread));
                 let (folder, index) = (folder.to_owned(), index.clone());
                 link.later(move || async move {
@@ -173,26 +207,25 @@ impl Store {
         };
         let params = GetParams { limit: Some(MESSAGES), max_bytes: Some(BYTES), ..GetParams::page(thread) };
         link.try_ask::<Get>(params, move |answer| {
-            Change::Ahead(Came::One(thread, at, answer.ok().map(Box::new))).into()
+            Change::Ahead(Came::One(thread, at, answer.map(Box::new).map_err(|problem| is_cut(&problem)))).into()
         });
     }
 
     pub fn came_ahead(&mut self, came: Came) {
         let ahead = &mut self.ahead;
-        let (thread, at) = match came {
+        let (thread, at, tries) = match came {
             Came::Index(index) => return ahead.index = Some(index),
-            Came::One(thread, at, Some(snapshot)) => return ahead.step = Step::Came(thread, at, snapshot),
+            Came::Opened(thread, at) => return ahead.has(thread, at),
+            Came::One(thread, at, Ok(snapshot)) => return ahead.step = Step::Came(thread, at, snapshot),
             Came::Kept(thread, at, true) => {
-                ahead.step = Step::None;
-                return ahead.has(thread, at);
+                ahead.has(thread, at);
+                (thread, at, 0)
             }
-            Came::One(thread, at, None) | Came::Kept(thread, at, false) => (thread, at),
+            Came::One(thread, at, Err(true)) => (thread, at, 1),
+            Came::One(thread, at, Err(false)) | Came::Kept(thread, at, false) => (thread, at, TRIES),
         };
-        ahead.step = Step::None;
-        // One that was cut goes again with the next connection.
-        if self.connected {
-            ahead.failed.insert((thread, at));
-        }
+        (ahead.step, ahead.rests) = (Step::None, true);
+        *ahead.failed.entry((thread, at)).or_default() += tries;
     }
 }
 
@@ -220,6 +253,7 @@ mod tests {
             thread(4, json!({ "status": "running" })),
             thread(3, json!({})),
             thread(6, json!({ "archived": true })),
+            thread(8, json!({ "parentThreadId": ThreadId::new() })),
         ];
         let (old, new) = (all[0].id, all[3].id);
         let mut store = Store { threads: all.to_vec().into(), connected: true, ..Store::default() };
@@ -229,10 +263,16 @@ mod tests {
         assert_eq!(next(&store), Some((new, 3)), "it changed since");
         store.came_ahead(Came::Kept(new, 3, true));
         assert_eq!(next(&store), Some((old, 1)));
-        store.came_ahead(Came::One(old, 1, None));
+        store.came_ahead(Came::One(old, 1, Err(true)));
+        assert_eq!(next(&store), Some((old, 1)), "the line was cut");
+        store.came_ahead(Came::One(old, 1, Err(false)));
         assert_eq!(next(&store), None, "it is not asked for again as it is");
         store.threads.get_mut(old).unwrap().updated_at = Time(7);
         assert_eq!(next(&store), Some((old, 7)));
+        store.came_ahead(Came::Opened(old, 7));
+        assert_eq!(next(&store), None);
+        store.ahead.lost(old);
+        assert_eq!(next(&store), Some((old, 7)), "it was deleted, and came back");
     }
 
     #[test]
@@ -241,13 +281,12 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("boite-ahead-{}", ThreadId::new()));
         let (gone, stays) = (ThreadId::new(), ThreadId::new());
         let names = || {
-            let mut all: Vec<_> =
-                folder.join(talks::FOLDER).read_dir().unwrap().map(|one| one.unwrap().file_name()).collect();
+            let mut all: Vec<_> = folder.join(FOLDER).read_dir().unwrap().map(|one| one.unwrap().file_name()).collect();
             all.sort();
             all
         };
         for one in [gone, stays] {
-            run.block_on(talks::write(&folder, one, b"{}".to_vec())).unwrap();
+            run.block_on(vault::write(&folder.join(FOLDER).join(format!("{one}.json")), b"{}".to_vec())).unwrap();
         }
         assert_eq!(names().len(), 2);
         run.block_on(settle(folder.clone(), BTreeSet::from([stays]), Index::from([(stays, 2)])));

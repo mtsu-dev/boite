@@ -1,7 +1,7 @@
 //! How the store changes: nothing else writes in it what the core says.
 
 use super::{Change, Conversation, Request, Said, Store};
-use crate::{choices, chords::Chords, desk::away::Away, facts::Fact, mochis};
+use crate::{choices, chords::Chords, desk::away::Away, facts::Fact, kept::ahead::Ahead, mochis};
 use api::{
     ThreadId,
     core::CoreInfo,
@@ -90,6 +90,8 @@ impl Store {
             Change::Away(away) => {
                 if away == Away::Refused {
                     self.unstand();
+                    // Nothing of it is left on the disk.
+                    self.ahead = Ahead::default();
                 }
                 return self.away = away;
             }
@@ -138,6 +140,7 @@ impl Store {
             Change::ThreadGone(id) => {
                 self.threads.retain(|thread| thread.id != id);
                 self.open.take_if(|open| open.thread == id);
+                self.ahead.lost(id);
             }
             Change::Progress(changed) => {
                 if let Some(thread) = self.threads.get_mut(changed.thread_id) {

@@ -1,8 +1,9 @@
 //! The conversations that were on screen last, as they were: they are read again while the machine is away.
 
+use super::ahead::{self, Came};
 use crate::{
     link::Link,
-    store::{Conversation, Message, News, Store},
+    store::{Change, Conversation, Message, News, Store},
     vault,
 };
 use api::{
@@ -41,17 +42,46 @@ struct Whole<'a> {
 }
 
 fn file(folder: &Path, thread: ThreadId) -> PathBuf {
-    folder.join(FOLDER).join(format!("{thread}.json"))
+    folder.join(format!("{thread}.json"))
+}
+
+async fn one(folder: &Path, thread: ThreadId) -> Option<Snapshot> {
+    serde_json::from_slice(&vault::read(&file(folder, thread)).await.ok()??).ok()
 }
 
 /// Nothing when there is none, or none that this build can read.
 pub async fn read(folder: &Path, thread: ThreadId) -> Option<Conversation> {
-    let text = vault::read(&file(folder, thread)).await.ok()??;
-    serde_json::from_slice::<Snapshot>(&text).ok().map(Conversation::from)
+    let opened = one(&folder.join(FOLDER), thread).await;
+    let came = if vault::AHEAD { one(&folder.join(ahead::FOLDER), thread).await } else { None };
+    match (opened, came) {
+        (Some(opened), Some(came)) => Some(joined(opened, came)),
+        (opened, came) => opened.or(came),
+    }
+    .map(Conversation::from)
 }
 
-pub async fn write(folder: &Path, thread: ThreadId, text: Vec<u8>) -> io::Result<()> {
-    vault::write(&file(folder, thread), text).await
+/// What a person read there, with what came since.
+fn joined(opened: Snapshot, mut came: Snapshot) -> Snapshot {
+    if opened.thread.updated_at >= came.thread.updated_at {
+        return opened;
+    }
+    let id = |message: &Json<messages::Message>| message.read().ok().map(|message| message.head.id);
+    let first = came.shown.messages.first().and_then(id);
+    // Without the first of these there, something is missing between the two.
+    if let Some(at) = first.and_then(|first| opened.shown.messages.iter().position(|one| id(one) == Some(first))) {
+        came.shown.messages.splice(..0, opened.shown.messages.into_iter().take(at));
+        came.shown.messages_before = opened.shown.messages_before;
+        let turns = &mut came.shown.turns;
+        let before: Vec<_> =
+            opened.shown.turns.into_iter().filter(|one| turns.iter().all(|turn| turn.id != one.id)).collect();
+        turns.splice(..0, before);
+    }
+    came
+}
+
+/// Writes one down in this folder of its machine.
+pub async fn write(folder: &Path, snapshot: &Snapshot) -> io::Result<()> {
+    vault::write(&file(folder, snapshot.thread.id), serde_json::to_vec(snapshot)?).await
 }
 
 /// Whether this one may be kept: not where a secret was asked for.
@@ -63,7 +93,10 @@ pub fn may_stay(snapshot: &Snapshot) -> bool {
 
 /// It is gone, or no more to be kept.
 pub fn forget(folder: &Path, thread: ThreadId) {
-    vault::forget(&file(folder, thread));
+    vault::forget(&file(&folder.join(FOLDER), thread));
+    if vault::AHEAD {
+        vault::forget(&file(&folder.join(ahead::FOLDER), thread));
+    }
 }
 
 /// Its last messages, before which there is more when they are not all of it. Nothing of one that leaves no trace, or
@@ -137,13 +170,13 @@ impl Store {
         let Some(folder) = folder() else { return };
         // What was kept before a secret was asked for goes too.
         let Some(snapshot) = snapshot else { return forget(&folder, of.0) };
-        self.ahead.has(snapshot.thread.id, snapshot.thread.updated_at.0);
         link.later(move || async move {
-            if let Ok(text) = serde_json::to_vec(&snapshot) {
-                // Without it this one is empty while the machine is away, and nothing else.
-                let _ = write(&folder, snapshot.thread.id, text).await;
+            let (thread, at) = (snapshot.thread.id, snapshot.thread.updated_at.0);
+            // Without it this one is empty while the machine is away, and nothing else.
+            match write(&folder.join(FOLDER), &snapshot).await {
+                Ok(()) => Change::Ahead(Came::Opened(thread, at)).into(),
+                Err(_) => News::Inside,
             }
-            News::Inside
         });
     }
 }
@@ -151,7 +184,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{AccountId, MessageId};
+    use api::{AccountId, MessageId, Time};
     use serde_json::json;
 
     fn talk(incognito: bool, texts: &[&str]) -> Store {
@@ -190,6 +223,24 @@ mod tests {
         let read = Conversation::from(serde_json::from_slice::<Snapshot>(&text).unwrap());
         assert_eq!(texts(&read), [long.len(), 4], "the last of it, whole");
         assert_eq!((read.thread, read.before), (open.thread, Some(open.messages[2].head.id)));
+    }
+
+    #[test]
+    fn what_was_read_stays_before_what_came_since() {
+        let store = talk(false, &["1", "22", "333"]);
+        let opened = || snapshot(&store, store.open.as_ref().unwrap()).unwrap();
+        let (had, mut came) = (opened(), opened());
+        came.shown.messages.drain(..2);
+        came.shown.messages_before = Some(MessageId::new());
+        let lengths = |came: &Snapshot| texts(&Conversation::from(joined(had.clone(), came.clone())));
+        assert_eq!(lengths(&came), [1, 2, 3], "nothing came since");
+        came.thread.updated_at = Time(1);
+        let more = talk(false, &["4444"]);
+        came.shown.messages.extend(snapshot(&more, more.open.as_ref().unwrap()).unwrap().shown.messages);
+        assert_eq!(lengths(&came), [1, 2, 3, 4]);
+        assert_eq!(joined(had.clone(), came.clone()).shown.messages_before, None, "it is there from its beginning");
+        came.shown.messages.remove(0);
+        assert_eq!(lengths(&came), [4], "what is between the two is not known");
     }
 
     #[test]
