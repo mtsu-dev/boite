@@ -118,6 +118,7 @@ impl App {
     ) -> Result<()> {
         let db = self.store.writer(client.is_some())?;
         let since = Instant::now();
+        db.1.begin();
         let mut tx = Tx {
             app: self,
             caller,
@@ -156,6 +157,7 @@ impl Tx<'_> {
     pub fn put<R: Row>(&mut self, row: &R) -> Result<()> {
         let json = row.json()?;
         self.execute(&upsert::<R>(), (row.id().to_string(), &json))?;
+        row.keep(&self.db.1);
         row.written(json, self);
         Ok(())
     }
@@ -170,6 +172,7 @@ impl Tx<'_> {
 
     /// Whether there was such a row.
     pub fn remove<R: Row>(&mut self, id: R::Id) -> Result<bool> {
+        self.db.1.begin();
         Ok(self.execute(&format!("DELETE FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])? > 0)
     }
 
@@ -197,6 +200,8 @@ impl Tx<'_> {
             if self.db.begin(self.client.is_some())? {
                 self.now = Time::now();
             }
+            // Until here another program could write.
+            self.db.1.begin();
             self.wrote = true;
         }
         Ok(())
@@ -329,5 +334,6 @@ impl Drop for Tx<'_> {
         if self.wrote {
             let _ = self.db.0.execute_batch("ROLLBACK");
         }
+        self.db.1.end();
     }
 }

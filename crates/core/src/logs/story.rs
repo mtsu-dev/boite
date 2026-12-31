@@ -5,7 +5,7 @@
 //! They hold no word of a person or an agent, and of a refusal only what the client was told.
 
 use super::{FACT, clean, keep};
-use crate::{error::Error, hub::ClientId, router::Caller, turns::End, words};
+use crate::{error::Error, hub::ClientId, router::Caller, store::Tx, turns::End, words};
 use agents::{Failure, Outcome};
 use api::{
     Problem, ThreadId, Time, TurnId,
@@ -184,8 +184,9 @@ pub fn complained(turn: TurnId, complaint: &str) {
     }
 }
 
-/// How that went. The turn may go on with another one.
-pub fn attempt_ended(turn: &Turn, how: &End) {
+/// How that went. The turn may go on with another one. The line is written once the journal is let go: to print it and
+/// look for secrets in it takes as long as some twenty questions to the journal.
+pub fn attempt_ended(tx: &mut Tx, turn: &Turn, how: &End) {
     let attempts = ATTEMPTS.lock();
     // One that no agent was given.
     let Some(last) = attempts.as_ref().and_then(|attempts| attempts.get(&turn.id)) else { return };
@@ -206,7 +207,8 @@ pub fn attempt_ended(turn: &Turn, how: &End) {
         "outputTokens": turn.usage.map(|usage| usage.output_tokens),
     });
     let said = Said::new(level, "turns", "turn.attempt.finished", message).of(turn).with(data);
-    Said { took: Some(took), ..said }.write();
+    let said = Said { took: Some(took), ..said };
+    tx.then(|_| said.write());
 }
 
 /// `is_news` is whether a person hears of it at once where it failed.

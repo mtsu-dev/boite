@@ -96,6 +96,7 @@ impl Agent {
         // How a turn ends says whether they stay. The others come with the line that names them.
         let now = if ends { Vec::new() } else { take(&mut pictures) };
         self.run.pictures = pictures;
+        self.run.leaves_by = ends.then(host::outbound);
         self.commit(|run, codec, tx| {
             if let Some(turn) = run.turn.filter(|_| !ends) {
                 answers::show(tx, thread, turn, now)?;

@@ -85,7 +85,7 @@ pub(super) fn count(tx: &mut Tx, turn: TurnId, usage: Option<Usage>) -> Result<T
 pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<()> {
     let turn = count(tx, turn, usage)?;
     let account = turn.execution.account_id;
-    story::attempt_ended(&turn, &end);
+    story::attempt_ended(tx, &turn, &end);
     // The passes over a memory wait together for a model that refuses them, and none of them by itself.
     let waits_apart = match &end {
         End::Said(Outcome::Failed { why, message }) if why.lasts() => {
@@ -241,9 +241,14 @@ fn close_as(
     }
     // One that nobody waited for is still to be answered.
     let open = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1", [thread])?.unwrap_or(0);
-    let waited = match turn.started_at {
-        Some(_) => tx.edit(thread, |thread: &mut Thread| clock::stand(thread, false, at))?.waited,
-        None => None,
+    let is_started = turn.started_at.is_some();
+    // The row has it below, with the rest: each write of one is among what takes the longest here.
+    let waited = if is_started {
+        let mut row = tx.get::<Thread>(thread)?;
+        clock::stand(&mut row, false, at);
+        row.waited
+    } else {
+        None
     };
     let mut turn = tx.edit(turn.id, |turn: &mut Turn| {
         turn.status = status;
@@ -278,6 +283,9 @@ fn close_as(
     let is_unseen = is_news && !tx.app.hub.lock().is_watched(Audience::Watchers(thread));
     let reply = if is_unseen { messages::first_reply(tx, turn.id)? } else { None };
     tx.edit(thread, |thread: &mut Thread| {
+        if is_started {
+            clock::stand(thread, false, at);
+        }
         thread.updated_at = now;
         if rest.first().is_some_and(|turn| turn.status == TurnStatus::Running) {
             return;

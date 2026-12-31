@@ -5,6 +5,7 @@
 //! [`Tx::then`] was given acts on the world.
 
 mod document;
+mod kept;
 #[cfg(test)]
 mod plan;
 mod row;
@@ -15,6 +16,7 @@ mod view;
 mod walks;
 
 pub use document::Document;
+pub use kept::Kept;
 pub use row::Row;
 pub use steps::{VERSION, take_back};
 pub use tx::Tx;
@@ -198,7 +200,7 @@ fn held() -> Error {
 }
 
 /// A connection, for reading.
-pub struct Db(Connection);
+pub struct Db(Connection, Kept);
 
 impl Db {
     fn open(path: &Path, settings: &str) -> Result<Self> {
@@ -213,7 +215,7 @@ impl Db {
         // A change of more than 64 KiB would open a file to undo it from, and some disks wait for each one.
         db.execute_batch("PRAGMA temp_store = MEMORY;")?;
         db.execute_batch(settings)?;
-        Ok(Self(db))
+        Ok(Self(db, Kept::default()))
     }
 
     /// Begins a change. While another program holds the journal, the other tasks of this thread go on, and what the core
@@ -295,8 +297,19 @@ impl Db {
     }
 
     pub fn find<R: Row>(&self, id: R::Id) -> Result<Option<R>> {
-        let text = self.one::<String>(&format!("SELECT data FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])?;
-        Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
+        let written = || -> Result<Option<R>> {
+            let text = self.one::<String>(&format!("SELECT data FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])?;
+            Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
+        };
+        if let Some(row) = R::kept(&id, &self.1) {
+            // Whoever writes one in another way than `put` would be read by nobody.
+            #[cfg(debug_assertions)]
+            assert_eq!(written()?.map(|row| row.json()).transpose()?, Some(row.json()?), "{} {id} is another", R::NAME);
+            return Ok(Some(row));
+        }
+        let row = written()?;
+        row.iter().for_each(|row| row.keep(&self.1));
+        Ok(row)
     }
 
     /// The row, or the error that says there is no such thing.

@@ -169,6 +169,10 @@ pub struct Run {
     /// What its answer shows and is not shown yet, once it is about to end.
     #[serde(skip)]
     pub pictures: Vec<Artifact>,
+    /// The addresses of this machine as a turn is about to end. The system is asked for them, which the journal does not
+    /// wait for.
+    #[serde(skip)]
+    pub leaves_by: Option<Outbound>,
 }
 
 /// What tells two sets of variables apart: all but the key of the gateway, then that one.
@@ -226,6 +230,7 @@ impl Run {
             received: None,
             last_call: None,
             pictures: vec![],
+            leaves_by: None,
             interrupted: false,
             starts_over: false,
             swaps: false,
