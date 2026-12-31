@@ -68,6 +68,7 @@ public final class Main extends NativeActivity {
     private Keys keys;
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
+    private boolean refusedBefore;
     /** What says to a reader of the screen what is in the window, while there is one. */
     private View heard;
     /** Whether the first picture of the window is there. */
@@ -283,7 +284,9 @@ public final class Main extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int asked, String[] names, int[] said) {
         if (asked == NOTICES) {
-            allowed(may() ? 1 : said.length == 0 ? -1 : 0);
+            // Somebody who left without a word may be asked again, and Android gives the same answer for them.
+            boolean refused = refusedBefore || refuses();
+            allowed(may() ? 1 : said.length == 0 || !refused ? -1 : 0);
         } else {
             super.onRequestPermissionsResult(asked, names, said);
         }
@@ -395,11 +398,17 @@ public final class Main extends NativeActivity {
         return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Whether the person said no once, and may still be asked. */
+    private boolean refuses() {
+        return shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS);
+    }
+
     void allows() {
         runOnUiThread(() -> {
             if (may()) {
                 allowed(1);
             } else {
+                refusedBefore = refuses();
                 requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, NOTICES);
             }
         });
@@ -426,7 +435,7 @@ public final class Main extends NativeActivity {
     }
 
     void settles(String core, String waiting) {
-        Notices.settles(this, core, List.of(waiting.split(" ")));
+        Notices.settles(this, core, waiting == null ? null : List.of(waiting.split(" ")));
     }
 
     void chooses(String kind, int several) {

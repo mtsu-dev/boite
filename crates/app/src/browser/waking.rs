@@ -18,6 +18,7 @@ use api::{
     push::{Kind, Kinds, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Wanted},
 };
 use serde::Deserialize;
+use std::sync::Mutex;
 
 const TITLE: Text = Text("When Boite is closed", "Quand Boite est fermé");
 const ABOUT: Text = Text(
@@ -44,10 +45,10 @@ pub fn card(form: &mut Form) {
     let (words, theme) = (form.view.set.words, form.view.set.theme);
     let lacks = match push::lacks().as_str() {
         "" => return learned::<Status>(form, TITLE, turns),
-        "https" => words.say(HTTPS).into(),
-        _ => words.say(NONE).into(),
+        "https" => words.say(HTTPS),
+        _ => words.say(NONE),
     };
-    form.card(words.say(TITLE), |form| form.note(&lacks, theme.muted));
+    form.card(words.say(TITLE), |form| form.note(lacks, theme.muted));
 }
 
 fn turns(form: &mut Form, now: &Subscribed) {
@@ -70,11 +71,7 @@ fn turns(form: &mut Form, now: &Subscribed) {
     #[cfg(not(target_os = "android"))]
     let on = now.subscribed;
     if form.switch(words.say(ON), "", on) {
-        form.orders.push(if on {
-            rests()
-        } else {
-            wakes(now.public_key.clone(), wanted.clone(), Some(words.say(DENIED)))
-        });
+        form.orders.push(if on { rests() } else { wakes(now.public_key.clone(), Some(words.say(DENIED))) });
     }
     if !on {
         return;
@@ -94,13 +91,22 @@ fn turns(form: &mut Form, now: &Subscribed) {
     }
 }
 
+/// The last ones that were looked at. A phone may be long to reach, and the person change them meanwhile.
+static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
+
+fn last() -> Wanted {
+    WANTED.lock().ok().and_then(|last| last.clone()).unwrap_or_default()
+}
+
 /// The kinds that the person did not turn off, each as they see it here.
 pub fn wanted(notices: &kept::Notices) -> Wanted {
     let kinds = |of: fn(Kind) -> bool| {
         let sends = |kind: &Kind| of(*kind) && notices.has(kind.wide());
         Kind::ALL.into_iter().filter(sends).collect()
     };
-    Wanted { kinds: Some(kinds(|kind| kind.wide() == kind)), phone_kinds: Some(kinds(|_| true)) }
+    let wanted = Wanted { kinds: Some(kinds(|kind| kind.wide() == kind)), phone_kinds: Some(kinds(|_| true)) };
+    WANTED.lock().iter_mut().for_each(|last| **last = Some(wanted.clone()));
+    wanted
 }
 
 fn again<T>(answer: Result<T, Problem>) -> News {
@@ -109,16 +115,15 @@ fn again<T>(answer: Result<T, Problem>) -> News {
 }
 
 /// Nothing is said of why it is not done without the words for a person who said no: they did not ask for it.
-fn wakes(key: String, wanted: Wanted, denied: Option<&'static str>) -> Order {
+fn wakes(key: String, denied: Option<&'static str>) -> Order {
     Order::Ask(Ask::by(Subscribe::NAME, move |link| {
         let asked = push::wake(&key);
-        let wanted = wanted.clone();
         link.later(move || async move {
             match (asked.await, denied) {
                 (Err(_), None) => News::Done,
                 (Err(why), Some(denied)) => News::Refused(if why == "denied" { denied.into() } else { why }),
                 (Ok(given), _) => {
-                    let ask = Ask::of::<Subscribe>(Subscription { wanted, ..given }, move |answer| {
+                    let ask = Ask::of::<Subscribe>(Subscription { wanted: last(), ..given }, move |answer| {
                         #[cfg(target_os = "android")]
                         push::is_heard(answer.is_ok());
                         if answer.is_err() && denied.is_none() { News::Done } else { again(answer) }
@@ -134,14 +139,14 @@ fn wakes(key: String, wanted: Wanted, denied: Option<&'static str>) -> Order {
 /// machine hears of the kinds that were changed while it was away.
 #[cfg(target_os = "android")]
 pub fn by_itself(notices: &kept::Notices, may: bool, first: bool) -> Order {
-    let wanted = wanted(notices);
+    wanted(notices);
     Order::Ask(Ask::of::<Status>(Empty {}, move |answer| match answer {
         Ok(now) => {
             push::is_heard(now.subscribed);
             if may && push::is_idle() && (first || push::is_due()) {
-                News::Then(Box::new(wakes(now.public_key, wanted.clone(), None)))
-            } else if now.subscribed && now.wanted.phone_kinds != wanted.phone_kinds {
-                News::Then(Box::new(Order::Ask(Ask::of::<Kinds>(wanted.clone(), |_| News::Done))))
+                News::Then(Box::new(wakes(now.public_key, None)))
+            } else if now.subscribed && now.wanted.phone_kinds != last().phone_kinds {
+                News::Then(Box::new(Order::Ask(Ask::of::<Kinds>(last(), |_| News::Done))))
             } else {
                 News::Done
             }

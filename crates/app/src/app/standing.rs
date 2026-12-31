@@ -127,6 +127,8 @@ impl App {
         browser::keep(far::CORE, Some(core));
         if before.is_some() {
             self.begins_elsewhere();
+            // What it told leads nowhere now.
+            crate::notices::system::leaves();
             // Nothing that was in view is there.
             self.sidebar.lists(true);
         } else {
