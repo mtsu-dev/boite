@@ -1,6 +1,6 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { connect, waitLimit } from '../src/client.ts';
-import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, openingTwice, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 // A wait a failed test leaves behind must not settle into a later test: bun
@@ -84,4 +84,33 @@ test('a machine that stands still takes no more than a second from a wait, and a
   expect(await thrown(waitFor(() => false, 300))).toThrow('timed out waiting for a condition');
   expect(await thrown(client.next('turn.finished', undefined, 300))).toThrow('timed out waiting for turn.finished');
   expect(performance.now() - started).toBeGreaterThanOrEqual(598);
+});
+
+test('a connection Windows refuses at once is tried once more and logged; a refusal that lasts, a timeout and other systems get no other try', async () => {
+  const h = await startTestCore(); cores.push(h);
+  const gone = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const closed = `http://127.0.0.1:${gone.port}`;
+  await gone.stop(true);
+  const silent = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+  const refusing = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('no', { status: 403 }) });
+  const warned = spyOn(console, 'warn').mockImplementation(() => {});
+  /** Connects to each address in turn; what came of it, the attempts made and the lines logged. */
+  const attempt = async (urls: string[], platform = 'win32', timeoutMs = 5000) => {
+    let tries = 0;
+    warned.mockClear();
+    const outcome = await openingTwice(() => connect(urls[Math.min(tries++, urls.length - 1)]!, h.token, { timeoutMs }), platform)
+      .then(client => { client.close(); return 'open'; }, (error: Error) => error.message);
+    return { outcome, tries, logged: warned.mock.calls.length };
+  };
+  try {
+    expect(await attempt([closed, h.url])).toEqual({ outcome: 'open', tries: 2, logged: 1 });
+    expect(await attempt([closed])).toEqual({ outcome: expect.stringContaining('could not connect to 127.0.0.1:'), tries: 2, logged: 1 });
+    expect(await attempt([closed, h.url], 'linux')).toEqual({ outcome: expect.stringContaining('could not connect to 127.0.0.1:'), tries: 1, logged: 0 });
+    expect(await attempt([`http://127.0.0.1:${silent.port}`, h.url], 'win32', 100)).toEqual({ outcome: 'timed out opening the socket', tries: 1, logged: 0 });
+    expect(await attempt([`http://127.0.0.1:${refusing.port}`, h.url])).toEqual({ outcome: expect.stringContaining('refused the WebSocket upgrade'), tries: 1, logged: 0 });
+  } finally {
+    warned.mockRestore();
+    silent.stop(true);
+    await refusing.stop(true);
+  }
 });

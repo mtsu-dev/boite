@@ -9,6 +9,7 @@ import { newToken } from '../src/ids.ts';
 import { MemoryVault } from '../src/platform/secret-vault.ts';
 import { startServer } from '../src/server.ts';
 import type { RunningServer } from '../src/server.ts';
+import { UpgradeError } from '../src/ws-client.ts';
 
 export interface TestCore {
   core: Core;
@@ -86,6 +87,23 @@ export function scriptedClaude(harness: TestCore): void {
   }
 }
 
+/**
+ * Windows hands out its local ports in order, and when several processes reach the end of the range together
+ * it now and then refuses, at once, a connection to a server that listens. The same connection then passes,
+ * so a refused one is tried once more, and says so in the log. A server that is not there refuses both; a
+ * timeout or an answer that is no upgrade is never tried again.
+ */
+export async function openingTwice<T>(open: () => Promise<T>, platform: string = process.platform): Promise<T> {
+  try {
+    return await open();
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause : undefined;
+    if (platform !== 'win32' || !(cause instanceof UpgradeError) || cause.timedOut || !cause.message.startsWith('could not connect to 127.0.0.1:')) throw error;
+    console.warn(`[harness] second connection attempt: ${cause.message}`);
+    return open();
+  }
+}
+
 export async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'boite-core-'));
   process.env.BOITE_DATA_DIR = dataDir;
@@ -143,7 +161,7 @@ export async function startTestCore(options: TestCoreOptions = {}): Promise<Test
     token,
     dataDir,
     async connect(): Promise<CoreClient> {
-      const client = await connect(server.url, token);
+      const client = await openingTwice(() => connect(server.url, token));
       clients.push(client);
       return client;
     },
