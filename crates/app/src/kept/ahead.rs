@@ -37,11 +37,10 @@ const SOON: f64 = 3.0;
 const EVERY: f64 = 300.0;
 /// How long the line is free between two of them.
 const PAUSE: f64 = 1.0;
-/// How many times one may be cut on its way, which it can be too much for, until it is asked for again much later.
+/// How many times one may be cut on its way, which it can be too much for, until it is asked for again much later. What
+/// is cut has the line with it, so the others wait too.
 const TRIES: u8 = 2;
 const LATER: f64 = 3600.0;
-/// The machine does not give it, or it is not to be kept as it is.
-const REFUSED: u8 = u8::MAX;
 
 /// Where that stands for one machine.
 #[derive(Default)]
@@ -53,8 +52,12 @@ pub struct Ahead {
     step: Step,
     /// One came just now.
     rests: bool,
-    /// How many times those that did not come as they are now were tried, and when that is forgotten.
-    failed: BTreeMap<(ThreadId, i64), (u8, f64)>,
+    /// How many times those that were cut were tried, and when that is forgotten.
+    cut: BTreeMap<ThreadId, (u8, f64)>,
+    /// Those that the machine does not give, or that are not to be kept as they are.
+    refused: BTreeSet<(ThreadId, i64)>,
+    /// Nothing is asked for until then.
+    held: f64,
     /// When they were looked at last.
     now: f64,
     /// Something came since the index was written down.
@@ -78,8 +81,8 @@ pub enum Came {
     Index(BTreeMap<ThreadId, i64>),
     /// One as it was then, or whether the line was cut before it came.
     One(ThreadId, i64, Result<Box<Json<Snapshot>>, bool>),
-    /// Whether it was kept.
-    Kept(ThreadId, i64, bool),
+    /// Whether it was kept, or whether that is worth another try.
+    Kept(ThreadId, i64, Result<(), bool>),
     /// One that is on screen was kept as it was then.
     Opened(ThreadId, i64),
 }
@@ -122,8 +125,9 @@ impl Ahead {
         let is_new = |thread: &&Thread| {
             let is_kept = index.get(&thread.id) == Some(&thread.updated_at.0);
             let rests = !matches!(thread.status, ThreadStatus::Queued | ThreadStatus::Running);
-            let tries = self.failed.get(&(thread.id, thread.updated_at.0)).map_or(0, |(tries, _)| *tries);
-            !is_kept && rests && open != Some(thread.id) && tries < TRIES
+            let may = !self.refused.contains(&(thread.id, thread.updated_at.0))
+                && self.cut.get(&thread.id).is_none_or(|(tries, _)| *tries < TRIES);
+            !is_kept && rests && open != Some(thread.id) && may
         };
         let thread = last(store).into_iter().take(MOST).find(is_new)?;
         Some((thread.id, thread.updated_at.0))
@@ -154,26 +158,28 @@ async fn settle(home: PathBuf, stays: BTreeSet<ThreadId>, index: Index) {
     write(&home, &index).await;
 }
 
-/// Writes one down, without what is only so while the machine is there. Says whether that is done with.
-async fn keep(folder: &Path, thread: ThreadId, came: &Json<Snapshot>) -> bool {
+/// Writes one down, without what is only so while the machine is there. Says when it is not whether that is worth another
+/// try.
+async fn keep(folder: &Path, thread: ThreadId, came: &Json<Snapshot>) -> Result<(), bool> {
     let Some(mut snapshot) = Some(came).filter(|came| came.text().len() <= LARGEST).and_then(|came| came.read().ok())
     else {
-        return false;
+        return Err(false);
     };
     match talks::may_stay(&snapshot) {
         Some(true) => {}
         Some(false) => {
             // What was kept before a secret was asked for goes too.
             talks::forget(folder, thread);
-            return true;
+            return Ok(());
         }
         // The machine is newer than this phone, which has what a person opened without the part that it cannot read.
-        None => return false,
+        None => return Err(false),
     }
     let shown = &mut snapshot.shown;
     (shown.background, shown.background_history, shown.memory_events) = Default::default();
     shown.suggestion = None;
-    talks::write(&folder.join(FOLDER), &snapshot).await.is_ok()
+    // The disk may be full.
+    talks::write(&folder.join(FOLDER), &snapshot).await.map_err(|_| true)
 }
 
 impl Store {
@@ -196,7 +202,7 @@ impl Store {
         if std::mem::take(&mut self.ahead.rests) {
             self.ahead.due = Some(now + PAUSE);
         }
-        let due = *self.ahead.due.get_or_insert(now + SOON);
+        let due = self.ahead.due.get_or_insert(now + SOON).max(self.ahead.held);
         if now < due {
             return ctx.request_repaint_after_secs((due - now) as f32);
         }
@@ -209,7 +215,7 @@ impl Store {
                 let (folder, mut index) = (folder.to_owned(), self.ahead.index.clone().unwrap_or_default());
                 return link.later(move || async move {
                     let is_kept = keep(&folder, thread, &snapshot).await;
-                    if is_kept {
+                    if is_kept.is_ok() {
                         // The phone may end the application long before the last one of them.
                         index.insert(thread, at);
                         write(&folder, &index).await;
@@ -221,7 +227,7 @@ impl Store {
         let Some((thread, at)) = self.ahead.next(self) else {
             self.ahead.step = Step::None;
             self.ahead.due = Some(now + EVERY);
-            self.ahead.failed.retain(|_, (_, until)| *until > now);
+            self.ahead.cut.retain(|_, (_, until)| *until > now);
             let stays: BTreeSet<_> = last(self).into_iter().take(STAY).map(|thread| thread.id).collect();
             let has_new = std::mem::take(&mut self.ahead.has_new) || !std::mem::replace(&mut self.ahead.is_swept, true);
             // One that was deleted while this phone was away is said by nobody.
@@ -244,26 +250,38 @@ impl Store {
 
     pub fn came_ahead(&mut self, came: Came) {
         // One that was deleted as it was written down is not kept, nor one of the machine before.
-        let is_there = matches!(&came, Came::Kept(thread, ..) if self.thread(*thread).is_some());
+        let is_there =
+            matches!(&came, Came::Kept(thread, ..) | Came::Opened(thread, _) if self.thread(*thread).is_some());
         let ahead = &mut self.ahead;
         let (thread, at, is_cut) = match came {
             Came::Index(index) => return ahead.index = Some(index),
-            Came::Opened(thread, at) => return ahead.has(thread, at),
+            Came::Opened(thread, at) => {
+                return if is_there {
+                    ahead.has(thread, at)
+                };
+            }
             Came::One(thread, at, Ok(snapshot)) => return ahead.step = Step::Came(thread, at, snapshot),
-            Came::Kept(thread, at, true) => {
+            Came::Kept(thread, at, Ok(())) => {
                 (ahead.step, ahead.rests) = (Step::None, true);
                 if is_there {
                     ahead.has(thread, at);
+                } else {
+                    // The disk has it, and is looked at again.
+                    ahead.has_new = true;
                 }
-                ahead.failed.remove(&(thread, at));
+                ahead.cut.remove(&thread);
                 return;
             }
-            Came::One(thread, at, Err(is_cut)) => (thread, at, is_cut),
-            Came::Kept(thread, at, false) => (thread, at, false),
+            Came::One(thread, at, Err(is_cut)) | Came::Kept(thread, at, Err(is_cut)) => (thread, at, is_cut),
         };
         (ahead.step, ahead.rests) = (Step::None, true);
-        let (tries, until) = ahead.failed.entry((thread, at)).or_default();
-        (*tries, *until) = if is_cut { (*tries + 1, ahead.now + LATER) } else { (REFUSED, f64::INFINITY) };
+        if is_cut {
+            let (tries, until) = ahead.cut.entry(thread).or_default();
+            (*tries, *until) = (*tries + 1, ahead.now + LATER);
+            ahead.held = ahead.now + EVERY;
+        } else {
+            ahead.refused.insert((thread, at));
+        }
     }
 }
 
@@ -299,10 +317,11 @@ mod tests {
         assert_eq!(next(&store), None, "what is there already is not known yet");
         store.came_ahead(Came::Index(Index::from([(new, 2)])));
         assert_eq!(next(&store), Some((new, 3)), "it changed since");
-        store.came_ahead(Came::Kept(new, 3, true));
+        store.came_ahead(Came::Kept(new, 3, Ok(())));
         assert_eq!(next(&store), Some((old, 1)));
         store.came_ahead(Came::One(old, 1, Err(true)));
         assert_eq!(next(&store), Some((old, 1)), "the line was cut");
+        assert!(store.ahead.held >= EVERY, "and is left alone for a while");
         store.came_ahead(Came::One(old, 1, Err(false)));
         assert_eq!(next(&store), None, "it is not asked for again as it is");
         store.threads.get_mut(old).unwrap().updated_at = Time(7);
@@ -311,6 +330,12 @@ mod tests {
         assert_eq!(next(&store), None);
         store.ahead.lost(old);
         assert_eq!(next(&store), Some((old, 7)), "it was deleted, and came back");
+        store.came_ahead(Came::One(old, 7, Err(true)));
+        store.threads.get_mut(old).unwrap().updated_at = Time(9);
+        assert_eq!(next(&store), None, "it is too much for the line, whatever is new in it");
+        store.ahead.has_new = false;
+        store.came_ahead(Came::Kept(ThreadId::new(), 1, Ok(())));
+        assert!(store.ahead.has_new, "the file of one that is gone goes too");
     }
 
     /// The words of a machine that is newer than this phone, and a secret that is asked for.
@@ -330,7 +355,7 @@ mod tests {
         };
         let newer = came(json!({ "parts": 1 }));
         assert!(newer.read().is_ok(), "{:?}", newer.read().err());
-        assert!(!run.block_on(keep(&folder, one.id, &newer)));
+        assert_eq!(run.block_on(keep(&folder, one.id, &newer)), Err(false));
         assert!(opened.exists(), "nothing says that a secret was asked for there");
         std::fs::remove_dir_all(folder).unwrap();
     }
