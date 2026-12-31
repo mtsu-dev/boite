@@ -293,7 +293,9 @@ impl Heard {
                 let is_by = |goes: bool, text: Rangef, clip: Rangef, page: Rangef| {
                     let is_before = text.max <= clip.min && !is_end(clip.min, page.min);
                     let is_after = text.min >= clip.max && !is_end(clip.max, page.max);
-                    page.contains(clip.center()) && !(goes && (is_before || is_after))
+                    // A page that does not go this way leaves the clip as wide as what it is in.
+                    let at = if goes { clip } else { clip.intersection(text) };
+                    page.contains(at.center()) && !(goes && (is_before || is_after))
                 };
                 clip.is_positive()
                     && is_by(across, all.x_range(), clip.x_range(), page.seen.x_range())
@@ -474,6 +476,29 @@ mod tests {
         let _ = frame(asked);
         let (_, heard) = frame(Vec::new());
         assert!(heard.shows(far).is_some(), "it stays out of sight at {at}");
+    }
+
+    #[test]
+    fn a_text_out_of_sight_is_in_its_own_page_of_two_narrow_ones() {
+        let ctx = Context::default();
+        let two = || {
+            found(&ctx, |ui| {
+                for (name, left) in [("one", 0.0), ("other", 250.0)] {
+                    let place = Rect::from_min_size(pos2(left, 0.0), vec2(120.0, 400.0));
+                    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(place).id_salt(name));
+                    ScrollArea::vertical().auto_shrink(false).show(&mut inner, |ui| {
+                        for nth in 0..20 {
+                            let (_, line) = ui.allocate_space(vec2(110.0, 40.0));
+                            writes(ui, line.min.into(), &format!("{name} {nth}"));
+                        }
+                    });
+                }
+            })
+        };
+        let _ = two();
+        let (update, _) = two();
+        let lines = |name: &str| (0..20).map(|nth| format!("{name} {nth}")).collect::<Vec<_>>();
+        assert_eq!(read(&update), [lines("one"), lines("other")].concat());
     }
 
     #[test]
