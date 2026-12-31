@@ -114,6 +114,7 @@ pub fn page_from(
     ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("page"), |ui| {
         ui.shrink_clip_rect(place);
         stay::scroll(ui, id, |ui| {
+            let page = ui.scope_id();
             // What fills its place stands as near its edge as the title over it.
             let gutter = if phone::is_on(ui.ctx()) { phone::AIR } else { GUTTER };
             let width = wide.min(place.width() - 2.0 * if wide.is_finite() { gutter } else { PAD });
@@ -126,16 +127,17 @@ pub fn page_from(
                 let ctx = ui.ctx().clone();
                 lit::page(&ctx, own, || inside(&mut Form::new(ui, view, (written, orders), true)));
                 ui.add_space(GUTTER);
-                follow(ui);
+                follow(ui, page, place.height());
             });
         });
     });
 }
 
-/// Tab can lead to what is out of sight, and the keyboard of a phone can cover it: the page goes there, once.
-fn follow(ui: &Ui) {
-    let (held, last) = (stay::held(ui), Id::unique(("followed", ui.layer_id())));
-    let now = held.map(|held| (held.0, ui.clip_rect().height()));
+/// Tab can lead to what is out of sight, and the keyboard of a phone can cover it: the page goes there, once. Another
+/// page may stand beside this one.
+fn follow(ui: &Ui, page: Id, tall: f32) {
+    let (held, last) = (stay::held(ui), Id::unique(("followed", page)));
+    let now = held.map(|held| (held.0, tall));
     let before = ui.data_mut(|data| mem::replace(data.get_temp_mut_or_default::<Option<(Id, f32)>>(last), now));
     if let (Some((_, rect)), Some((focused, tall))) = (held, now)
         && before.is_none_or(|before| before.0 != focused || before.1 > tall)
@@ -507,5 +509,53 @@ impl<'a> Form<'a> {
     pub fn wait(&mut self) {
         let rect = self.room(LINE);
         spinner(self.ui, rect.center(), 6.0, self.view.set.theme.accent_text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, Event, MouseWheelSource, MouseWheelUnit, RawInput, ScrollArea, TouchPhase};
+
+    #[test]
+    fn a_page_beside_another_stays_where_a_person_scrolls_it() {
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0));
+        let mut at = 0.0;
+        for nth in 0..60 {
+            let mut events = vec![Event::PointerMoved(pos2(50.0, 50.0))];
+            if nth == 10 {
+                events.push(Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, -150.0),
+                    phase: TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: MouseWheelSource::Wheel,
+                });
+            }
+            let time = Some(f64::from(nth) / 60.0);
+            let output =
+                ctx.run_ui(RawInput { screen_rect: Some(screen), time, events, ..RawInput::default() }, |ui| {
+                    for (side, left) in [0.0, 200.0].into_iter().enumerate() {
+                        let place = Rect::from_min_size(pos2(left, 0.0), vec2(200.0, 100.0));
+                        ui.scope_builder(UiBuilder::new().max_rect(place).id_salt(side), |ui| {
+                            let shown = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                                let own = ui.scope_id();
+                                let first = ui.button("First");
+                                if side == 0 && nth == 2 {
+                                    first.request_focus();
+                                }
+                                ui.allocate_space(vec2(100.0, 600.0));
+                                follow(ui, own, 100.0);
+                            });
+                            if side == 0 {
+                                at = shown.state.clamped_offset().y;
+                            }
+                        });
+                    }
+                });
+            output.drop_without_applying_deltas();
+        }
+        assert!(at > 100.0, "it went back to {at}");
     }
 }

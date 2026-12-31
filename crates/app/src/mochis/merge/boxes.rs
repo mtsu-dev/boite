@@ -201,7 +201,16 @@ impl Merging {
         form.note(words.say(TO_READ), form.view.set.theme.muted);
         for (one, count) in all {
             let what = plan::counted(words, u64::from(count), UNREAD);
-            let what = words.either(format!("{}: {what}", one.name), format!("{}\u{a0}: {what}", one.name));
+            // A phone has no room for both in one line.
+            let what = if form.wide() < NARROW_ROW {
+                let name = Theme::text(Face::Text, TEXT_META, form.view.set.theme.foreground);
+                let place = form.more(20.0);
+                let name = form.view.set.line(&one.name, name, place.width());
+                form.read(place.min, name, form.view.set.theme.foreground);
+                what
+            } else {
+                words.either(format!("{}: {what}", one.name), format!("{}\u{a0}: {what}", one.name))
+            };
             form.part(one.agent_id, is_free, |form| {
                 let rect = form.more(CONTROL);
                 let look = (Some(icon::ARROW_RIGHT), &*what);

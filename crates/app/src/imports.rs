@@ -116,7 +116,11 @@ impl Imports {
             let lines = self.found.as_ref().and_then(|found| found.as_ref().ok()).map_or(1, |all| all.len().max(1));
             let left = TALL.min(room.y) - ui.min_rect().height() - 54.0;
             let left = left.max(LINE * 3.0);
-            let list = ui.allocate_response(vec2(width, (lines as f32 * LINE).min(left)), Sense::hover()).rect;
+            // What went wrong can take more than a line.
+            let why = self.found.as_ref().and_then(|found| found.as_ref().err());
+            let why = why.map(|why| set.text(why, Theme::text(Face::Text, TEXT_META, theme.muted), width).size().y);
+            let tall = (lines as f32 * LINE).min(left).max(why.unwrap_or_default());
+            let list = ui.allocate_response(vec2(width, tall), Sense::hover()).rect;
             ui.scope_builder(UiBuilder::new().max_rect(list), |ui| self.list(ui, view, orders));
             if let Some(problem) = &self.problem {
                 let text = set.text(problem, Theme::text(Face::Text, TEXT_META, theme.danger), width);
@@ -246,6 +250,6 @@ fn say(ui: &mut Ui, galley: std::sync::Arc<egui::Galley>, text: &str) {
 /// What stands where the lines would.
 fn alone(ui: &mut Ui, set: &Setter, text: &str) {
     let galley = set.text(text, Theme::text(Face::Text, TEXT_META, set.theme.muted), ui.available_width());
-    ui.add_space((LINE - galley.size().y) / 2.0);
+    ui.add_space(((LINE - galley.size().y) / 2.0).max(0.0));
     ui.vertical_centered(|ui| say(ui, galley, text));
 }
