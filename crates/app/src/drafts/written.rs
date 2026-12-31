@@ -537,7 +537,7 @@ impl Written {
             format!("{prompt}\n{since}")
         };
         self.points.before(points, &self.text);
-        self.due = Some(0.0);
+        (self.due, self.returns) = (Some(0.0), false);
         self.dates();
     }
 

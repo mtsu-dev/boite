@@ -854,7 +854,7 @@ fn what_the_core_has_is_written_again_when_the_window_goes_before_the_disk_has_i
 #[test]
 fn a_box_that_begins_again_takes_the_place_of_the_one_before() {
     let shown = Shown::draft_of(Some(ProjectId::new()));
-    let anew = |text| {
+    let anew = |text: &str| {
         let mut drafts = Drafts::default();
         let key = drafts.missing(shown).unwrap();
         drafts.knew(vec![record(&key, 5, "Sent since")]);
@@ -926,10 +926,48 @@ fn what_a_slow_disk_had_is_asked_for_after_the_core_said_what_it_has() {
     assert_eq!(asks.iter().map(|key| &key.id).collect::<Vec<_>>(), [&lost_key.id]);
     assert_eq!([lost, named].map(|shown| drafts.of(shown).text.clone()), ["Half a sentence", "Newer"]);
     drafts.hear(Record { revision: 0, value: None, ..had });
-    assert_eq!((&*drafts.of(lost).text, drafts.of(lost).due), ("Half a sentence", Some(0.0)));
+    let written = drafts.of(lost);
+    assert_eq!((&*written.text, written.due), ("Half a sentence", Some(0.0)));
     // What it only read goes with the machine that lets go of this device.
     let mut drafts = Drafts::default();
     drafts.knew(vec![record(&named_key, 2, "Older")]);
     drafts.knows_no_more();
     assert!(drafts.of(named).is_empty());
+}
+
+/// The core came back from a copy of a moment before: it counts up from there, and the box here has what was lost.
+#[test]
+fn what_a_core_lost_of_a_box_stays_with_what_was_written_there_since() {
+    let shown = thread();
+    let after = |revision, text, at| {
+        let mut drafts = Drafts::default();
+        drafts.again();
+        let key = drafts.missing(shown).unwrap();
+        let now = Time::now().0;
+        drafts.hear(Record { updated_at: Time(now), ..record(&key, 5, "One two") });
+        drafts.again();
+        drafts.hear(Record { updated_at: Time(now + at), ..record(&key, revision, text) });
+        let written = drafts.of(shown);
+        assert!(written.due.is_some(), "the core is given it");
+        written.text.clone()
+    };
+    let both = after(4, "One three", 9);
+    assert!(both.contains("two") && both.contains("three"), "{both}");
+    assert!(after(3, "One", -9).contains("two"));
+}
+
+/// The box goes to a core that has nothing of it as the person sends what is in it, and the conversation is no more.
+#[test]
+fn a_prompt_for_a_conversation_that_was_erased_meanwhile_comes_back() {
+    let shown = thread();
+    let mut drafts = Drafts::default();
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 5, "Look"));
+    drafts.again();
+    drafts.hear(Record { revision: 0, value: None, ..record(&key, 0, "") });
+    let sent = drafts.due(9.0).0.remove(0);
+    drafts.of(shown).send(item("Do it".into(), Vec::new()), false);
+    let refused = Problem { data: Some(json!({ "reason": "thread-deleted" })), ..refusal("deleted") };
+    assert!(drafts.kept(sent.0, Err(refused)).is_some(), "the person is told");
+    assert!(drafts.of(shown).text.contains("Do it"), "{}", drafts.of(shown).text);
 }

@@ -40,8 +40,8 @@ use std::{
 };
 use written::Sent;
 
-/// How long the core knows of a draft that was sent or deleted, in milliseconds.
-const STAYS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// How long the core knows of a draft that was sent or deleted, in milliseconds, but for a day: its clock is another one.
+const STAYS: i64 = 29 * 24 * 60 * 60 * 1000;
 
 /// A conversation that is not sent yet, besides the first one of each project. It is the same one wherever it begins,
 /// which another device may change.
@@ -457,17 +457,16 @@ impl Drafts {
         if let Some(shown) = self.place(&record) {
             let link = self.links;
             let written = self.of(shown);
-            written.told = link;
+            let is_first = std::mem::replace(&mut written.told, link) != link;
             written.recalled = false;
-            let is_over = written.base.as_ref().and_then(|base| {
-                if record.revision > 0 {
-                    // It let go of that box, and there is another one since.
-                    let is_later = record.revision <= base.revision && record.updated_at > base.updated_at;
-                    return is_later.then_some(true);
-                }
+            let is_over = written.base.as_ref().filter(|base| base.revision > 0).and_then(|base| {
+                // It let go of that box, or lost what came last, and there may be another one since. What it says late of
+                // a box is older too, but not the first it says of it.
+                let is_later = record.revision <= base.revision && record.updated_at > base.updated_at;
+                let is_lost = record.revision < base.revision && (is_first || record.revision == 0);
                 // That of a conversation is let go of with it, which the core says as it is given the box again.
                 let is_old = Time::now().0 - base.updated_at.0 >= STAYS;
-                (base.revision > 0).then_some(is_old && record.key.section == Section::Drafts)
+                (is_later || is_lost).then_some(is_old && record.key.section == Section::Drafts)
             });
             if let Some(is_over) = is_over {
                 if is_over && written.is_all_heard() {
@@ -578,7 +577,8 @@ impl Drafts {
             Err(_) if !is_last => {}
             Err(Problem { message, data, .. }) => {
                 written.is_gone = data.is_some_and(|data| data["reason"] == "thread-deleted");
-                if written.is_gone && written.returns {
+                let is_alone = written.leaving.is_empty() && written.early.is_empty() && !written.is_reading();
+                if written.is_gone && written.returns && is_alone && !written.has_bytes() && !written.has_flight() {
                     // The conversation was erased while this window was away.
                     *written = Written { asked: true, told: link, ..Written::default() };
                     return None;

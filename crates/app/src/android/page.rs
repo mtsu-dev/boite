@@ -14,7 +14,10 @@ use std::{
     path::PathBuf,
     sync::{
         Condvar, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{
+            AtomicBool,
+            Ordering::{Relaxed, SeqCst},
+        },
     },
     time::Duration,
 };
@@ -310,11 +313,11 @@ pub fn is_dark(dark: bool) {
 /// Hears that the window is put away, and comes back once it wrote down what is in it: the system may end it then
 /// without a word, and has it draw nothing more.
 pub fn hides() {
-    HIDDEN.store(true, Relaxed);
+    HIDDEN.store(true, SeqCst);
     let Some(ctx) = CTX.get() else { return };
     let Ok(mut due) = LEFT.0.lock() else { return };
     // The person left in the instant they came back: there is no frame to wait for, and nothing new to write down.
-    if keys::is_heard() && !DREW.load(Relaxed) {
+    if keys::is_heard() && !DREW.load(SeqCst) {
         return;
     }
     *due = true;
@@ -399,8 +402,10 @@ pub fn hears(input: &mut RawInput, own: &str) {
     pastes(input);
     // Before the keys are taken: who leaves looks for them first.
     let says = |event: &Event| !matches!(event, Event::WindowFocused(_));
-    if !HIDDEN.load(Relaxed) || !keys::is_heard() || input.events.iter().any(says) {
-        DREW.store(true, Relaxed);
+    // It is said first, for who leaves in between.
+    let drew = DREW.swap(true, SeqCst);
+    if HIDDEN.load(SeqCst) && keys::is_heard() && !input.events.iter().any(says) {
+        DREW.store(drew, SeqCst);
     }
     keys::gives(ctx, input, own, super::pasting::given());
 }
