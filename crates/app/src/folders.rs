@@ -186,7 +186,7 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
         let shown = page.show(ui, |ui| {
             ui.spacing_mut().scroll.fade.strength = shade;
             let inner = inside(ui);
-            follow(ui, id.with("written"), (is_new, leaves), tall);
+            follow(ui, id.with("written"), (is_new, leaves), (tall, margin));
             inner
         });
         shown.inner
@@ -202,7 +202,7 @@ type Followed = (Id, f32, f64);
 /// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
 /// phone takes half of it. A button that has it from the start stays where it is: the dialog opens on its title.
 /// `leaves` is whether a reader of the window goes elsewhere in it.
-fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), tall: f32) {
+fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32, Margin)) {
     if is_new {
         ui.data_mut(|data| data.remove::<Followed>(id));
     }
@@ -217,7 +217,9 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), tall: f32) {
     }
     // A long text goes on past its box: what is written there is at the caret.
     let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect.expand(8.0)));
-    let place = caret.unwrap_or(drawn.rect);
+    // Past the end of the page there is nothing to go to, and each frame would go further.
+    let all = ui.min_rect() + margin;
+    let place = caret.unwrap_or(drawn.rect).intersect(all);
     let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
@@ -226,8 +228,8 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), tall: f32) {
         since
     });
     // A page in the dialog moves it meanwhile, and a hand goes before both.
-    if time - since < BROUGHT && !is_held && !ui.clip_rect().contains_rect(place) {
-        ui.scroll_to_rect(place.expand(8.0), None);
+    if time - since < BROUGHT && !is_held && !ui.clip_rect().expand(0.5).contains_rect(place) {
+        ui.scroll_to_rect(place.expand(8.0).intersect(all), None);
     }
 }
 
