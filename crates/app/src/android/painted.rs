@@ -605,14 +605,12 @@ mod tests {
                         })
                         .inner
                     });
-                    let (field, clip) = (page.inner, page.inner_rect);
+                    let field = page.inner;
+                    let mut beside = ui.new_child(egui::UiBuilder::new());
+                    beside.shrink_clip_rect(page.inner_rect);
                     for nth in 0..3 {
                         let at = field.min + vec2(-22.0, 15.0 * nth as f32);
-                        writes(
-                            &ui.new_child(egui::UiBuilder::new().max_rect(clip)),
-                            at.into(),
-                            &format!("{}", nth + 1),
-                        );
+                        writes(&beside, at.into(), &format!("{}", nth + 1));
                     }
                 })
             };
