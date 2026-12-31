@@ -20,6 +20,7 @@ mod graph;
 mod incidents;
 mod layout;
 mod letters;
+mod lost;
 mod offered;
 mod page;
 mod site;

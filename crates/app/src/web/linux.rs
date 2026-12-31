@@ -292,7 +292,6 @@ fn hear(said: Heard, is_ours: bool, told: &Mutex<Told>, tell: &impl Fn(Event)) {
             Some(Event::Holds(_)) | None => return,
             Some(event) => event,
         },
-        Said::Broke if is_ours => Event::Said("\"failed\"".into()),
         Said::Broke => Event::Broke,
         said => {
             let mut told = told.lock();

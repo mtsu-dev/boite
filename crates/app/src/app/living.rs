@@ -68,6 +68,13 @@ impl App {
 
     /// Hears what is around such a page, or what the system says of it.
     pub(super) fn lives(&mut self, ctx: &Context, page: &str, event: &Event) -> Option<()> {
+        let failed = Event::Said(web::FAILED.into());
+        let event = match event {
+            Event::Broke => &failed,
+            // The page of the agent is all there is in it. A canvas has several, and goes on without one.
+            Event::Unframed if !page.starts_with(web::DESIGNS) => &failed,
+            event => event,
+        };
         let _ = self.webs.hear(page, event, &mut Site::default());
         if page.starts_with(web::APPS) {
             match event {

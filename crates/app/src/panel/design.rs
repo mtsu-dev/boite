@@ -6,13 +6,13 @@
 
 mod words;
 
-use super::{Asks, Pane, Surface, Wish};
+use super::{Asks, Pane, Surface, Wish, lost};
 use crate::{
     app::{Canvas, Order, View},
     sheet::Setter,
-    shown::{NOT_HAD, live},
+    shown::live,
     texts::Text,
-    theme::{Face, INTER, TEXT_META, Theme},
+    theme::INTER,
     web::{self, Deed, Opening, Profile, Source},
     words::Words,
 };
@@ -25,7 +25,7 @@ use api::{
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use client::Told;
-use egui::{Id, Rect, Sense, Ui, WidgetInfo, vec2};
+use egui::{Id, Rect, Ui};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{net::IpAddr, sync::Arc};
@@ -139,7 +139,7 @@ fn answered(id: u64, answer: Result<String, String>) -> String {
 }
 
 /// Has the core answer the page. What it says is written for the page away from the window.
-fn send<M>(id: u64, params: Value, asks: &Asks) -> Result<(), String>
+fn send<M>(page: &str, id: u64, params: Value, asks: &Asks) -> Result<(), String>
 where
     M: Method<Params: DeserializeOwned + Send + 'static, Answer: Serialize>,
 {
@@ -147,17 +147,23 @@ where
     let read = move |answer: Result<M::Answer, String>| {
         answered(id, answer.and_then(|answer| serde_json::to_string(&answer).map_err(|error| error.to_string())))
     };
-    asks.read::<Design, M, _>(params, read, |pane, script, _| pane.tells.push(script));
+    let page = page.to_string();
+    // The next page counts what it asks from the start: what this one asked is none of it.
+    asks.read::<Design, M, _>(params, read, move |pane, script, _| {
+        if pane.page == page {
+            pane.tells.push(script);
+        }
+    });
     Ok(())
 }
 
 /// Asks the core for what the page wants, if that is one of these.
-fn answer(Ask { id, method, mut params }: Ask, asks: &Asks) -> Result<(), String> {
+fn answer(page: &str, Ask { id, method, mut params }: Ask, asks: &Asks) -> Result<(), String> {
     params["threadId"] = json!(asks.thread);
     macro_rules! known {
         ($($known:ident),*) => {
             match &*method {
-                $(<$known as Method>::NAME => send::<$known>(id, params, asks),)*
+                $(<$known as Method>::NAME => send::<$known>(page, id, params, asks),)*
                 _ => Err(method),
             }
         };
@@ -166,10 +172,16 @@ fn answer(Ask { id, method, mut params }: Ask, asks: &Asks) -> Result<(), String
 }
 
 impl Design {
+    /// Makes the page anew, on the design that was in view.
+    fn begin(&mut self, core: String) {
+        *self = Self { slug: self.slug.take(), frame: self.frame.take(), core, ..Self::default() };
+        self.html = Some(page(&self.core, &self.key).into());
+    }
+
     fn hear(&mut self, said: Said, asks: &Asks) {
         if let Some(ask) = said.ask.filter(|ask| ask.params.is_object()) {
             let id = ask.id;
-            if let Err(why) = answer(ask, asks) {
+            if let Err(why) = answer(&self.page, ask, asks) {
                 self.tells.push(answered(id, Err(why)));
             }
         }
@@ -216,9 +228,7 @@ impl Pane for Design {
             let core = format!("http://{}:{}", host.map_or("127.0.0.1".into(), |host| host.to_string()), end.port);
             if self.core != core {
                 // Another core has the files elsewhere: the page is made again for that one.
-                *self = Self { slug: self.slug.take(), ..Self::default() };
-                self.html = Some(page(&core, &self.key).into());
-                self.core = core;
+                self.begin(core);
             }
         }
     }
@@ -251,11 +261,12 @@ impl Pane for Design {
     fn said(&mut self, said: &str, asks: &Asks) {
         match serde_json::from_str::<Said>(said) {
             Ok(said) if said.key == self.key => {
-                self.opened = true;
+                // It is where it was told to open.
+                (self.opened, self.frame) = (true, None);
                 self.hear(said, asks);
             }
             // The system says so of a page that it could not open.
-            Err(_) if said == "\"failed\"" => self.failed = true,
+            Err(_) if said == web::FAILED => (self.failed, self.opened) = (true, false),
             _ => {}
         }
     }
@@ -277,12 +288,11 @@ impl Pane for Design {
         if web::draws() && !self.failed {
             return self.html.clone().into_iter().for_each(|html| self.draw(ui, set, html, room, orders));
         }
-        let said = set.words.say(if web::draws() { NOT_HAD } else { web::MISSING });
-        let text = set.text(said, Theme::text(Face::Text, TEXT_META, set.theme.muted), room.width() - 32.0);
-        let place = Rect::from_min_size(room.min + vec2(16.0, 12.0), text.size());
-        let held = ui.interact(place, Id::unique("no design"), Sense::hover());
-        held.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, said));
-        ui.painter().galley(place.min, text, set.theme.muted);
+        if lost::show(ui, set, room) {
+            let core = std::mem::take(&mut self.core);
+            self.begin(core);
+            ui.ctx().request_repaint();
+        }
     }
 }
 

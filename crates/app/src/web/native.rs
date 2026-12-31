@@ -69,7 +69,13 @@ impl Ground {
     ) -> Option<View> {
         let what = Opening { source: Source::Address(BLANK.into()), profile: Profile::Named(name.into()) };
         let says = tell.clone();
-        let began = View::open(window, self, &what, |_| {}).and_then(|view| {
+        let ends = tell.clone();
+        let hears = move |event| {
+            if event == Event::Broke {
+                ends(Event::Erased(Some("what the system erases it with ended".into())));
+            }
+        };
+        let began = View::open(window, self, &what, hears).and_then(|view| {
             empties(&view.view, move |problem| says(Event::Erased(problem))).map_err(|error| error.to_string())?;
             Ok(view)
         });
@@ -225,6 +231,11 @@ impl View {
                     says(event);
                 }
             });
+        #[cfg(target_os = "macos")]
+        let builder = {
+            let breaks = tell.clone();
+            builder.with_on_web_content_process_terminate_handler(move || breaks(Event::Broke))
+        };
         let builder = kept(builder, &what.profile);
         let builder = match &what.source {
             Source::Address(url) if allows(url) => builder.with_url(url),
@@ -298,11 +309,20 @@ impl View {
     }
 }
 
-/// Has the system say when a page takes the keyboard and when it leaves it: a frame in it takes it unsaid.
+/// Has the system say when a page takes the keyboard and when it leaves it, as a frame in it takes it unsaid, and when
+/// what a page runs in is gone.
 #[cfg(windows)]
-#[expect(unsafe_code, reason = "the system tells of the keyboard only behind its C interface")]
+#[expect(unsafe_code, reason = "the system tells of these only behind its C interface")]
 fn heeds(view: &WebView, tell: &(impl Fn(Event) + Clone + 'static)) {
-    use webview2_com::FocusChangedEventHandler;
+    use webview2_com::{
+        FocusChangedEventHandler,
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        },
+        ProcessFailedEventHandler,
+    };
     let says = |holds| {
         let tell = tell.clone();
         FocusChangedEventHandler::create(Box::new(move |_, _| {
@@ -310,11 +330,28 @@ fn heeds(view: &WebView, tell: &(impl Fn(Event) + Clone + 'static)) {
             Ok(())
         }))
     };
+    let breaks = tell.clone();
+    let ends = ProcessFailedEventHandler::create(Box::new(move |_, given| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+        if let Some(given) = given {
+            // SAFETY: it is there for as long as this call, and writes one number.
+            unsafe { given.ProcessFailedKind(&raw mut kind) }?;
+        }
+        match kind {
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+            | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => breaks(Event::Broke),
+            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED => breaks(Event::Unframed),
+            // What draws or loads for it can end too: the system starts that again by itself.
+            _ => {}
+        }
+        Ok(())
+    }));
     let (controller, mut token) = (view.controller(), 0);
-    // SAFETY: this is the thread that made the page, which holds both for as long as it is there.
+    // SAFETY: this is the thread that made the page, which holds them for as long as it is there.
     unsafe {
         let _ = controller.add_GotFocus(&says(true), &raw mut token);
         let _ = controller.add_LostFocus(&says(false), &raw mut token);
+        let _ = view.webview().add_ProcessFailed(&ends, &raw mut token);
     }
 }
 

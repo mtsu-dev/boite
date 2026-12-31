@@ -36,6 +36,17 @@ impl App {
         self.webs.lists(ctx, &Setter { ctx, theme: &Theme::of(ctx), words: self.words });
         let news = Arc::new(self.link.newsman());
         self.webs.tend(ctx, native, &layout.sites, move |page, event| news(News::Web(page, event)));
+        // One that closed or went out of sight just now may have had it.
+        #[cfg(windows)]
+        if crate::desk::focus::keep(native) {
+            let what = ("window", "shell.window.keyboard");
+            crate::desk::diary::note(
+                &self.folder,
+                what,
+                "no window had the keyboard: this one has it again",
+                serde_json::json!({}),
+            );
+        }
     }
 
     /// Has an address that an agent shows open in a page of its own, where there are such pages.

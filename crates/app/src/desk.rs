@@ -16,6 +16,8 @@ pub mod failure;
 pub mod far;
 #[cfg(not(afar))]
 pub mod finder;
+#[cfg(windows)]
+pub mod focus;
 pub mod hold;
 #[cfg(not(afar))]
 mod http;

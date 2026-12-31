@@ -49,6 +49,8 @@ pub const OURS: &str = "view/";
 pub const APPS: &str = "view/app/";
 /// The same for the canvas of designs. What a person writes there is in the page alone.
 pub const DESIGNS: &str = "view/app/design/";
+/// What a page of ours says when it did not open, or when what it ran in is gone.
+pub const FAILED: &str = "\"failed\"";
 /// The most that a page of ours says at once: a file of 25 MB that the canvas brings in.
 const MOST: usize = 36 << 20;
 
@@ -102,7 +104,9 @@ pub enum Event {
     Changed,
     /// It drew, after it was hidden.
     Drawn,
-    /// What it ran in is gone.
+    /// What a frame in it ran in is gone.
+    Unframed,
+    /// What it ran in itself is gone.
     Broke,
     /// The same, for a reason that the next one will not have: it is made again by itself.
     Again,
