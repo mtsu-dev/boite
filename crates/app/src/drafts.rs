@@ -268,6 +268,7 @@ impl Drafts {
     }
 
     pub fn forget(&mut self, shown: Shown) {
+        key(shown).into_iter().for_each(|key| self.drops_held(&key));
         self.boxes.remove(&shown);
         self.aside.forget(shown);
     }
@@ -369,8 +370,8 @@ impl Drafts {
     /// too long to answer for.
     pub fn due(&mut self, now: f64) -> (Vec<(Letter, PutParams)>, Option<f64>) {
         let mut puts = Vec::new();
-        if self.recalls() && now != f64::MAX {
-            return (puts, None);
+        if let Some(left) = self.waits_until(now) {
+            return (puts, Some(left));
         }
         for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| written.can_leave()) {
             if written.due.is_some_and(|due| due <= now) && written.sent.is_none() {
@@ -454,6 +455,7 @@ impl Drafts {
 
     /// The conversation of this box was erased for good. What the core never heard of stays.
     pub fn erased(&mut self, shown: Shown) {
+        key(shown).into_iter().for_each(|key| self.drops_held(&key));
         if self.boxes.get(&shown).is_some_and(Written::is_all_heard) {
             self.forget(shown);
         }
@@ -540,6 +542,9 @@ impl Drafts {
     pub fn kept(&mut self, (shown, number): Letter, answer: Result<PutAnswer, Problem>) -> Option<String> {
         // Another device may have had it begin elsewhere meanwhile.
         let shown = self.moved(shown).unwrap_or(shown);
+        if let Ok(answer) = &answer {
+            self.drops_held(&answer.record.key);
+        }
         let link = self.links;
         let written = self.of(shown);
         // Another one may have gone since, for this one was asked of a core that was not there yet.

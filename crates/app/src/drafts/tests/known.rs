@@ -236,6 +236,48 @@ fn a_slow_disk_takes_nothing_from_what_the_core_has() {
     assert!(sent.text.contains("Half a sentence") && sent.text.contains("Mine"), "{}", sent.text);
 }
 
+/// A disk that never answers, or does once the window went on without it.
+#[test]
+fn a_disk_that_takes_too_long_holds_nothing_for_ever() {
+    let (shown, mut drafts) = (thread(), slow());
+    let key = drafts.missing(shown).unwrap();
+    drafts.hear(record(&key, 3, "Half"));
+    writes(&mut drafts, shown, "Mine", 0.0);
+    let (puts, next) = drafts.due(1.0);
+    assert!(puts.is_empty() && next.is_some(), "the window looks again by itself");
+    let (puts, _) = drafts.due(1.0 + next.unwrap());
+    let text = &puts[0].1.value.as_ref().unwrap().input.text;
+    assert!(text.contains("Half") && text.contains("Mine"), "{text}");
+    let had = drafts.of(shown).text.clone();
+    drafts.knew(vec![record(&key, 2, "Older")]);
+    assert_eq!(drafts.of(shown).text, had);
+}
+
+/// It went as the window was put away, and the person erased it as the window came back, all before the disk was read.
+#[test]
+fn what_the_core_took_is_later_than_what_it_said_before() {
+    let (shown, mut drafts) = (thread(), slow());
+    let key = drafts.missing(shown).unwrap();
+    let none = Record { value: None, ..record(&key, 0, "") };
+    drafts.hear(none);
+    writes(&mut drafts, shown, "Mine", 0.0);
+    let went = drafts.due(f64::MAX).0.remove(0).0;
+    drafts.kept(went, Ok(PutAnswer { accepted: true, record: record(&key, 1, "Mine") }));
+    writes(&mut drafts, shown, "", 1.0);
+    drafts.knew(Vec::new());
+    let put = drafts.due(9.0).0.remove(0).1;
+    assert_eq!(
+        (put.expected_revision, put.value.map(|value| value.input.text).unwrap_or_default()),
+        (1, String::new())
+    );
+    // One that is erased for good meanwhile does not come back with what was said before.
+    let mut drafts = slow();
+    drafts.hear(record(&key, 3, "Half"));
+    drafts.erased(shown);
+    drafts.knew(Vec::new());
+    assert!(drafts.of(shown).is_empty());
+}
+
 /// The core counted up to the same number since, or went away once more before the disk was read.
 #[test]
 fn what_a_core_lost_is_known_by_its_date_and_on_a_later_connection() {

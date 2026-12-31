@@ -20,6 +20,9 @@ pub const KNOWN: &str = "boxes.json";
 /// How long after a change they are written down, in seconds. Until then the box shows as it was, and nothing is lost.
 const SOON: f64 = 2.0;
 
+/// How long the disk may take before the window goes on without it, in seconds.
+const LONGEST: f64 = 5.0;
+
 /// What was written down last, and when the next is.
 #[derive(Default)]
 pub(super) struct Mark {
@@ -28,8 +31,10 @@ pub(super) struct Mark {
     due: Option<f64>,
     /// The core said all that it has, since it is there.
     pub is_whole: bool,
-    /// What it said while the disk was being read.
+    /// What it said while the disk was being read, and until when that is waited for.
     pub heard: Vec<Record>,
+    pub until: Option<f64>,
+    is_late: bool,
     pub last: Arc<Last>,
 }
 
@@ -142,11 +147,39 @@ impl Drafts {
 
     /// Holds what the core says for as long as the disk is being read: what that has is older, and goes first.
     pub(super) fn waits_for_disk(&mut self, record: Record) -> Option<Record> {
-        if !self.recalls() {
+        if !self.is_held() {
             return Some(record);
         }
         self.known_here.heard.push(record);
         None
+    }
+
+    fn is_held(&self) -> bool {
+        self.recalls() && !self.known_here.is_late
+    }
+
+    /// In how many seconds the core is given anything, while that waits for the disk. One that takes too long gives what it
+    /// had after what the core said, which is then the last word.
+    pub(super) fn waits_until(&mut self, now: f64) -> Option<f64> {
+        if !self.is_held() || now == f64::MAX {
+            return None;
+        }
+        let left = *self.known_here.until.get_or_insert(now + LONGEST) - now;
+        if left > 0.0 {
+            return Some(left);
+        }
+        self.known_here.is_late = true;
+        self.hears_held();
+        None
+    }
+
+    fn hears_held(&mut self) {
+        std::mem::take(&mut self.known_here.heard).into_iter().for_each(|record| self.hear(record));
+    }
+
+    /// What was held of this box is over: the core said something else of it since.
+    pub(super) fn drops_held(&mut self, key: &Key) {
+        self.known_here.heard.retain(|record| record.key != *key);
     }
 
     /// Puts there what the core had the last time, as if this window had heard it, and then what it said since. Gives those
@@ -157,7 +190,7 @@ impl Drafts {
             let Some(shown) = self.place(&record) else { continue };
             let link = self.links;
             let written = self.of(shown);
-            // It went as the window did, and the core answered what it has. What somebody wrote there since is not to bring
+            // It went as the window did, or the disk took too long, and the core said what it has. What somebody wrote there since is not to bring
             // back one that was sent long ago.
             let is_over = record.key.section == Section::Drafts && is_old(&record) && !written.is_all_heard();
             if is_over || link > 0 && written.told == link {
@@ -169,7 +202,7 @@ impl Drafts {
                 written.due.get_or_insert(0.0);
             }
         }
-        std::mem::take(&mut self.known_here.heard).into_iter().for_each(|record| self.hear(record));
+        self.hears_held();
         if self.known_here.is_whole { self.is_whole() } else { Vec::new() }
     }
 
@@ -177,7 +210,7 @@ impl Drafts {
     /// draft some time after that was sent or deleted.
     pub fn is_whole(&mut self) -> Vec<Key> {
         self.known_here.is_whole = true;
-        if self.recalls() {
+        if self.is_held() {
             return Vec::new();
         }
         let link = self.links;
