@@ -82,6 +82,8 @@ public final class Main extends NativeActivity {
     /** Whether some of it was lost with the one before, and how many files were too many from the start. */
     private boolean cut;
     private int rest;
+    /** Whether the person had said no to notifications as they were asked again. */
+    private boolean refusedBefore;
     /** Whether the first picture of the window is there. */
     private volatile boolean drawn;
 
@@ -335,7 +337,9 @@ public final class Main extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int asked, String[] names, int[] said) {
         if (asked == NOTICES) {
-            allowed(may() ? 1 : said.length == 0 ? -1 : 0);
+            // Android gives the same answer for somebody who left without a word, and nothing else changes then.
+            boolean refused = refusedBefore != refuses();
+            allowed(may() ? 1 : said.length == 0 || !refused ? -1 : 0);
         } else {
             super.onRequestPermissionsResult(asked, names, said);
         }
@@ -452,11 +456,17 @@ public final class Main extends NativeActivity {
         return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Whether the person said no once, and may still be asked. */
+    private boolean refuses() {
+        return shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS);
+    }
+
     void allows() {
         runOnUiThread(() -> {
             if (may()) {
                 allowed(1);
             } else {
+                refusedBefore = refuses();
                 requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, NOTICES);
             }
         });
@@ -483,7 +493,7 @@ public final class Main extends NativeActivity {
     }
 
     void settles(String core, String waiting) {
-        Notices.settles(this, core, List.of(waiting.split(" ")));
+        Notices.settles(this, core, waiting == null ? null : List.of(waiting.split(" ")));
     }
 
     void chooses(String kind, int several) {

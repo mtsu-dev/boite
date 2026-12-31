@@ -1791,8 +1791,10 @@ of Google and no library. What is sent is sealed for this phone, which opens it 
 Google Play services the card says so, and there are none.
 
 A person is asked for the permission by that card, or with the first message that they
-send from the phone, once for each machine. While Google brings them the window shows
-none itself. The settings of the phone have two kinds: what needs an answer, and the
+send from the phone, once for each machine, and again by the next window if they left
+without an answer. A machine whose rules allow no push asks nobody: what the window shows
+itself then waits for the settings of the phone. While Google brings them the window
+shows none itself. The settings of the phone have two kinds: what needs an answer, and the
 rest. One that leads to the conversation in front goes away, and so do the requests
 that were answered elsewhere, once the phone is with the machine again: nothing takes one
 away from a phone whose window is closed. What a delegated
@@ -1828,7 +1830,8 @@ name leads to. The key of the phone goes there in clear at each connection, also
 whoever has the same address on another network: `https` is the way for a phone that
 leaves the house. A machine that no longer answers is tried again with `Reconnect`,
 which also takes another link: its address may have changed. What let the phone in to
-the machine before stays aside until the one of the link lets it in (`ways.rs`).
+the machine before stays aside until the one of the link lets it in (`ways.rs`). One
+that turns out to be the same machine goes on with its notifications.
 
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), a reader of the screen, films, the copy of a picture,

@@ -107,12 +107,13 @@ final class Notices {
         hides(app, one -> thread.equals(one.getNotification().extras.getString(THREAD)));
     }
 
-    /** Takes away what waited for an answer on this machine, but for what still does. That of the phone has no name. */
+    /** Takes away what waited for an answer on this machine, but for what still does. That of the phone has no name.
+     * All that is there goes when nothing says what waits. */
     static void settles(Context app, String core, List<String> waiting) {
         hides(app, one -> {
             String of = one.getNotification().extras.getString(CORE, "");
             boolean asks = one.getTag() != null && one.getTag().startsWith("request-");
-            return asks && of.equals(core) && !waiting.contains(one.getTag());
+            return waiting == null || of.equals(core) && asks && !waiting.contains(one.getTag());
         });
     }
 

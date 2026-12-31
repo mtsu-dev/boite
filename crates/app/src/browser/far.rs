@@ -214,7 +214,9 @@ impl Way {
             Ok((_, welcome, _)) => {
                 // A phone may have gone to another machine meanwhile, which is not to have the key of this one.
                 if let Some(session) = &welcome.session {
-                    page::keep(&origin, &session.token);
+                    // The same one may have another address.
+                    let is_same = browser::kept(CORE).is_some_and(|core| core == welcome.core.core_id);
+                    page::keep(&origin, &session.token, is_same);
                 }
                 granted();
             }

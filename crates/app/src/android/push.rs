@@ -30,7 +30,10 @@ pub const NONE: Text = Text(
     "Ce téléphone n'a pas les services Google Play, qui apportent les notifications quand Boite est fermé.",
 );
 
-const UNANSWERED: Text = Text("The question was not answered.", "La question est restée sans réponse.");
+const UNANSWERED: Text = Text(
+    "The question was not answered. If none comes, allow notifications in the settings of the phone.",
+    "La question est restée sans réponse. Si aucune ne vient, autorisez les notifications dans les réglages du téléphone.",
+);
 const NO_KEY: Text = Text("This phone gave no key.", "Ce téléphone n'a pas donné de clé.");
 const SILENT: Text = Text("Google Play services did not answer.", "Les services Google Play n'ont pas répondu.");
 const ELSEWHERE: Text = Text("This phone went to another machine.", "Ce téléphone est passé à une autre machine.");
@@ -68,8 +71,8 @@ static REACHED: Later<String> = Later::new();
 static DONE: AtomicBool = AtomicBool::new(false);
 /// Whether the core has where this phone is reached, as far as it said.
 static HEARD: AtomicBool = AtomicBool::new(true);
-/// Whether it is being reached, for a person who may be asked as the window returns.
-static RUNS: AtomicBool = AtomicBool::new(false);
+/// How many have it reached at this moment, for a person who may be asked as the window returns.
+static RUNS: AtomicUsize = AtomicUsize::new(0);
 /// How many times the person turned it off.
 static ENDED: AtomicUsize = AtomicUsize::new(0);
 
@@ -109,7 +112,12 @@ pub fn is_on() -> bool {
 /// Whether it is to be reached again: once in the life of the window, since Google may have given the phone another name,
 /// and whenever the core forgot it.
 pub fn is_due() -> bool {
-    !RUNS.load(Relaxed) && (!DONE.load(Relaxed) || !HEARD.load(Relaxed))
+    !DONE.load(Relaxed) || !HEARD.load(Relaxed)
+}
+
+/// Whether nothing has it reached at this moment.
+pub fn is_idle() -> bool {
+    RUNS.load(Relaxed) == 0
 }
 
 /// The machine that the person was asked for since the window opened.
@@ -119,6 +127,7 @@ static ASKED: Mutex<Option<String>> = Mutex::new(None);
 pub fn is_open() -> bool {
     let machine = Some(origin());
     page::kept(PUSH).is_none()
+        && is_idle()
         && java::carries()
         && ASKED.lock().is_ok_and(|mut asked| mem::replace(&mut *asked, machine.clone()) != machine)
 }
@@ -138,14 +147,14 @@ struct Runs;
 
 impl Drop for Runs {
     fn drop(&mut self) {
-        RUNS.store(false, Relaxed);
+        RUNS.fetch_sub(1, Relaxed);
     }
 }
 
 /// Where this phone is reached, or why it is not: `denied` when the person said no.
 pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + use<> {
     let (key, machine, ended) = (key.to_string(), origin(), ENDED.load(Relaxed));
-    RUNS.store(true, Relaxed);
+    RUNS.fetch_add(1, Relaxed);
     let runs = Runs;
     async move {
         let _runs = runs;
@@ -158,7 +167,8 @@ pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + u
                 page::keep_as(PUSH, Some(OFF));
                 return Err("denied".into());
             }
-            Err(_) => return Err(fails(UNANSWERED)),
+            // Another message does not ask it again.
+            Err(_) => return Err(page::words().say(UNANSWERED).into()),
         }
         let kept = read(page::kept(PUSH)).filter(|own| own.sender == key);
         let is_new = kept.is_none();

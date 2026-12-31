@@ -262,9 +262,10 @@ pub fn seen(thread: &str) {
 }
 
 /// The same for what waited for an answer on this machine, but for these.
-pub fn settles(core: &str, waiting: &str) {
+pub fn settles(core: &str, waiting: Option<&str>) {
     ask(|env, activity| {
-        let (core, waiting) = (JString::from_str(env, core)?, JString::from_str(env, waiting)?);
+        let core = JString::from_str(env, core)?;
+        let waiting = waiting.map_or_else(|| Ok(JString::null()), |waiting| JString::from_str(env, waiting))?;
         let given = [JValue::Object(&core), JValue::Object(&waiting)];
         let about = jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V");
         env.call_method(activity, jni_str!("settles"), about, &given).map(drop)

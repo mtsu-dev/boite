@@ -135,7 +135,15 @@ impl App {
                 self.store.facts.settle(mark, taken);
                 self.hear(ctx, *news);
             }
-            News::Learned(fact) => self.learned(fact),
+            News::Learned(fact) => {
+                // A rule may have come or gone, and with it who tells this phone.
+                #[cfg(target_os = "android")]
+                if self.hub.seat == HOME && fact.read::<api::policy::Get>().is_some() {
+                    self.learned(fact);
+                    return self.wakes(ctx, false);
+                }
+                self.learned(fact);
+            }
             News::Limits(heard) => {
                 if matches!(heard, Heard::All(..)) {
                     logo::again(ctx);

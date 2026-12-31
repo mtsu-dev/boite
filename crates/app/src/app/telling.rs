@@ -109,9 +109,9 @@ impl App {
         use api::policy::Rule;
         self.at(HOME, |app| {
             let notices = &app.sidebar.kept.notices;
-            let is_wanted = notices.on && !policy::is_held(&app.store, Rule::NetworkPush);
-            if is_wanted && if sends { push::is_open() } else { push::is_kept() } {
-                let order = waking::by_itself(notices, sends);
+            let may = notices.on && !policy::is_held(&app.store, Rule::NetworkPush);
+            if if sends { may && push::is_open() } else { push::is_kept() } {
+                let order = waking::by_itself(notices, may, sends);
                 app.obey(ctx, order);
             }
         });
@@ -159,6 +159,12 @@ impl App {
     pub(super) fn try_notices(&mut self, key: &str) {
         if key == "window.notices.on" && self.sidebar.kept.notices.on {
             self.notices.send(Errand::Try);
+        }
+        // Their lines are there without the card that says so, with the page of another machine and in the first steps.
+        #[cfg(afar)]
+        if key.starts_with("window.notices") {
+            let wanted = crate::browser::waking::wanted(&self.sidebar.kept.notices);
+            self.at(HOME, |app| app.link.try_ask::<api::push::Kinds>(wanted, |_| News::Done));
         }
     }
 
