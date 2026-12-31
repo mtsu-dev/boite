@@ -321,8 +321,11 @@ fn a_picture_that_an_answer_names_is_seen_there() {
     for picture in ["street.png", "a far one.png"] {
         window.until(picture, |window| window.query_all_by_role_and_label(Role::Button, picture).next().is_some());
     }
-    // Until it is known whether a picture is there, a link stands for it.
-    window.until("no link that stands for a picture", |window| window.query_all_by_role(Role::Link).next().is_none());
+    // Until it is known whether a picture is there, a link stands for it. The one to what nobody read yet may stay.
+    window.until("no link that stands for a picture", |window| {
+        let mut links = window.query_all_by_role(Role::Link).map(|link| link.accesskit_node().label());
+        links.all(|label| label.is_some_and(|label| label.ends_with("new messages")))
+    });
     // Its card under the answer is there before the picture has its place in it.
     window.until("each where the answer names it", |window| {
         let tops = ["street.png", "a far one.png", "Open Perdue"]
