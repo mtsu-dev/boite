@@ -234,8 +234,11 @@ fn after(ui: &mut Ui, set: &Setter, project: &Project) -> Response {
 
 /// The name of the lines that follow.
 fn label(ui: &mut Ui, set: &Setter, name: &str) {
-    let name = set.line(name, Theme::text(Face::Title, LABEL, set.theme.muted), WIDE);
+    let (said, name) = (name, set.line(name, Theme::text(Face::Title, LABEL, set.theme.muted), WIDE));
     let place = room(ui, 28.0);
+    if phone::is_on(ui.ctx()) {
+        phone::says(ui, said, place, said);
+    }
     ui.painter().galley(pos2(place.left() + LEFT, place.top() + 15.0 - name.size().y / 2.0), name, set.theme.muted);
 }
 
