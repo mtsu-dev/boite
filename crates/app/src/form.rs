@@ -27,8 +27,8 @@ use crate::{
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use egui::{
-    AsIdSalt, Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, TextFormat, Ui, UiBuilder,
-    WidgetInfo, epaint::RectShape, pos2, vec2,
+    AsIdSalt, Color32, Context, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, StrokeKind, TextFormat, Ui,
+    UiBuilder, WidgetInfo, epaint::RectShape, pos2, text_edit::TextEditState, vec2,
 };
 use std::mem;
 
@@ -133,13 +133,29 @@ pub fn page_from(
     });
 }
 
+/// Whether the dialog that a page is in comes in this frame.
+fn coming() -> Id {
+    Id::unique("a dialog that comes")
+}
+
+/// Has the pages that are drawn `inside` begin at their top: a button that has the keyboard from the start moves none.
+pub fn afresh<T>(ctx: &Context, id: Id, inside: impl FnOnce() -> T) -> T {
+    stay::begin(ctx, id);
+    ctx.data_mut(|data| data.insert_temp(coming(), true));
+    let shown = inside();
+    ctx.data_mut(|data| data.remove::<bool>(coming()));
+    shown
+}
+
 /// Tab can lead to what is out of sight, and the keyboard of a phone can cover it: the page goes there, once. Another
 /// page may stand beside this one.
 fn follow(ui: &Ui, page: Id, tall: f32) {
     let (held, last) = (stay::held(ui), Id::unique(("followed", page)));
     let now = held.map(|held| (held.0, tall));
     let before = ui.data_mut(|data| mem::replace(data.get_temp_mut_or_default::<Option<(Id, f32)>>(last), now));
+    let is_coming = ui.data(|data| data.get_temp::<bool>(coming())).is_some();
     if let (Some((_, rect)), Some((focused, tall))) = (held, now)
+        && (!is_coming || TextEditState::load(ui.ctx(), focused).is_some())
         && before.is_none_or(|before| before.0 != focused || before.1 > tall)
         && !ui.clip_rect().contains_rect(rect)
     {
@@ -515,7 +531,7 @@ impl<'a> Form<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Context, Event, MouseWheelSource, MouseWheelUnit, RawInput, ScrollArea, TouchPhase};
+    use egui::{Event, MouseWheelSource, MouseWheelUnit, RawInput, ScrollArea, TouchPhase};
 
     #[test]
     fn a_page_beside_another_stays_where_a_person_scrolls_it() {

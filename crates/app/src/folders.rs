@@ -166,8 +166,14 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
     let margin = frame.inner_margin;
     let high = tall + margin.sum().y;
     let modal = Modal::new(id).frame(frame.inner_margin(0));
-    let is_new = !ui.memory(|memory| memory.areas().visible_last_frame(&modal.area.layer()));
+    // What is only measured the first time holds no keyboard yet: the dialog comes with the pass after it.
+    let measured = id.with("measured");
+    let was_measured = ui.data_mut(|data| data.remove_temp::<bool>(measured)).is_some();
+    let is_new = was_measured || !ui.memory(|memory| memory.areas().visible_last_frame(&modal.area.layer()));
     modal.show(ui.ctx(), |ui| {
+        if ui.is_sizing_pass() {
+            ui.data_mut(|data| data.insert_temp(measured, true));
+        }
         // Its corners are round, and the shade of what goes on under an edge is not.
         let shade = std::mem::replace(&mut ui.spacing_mut().scroll.fade.strength, 0.0);
         let mut page = ScrollArea::vertical().content_margin(margin).max_height(high).min_scrolled_height(high);
@@ -315,8 +321,8 @@ mod tests {
 
     #[test]
     fn what_takes_the_keyboard_comes_in_view() {
-        // A field that takes it later, and a button that has it as the dialog comes.
-        for (takes, is_field) in [(2, true), (0, false)] {
+        // A field that takes it later, and a button that has it as the dialog comes or once it was measured.
+        for (takes, is_field) in [(2, true), (0, false), (1, false)] {
             let ctx = Context::default();
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
             let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));

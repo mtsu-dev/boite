@@ -105,8 +105,14 @@ fn what_an_extension_asks_for_is_shown_before_it_is_added() {
     assert!(core.plugin("greeter").is_none(), "it was only read");
 
     // Nothing is installed before the list of what it asks for was answered, nor by leaving it.
+    // In a window that is too low for the list, the list begins at its title and not at its buttons.
+    window.harness.set_size(vec2(1280.0, 240.0));
     window.reach("Install GREETER");
-    window.see("GREETER wants to access your Boite");
+    let title = "GREETER wants to access your Boite";
+    window.see(title);
+    window.harness.run_steps(30);
+    assert!(window.harness.get_by_label(title).rect().top() > 32.0);
+    window.harness.set_size(vec2(1280.0, 800.0));
     window.key(Modifiers::NONE, Key::Escape);
     window.gone("GREETER wants to access your Boite");
     assert!(core.plugin("greeter").is_none());
