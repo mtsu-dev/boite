@@ -2,7 +2,7 @@
 //! does or for what an empty field is for, and goes to what is out of sight only where it is told that a page scrolls.
 
 use egui::{
-    Order, Rangef, Rect, Ui, Vec2, WidgetRect, WidgetRects,
+    Order, Rangef, Rect, Sense, Ui, Vec2, WidgetRect, WidgetRects,
     accesskit::{self, Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
@@ -30,6 +30,8 @@ pub struct Heard {
     /// What each thing is in.
     holds: HashMap<NodeId, NodeId>,
     places: Vec<Place>,
+    /// What is asked for all of a part of the window to be in view, and where that is.
+    parts: HashMap<NodeId, (NodeId, Rect)>,
 }
 
 /// Where a thing is.
@@ -198,8 +200,13 @@ impl Heard {
     pub fn of(update: &mut TreeUpdate, widgets: &WidgetRects, (all, closes): (Rect, &str)) -> Self {
         let mut heard = Self::default();
         let (mut known, mut last) = (Known::new(), HashMap::new());
+        let mut before: Option<&WidgetRect> = None;
         for one in widgets.layer_ids().flat_map(|layer| widgets.get_layer(layer)) {
             known.insert(one.id.accesskit_id(), one);
+            // egui says what a finger moves a page by right after the page, and that is where the page shows: the page
+            // itself is as long as what is in it.
+            let of = before.replace(one).filter(|page| page.parent_id == one.parent_id && one.sense == Sense::DRAG);
+            heard.parts.insert(of.unwrap_or(one).id.accesskit_id(), (one.id.accesskit_id(), one.rect));
             if one.interact_rect.is_positive() && one.id != one.parent_id {
                 last.insert(one.parent_id.accesskit_id(), one.id.accesskit_id());
             }
@@ -276,8 +283,7 @@ impl Heard {
     /// What brings this one in view, as a reader goes on to what is just out of sight. It is left as it is once something of
     /// it shows: a finger may be on it, and is not to find another thing there.
     pub fn brings(&self, id: NodeId) -> Vec<ActionRequest> {
-        let all_of = |id| self.places.iter().find(|one| one.id == id).map(|one| one.all);
-        let Some(place) = all_of(id) else { return Vec::new() };
+        let Some(place) = self.places.iter().find(|one| one.id == id).map(|one| one.all) else { return Vec::new() };
         let asks = |target_node, data| ActionRequest {
             action: Action::ScrollIntoView,
             target_tree: TreeId::ROOT,
@@ -301,8 +307,9 @@ impl Heard {
                 let fits = |one: Rect| {
                     (!is_past || one.height() <= seen.height()) && (!is_beside || one.width() <= seen.width())
                 };
+                let mut parts = below.iter().rev().filter_map(|one| self.parts.get(one));
                 by_egui.push(id);
-                by_egui.extend(below.into_iter().rev().find(|one| all_of(*one).is_some_and(fits)));
+                by_egui.extend(parts.find(|(_, all)| fits(*all)).map(|(asked, _)| *asked));
             } else if is_past {
                 let up = if place.top() < seen.top() {
                     (seen.top() - place.top()).min(seen.bottom() - place.bottom()) + EDGE
@@ -445,7 +452,15 @@ mod tests {
         let mut time = 0.0;
         let mut frame = |asked: Vec<ActionRequest>| {
             time += 0.1;
-            let events = asked.into_iter().map(Event::AccessKitActionRequest).collect();
+            let mut events: Vec<_> = asked.into_iter().map(Event::AccessKitActionRequest).collect();
+            // There is a screen to touch, as on a phone.
+            events.push(Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(0),
+                phase: egui::TouchPhase::Cancel,
+                pos: pos2(0.0, 0.0),
+                force: None,
+            });
             let input = RawInput { screen_rect: Some(UNDER.0), time: Some(time), events, ..RawInput::default() };
             let mut output = ctx.run_ui(input, |ui| {
                 ScrollArea::vertical().auto_shrink(false).animated(false).show(ui, |ui| {
