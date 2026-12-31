@@ -109,6 +109,16 @@ impl Heard {
             .collect();
         // The smallest thing that something is painted on is the one it is for.
         there.sort_by(|(.., one), (.., other)| one.area().total_cmp(&other.area()));
+        // A page can paint past what it says it takes: all of it is in the part of the window that is over the others there.
+        let mut outer: HashMap<LayerId, usize> = HashMap::new();
+        for (nth, (id, node)) in nodes.iter().enumerate().filter(|(_, (id, _))| is_there(*id)) {
+            let on = |id: &NodeId| known.get(id).map(|one| one.layer_id);
+            if let Some(layer) = on(id).filter(|_| holds(node.role()))
+                && self.holds.get(id).and_then(on) != Some(layer)
+            {
+                outer.entry(layer).or_insert(nth);
+            }
+        }
         let mut places: HashMap<NodeId, Rect> = there.iter().map(|(nth, _, all)| (nodes[*nth].0, *all)).collect();
         // The texts that were added, by the layer they are in.
         let mut added: Vec<(usize, LayerId, Rect)> = Vec::new();
@@ -131,7 +141,10 @@ impl Heard {
                 }
                 continue;
             }
-            let Some(over) = under.iter().map(|(nth, _)| *nth).find(|nth| holds(role(*nth))) else { continue };
+            // What a page shows is smaller than all that is in it, which is in there.
+            let deep = |nth: &usize| std::iter::successors(Some(&nodes[*nth].0), |id| self.holds.get(id)).count();
+            let around = under.iter().map(|(nth, _)| *nth).filter(|nth| holds(role(*nth)));
+            let Some(over) = around.max_by_key(deep).or_else(|| outer.get(layer).copied()) else { continue };
             let parent = nodes[over].0;
             // What is out of sight is there if its page can bring it. Anything else that hides it has folded it away.
             let page = std::iter::successors(Some(&parent), |id| self.holds.get(id)).find_map(|id| self.pages.get(id));
@@ -262,7 +275,7 @@ mod tests {
                     let folded = ui.painter().with_clip_rect(Rect::from_min_size(ui.min_rect().min, vec2(300.0, 0.0)));
                     folded.text(ui.min_rect().min, egui::Align2::LEFT_TOP, "folded", FontId::default(), Color32::WHITE);
                 });
-                at = page.state.offset().y;
+                at = page.state.clamped_offset().y;
             })
         };
         let _ = frame(Vec::new());
