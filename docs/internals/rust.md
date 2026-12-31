@@ -1848,9 +1848,10 @@ empty field is for. winit has the system give that view where a finger passes
 (`vendor/winit/Cargo.toml`). The window rings what the reader is at, since Android draws that
 ring only where it draws the window itself: `Main` says where, and `heard.rs` which thing it is,
 for the ring to follow it. A reader goes on to what is just out of sight, which the window then
-brings in view. A text that is painted and is no widget is found where the page has it said
-(`phone::says`, `menu::says`), which many do not do yet. Whether a line is folded is not said
-either.
+brings in view. What is only painted is read too: `painted.rs` goes through the texts of
+each frame, gives a thing that is pressed those that are on it and its name does not say, and
+has the others be texts of their own, in their place in the page. So a page needs to name
+nothing twice; what has a name of its own keeps it. Whether a line is folded is not said.
 
 A screen that can show 90 or 120 pictures a second is asked to while a finger moves what is
 in the window, and for at least three seconds after it for what goes on by itself (`Main.moves`). The

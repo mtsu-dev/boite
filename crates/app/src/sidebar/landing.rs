@@ -10,7 +10,7 @@ use crate::{
     card,
     naming::Named,
     order::{Card, Part},
-    row,
+    row, wheel,
 };
 use api::{MochiId, ProjectId, ThreadId};
 use egui::{Context, Event, Id, Rect, Sense, Ui, pos2};
@@ -35,7 +35,7 @@ fn is_act(event: &Event) -> bool {
     matches!(
         event,
         Event::MouseWheel { .. } | Event::Key { pressed: true, .. } | Event::PointerButton { pressed: true, .. }
-    )
+    ) || wheel::is_reader(event)
 }
 
 impl Sidebar {

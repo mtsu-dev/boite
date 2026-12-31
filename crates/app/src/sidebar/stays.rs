@@ -69,6 +69,7 @@ fn is_hand(event: &Event) -> bool {
             | Event::Touch { .. }
             | Event::Key { .. }
             | Event::Text(_)
+            | Event::AccessKitActionRequest(_)
     )
 }
 

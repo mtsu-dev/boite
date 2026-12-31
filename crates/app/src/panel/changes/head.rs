@@ -76,10 +76,7 @@ impl Changes {
         } else {
             menu::small(ui, set, id.with("ways"), end - vec2(16.0, 0.0), icon::WRAP, words.say(VIEW))
         };
-        ui.ctx().accesskit_node_builder(ways.id, |node| {
-            node.set_label(words.say(VIEW));
-            node.set_value(now);
-        });
+        ui.ctx().accesskit_node_builder(ways.id, |node| node.set_label(format!("{}: {now}", words.say(VIEW))));
         menu::under(&ways, |ui| {
             options(ui, view, self.ways, self.wide, orders);
             self.branch(ui, set);
