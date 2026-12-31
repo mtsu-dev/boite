@@ -1,5 +1,3 @@
-export interface OutlineEntry { start: number; end: number }
-
 /** The last prompt at or above a row. Prompt and row indexes both follow the drawn order. */
 export function promptAtRow(prompts: readonly { id: string }[], positions: ReadonlyMap<string, number>, row: number): string | null {
   let first = 0, end = prompts.length;
@@ -11,41 +9,21 @@ export function promptAtRow(prompts: readonly { id: string }[], positions: Reado
   return prompts[first - 1]?.id ?? null;
 }
 
-/**
- * How far each of `count` entries moves when the rail opens from `pitch` to
- * `open` px per entry around `at`, in px from the top of the rail at rest. The
- * point under `at` stays put unless the open rail would leave `room`.
- */
-export function outlineUnfold(count: number, pitch: number, open: number, at: number, room?: { min: number; max: number }): number[] {
-  const anchor = Math.max(0, Math.min(count * pitch, at));
-  const scale = open / pitch;
-  const top = anchor - anchor * scale;
-  let shift = 0;
-  if (room) {
-    if (top + count * open > room.max) shift = room.max - top - count * open;
-    if (top + shift < room.min) shift = room.min - top;
-  }
-  return Array.from({ length: count }, (_, index) => ((index + 0.5) * pitch - anchor) * (scale - 1) + shift);
+/** Px from one mark to the next while there is room for them all, and the least between two that are seen apart. */
+export const MARK_STEP = 8;
+const MARK_LEAST = 5;
+
+/** How many marks a rail of this height draws. Prompts whose marks would touch share one. */
+export function markCount(prompts: number, height: number): number {
+  return Math.min(prompts, Math.floor(height / MARK_LEAST) + 1);
 }
 
-/** The dock wave: 1 for the bar at `at`, fading over `reach` px. It widens bars and never moves them. */
-export function outlineWave(centers: number[], at: number, reach: number): number[] {
-  return centers.map(center => Math.exp(-((center - at) ** 2) / (2 * reach * reach)));
+/** The mark of a prompt. */
+export function markOf(prompt: number, prompts: number, marks: number): number {
+  return prompts > 1 ? Math.round(prompt * (marks - 1) / (prompts - 1)) : 0;
 }
 
-/** Keep endpoints and the reading neighbourhood; group distant prompts. */
-export function outlineEntries(count: number, active: number): OutlineEntry[] {
-  if (count <= 13) return Array.from({ length: count }, (_, start) => ({ start, end: start }));
-  const center = Math.max(0, Math.min(count - 1, active < 0 ? count - 1 : active));
-  // Eleven slots wherever the window sits: moving it never moves the entry a pointer is aiming at.
-  let first = center - 3;
-  let last = first + 6;
-  if (first <= 1) { first = 1; last = 8; }
-  else if (last >= count - 2) { last = count - 2; first = count - 9; }
-  const entries: OutlineEntry[] = [{ start: 0, end: 0 }];
-  if (first > 1) entries.push({ start: 1, end: first - 1 });
-  for (let index = first; index <= last; index++) entries.push({ start: index, end: index });
-  if (last < count - 2) entries.push({ start: last + 1, end: count - 2 });
-  entries.push({ start: count - 1, end: count - 1 });
-  return entries;
+/** The prompt nearest to a point of the rail, in px from its top. */
+export function promptAt(y: number, height: number, prompts: number): number {
+  return height > 0 ? Math.round(Math.max(0, Math.min(1, y / height)) * (prompts - 1)) : 0;
 }
