@@ -10,7 +10,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
 };
 use tokio::sync::Mutex;
@@ -28,16 +28,18 @@ pub(super) struct Mark {
     due: Option<f64>,
     /// The core said all that it has, since it is there.
     pub is_whole: bool,
-    last: Arc<Last>,
+    pub last: Arc<Last>,
 }
 
 /// Which write is the last that was asked for. They go to the disk in no order.
 #[derive(Default)]
-struct Last {
+pub(super) struct Last {
     nth: AtomicU64,
     /// The last one that is on the disk.
     done: AtomicU64,
     writes: Mutex<()>,
+    /// What is there is being read, and may be all that is left of a box.
+    pub reads: AtomicBool,
 }
 
 /// What the core has, to be written down.
@@ -98,7 +100,7 @@ impl Drafts {
     /// What to write down now, or in how many seconds that is. Nothing before the core said all that it has: what is there
     /// is more than that.
     pub fn knows(&mut self, now: f64) -> Result<Known, Option<f64>> {
-        if !self.known_here.is_whole {
+        if !self.known_here.is_whole || self.known_here.last.reads.load(Relaxed) {
             return Err(None);
         }
         let of = Some(self.mark());
@@ -135,11 +137,13 @@ impl Drafts {
     /// Gives those to ask for, when the core said before the disk did that it has none of them.
     pub fn knew(&mut self, all: Vec<Record>) -> Vec<Key> {
         let (link, is_late) = (self.links, self.known_here.is_whole);
+        self.known_here.last.reads.store(false, Relaxed);
         let mut asks = Vec::new();
         for record in all {
             let Some(shown) = self.place(&record) else { continue };
             let written = self.of(shown);
-            if written.base.is_some() || is_late && written.told == link {
+            // The core said what it has of it on this connection, be it that there is no such conversation.
+            if written.base.is_some() || link > 0 && written.told == link {
                 continue;
             }
             if is_late && !std::mem::replace(&mut written.asked, true) {

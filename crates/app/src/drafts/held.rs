@@ -551,6 +551,7 @@ impl Drafts {
     pub fn left(&self) -> Left {
         let file = &self.kept_here.file;
         file.reading.store(true, Relaxed);
+        self.known_here.last.reads.store(true, Relaxed);
         Left(file.clone())
     }
 

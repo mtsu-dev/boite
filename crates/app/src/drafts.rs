@@ -330,6 +330,8 @@ impl Drafts {
                 // The core had it for that connection alone.
                 written.private = true;
                 written.begins_anew();
+                // It said nothing of it yet: what it refuses is told, and stays.
+                written.returns = false;
             }
             // What was asked as it started is still to be answered, or never will be.
             written.insists();

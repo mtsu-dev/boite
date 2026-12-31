@@ -808,6 +808,11 @@ fn what_the_core_has_shows_in_a_window_that_opens_without_it() {
     let file = folder.0.join(KNOWN);
     wait(known.write(&file)).unwrap();
     let mut next = folder.next();
+    let _reads = next.left();
+    next.again();
+    next.is_whole();
+    assert!(next.knows(f64::MAX).is_err(), "it is not written over before it was read");
+    let mut next = folder.next();
     next.knew(wait(read_known(&file)));
     assert_eq!(next.of(shown).text, "Half a sentence");
     assert!(matches!(next.holds(9.0, true), Err(None)), "the core has it");
