@@ -107,7 +107,7 @@ async fn what_was_changed_there_comes_and_the_rest_stays_as_it_is_here() {
             "history": [{ "at": at, "actor": owner, "action": "created", "to": "P1" }] })
     };
     let (cards, incidents) = (format!("todos:{HERE}"), format!("incidents:{HERE}"));
-    before.keep("settings", &json!({ "shortAnswers": false, "quotaOrder": [ACCOUNT], "incidents": true }));
+    before.keep("settings", &json!({ "asyncQuestions": false, "quotaOrder": [ACCOUNT], "incidents": true }));
     before.keep(&cards, &json!([card("a", "left alone"), card("b", "to change"), card("c", "to remove")]));
     // Two of the same moment.
     let known = json!([incident(1, 1, "It broke"), incident(2, 1, "It broke twice")]);
@@ -123,7 +123,7 @@ async fn what_was_changed_there_comes_and_the_rest_stays_as_it_is_here() {
     core.stop().await;
 
     let before = Before::reopened(&folder);
-    before.change("settings", &json!({ "shortAnswers": true, "quotaOrder": [ACCOUNT], "incidents": true }));
+    before.change("settings", &json!({ "asyncQuestions": true, "quotaOrder": [ACCOUNT], "incidents": true }));
     before.change(&cards, &json!([card("d", "of there"), card("a", "left alone"), card("b", "changed")]));
     let known =
         json!([incident(1, 1, "It broke"), incident(2, 1, "It broke for all"), incident(3, 2, "It broke there")]);
@@ -133,7 +133,7 @@ async fn what_was_changed_there_comes_and_the_rest_stays_as_it_is_here() {
     for (round, short) in [(1, true), (2, false)] {
         let core = Core::start(&folder).await;
         let chosen = core.call::<settings::Get>(Empty {}).await;
-        assert_eq!(json!([chosen.short_answers, chosen.quota_order]), json!([short, []]), "the {round}. time");
+        assert_eq!(json!([chosen.async_questions, chosen.quota_order]), json!([short, []]), "the {round}. time");
         let mut cards = core.ask::<todos::List>(json!({ "threadId": thread })).await;
         cards.sort_by(|one, other| one.text.cmp(&other.text));
         let cards: Vec<_> = cards.iter().map(|card| card.text.as_str()).collect();
@@ -143,7 +143,7 @@ async fn what_was_changed_there_comes_and_the_rest_stays_as_it_is_here() {
         let listed: Vec<_> = listed.iter().map(|one| (one.id, one.title.as_str())).collect();
         let known = [(1, "It broke"), (2, "It broke for all"), (3, "It broke here"), (4, "It broke there")];
         assert_eq!(listed, known);
-        core.ask::<settings::Set>(json!({ "shortAnswers": false })).await;
+        core.ask::<settings::Set>(json!({ "asyncQuestions": false })).await;
         core.stop().await;
         Before::reopened(&folder).ran();
     }

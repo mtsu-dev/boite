@@ -70,7 +70,6 @@ export const strings = {
         limits: 'An alert set in Limits is reached'
       },
       asyncQuestions: 'Agents keep working while their question waits for you',
-      shortAnswers: 'Agents work quietly and reply with the result in a few sentences',
       toolSummaries: 'Each batch of tool calls gets a one-line label instead of a count',
       promptSuggestions: 'After a reply, the empty message box shows the next message the agent expects; Tab writes it in',
       focusGuard: 'A window an agent opens stays behind the one you are using',
@@ -361,8 +360,6 @@ export const strings = {
     keepAwakeUnavailable: 'This machine has no sleep inhibitor Boite can hold, so it may still sleep.',
     keepAwakeHint: 'Applies to the machine that runs the agents, even with the app closed. A conversation waiting for your answer does not keep it awake. The screen may still turn off: on a phone or in a browser, Keep the screen on (In the conversation) keeps it lit.',
     asyncQuestions: 'Let agents ask without stopping',
-    shortAnswers: 'Short answers',
-    shortAnswersHint: 'Asks every agent, on every message, to work silently and write only when done or when it needs you: the result first in a few plain sentences, without preamble or recap. Facts, numbers and commands stay. Also turns off Claude\'s own progress reminder when a Claude process starts.',
     toolSummaries: 'Tool summaries (Claude)',
     promptSuggestions: 'Suggest the next message',
     promptSuggestionsHint: 'Uses the agent\'s own suggestion (Claude, Codex), at no extra cost: no separate request is made. Only in conversations you lead, not in sub-agents, workflows, councils or mochis. Codex asks after each turn; a Claude conversation already open picks the change up when its Claude process next starts.',

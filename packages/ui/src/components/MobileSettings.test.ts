@@ -277,7 +277,7 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   await waitFor(() => document.querySelector('[data-testid=setting-chat-artifacts]') !== null);
   for (const id of ['setting-preview-comments', 'chat-group-changes', 'chat-expand-diffs']) expect(document.querySelector(`[data-testid=${id}]`), id).not.toBeNull();
   // How agents answer is the machine's, a phone reaches it here too, under the machine's name.
-  for (const id of ['setting-async-questions', 'setting-short-answers', 'setting-tool-summaries']) expect(document.querySelector(`[data-testid=agent-replies] [data-testid=${id}]`), id).not.toBeNull();
+  for (const id of ['setting-async-questions', 'setting-tool-summaries']) expect(document.querySelector(`[data-testid=agent-replies] [data-testid=${id}]`), id).not.toBeNull();
   // Two of the page's three cards are the machine's: the page says the machine once, and this phone's switches say their own.
   expect(query('#settings-conversations [data-testid=card-scope]').dataset.kind).toBe('device');
   expect(document.querySelector('[data-testid=agent-replies] [data-testid=card-scope]')).toBeNull();

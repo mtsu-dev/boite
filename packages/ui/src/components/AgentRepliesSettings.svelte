@@ -9,20 +9,19 @@
   import type { Store } from '../lib/store.svelte';
 
   /**
-   * How a machine's agents answer: the questions they may leave, the length
-   * and the tool summaries of a reply, the model that titles a thread.
+   * How a machine's agents answer: the questions they may leave, the tool
+   * summaries of a reply, the model that titles a thread.
    * Saved on the machine, under General.
    */
   let { store }: { store: Store } = $props();
   const fields = [
     { key: 'asyncQuestions', testid: 'setting-async-questions', fallback: true },
-    { key: 'shortAnswers', testid: 'setting-short-answers', fallback: true, help: 'shortAnswersHint' },
     { key: 'toolSummaries', testid: 'setting-tool-summaries', fallback: false, help: 'toolSummariesHint' },
     { key: 'promptSuggestions', testid: 'setting-prompt-suggestions', fallback: true, help: 'promptSuggestionsHint' },
   ] as const;
 
   /** A switch saves when it flips, as every other switch in Settings does; a refusal puts it back. */
-  async function toggle(key: 'asyncQuestions' | 'shortAnswers' | 'toolSummaries' | 'promptSuggestions', input: HTMLInputElement) {
+  async function toggle(key: 'asyncQuestions' | 'toolSummaries' | 'promptSuggestions', input: HTMLInputElement) {
     const ok = await store.saveSettings({ [key]: input.checked });
     if (!ok) input.checked = store.settings?.[key] ?? (key === 'toolSummaries' ? false : true);
   }

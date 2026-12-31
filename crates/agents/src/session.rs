@@ -84,8 +84,6 @@ pub struct Session {
     pub title: String,
     /// The instruction files that it would read twice, being in a copy of the folder that they are in.
     pub repeated: Vec<String>,
-    /// It was asked to say little while it works.
-    pub is_brief: bool,
     /// Why the model that was [wanted first](crate::Protocol::lacks_model) did not answer. The one it runs in its place
     /// has to be one it lists.
     pub instead: Option<String>,

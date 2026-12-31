@@ -108,7 +108,6 @@ function userTextParts(text: string): [string, number][] {
     parts.push([k, stop - m.index]);
     rest = rest.slice(0, m.index) + rest.slice(stop);
   };
-  cut(/Answer style:/, 'boite: short answers');
   cut(/Boite coordination:/, 'boite: coordination guide');
   cut(/Boite subagents/, 'boite: delegation guide');
   cut(/\[Boite: the user sent/, 'boite: origin line');

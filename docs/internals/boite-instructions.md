@@ -18,7 +18,6 @@ it does.
 
 | Group | Where it is written | Blocks |
 | --- | --- | --- |
-| `every` | Ahead of each normal turn while Short answers is on (`threads/turn-context.ts`) | `every.shortAnswers` |
 | `agent` | The Boite guide, once a session (`agentGuide` in `agent-guide.ts`) | `agent.intro`, `agent.where`, `agent.pr`, `agent.done`, `agent.panel`, `agent.web`, `agent.windows`, `agent.desktop`, `agent.visuals`, `agent.view`, `agent.decisions`, `agent.ask`, `agent.secrets`, `agent.state`, `agent.tasks`, `agent.goals`, `agent.projects`, `agent.skills`; read-only `agent.logs`, `agent.skillList`, `agent.plugins` |
 | `mochi` | A mochi's own prompt (`mochiGuide`), and its context block while the guide is off (`unguidedMochiGuide`) | `mochi.intro`, `mochi.who`, `mochi.talk`, `mochi.alone`, `mochi.memory`, `mochi.wakes`, `mochi.threads`, `mochi.tools`, `mochi.settings` |
 | `delegation` | The subagents guide and reminders (`delegation/guide.ts`) | `delegation.head`, `delegation.off`, `delegation.brief`, `delegation.results`, `delegation.workflow`, `delegation.council`, `delegation.reminderWorkflow`, `delegation.reminderDelegate`; read-only `delegation.spawn`, `delegation.pausedByOwner`, `delegation.pausedByAgent`, `delegation.pausedByRestart`, `delegation.pausedByStop`, `delegation.role`, `delegation.workflowStep`, `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart` |
@@ -96,7 +95,6 @@ machine's own core (not synced to a group's settings home).
 
 The core reads the setting each time it composes a prompt.
 
-- `every.shortAnswers` rides every normal turn, so the next message carries it.
 - The `agent` blocks and a mochi's prompt are sent when a session starts (or
   in the system prompt of a driver that takes one): new conversations get the
   edit, open ones at their next fresh session.
@@ -104,7 +102,7 @@ The core reads the setting each time it composes a prompt.
   changes (`threads/coordination-context.ts` compares a hash), so an open
   conversation gets the edit on its next turn.
 - The Boite guide switch and a context mode without guides still turn the
-  `every` and `agent` blocks off as a whole.
+  `agent` blocks off as a whole.
 
 ## The BoiteOS guide
 

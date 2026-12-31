@@ -99,7 +99,6 @@ export function settingHelp(key: RequestableKey): string | null {
   // Every setting an agent reads has its page's words: a new one fails to compile until it has them.
   const parts: Record<Exclude<RequestableSetting, ExperimentalSetting>, readonly string[]> = {
     asyncQuestions: [effects.asyncQuestions],
-    shortAnswers: [effects.shortAnswers, s.shortAnswersHint],
     toolSummaries: [effects.toolSummaries, s.toolSummariesHint],
     titleModel: [s.titleModelHint],
     conversationStorage: CONVERSATION_STORAGE.map(kept => `${s.storage.choices[kept]}: ${s.storage.effects[kept]}`),

@@ -183,7 +183,7 @@ export type SettingsPatchCheck =
   | { ok: false; field: string; message: string };
 
 /** Keys older clients and saved settings may still carry: dropped, never refused. */
-const RETIRED_SETTINGS: readonly string[] = ['maxConcurrentTurns', 'perAccountConcurrency', 'goalTracker', 'autoGoals', 'autoGoalMinChars'];
+const RETIRED_SETTINGS: readonly string[] = ['maxConcurrentTurns', 'perAccountConcurrency', 'goalTracker', 'autoGoals', 'autoGoalMinChars', 'shortAnswers'];
 
 export const DEXTER_URL_EXPECTED = 'dexterPointerUrl must be a ws:// or wss:// address of at most 2048 characters, without a user name, password or fragment, such as ws://192.0.2.10:8765/ws';
 
@@ -449,7 +449,6 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   autoUpdateHarnesses: bool('autoUpdateHarnesses') as FieldRule<'autoUpdateHarnesses'>,
   autoInstallUpdates: bool('autoInstallUpdates') as FieldRule<'autoInstallUpdates'>,
   asyncQuestions: bool('asyncQuestions') as FieldRule<'asyncQuestions'>,
-  shortAnswers: bool('shortAnswers') as FieldRule<'shortAnswers'>,
   promptSuggestions: bool('promptSuggestions') as FieldRule<'promptSuggestions'>,
   toolSummaries: bool('toolSummaries') as FieldRule<'toolSummaries'>,
   agentLogAccess: bool('agentLogAccess') as FieldRule<'agentLogAccess'>,

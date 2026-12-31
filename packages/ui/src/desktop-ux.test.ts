@@ -1191,12 +1191,12 @@ test('the settings bar picks the machine a page changes without moving the windo
   await waitFor(() => document.querySelector('[data-testid=settings-machine-menu]') !== null);
   query<HTMLElement>(`[data-testid=settings-machine-menu] [data-value="${remote.id}"]`).click();
   await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
-  // Muting audio works only on Windows; short answers change on any machine.
-  const short = remote.store.settings?.shortAnswers ?? true;
-  const own = store.settings?.shortAnswers ?? true;
-  query<HTMLInputElement>('[data-testid=setting-short-answers]').click();
-  await waitFor(() => (remote.store.settings?.shortAnswers ?? true) === !short);
-  expect(store.settings?.shortAnswers ?? true).toBe(own);
+  // Muting audio works only on Windows; tool summaries change on any machine.
+  const short = remote.store.settings?.toolSummaries ?? false;
+  const own = store.settings?.toolSummaries ?? false;
+  query<HTMLInputElement>('[data-testid=setting-tool-summaries]').click();
+  await waitFor(() => (remote.store.settings?.toolSummaries ?? false) === !short);
+  expect(store.settings?.toolSummaries ?? false).toBe(own);
   // The window never moved: same machine, same conversation, still on the page it showed.
   expect([workspace.active, remote.store.openThread, remote.store.settingsTab]).toEqual([remote.store, thread, 'general']);
   expect(query('[data-testid=settings-scope]').dataset.scope).toBe('device');

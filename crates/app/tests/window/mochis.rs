@@ -104,6 +104,12 @@ impl Window<'_> {
             self.click(settings);
         }
         // Its tile, where the settings open, may have the same name: the list of the pages comes first.
+        self.reach_first(name);
+    }
+
+    /// Presses the first button of this name, which may be out of view.
+    #[track_caller]
+    pub fn reach_first(&mut self, name: &str) {
         let first =
             |window: &Harness<App>| window.query_all_by_role_and_label(Role::Button, name).next().map(|one| one.rect());
         self.until(name, |window| first(window).is_some());

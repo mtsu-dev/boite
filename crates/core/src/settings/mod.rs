@@ -35,17 +35,16 @@ use std::{path::Path, time::Duration};
 pub const DOCUMENT: &str = "settings";
 
 /// What an older version had, and an older client still sends.
-const RETIRED: [&str; 5] =
-    ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars"];
+const RETIRED: [&str; 6] =
+    ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars", "shortAnswers"];
 
 /// What the machines of one owner have in common, unless one keeps its own (`syncOverrides`).
-const FOLLOWED: [&str; 12] = [
+const FOLLOWED: [&str; 11] = [
     storage::NAME,
     "focusGuard",
     "muteAgents",
     "reapOrphans",
     "asyncQuestions",
-    "shortAnswers",
     "toolSummaries",
     "autoCompact",
     "compactionByType",
@@ -110,9 +109,14 @@ fn under(db: &Db, rules: &Rules) -> Result<Settings> {
     in_force(db.document(DOCUMENT)?, rules)
 }
 
+/// Whether this build has a use for a setting. One of a newer Boite is kept for it.
+fn is_here(name: &str) -> bool {
+    experiments::runs(name) && !RETIRED.contains(&name)
+}
+
 /// What a person chose, with these rules. A value that this version refuses waits in the journal for one that takes it.
 fn in_force(mut chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
-    chosen.retain(|name, _| experiments::runs(name));
+    chosen.retain(|name, _| is_here(name));
     for (name, _, value) in rules.decided(&chosen) {
         chosen.insert(name.into(), value);
     }
@@ -151,7 +155,7 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
         refuse!("{name} is an experiment, which this build of Boite does not have.");
     }
     // A client gives back what it was told, which here says nothing of what the person chose.
-    change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
+    change.retain(|name, _| is_here(name));
     let mut wanted = check::read(&change).map_err(refused)?;
     if let Some(name) = wanted.more.keys().next() {
         let why = format!("{name} is not a setting this core knows");

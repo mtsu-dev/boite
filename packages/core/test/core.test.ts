@@ -180,7 +180,6 @@ describe('settings', () => {
       autoCompact: { tokens: null, moments: ['cache-expiry'] },
       // Off only because the harness turns it off; a missing value reads as on.
       asyncQuestions: false,
-      shortAnswers: false,
       // Open only because the harness opens them; a first start closes all three.
       agentBotCreation: 'free',
       coordinationReach: 'group',

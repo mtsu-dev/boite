@@ -148,22 +148,6 @@ workflows can receive a short command reminder.
 Delegation also teaches dynamic workflows: `after`, `forEach`, `when` and
 `boite workflow extend`, with `boite workflow help` for the full format.
 
-### Short answers
-
-Settings > General > Short answers, on by default, puts a short reminder before
-every normal turn: keep updates brief, lead with the result, and give a plain,
-concise, self-contained final reply. It goes every turn
-rather than once a session because harnesses ask for progress notes and a
-style said once fades within a few answers. It is `SHORT_ANSWERS` in
-`packages/core/src/agent-guide.ts`. Context modes without
-guides, compaction and native slash commands do not receive it, and turning the
-Boite guide off removes it with the rest of Boite's own text.
-
-The setting also starts Claude with `CLAUDE_CODE_SILENT_TURN_REMINDER=0`. The
-CLI otherwise slips "the user hasn't heard from you in a while" into a long
-silent turn, which asks for routine progress notes this setting reduces. It applies
-when a Claude process starts, so a warm session keeps its value until then.
-
 ## Global instructions
 
 Global AGENTS.md links the brain's root `AGENTS.md` into the user profiles on

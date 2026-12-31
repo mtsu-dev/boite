@@ -3,9 +3,9 @@ import { checkSettingsPatch, isSyncKey, SYNC_KEYS, SYNC_OVERRIDES_MAX, SYNCED_SE
 import { startTestCore } from './harness.ts';
 
 test('a machine that follows its group keeps what it changed: known keys, and the well-formed ones a later version names', async () => {
-  const checked = checkSettingsPatch({ syncOverrides: ['shortAnswers', 'keybinding:panel', 'shortAnswers', 'brain:enabled', 'keybinding:a-later-command'] });
-  expect(checked).toEqual({ ok: true, patch: { syncOverrides: ['shortAnswers', 'keybinding:panel', 'brain:enabled', 'keybinding:a-later-command'] } });
-  for (const syncOverrides of [['two words'], [3], 'shortAnswers', ['keybinding:'], Array.from({ length: SYNC_OVERRIDES_MAX + 1 }, (_, index) => `key${index}`)]) {
+  const checked = checkSettingsPatch({ syncOverrides: ['asyncQuestions', 'keybinding:panel', 'asyncQuestions', 'brain:enabled', 'keybinding:a-later-command'] });
+  expect(checked).toEqual({ ok: true, patch: { syncOverrides: ['asyncQuestions', 'keybinding:panel', 'brain:enabled', 'keybinding:a-later-command'] } });
+  for (const syncOverrides of [['two words'], [3], 'asyncQuestions', ['keybinding:'], Array.from({ length: SYNC_OVERRIDES_MAX + 1 }, (_, index) => `key${index}`)]) {
     expect(checkSettingsPatch({ syncOverrides } as never)).toMatchObject({ ok: false, field: 'syncOverrides' });
   }
   expect(SYNCED_SETTINGS.every(isSyncKey)).toBe(true);
@@ -45,9 +45,9 @@ test('the copy from the home leaves out what the follower keeps at the moment it
   const h = await startTestCore();
   try {
     const owner = await h.connect();
-    await owner.call('settings.set', { shortAnswers: false, syncOverrides: ['shortAnswers'] });
-    const after = await owner.call('settings.follow', { patch: { shortAnswers: true, muteAgents: false, warmProcessMinutes: 9 } as never });
-    expect(after).toMatchObject({ shortAnswers: false, muteAgents: false });
+    await owner.call('settings.set', { asyncQuestions: false, syncOverrides: ['asyncQuestions'] });
+    const after = await owner.call('settings.follow', { patch: { asyncQuestions: true, muteAgents: false, warmProcessMinutes: 9 } as never });
+    expect(after).toMatchObject({ asyncQuestions: false, muteAgents: false });
     expect(after.warmProcessMinutes).not.toBe(9);
     expect(await owner.call('settings.follow', { patch: 'all' } as never).catch((error: Error) => error.message)).toContain('patch');
     owner.close();

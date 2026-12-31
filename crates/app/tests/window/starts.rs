@@ -76,14 +76,14 @@ fn an_agent_reads_the_names_of_this_window() {
     let thread = core.conversation("Reads", "/run boite settings general");
     core.rests(thread);
     window.click("Reads");
-    window.see("\"Short answers\"");
+    window.see("\"Let agents ask without stopping\"");
     window.page("Appearance");
     window.take(Role::RadioButton, "Français");
     window.click("Retour aux conversations");
     let thread = core.conversation("Relit", "/run boite settings general");
     core.rests(thread);
     window.click("Relit");
-    window.see("\"Réponses courtes\"");
+    window.see("\"Laisser les agents poser des questions sans s'arrêter\"");
 }
 
 #[test]

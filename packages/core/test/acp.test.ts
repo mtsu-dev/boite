@@ -243,8 +243,7 @@ test('a prompt sent while an idle ACP process drains its exit carries the work t
   await client.call('threads.subscribe', { threadId });
   const processes = countProcesses(client, threadId);
   const lost = (text: string) => text.startsWith('Background work did not finish');
-  // The fake agent answers what follows a `User request:` delimiter, which the short-answer rule adds.
-  await client.call('settings.set', { shortAnswers: true });
+  // The fake agent answers what follows the `User request:` delimiter, which stands under what the exit cut.
   harness!.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
   // The user's prompt reaches the core while the dead process's last frames are still being read.
   const sent = Promise.withResolvers<RpcEvents['turn.finished']>();
@@ -281,8 +280,6 @@ test('an ACP process dying during its prompt reports the background work its las
     type: 'text', text: 'Background work did not finish before the agent process exited: "Watch the build".',
   })]);
   // A turn that failed starts no recovery: the next prompt carries the loss.
-  // The short-answer rule puts Boite's text before a `User request:` delimiter.
-  await client.call('settings.set', { shortAnswers: true });
   harness!.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
   const next = await (await startTurn(client, threadId, 'carry on', 20_000)).finished;
   expect(next.status).toBe('done');

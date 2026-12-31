@@ -95,21 +95,21 @@ test('a failed copy reports its stage and the next change retries, and the home 
 
 test('a setting given back to the home is copied over at once', async () => {
   const { sync, source, target, home } = await fixture();
-  await source.store.client!.call('settings.set', { shortAnswers: false });
+  await source.store.client!.call('settings.set', { reapOrphans: false });
   home('source');
-  await vi.waitFor(() => expect(target.store.settings?.shortAnswers).toBe(false));
+  await vi.waitFor(() => expect(target.store.settings?.reapOrphans).toBe(false));
   // Changed on the target, it stays there, starred.
-  expect(await target.store.saveSettings({ shortAnswers: true })).toBe(true);
-  expect(target.store.settings?.syncOverrides).toEqual(['shortAnswers']);
-  expect(target.store.kept('shortAnswers')).toBe(true);
+  expect(await target.store.saveSettings({ reapOrphans: true })).toBe(true);
+  expect(target.store.settings?.syncOverrides).toEqual(['reapOrphans']);
+  expect(target.store.kept('reapOrphans')).toBe(true);
   await source.store.client!.call('settings.set', { muteAgents: false });
   await vi.waitFor(() => expect(target.store.settings?.muteAgents).toBe(false));
-  expect(target.store.settings?.shortAnswers).toBe(true);
+  expect(target.store.settings?.reapOrphans).toBe(true);
   // Given back: the home's value returns without waiting for its next change.
-  expect(await target.store.followHome('shortAnswers')).toBe(true);
+  expect(await target.store.followHome('reapOrphans')).toBe(true);
   sync.refresh(target);
-  await vi.waitFor(() => expect(target.store.settings?.shortAnswers).toBe(false));
-  expect(target.store.kept('shortAnswers')).toBe(false);
+  await vi.waitFor(() => expect(target.store.settings?.reapOrphans).toBe(false));
+  expect(target.store.kept('reapOrphans')).toBe(false);
   // The home's own changes mark nothing there.
   expect(await source.store.saveSettings({ asyncQuestions: false })).toBe(true);
   expect(source.store.settings?.syncOverrides ?? []).toEqual([]);
@@ -126,11 +126,11 @@ test('two changes on a follower before either save answers both stay kept', asyn
     return call<RpcMethodName>(method, params);
   });
   try {
-    const saves = [target.store.saveSettings({ shortAnswers: false }), target.store.saveSettings({ muteAgents: false })];
+    const saves = [target.store.saveSettings({ reapOrphans: false }), target.store.saveSettings({ muteAgents: false })];
     release();
     expect(await Promise.all(saves)).toEqual([true, true]);
-    expect(target.store.settings?.syncOverrides).toEqual(['shortAnswers', 'muteAgents']);
-    expect((await call('settings.get', {})).syncOverrides).toEqual(['shortAnswers', 'muteAgents']);
+    expect(target.store.settings?.syncOverrides).toEqual(['reapOrphans', 'muteAgents']);
+    expect((await call('settings.get', {})).syncOverrides).toEqual(['reapOrphans', 'muteAgents']);
   } finally { release(); spy.mockRestore(); }
 });
 

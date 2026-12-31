@@ -90,7 +90,7 @@
   {#each BOITE_INSTRUCTION_GROUPS as group (group)}
     {@const blocks = byGroup(group)}
     {@const changed = blocks.filter(block => edited(block.id)).length}
-    <details class="group" data-testid="boite-instructions-group-{group}" open={group === 'every' || changed > 0}>
+    <details class="group" data-testid="boite-instructions-group-{group}" open={changed > 0}>
       <summary><span class="ui-label">{t.groups[group]}</span>{#if changed}<span class="mark ui-label">{t.edited} · {count(changed)}</span>{/if}<ChevronRight size={14} class="fold-caret" /></summary>
       {#each blocks as block (block.id)}
         <div class="block" class:edited={edited(block.id)} data-testid="boite-instruction" data-block={block.id}>

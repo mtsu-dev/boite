@@ -336,7 +336,7 @@ async fn what_is_old_goes_by_itself() {
 
     core.ask::<threads::Archive>(put_away(&ids[1])).await;
     core.ask::<threads::Remove>(put_away(&ids[2])).await;
-    core.ask::<settings::Set>(json!({ "shortAnswers": false })).await;
+    core.ask::<settings::Set>(json!({ "toolSummaries": false })).await;
     assert_eq!(count("SELECT count(*) FROM trash"), 2, "none of these did the work of another");
     assert_eq!(count("SELECT count(*) FROM timers WHERE what = '\"Tidy\"'"), 1, "it is to be looked for");
     core.stop().await;

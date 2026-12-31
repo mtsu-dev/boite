@@ -216,7 +216,7 @@ async fn the_machine_is_the_one_that_it_was() {
         json!([{ "id": "work", "name": "Work", "userAgent": agent(mode, "Mozilla/5.0 (X11) Stage/1") },
             { "id": "shop", "name": "Shop", "userAgent": agent("suffix", "Stage/1") }, { "id": "bare", "name": "Bare" }])
     };
-    let settings = json!({ "shortAnswers": false, "quotaOrder": [ACCOUNT], "browserProfiles": profiles("suffix") });
+    let settings = json!({ "asyncQuestions": false, "quotaOrder": [ACCOUNT], "browserProfiles": profiles("suffix") });
     before.keep("settings", &settings);
     let input = json!({ "input": { "text": "half a thought", "attachments": [], "queued": [], "paused": false },
         "draft": { "projectId": "prj_00000000000000000001", "worktree": false } });
@@ -232,7 +232,7 @@ async fn the_machine_is_the_one_that_it_was() {
     let status = phone.call::<push::Status>(&Empty {}).await.unwrap();
     assert_eq!((status.subscribed, status.public_key), (true, public), "what its browser subscribed to");
     let chosen = core.call::<settings::Get>(Empty {}).await;
-    assert_eq!(json!([chosen.short_answers, chosen.quota_order]), json!([false, [ACCOUNT]]));
+    assert_eq!(json!([chosen.async_questions, chosen.quota_order]), json!([false, [ACCOUNT]]));
     assert_eq!(json!(chosen.browser_profiles), profiles("replace"), "a whole one was read as one in place of its own");
     assert_eq!(core.call::<accounts::List>(Empty {}).await[0].id.to_string(), ACCOUNT);
     let [project] = &core.call::<projects::List>(Empty {}).await[..] else { panic!("one project") };

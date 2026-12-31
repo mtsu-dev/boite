@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { AGENT_ENV } from '@boite/contracts';
-import { SHORT_ANSWERS } from '../src/agent-guide.ts';
 import { runCli } from '../src/cli.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
@@ -15,7 +14,6 @@ const GUIDE = 'Boite coordination';
 
 test('the coordination guide goes once a native session: again when it changes, after a compaction, a failed turn or a new account, and in a continuation', async () => {
   const owner = await h.connect();
-  h.core.settings.set({ shortAnswers: true });
   const { threadId } = await echoThread(h, owner);
   const prompts: string[] = [];
   let continuation = null as string | null;
@@ -57,8 +55,6 @@ test('the coordination guide goes once a native session: again when it changes, 
     for (let index = 2; index <= 20; index++) {
       const prompt = await run(`Turn ${index}`);
       expect(prompt).not.toContain(GUIDE);
-      // What changes with each message stays on every turn.
-      expect(prompt).toContain(SHORT_ANSWERS);
       expect(prompt).toContain(`Turn ${index}`);
     }
     const sent = [first, ...prompts.slice(before)].reduce((sum, prompt) => sum + prompt.length, 0);

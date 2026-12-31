@@ -1,7 +1,7 @@
 export const strings = {
   boiteInstructions: {
     heading: 'Boite instructions',
-    hint: 'The text Boite adds to what agents read, beside your own instructions. Edits apply to conversations started after you save; Short answers and the Subagents and Coordination blocks also reach open conversations on their next message. An empty block is left out.',
+    hint: 'The text Boite adds to what agents read, beside your own instructions. Edits apply to conversations started after you save; the Subagents and Coordination blocks also reach open conversations on their next message. An empty block is left out.',
     edit: 'Edit',
     reset: 'Reset',
     resetAll: 'Reset all',
@@ -16,14 +16,12 @@ export const strings = {
     resetAllBodyOne: 'The edited block goes back to Boite\'s default text.',
     resetAllBody: 'All {count} edited blocks go back to Boite\'s default text.',
     groups: {
-      every: 'Every message',
       agent: 'Conversation start',
       mochi: 'Mochi prompt',
       delegation: 'Subagents',
       coordination: 'Coordination',
     },
     blocks: {
-      'every.shortAnswers': 'Short answers',
       'agent.intro': 'Introduction',
       'agent.where': 'Checkout',
       'agent.pr': 'Pull requests',

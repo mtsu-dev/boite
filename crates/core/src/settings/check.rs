@@ -15,7 +15,7 @@ const BLOCK: usize = 4_000;
 const BLOCKS: usize = 40_000;
 
 /// The blocks of what Boite no longer does.
-const RETIRED: [&str; 1] = ["agent.goals"];
+const RETIRED: [&str; 2] = ["agent.goals", "every.shortAnswers"];
 
 pub struct Wrong {
     /// The path of the value, from the name of its setting.

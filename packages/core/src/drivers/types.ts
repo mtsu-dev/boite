@@ -364,8 +364,6 @@ export interface TurnContext {
   promptSuggestions?: boolean;
   /** The prediction for the turn `turnId` (Boite's id), which may arrive after the turn settled. */
   suggestion?(turnId: TurnId, text: string): void;
-  /** The agent is asked to stay quiet until its answer (`Settings.shortAnswers`); Claude's own progress reminder goes off. Absent means off. */
-  shortAnswers?: boolean;
   /** The owner's current independent token limit, read without a provider request. Null keeps native defaults. */
   autoCompactTokens?(): number | null;
   /** The thread's background compaction policy as it stands now, read without a provider request. */
@@ -495,7 +493,7 @@ export interface NativeScheduledJob {
 /** Native session setup without a prompt, a turn or a message sink. */
 export type SessionContext = Pick<TurnContext,
   'thread' | 'account' | 'provider' | 'launchPaths' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
-  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'mochi' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
+  'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'mochi' | 'warmProcessMinutes' | 'toolSummaries' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
   'background' | 'backgroundFinished' | 'backgroundLost' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 
 type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';

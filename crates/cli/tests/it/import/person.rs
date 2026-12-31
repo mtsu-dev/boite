@@ -60,7 +60,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
         before.db.execute(sql, params![id, crate::devices::hex(token.as_bytes())]).unwrap();
     }
 
-    before.keep("settings", &json!({ "listenOnLan": true, "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
+    before.keep("settings", &json!({ "listenOnLan": true, "asyncQuestions": false, "quotaOrder": [ACCOUNT] }));
     let shared = before.folder.to_string_lossy().into_owned();
     let pull = json!({ "onStartup": true, "intervalMinutes": 5 });
     let brain = json!({ "path": shared, "enabled": true, "autoPull": pull, "globalInstructions": true });
@@ -93,7 +93,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     assert_eq!(known.iter().map(|device| &*device.client.name).collect::<Vec<_>>(), ["Browser"]);
 
     let settings = core.call::<settings::Get>(Empty {}).await;
-    assert!(!settings.short_answers && !settings.listen_on_lan, "one was chosen, the other waits for a person");
+    assert!(!settings.async_questions && !settings.listen_on_lan, "one was chosen, the other waits for a person");
     let account =
         core.call::<accounts::List>(Empty {}).await.into_iter().find(|one| one.provider_id == "echo").unwrap();
     assert_ne!(account.id, ACCOUNT.parse::<AccountId>().unwrap(), "it has another name here");

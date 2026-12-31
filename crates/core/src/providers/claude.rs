@@ -19,7 +19,6 @@ pub fn complete(db: &Db, thread: &Thread, session: &mut Session) -> Result<()> {
     session.repeated = worktrees::repeated(Path::new(&thread.cwd));
     session.suggests = settings.prompt_suggestions && is_led;
     session.sums_up = settings.tool_summaries;
-    session.is_brief = settings.short_answers;
     session.compaction = Some(Compaction {
         tokens: limit(&rules),
         background: rules.background_compaction,

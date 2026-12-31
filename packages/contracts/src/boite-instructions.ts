@@ -12,7 +12,7 @@ import { VIEW_GUIDE_LINE } from './view';
 import { EDITABLE_BOITE_INSTRUCTION_IDS, type BoiteInstructions } from './boite-instructions-check';
 
 /** Where a block is written, in the order Settings lists them. */
-export const BOITE_INSTRUCTION_GROUPS = ['every', 'agent', 'mochi', 'delegation', 'coordination'] as const;
+export const BOITE_INSTRUCTION_GROUPS = ['agent', 'mochi', 'delegation', 'coordination'] as const;
 export type BoiteInstructionGroup = (typeof BOITE_INSTRUCTION_GROUPS)[number];
 
 export interface BoiteInstructionBlock {
@@ -29,13 +29,6 @@ export interface BoiteInstructionBlock {
    */
   variants?: readonly { id: string; text: string }[];
 }
-
-/**
- * Sent before every normal turn while Settings > General > Short answers is on.
- * Chat folds what an agent writes on its way behind the time it worked, so the
- * final reply carries everything.
- */
-export const SHORT_ANSWERS = 'Work silently: write nothing before or between tool calls, the chat folds it away. At most one line when a long job passes a milestone. Final reply: the result first, plain, concise and self-contained.';
 
 /**
  * What chat draws by itself (docs/internals/diagrams-and-formulas.md): the first choice
@@ -140,8 +133,6 @@ export function workflowStepRoleText(runId: string, key: string, structured: boo
  * Every `boite` command named here exists for its reader (mochi-own-prompt.test.ts).
  */
 export const BOITE_INSTRUCTION_BLOCKS = [
-  { id: 'every.shortAnswers', group: 'every', editable: true, text: SHORT_ANSWERS },
-
   { id: 'agent.intro', group: 'agent', editable: true, text: 'You run in Boite: Markdown chat on desktop and phone, with a panel and process tracing. `boite help` lists commands.' },
   { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops. Delete scratch folders you created once done.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },

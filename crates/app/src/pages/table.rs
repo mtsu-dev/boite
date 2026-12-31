@@ -393,7 +393,7 @@ mod tests {
     /// A machine whose page is opened before it answered: a press then turned back on what was on.
     #[test]
     fn nothing_is_turned_before_the_core_said_what_is_on() {
-        let has = |line: &Line| line.key == "shortAnswers";
+        let has = |line: &Line| line.key == "asyncQuestions";
         let card: &Card = CARDS.iter().find(|card| card.lines.iter().any(has)).expect("its card");
         let (ctx, mut store) = (Context::default(), Store::default());
         Theme::install(&ctx);
@@ -410,8 +410,9 @@ mod tests {
             });
             frame.textures_delta.clear();
             let nodes = frame.platform_output.accesskit_update.expect("what a reader is told").nodes;
-            let is_it =
-                |node: &egui::accesskit::Node| node.role() == Role::Switch && node.label() == Some("Short answers");
+            let is_it = |node: &egui::accesskit::Node| {
+                node.role() == Role::Switch && node.label() == Some("Let agents ask without stopping")
+            };
             let switch = nodes.into_iter().map(|(_, node)| node).find(is_it).expect("the switch");
             (switch.is_disabled(), switch.toggled())
         };

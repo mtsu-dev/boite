@@ -350,19 +350,19 @@ fn what_is_asked_while_the_line_is_cut_waits_for_it() {
     let door = core.guarded();
     let mut window = core.window();
     window.page("General");
-    let was = core.settings().short_answers;
-    window.flip("Short answers");
-    window.holds("the first change", || core.settings().short_answers != was);
+    let was = core.settings().async_questions;
+    window.flip("Let agents ask without stopping");
+    window.holds("the first change", || core.settings().async_questions != was);
     let mut refused = 0;
     for _ in 0..5 {
-        let was = core.settings().short_answers;
+        let was = core.settings().async_questions;
         door.cuts();
         // The window heard of it, and is not back yet.
         thread::sleep(Duration::from_millis(100));
-        window.flip("Short answers");
+        window.flip("Let agents ask without stopping");
         let changes = |window: &mut Window| {
             window.wait();
-            core.settings().short_answers != was
+            core.settings().async_questions != was
         };
         refused += usize::from(!(0..10).any(|_| changes(&mut window)));
     }

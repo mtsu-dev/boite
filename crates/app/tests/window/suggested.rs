@@ -41,16 +41,16 @@ fn a_person_applies_the_setting_that_an_agent_suggests() {
     let mut window = core.reader();
     window.press("Help");
     window.see("Hello.");
-    core.suggests(thread, "shortAnswers", json!(false));
+    core.suggests(thread, "toolSummaries", json!(true));
     window.see("Suggested setting");
     // Why, what changes and where it is.
-    for said in [WHY, "Short answers", "On → Off", "Conversations › Agent replies"] {
+    for said in [WHY, "Tool summaries (Claude)", "Off → On", "Conversations › Agent replies"] {
         window.see(said);
     }
     assert!(!window.is_named(Role::Button, "Answer"), "the box answers what has its own buttons");
     window.click("Apply");
-    window.until("the setting", |_| !core.settings().short_answers);
-    window.see("Applied: Short answers → Off");
+    window.until("the setting", |_| core.settings().tool_summaries);
+    window.see("Applied: Tool summaries (Claude) → On");
     window.gone("Suggested setting");
 
     // One that guards the machine says so, and is only that of the person.
@@ -158,24 +158,24 @@ fn a_card_is_answered_once() {
     let mut window = core.reader();
     window.press("Help");
     window.see("Hello.");
-    core.suggests(thread, "shortAnswers", json!(false));
+    core.suggests(thread, "toolSummaries", json!(true));
     window.see("Apply");
     core.stalled(|| {
         window.click("Refuse");
         window.click("Apply");
     });
-    window.see("Refused: Short answers");
+    window.see("Refused: Tool summaries (Claude)");
     window.wait();
-    assert!(core.settings().short_answers);
+    assert!(!core.settings().tool_summaries);
 
-    core.suggests(thread, "shortAnswers", json!(false));
+    core.suggests(thread, "toolSummaries", json!(true));
     window.see("Apply");
     core.stalled(|| {
         window.click("Apply");
         window.click("Refuse");
     });
-    window.see("Applied: Short answers → Off");
-    assert!(!core.settings().short_answers);
+    window.see("Applied: Tool summaries (Claude) → On");
+    assert!(core.settings().tool_summaries);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn the_card_of_a_subagent_says_whose_it_is() {
     let mut window = core.reader();
     window.until("the subagent", |_| station().is_some());
     window.click("Count the bikes");
-    core.suggests(station().unwrap(), "shortAnswers", json!(false));
+    core.suggests(station().unwrap(), "toolSummaries", json!(true));
     window.see("Suggested setting");
     window.see("Asked by Station");
     let row = |name: &str| window.harness.get_by_role_and_label(Role::Button, name).rect().center().y;

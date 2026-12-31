@@ -8,7 +8,6 @@
  */
 export const SETTING_HELP: Readonly<Record<string, string>> = {
   "asyncQuestions": "Agents keep working while their question waits for you.",
-  "shortAnswers": "Agents work quietly and reply with the result in a few sentences. Asks every agent, on every message, to work silently and write only when done or when it needs you: the result first in a few plain sentences, without preamble or recap. Facts, numbers and commands stay. Also turns off Claude's own progress reminder when a Claude process starts.",
   "toolSummaries": "Each batch of tool calls gets a one-line label instead of a count. Claude labels each batch of tool calls in one line instead of counting them. Each label is one request to its small model, Haiku, billed to the conversation's account. Applies when a Claude process starts.",
   "titleModel": "Names a conversation after its first answer. Automatic uses the conversation's own agent on its small model.",
   "conversationStorage": "Persistent data: What was said is never erased by itself. Pictures from tools go after an hour, other pictures and the details of steps after 7 days. 30 days: A done conversation is deleted after 30 days, can be restored for 30 more, then is erased. Pictures from tools go after an hour, other pictures and the details of steps after 7 days.",

@@ -51,30 +51,31 @@ fn a_person_edits_what_boite_tells_the_agents_and_goes_back() {
     let edits = || core.settings().boite_instructions.unwrap_or_default();
     let mut window = core.window();
     window.page("Instructions and skills");
-    window.see("Work silently");
-    window.reach("Edit");
+    window.reach("Conversation start");
+    window.see("You run in Boite");
+    window.reach_first("Edit");
     // Escape leaves the field, and gives up nothing of a long text.
     let field = |window: &Harness<App>| {
-        let field = window.query_by_role_and_label(Role::MultilineTextInput, "Short answers");
+        let field = window.query_by_role_and_label(Role::MultilineTextInput, "Introduction");
         field.and_then(|field| field.value())
     };
     window.until("the field", |window| field(window).is_some());
-    window.harness.get_by_role_and_label(Role::MultilineTextInput, "Short answers").type_text("And in verse.");
+    window.harness.get_by_role_and_label(Role::MultilineTextInput, "Introduction").type_text("And in verse.");
     window.harness.step();
     window.harness.step();
     window.key(Modifiers::NONE, Key::Escape);
     window.wait();
     assert!(field(&window.harness).is_some_and(|text| text.contains("And in verse.")));
-    window.fill("Short answers", "Answer in one line.");
+    window.fill("Introduction", "You run in my Boite.");
     window.reach("Save");
-    window.until("the edit", |_| edits().get("every.shortAnswers").is_some_and(|text| text == "Answer in one line."));
+    window.until("the edit", |_| edits().get("agent.intro").is_some_and(|text| text == "You run in my Boite."));
     window.see("Edited · 1");
     window.reach("Reset");
     window.reach("Confirm: Reset");
     window.until("no edit", |_| edits().is_empty());
-    window.see("Work silently");
+    window.see("You run in Boite");
     // An empty one is left out, and one press gives them all back.
-    window.reach("Edit");
+    window.reach_first("Edit");
     window.wait();
     window.key(Modifiers::COMMAND, Key::A);
     window.key(Modifiers::NONE, Key::Backspace);

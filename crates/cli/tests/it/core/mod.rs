@@ -14,7 +14,7 @@ pub use zip::zip;
 use api::{Event, Method, Problem, code, settings};
 use client::{Client, Events, Told};
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
@@ -164,19 +164,12 @@ impl Core {
     }
 
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
-        let is_new = !folder.data().join("boite.db").exists();
         Self::alone(&mut command, folder, env);
         let mut process = command.stdout(Stdio::piped()).stderr(folder.1.open()).spawn().unwrap();
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
         let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
         assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
         let (url, token) = Self::written(folder);
-        if is_new {
-            // The agent of these tests repeats what it is told, which would begin with how to answer.
-            let (client, ..) = Client::connect(&url, &token, "test").await.unwrap();
-            let change = serde_json::from_value(json!({ "shortAnswers": false })).unwrap();
-            client.call::<settings::Set>(&change).await.unwrap();
-        }
         let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
         Self { process: Some(process), said: lines, url, token, client, events, is_ours: true }
     }
