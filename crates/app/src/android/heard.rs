@@ -2,8 +2,8 @@
 //! does or for what an empty field is for, and goes to what is out of sight only where it is told that a page scrolls.
 
 use egui::{
-    Rect, Ui, Vec2, WidgetRect, WidgetRects,
-    accesskit::{self, Action, ActionRequest, Node, NodeId, Role, TreeUpdate},
+    Rangef, Rect, Ui, Vec2, WidgetRect, WidgetRects,
+    accesskit::{self, Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
 use std::collections::HashMap;
@@ -13,6 +13,8 @@ const TURN: f32 = 100.0;
 const LEFT: f32 = 0.8;
 /// What sticks out by less than this is all there.
 const HIDDEN: f32 = 1.0;
+/// How far from the edge of a page that moves itself a thing comes that was out of sight: what is there fades.
+const EDGE: f32 = 24.0;
 /// Where a page stands whose beginning is not known.
 const MIDDLE: f32 = 1e6;
 
@@ -21,11 +23,43 @@ const MIDDLE: f32 = 1e6;
 pub struct Heard {
     /// Who presses one wants to write in it.
     fields: Vec<NodeId>,
-    /// How many times what scrolls is asked to, across and down, to go a page further, and the last thing in it, which is
-    /// what is asked: egui hears of it for what is in a page, and too late for the page.
-    pages: HashMap<NodeId, ([usize; 2], NodeId)>,
+    pages: HashMap<NodeId, Page>,
+    /// What each thing is in.
+    holds: HashMap<NodeId, NodeId>,
     /// Where each thing is, and what shows of it.
     places: Vec<(NodeId, Rect, Rect)>,
+}
+
+/// One that scrolls.
+struct Page {
+    seen: Rect,
+    /// How many times it is asked to, across and down, to go a page further, and the last thing in it, which is what is
+    /// asked: egui hears of it for what is in a page, and too late for the page. None for one that moves itself.
+    turns: Option<([usize; 2], NodeId)>,
+}
+
+type Known<'a> = HashMap<NodeId, &'a WidgetRect>;
+
+/// egui says nothing of what scrolls. It is what sticks out of its place, in what does not.
+fn page(id: NodeId, node: &mut Node, known: &Known, last: &HashMap<NodeId, NodeId>) -> Option<Page> {
+    let page = known.get(&id).filter(|one| one.interact_rect.is_positive())?;
+    let [before, after] = hidden(page);
+    let ways = known.get(&page.parent_id.accesskit_id()).map_or([Vec2::ZERO; 2], |over| hidden(over));
+    let stays = |over: f32| if over > 0.0 { 0.0 } else { 1.0 };
+    let over = ways[0] + ways[1];
+    let in_it = |by: Vec2| by * vec2(stays(over.x), stays(over.y));
+    let all = [in_it(before), in_it(after)];
+    let last = last.get(&id).filter(|_| all != [Vec2::ZERO; 2])?;
+    scrolls(node, page.interact_rect, all);
+    let far = page.interact_rect.size() * LEFT / TURN;
+    let times = [far.x, far.y].map(|times| (times.round() as usize).max(1));
+    Some(Page { seen: page.interact_rect, turns: Some((times, *last)) })
+}
+
+fn bounds(node: &Node) -> Option<Rect> {
+    let place = node.bounds()?;
+    let [x0, y0, x1, y1] = [place.x0, place.y0, place.x1, place.y1].map(|side| side as f32);
+    Some(Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)))
 }
 
 /// How much of it is out of sight before and after, across and down.
@@ -78,21 +112,21 @@ pub fn went(ui: &Ui, up: f32) {
     }
 }
 
-/// How many pages up such a one is asked to go.
-pub fn turns(ui: &Ui) -> f32 {
-    let mut turns = 0.0;
+/// How far up such a one of this height is asked to go.
+pub fn moves(ui: &Ui, height: f32) -> f32 {
+    let mut up = 0.0;
     ui.input_mut(|input| {
         input.consume_accesskit_action_requests(ui.unique_id(), |request| {
-            let by = match request.action {
-                Action::ScrollUp => LEFT,
-                Action::ScrollDown => -LEFT,
+            up += match (request.action, &request.data) {
+                (Action::ScrollUp, _) => height * LEFT,
+                (Action::ScrollDown, _) => -height * LEFT,
+                (Action::ScrollIntoView, Some(ActionData::NumericValue(up))) => *up as f32,
                 _ => return false,
             };
-            turns += by;
             true
         });
     });
-    turns
+    up
 }
 
 const fn is_field(role: Role) -> bool {
@@ -123,7 +157,7 @@ impl Heard {
     /// Reads what egui says of the window, and says the rest.
     pub fn of(update: &mut TreeUpdate, widgets: &WidgetRects) -> Self {
         let mut heard = Self::default();
-        let (mut known, mut last) = (HashMap::new(), HashMap::new());
+        let (mut known, mut last) = (Known::new(), HashMap::new());
         for one in widgets.layer_ids().flat_map(|layer| widgets.get_layer(layer)) {
             known.insert(one.id.accesskit_id(), one);
             if one.interact_rect.is_positive() && one.id != one.parent_id {
@@ -132,33 +166,24 @@ impl Heard {
         }
         for (id, node) in &mut update.nodes {
             names(node);
-            if let Some(place) = node.bounds() {
-                let [x0, y0, x1, y1] = [place.x0, place.y0, place.x1, place.y1].map(|side| side as f32);
-                let place = Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
-                let shows = known.get(id).map_or(place, |one| place.intersect(one.interact_rect));
-                heard.places.push((*id, place, shows));
-            }
+            heard.holds.extend(node.children().iter().map(|child| (*child, *id)));
             match node.role() {
                 role if is_field(role) => heard.fields.push(*id),
-                // egui says nothing of what scrolls. It is what sticks out of its place, in what does not.
                 Role::GenericContainer => {
-                    let Some(page) = known.get(id).filter(|one| one.interact_rect.is_positive()) else { continue };
-                    let [before, after] = hidden(page);
-                    let ways = known.get(&page.parent_id.accesskit_id()).map_or([Vec2::ZERO; 2], |over| hidden(over));
-                    let stays = |over: f32| if over > 0.0 { 0.0 } else { 1.0 };
-                    let over = ways[0] + ways[1];
-                    let in_it = |by: Vec2| by * vec2(stays(over.x), stays(over.y));
-                    let all = [in_it(before), in_it(after)];
-                    if all != [Vec2::ZERO; 2]
-                        && let Some(last) = last.get(id)
-                    {
-                        scrolls(node, page.interact_rect, all);
-                        let far = page.interact_rect.size() * LEFT / TURN;
-                        let times = [far.x, far.y].map(|times| (times.round() as usize).max(1));
-                        heard.pages.insert(*id, (times, *last));
+                    if let Some(page) = page(*id, node, &known, &last) {
+                        heard.pages.insert(*id, page);
+                    }
+                }
+                Role::ScrollView => {
+                    if let Some(seen) = bounds(node) {
+                        heard.pages.insert(*id, Page { seen, turns: None });
                     }
                 }
                 _ => {}
+            }
+            if let Some(place) = bounds(node) {
+                let shows = known.get(id).map_or(place, |one| place.intersect(one.interact_rect));
+                heard.places.push((*id, place, shows));
             }
         }
         heard
@@ -177,6 +202,39 @@ impl Heard {
         Some(*shows).filter(|shows| shows.is_positive())
     }
 
+    /// What brings this one in view, as a reader goes on to what is just out of sight. One that is taller than its page
+    /// is left as it is once something of it shows.
+    pub fn brings(&self, id: NodeId) -> Vec<ActionRequest> {
+        let Some((_, place, _)) = self.places.iter().find(|(one, ..)| *one == id) else { return Vec::new() };
+        let asks = |target_node, data| ActionRequest {
+            action: Action::ScrollIntoView,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data,
+        };
+        let is_out = |place: Rangef, seen: Rangef| {
+            let is_cut = place.min < seen.min - HIDDEN || place.max > seen.max + HIDDEN;
+            is_cut && (place.span() <= seen.span() || place.max <= seen.min || place.min >= seen.max)
+        };
+        let (mut all, mut by_egui) = (Vec::new(), false);
+        for over in std::iter::successors(self.holds.get(&id), |over| self.holds.get(over)) {
+            let Some(Page { seen, turns }) = self.pages.get(over) else { continue };
+            let is_past = is_out(place.y_range(), seen.y_range());
+            if turns.is_some() {
+                by_egui |= is_past || is_out(place.x_range(), seen.x_range());
+            } else if is_past {
+                let up = if place.top() < seen.top() {
+                    (seen.top() - place.top()).min(seen.bottom() - place.bottom()) + EDGE
+                } else {
+                    -(place.bottom() - seen.bottom()).min(place.top() - seen.top()) - EDGE
+                };
+                all.push(asks(*over, Some(ActionData::NumericValue(up.into()))));
+            }
+        }
+        all.extend(by_egui.then(|| asks(id, None)));
+        all
+    }
+
     /// What egui is asked in the place of this.
     pub fn asks(&self, asked: ActionRequest) -> Vec<ActionRequest> {
         let one = |action, target_node| ActionRequest { action, target_node, ..asked.clone() };
@@ -184,7 +242,8 @@ impl Heard {
             // egui presses it without writing there, and it is the press that opens the keyboard.
             return vec![one(Action::Focus, asked.target_node), asked];
         }
-        let Some(([across, down], last)) = self.pages.get(&asked.target_node).copied() else { return vec![asked] };
+        let turns = self.pages.get(&asked.target_node).and_then(|page| page.turns);
+        let Some(([across, down], last)) = turns else { return vec![asked] };
         match asked.action {
             // Across, egui moves what is in the page to that side, and not what is seen of it.
             Action::ScrollLeft => vec![one(Action::ScrollRight, last); across],
@@ -321,6 +380,52 @@ mod tests {
         assert_eq!(heard.shows(fifth), None, "it went out of sight");
         let (_, heard) = page.asks(&heard, Action::ScrollUp, list);
         assert_eq!(heard.shows(fifth), Some(before));
+
+        // A reader that goes from one to the next leaves what is in view without a word.
+        assert!(heard.brings(fifth).is_empty(), "it is there");
+        let (far, _) = line("line 60").expect("it is not there");
+        assert_eq!(heard.shows(far), None);
+        page.frame(heard.brings(far).into_iter().map(Event::AccessKitActionRequest).collect());
+        let (_, heard) = page.frame(Vec::new());
+        assert!(heard.shows(far).is_some() && heard.brings(far).is_empty(), "it stays out of sight");
+    }
+
+    #[test]
+    fn a_page_that_moves_itself_brings_what_is_asked_of_it() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let view = Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 400.0));
+        let mut up = 0.0;
+        let mut frame = |events: Vec<ActionRequest>| {
+            let events = events.into_iter().map(Event::AccessKitActionRequest).collect();
+            let output = ctx.run_ui(RawInput { events, ..RawInput::default() }, |ui| {
+                ui.scope(|ui| {
+                    up += moves(ui, view.height());
+                    pages(ui, view, true, true);
+                    for (at, (name, tall)) in
+                        [("above", 40.0), ("here", 40.0), ("below", 900.0)].into_iter().enumerate()
+                    {
+                        let top = [40.0, 300.0, 700.0][at] + up;
+                        let place = Rect::from_min_size(pos2(20.0, top), vec2(90.0, tall));
+                        crate::sheet::part(ui, egui::Id::unique(name), view).put(place, egui::Button::new(name));
+                    }
+                });
+            });
+            let mut update = output.platform_output.accesskit_update.clone().expect("nothing is said");
+            output.drop_without_applying_deltas();
+            let heard =
+                ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets));
+            let named = |name| update.nodes.iter().find(|(_, node)| node.label() == Some(name)).expect("it is gone").0;
+            (heard, [named("above"), named("here"), named("below")], up)
+        };
+        let (heard, [above, here, below], _) = frame(Vec::new());
+        assert!(heard.brings(here).is_empty(), "it is there");
+        let (heard, _, up) = frame(heard.brings(above));
+        assert_eq!(up, 60.0 + EDGE, "all of it shows, beside the edge");
+        assert!(heard.brings(above).is_empty());
+        let (heard, _, up) = frame(heard.brings(below));
+        assert_eq!(up, 100.0 - 700.0 - EDGE, "it begins at the top of the page");
+        assert!(heard.brings(below).is_empty(), "it never fits");
     }
 
     #[test]

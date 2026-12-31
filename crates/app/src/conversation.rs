@@ -540,9 +540,9 @@ impl Timeline {
         let pushed = pushed + taken;
         #[cfg(any(test, target_os = "android"))]
         let pushed = {
-            let turns = crate::heard::turns(ui);
-            self.goal.take_if(|_| turns != 0.0);
-            pushed + turns * view.height()
+            let up = crate::heard::moves(ui, view.height());
+            self.goal.take_if(|_| up != 0.0);
+            pushed + up
         };
         let keyed = crate::wheel::keyed(ui.ctx());
         let mut goes = taken != 0.0;

@@ -159,6 +159,11 @@ public final class Main extends NativeActivity {
         AccessibilityManager readers = getSystemService(AccessibilityManager.class);
         readers.addAccessibilityStateChangeListener(this::reads);
         reads(readers.isEnabled());
+        readers.addTouchExplorationStateChangeListener(by -> {
+            if (heard != null) {
+                heard.invalidate();
+            }
+        });
         getOnBackInvokedDispatcher()
                 .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, Main::back);
         getSystemService(ConnectivityManager.class)
@@ -199,7 +204,9 @@ public final class Main extends NativeActivity {
         public void invalidate() {
             super.invalidate();
             AccessibilityNodeProvider all = getAccessibilityNodeProvider();
-            AccessibilityNodeInfo at = all == null ? null : all.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+            // Who does not explore by touch is no such reader, as for the ring of Android.
+            boolean by = getContext().getSystemService(AccessibilityManager.class).isTouchExplorationEnabled();
+            AccessibilityNodeInfo at = all == null || !by ? null : all.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
             Rect place = new Rect();
             if (at != null) {
                 at.getBoundsInScreen(place);
