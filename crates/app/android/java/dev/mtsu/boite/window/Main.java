@@ -64,7 +64,7 @@ public final class Main extends NativeActivity {
     private Keys keys;
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
-
+    /** Whether the person had said no to notifications as they were asked again. */
     private boolean refusedBefore;
     /** Whether the first picture of the window is there. */
     private volatile boolean drawn;
