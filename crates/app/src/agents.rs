@@ -9,7 +9,7 @@ use crate::{
     said::Scene,
     sheet::{Sheet, meta},
     store::Conversation,
-    team::{Member, State, Team},
+    team::{Member, State},
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
 };
 use api::{
@@ -54,14 +54,14 @@ impl Stands<'_> {
 }
 
 /// The cards of a conversation, in the order of time. The step of a workflow is told of by the card of the workflow.
-pub fn cards<'a>(open: &'a Conversation, team: Option<&'a Team>) -> Vec<Stands<'a>> {
+pub fn cards(open: &Conversation) -> Vec<Stands<'_>> {
     let place = |at: Time| {
         let item = open.messages.partition_point(|message| message.head.created_at.0 <= at.0);
         // What was said when they began is on a page that nobody read yet.
         (item > 0 || open.before.is_none()).then_some(item)
     };
     let mut all: Vec<Stands> = Vec::new();
-    let own = team.iter().flat_map(|team| &team.members);
+    let own = open.team.iter().flat_map(|team| &team.members);
     for member in own.filter(|member| member.is_own && !open.steps.contains_key(&member.thread)) {
         let Some(item) = place(member.created) else { continue };
         match all.last_mut() {
@@ -81,7 +81,7 @@ pub fn cards<'a>(open: &'a Conversation, team: Option<&'a Team>) -> Vec<Stands<'
 /// How far those are that were given work together with the ones at work, the steps of a workflow with them.
 pub fn wave(open: &Conversation) -> Tally {
     let mut wave = Tally::default();
-    for stands in cards(open, open.team.as_ref()).iter().filter(|stands| stands.goes_on()) {
+    for stands in cards(open).iter().filter(|stands| stands.goes_on()) {
         match &stands.given {
             Given::Wave(members) => wave.add(Tally::of(members.iter().copied())),
             Given::Run(run) => {

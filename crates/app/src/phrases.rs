@@ -203,13 +203,6 @@ impl Words {
         self.either(format!("{count} {english}"), format!("{count} {french}"))
     }
 
-    /// How many subagents there are, and how many of them work or wait for the person.
-    pub fn team(&self, all: usize, work: usize, wait: usize) -> String {
-        let some = [(team::State::Works, work), (team::State::Waits, wait)].into_iter().filter(|(_, count)| *count > 0);
-        let some = some.map(|(state, count)| format!(", {}", self.count(state, count)));
-        self.subagents(all) + &some.collect::<String>()
-    }
-
     pub fn more_lines(&self, count: usize) -> String {
         let s = plural(count);
         self.either(format!("Show {count} more line{s}"), format!("Voir {count} ligne{s} de plus"))

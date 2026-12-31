@@ -68,7 +68,6 @@ pub(super) fn show(
         store: view.store,
         open,
         width,
-        parent: None,
         folds: &folds,
         shapes: &shapes,
         wave: false,
