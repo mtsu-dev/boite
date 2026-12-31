@@ -66,6 +66,8 @@ fn a_prompt_that_leaves_the_box_goes_to_the_top_until_its_agent_works() {
     let shelf = core.threads().iter().find(|thread| thread.title == "Shelf").unwrap().id;
     core.call::<threads::Update>(json!({ "threadId": shelf, "effort": "low" }));
     let mut window = core.window();
+    // What was said before has room over two prompts of several lines.
+    window.harness.set_size(vec2(1280.0, 1000.0));
     let head = window.head();
     window.click("Shelf");
     window.see(BIKES);
@@ -91,6 +93,8 @@ fn who_scrolled_away_from_their_prompt_stays_there_until_they_ask_for_the_end() 
     core.rests(core.conversation("Fresh", "Good morning\n/say Hello"));
     core.long("Shelf");
     let mut window = core.window();
+    // What was said before has room over two prompts of several lines.
+    window.harness.set_size(vec2(1280.0, 1000.0));
     let head = window.head();
     window.click("Shelf");
     window.see(BIKES);
@@ -115,9 +119,9 @@ fn who_scrolled_away_from_their_prompt_stays_there_until_they_ask_for_the_end() 
     window.follow("Jump to newest");
     window.lowers(head);
 
-    // The button gives the page back before the agent does anything, too.
     window.click("Stop");
     window.gone("Stop");
+    // The button gives the page back before the agent does anything, too.
     window.write("And the bells?\n/pause 60000\n/say They ring");
     window.harness.run_steps(2);
     window.is_raised("And the bells?", head);

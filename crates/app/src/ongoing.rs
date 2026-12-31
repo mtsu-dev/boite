@@ -9,7 +9,7 @@ use crate::{
     sheet::{Look, Setter, Sheet, meta},
     store::Conversation,
     texts::{ACTIVE, PAUSED, Text},
-    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon, pad},
     words::Words,
 };
 use api::{
@@ -21,10 +21,10 @@ use egui::{Align2, Color32, Galley, Id, Rect, pos2, vec2};
 use std::sync::Arc;
 pub use strip::{Now, room, strip};
 
-const LINE: f32 = 30.0;
+const LINE: f32 = 32.0;
 /// Over the first of them, and under the last, whose end is a rule.
-const OVER: f32 = 7.0;
-const UNDER: f32 = 8.0;
+const OVER: f32 = 10.0;
+const UNDER: f32 = 12.0;
 
 pub const GOAL: Text = Text("Goal", "Objectif");
 pub const LOOP: Text = Text("Loop", "Boucle");
@@ -90,7 +90,7 @@ fn finished(all: &[Task]) -> usize {
 
 /// What parts them from what is written.
 fn rule(sheet: &mut Sheet, set: &Setter, width: f32) {
-    let line = Rect::from_min_size(pos2(14.0, sheet.size.y + UNDER - 1.0), vec2(width - 28.0, 1.0));
+    let line = Rect::from_min_size(pos2(pad::IN, sheet.size.y + UNDER - 1.0), vec2(width - 2.0 * pad::IN, 1.0));
     sheet.fill(line, 0, set.theme.border, Color32::TRANSPARENT);
 }
 
@@ -116,16 +116,16 @@ fn fold(sheet: &mut Sheet, set: &Setter, all: &[Task], unfolded: bool, width: f3
     let count = meta(set, count, theme.muted);
     let mark = if unfolded { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN };
     let right = line(sheet, set, (icon::LIST_TODO, theme.muted), (None, now), (width, 26.0 + count.size().x));
-    sheet.mark(Align2::CENTER_CENTER, pos2(width - 24.0, top + LINE / 2.0), set.icon(mark, 16.0, theme.muted));
+    sheet.mark(Align2::CENTER_CENTER, pos2(width - pad::SIGN, top + LINE / 2.0), set.icon(mark, 16.0, theme.muted));
     say(sheet, right, top + LINE / 2.0, count);
     if !all.is_empty() {
-        let bar = Rect::from_min_size(pos2(15.0, top + 28.0), vec2(width - 30.0, 3.0));
+        let bar = Rect::from_min_size(pos2(pad::IN, top + LINE + 2.0), vec2(width - 2.0 * pad::IN, 3.0));
         sheet.fill(bar, 1, theme.surface_3, Color32::TRANSPARENT);
         let share = bar.width() * done as f32 / all.len() as f32;
         sheet.fill(bar.with_max_x(bar.left() + share), 1, theme.accent, Color32::TRANSPARENT);
     }
-    sheet.size.y = top + if all.is_empty() { LINE } else { 38.0 };
-    Rect::from_min_max(pos2(6.0, top - 1.0), pos2(width - 6.0, sheet.size.y))
+    sheet.size.y = top + if all.is_empty() { LINE } else { LINE + 9.0 };
+    Rect::from_min_max(pos2(8.0, top - 1.0), pos2(width - 8.0, sheet.size.y))
 }
 
 /// A task of the agent, and how far it is.
@@ -137,9 +137,9 @@ pub fn planned(sheet: &mut Sheet, set: &Setter, task: &Task, width: f32) {
         TaskStatus::Completed => (icon::CIRCLE_CHECK, theme.success),
     };
     let middle = sheet.size.y + 14.0;
-    sheet.mark(Align2::CENTER_CENTER, pos2(22.0, middle), set.icon(state.0, 14.0, state.1));
+    sheet.mark(Align2::CENTER_CENTER, pos2(pad::SIGN, middle), set.icon(state.0, 14.0, state.1));
     let format = Theme::text(Face::Text, TEXT_META, theme.foreground);
-    say(sheet, 39.0, middle, set.line(&task.text, format, width - 56.0));
+    say(sheet, pad::WORDS, middle, set.line(&task.text, format, width - pad::WORDS - pad::IN));
     sheet.size.y = middle + 14.0;
 }
 
@@ -152,10 +152,10 @@ fn past(sheet: &mut Sheet, set: &Setter, again: &Loop, width: f32) {
     };
     if again.interval_ms > 0 {
         let every = words.lasted(again.interval_ms as f32 / 1000.0);
-        put(39.0, 8.0, meta(set, words.fill(EVERY, every), theme.muted));
+        put(pad::WORDS, 8.0, meta(set, words.fill(EVERY, every), theme.muted));
     }
     if again.history.is_empty() {
-        put(39.0, 8.0, meta(set, words.say(NO_HISTORY), theme.muted));
+        put(pad::WORDS, 8.0, meta(set, words.say(NO_HISTORY), theme.muted));
     }
     for run in again.history.iter().rev() {
         let (stands, ink) = match run.status {
@@ -168,16 +168,17 @@ fn past(sheet: &mut Sheet, set: &Setter, again: &Loop, width: f32) {
         let name = set.line(name, Theme::text(Face::Text, TEXT_META, theme.foreground), f32::INFINITY);
         let (top, stands) = (sheet.size.y + 8.0, meta(set, words.say(stands), ink));
         sheet.fill(
-            Rect::from_min_size(pos2(14.0, top - 4.0), vec2(width - 28.0, 1.0)),
+            Rect::from_min_size(pos2(pad::IN, top - 4.0), vec2(width - 2.0 * pad::IN, 1.0)),
             0,
             theme.border,
             Color32::TRANSPARENT,
         );
-        sheet.text(pos2(39.0, top), name);
-        sheet.text(pos2(width - 24.0 - stands.size().x, top), stands);
+        sheet.text(pos2(pad::WORDS, top), name);
+        sheet.text(pos2(width - pad::IN - stands.size().x, top), stands);
         if !run.summary.is_empty() {
-            let said = set.text(&run.summary, Theme::text(Face::Text, TEXT_META, theme.muted), width - 63.0);
-            sheet.text(pos2(39.0, sheet.size.y + 4.0), said);
+            let said =
+                set.text(&run.summary, Theme::text(Face::Text, TEXT_META, theme.muted), width - pad::WORDS - pad::IN);
+            sheet.text(pos2(pad::WORDS, sheet.size.y + 4.0), said);
         }
     }
     sheet.size.y += 8.0;
@@ -230,7 +231,7 @@ fn course(
     let middle = top + LINE / 2.0;
     let room = 6.0 + chip + ways.len() as f32 * 40.0;
     let right = line(sheet, set, mark, (Some(words.say(name)), &about), (width, room));
-    sheet.told(Rect::from_min_max(pos2(39.0, top), pos2(right - 8.0, top + LINE)), told, true);
+    sheet.told(Rect::from_min_max(pos2(pad::WORDS, top), pos2(right - 8.0, top + LINE)), told, true);
     if !waits {
         let ground = Rect::from_center_size(pos2(right + chip / 2.0, middle), vec2(chip, 24.0));
         sheet.fill(ground, RADIUS_SM, theme.surface_2, Color32::TRANSPARENT);
@@ -238,13 +239,19 @@ fn course(
     }
     let of = (open.thread, kind == ActivityKind::Goal);
     for (nth, way) in ways.into_iter().rev().enumerate() {
-        tasks::control(sheet, set, pos2(width - 24.0 - nth as f32 * 40.0, middle), way, of);
+        tasks::control(sheet, set, pos2(width - pad::SIGN - nth as f32 * 40.0, middle), way, of);
     }
-    let left = 39.0;
+    let left = pad::WORDS;
     if waits {
         let middle = top + LINE + 14.0;
-        sheet.fill(Rect::from_center_size(pos2(22.0, middle), vec2(6.0, 6.0)), 3, theme.live, Color32::TRANSPARENT);
-        let end = sheet.button(set, width - 12.0, middle, words.say(REPLY), Look::Bare, Order::Reply);
+        sheet.fill(
+            Rect::from_center_size(pos2(pad::SIGN, middle), vec2(6.0, 6.0)),
+            3,
+            theme.live,
+            Color32::TRANSPARENT,
+        );
+        // Its ground ends where that of the tools over it does.
+        let end = sheet.button(set, width - pad::SIGN + 14.0, middle, words.say(REPLY), Look::Bare, Order::Reply);
         let ask = set.line(words.say(BLOCKED), Theme::text(Face::Title, TEXT_META, theme.foreground), end - left);
         let after = left + ask.size().x + 6.0;
         say(sheet, left, middle, ask);
@@ -252,8 +259,8 @@ fn course(
         say(sheet, after, middle, set.line(words.say(BLOCKED_HINT), hint, (end - after - 8.0).max(0.0)));
         sheet.size.y = top + LINE + 34.0;
     } else if let Some(error) = &course.error {
-        let said = set.text(words.kept(error), Theme::text(Face::Text, TEXT_META, theme.danger), width - 28.0);
-        sheet.text(pos2(14.0, top + LINE + 2.0), said);
+        let said = set.text(words.kept(error), Theme::text(Face::Text, TEXT_META, theme.danger), width - 2.0 * pad::IN);
+        sheet.text(pos2(pad::IN, top + LINE + 2.0), said);
         sheet.size.y += 6.0;
     }
     // The loop takes the place of a goal that goes.
@@ -274,8 +281,8 @@ fn line(
     (width, room): (f32, f32),
 ) -> f32 {
     let (theme, top) = (set.theme, sheet.size.y);
-    let (middle, mut left, right) = (top + LINE / 2.0, 39.0, width - 14.0 - room);
-    sheet.mark(Align2::CENTER_CENTER, pos2(23.0, middle), set.icon(mark, 16.0, ink));
+    let (middle, mut left, right) = (top + LINE / 2.0, pad::WORDS, width - pad::IN - room);
+    sheet.mark(Align2::CENTER_CENTER, pos2(pad::SIGN, middle), set.icon(mark, 16.0, ink));
     if let Some(name) = name {
         let name = set.line(name, Theme::text(Face::Title, TEXT_META, theme.foreground), f32::INFINITY);
         let from = pos2(left, middle);

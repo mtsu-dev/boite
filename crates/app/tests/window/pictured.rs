@@ -349,7 +349,7 @@ fn what_waits_is_read_as_a_message_is() {
     window.see(first);
     // One line as high as those of the conversation, and its margins.
     let tall = place(&window, Role::Button, first).height();
-    assert!((46.0..47.0).contains(&tall), "{tall} high");
+    assert!((50.0..51.0).contains(&tall), "{tall} high");
     puts(&mut window, "And");
     paste(&mut window, [40, 30]);
     kept(&mut window, 1);
@@ -357,7 +357,7 @@ fn what_waits_is_read_as_a_message_is() {
     let second = "Edit this waiting message: And [Image 1]";
     window.see(second);
     let bubble = place(&window, Role::Button, second);
-    assert!((94.0..95.0).contains(&bubble.height()), "its picture is under its words: {bubble}");
+    assert!((100.0..101.0).contains(&bubble.height()), "its picture is under its words: {bubble}");
     // However many wait, the conversation still shows.
     for number in 0..12 {
         window.write(&format!("Then number {number}"));

@@ -6,11 +6,11 @@ use crate::{
     crew::{self, On, Tally, Tone},
     panel::{self, Goes},
     runs::Fold,
-    said::Scene,
+    said::{Kind, Scene, Stack},
     sheet::{Sheet, meta},
     store::Conversation,
     team::{Member, State},
-    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, icon, pad},
 };
 use api::{
     Time,
@@ -18,17 +18,15 @@ use api::{
 };
 use egui::{Align2, Color32, Pos2, Rect, Vec2, pos2, vec2};
 
-pub const HEAD: f32 = 51.0;
+pub const HEAD: f32 = 62.0;
 /// The middle of the two lines of a card, and of what stands beside both.
-const NAME: f32 = 16.5;
-const UNDER: f32 = 35.0;
-const MIDDLE: f32 = 25.5;
+const NAME: f32 = 21.0;
+const UNDER: f32 = 41.0;
+const MIDDLE: f32 = 31.0;
 /// So many agents have their mark on the head.
 const MARKS: usize = 3;
-/// Between two cards of the same place.
-const BETWEEN: f32 = 8.0;
 /// Under why a workflow did not end well.
-const CAUSE: f32 = 26.0;
+const CAUSE: f32 = 24.0;
 
 pub enum Given<'a> {
     /// Those of one place, the first one first.
@@ -100,9 +98,8 @@ pub fn wave(open: &Conversation) -> Tally {
     wave
 }
 
-/// Puts those that stand over this item under what is in the sheet, `over` it and `under` them.
-pub fn put(scene: &Scene, item: usize, sheet: &mut Sheet, (over, under): (f32, f32)) {
-    let mut before = false;
+/// Puts those that stand over this item under what is there.
+pub fn put(scene: &Scene, item: usize, stack: &mut Stack) {
     for stands in scene.cards.iter().filter(|stands| stands.item == item) {
         let on = On { set: scene.set, store: scene.store, still: !scene.store.connected };
         let card = match &stands.given {
@@ -112,12 +109,7 @@ pub fn put(scene: &Scene, item: usize, sheet: &mut Sheet, (over, under): (f32, f
             },
             Given::Run(run) => workflow(&on, scene.open, run, scene.width),
         };
-        let top = sheet.size.y + if before { BETWEEN } else { over };
-        sheet.place(&card, vec2(0.0, top));
-        before = true;
-    }
-    if before {
-        sheet.size.y += under;
+        stack.put(Kind::Card, &card);
     }
 }
 
@@ -141,7 +133,7 @@ fn tile(on: &On, sheet: &mut Sheet, members: &[&Member]) -> f32 {
     let shown = all.len().min(MARKS);
     let more = (shown < all.len()).then(|| meta(on.set, format!("+{}", all.len() - shown), theme.muted));
     let wide = shown as f32 * 17.0 + 11.0 + more.as_ref().map_or(0.0, |more| more.size().x + 4.0);
-    let place = Rect::from_min_size(pos2(10.0, MIDDLE - 14.0), vec2(wide.max(28.0), 28.0));
+    let place = Rect::from_min_size(pos2(pad::IN, MIDDLE - 14.0), vec2(wide.max(28.0), 28.0));
     sheet.fill(place, RADIUS_SM, theme.surface_3, Color32::TRANSPARENT);
     for (nth, provider) in all.iter().take(MARKS).enumerate() {
         sheet.sign(pos2(place.left() + 14.0 + nth as f32 * 17.0, MIDDLE), crew::sign(on.store, provider));
@@ -149,7 +141,7 @@ fn tile(on: &On, sheet: &mut Sheet, members: &[&Member]) -> f32 {
     if let Some(more) = more {
         sheet.mark(Align2::RIGHT_CENTER, pos2(place.right() - 6.0, MIDDLE), more);
     }
-    place.right() + 10.0
+    place.right() + 12.0
 }
 
 /// One alone: who it is and what it was asked, then what it does now, what it needs, or how it ended.
@@ -162,13 +154,13 @@ fn one(on: &On, member: &Member, width: f32) -> Sheet {
     let place = Rect::from_min_size(Pos2::ZERO, vec2(width, HEAD));
     crew::press(&mut sheet, place, (&member.name, &does), &[Some(&member.task), reason.as_deref()], order);
     let left = tile(on, &mut sheet, &[member]);
-    let right = if leads { width - 34.0 } else { width - 14.0 };
+    let right = if leads { width - pad::IN - 22.0 } else { width - pad::IN };
     crew::time(on, &mut sheet, pos2(right, MIDDLE), member);
     crew::mark(on, &mut sheet, member.state, pos2(right - crew::TIME - 8.0, MIDDLE));
     if leads {
         sheet.mark(
             Align2::CENTER_CENTER,
-            pos2(width - 18.0, MIDDLE),
+            pos2(width - pad::IN - 7.0, MIDDLE),
             set.icon(icon::CHEVRON_RIGHT, 14.0, theme.subtle),
         );
     }
@@ -196,7 +188,7 @@ fn several(on: &On, members: &[&Member], scene: &Scene) -> Sheet {
     let fold = Fold::Team(members[0].thread);
     let open = scene.folds.contains(&fold);
     let tall = |member: &&&Member| crew::tall(words, member);
-    let rows = if open { members.iter().map(|member| tall(&member)).sum::<f32>() + 5.0 } else { 0.0 };
+    let rows = if open { members.iter().map(|member| tall(&member)).sum::<f32>() + 8.0 } else { 0.0 };
     let failed = members.iter().any(|member| member.state == State::Failed);
     let mut sheet = ground(theme, vec2(width, HEAD + rows), failed);
     let name = words.subagents(members.len());
@@ -205,7 +197,7 @@ fn several(on: &On, members: &[&Member], scene: &Scene) -> Sheet {
     let goes = said.iter().map(|(_, said)| &**said).collect::<Vec<_>>().join(", ");
     crew::press(&mut sheet, place, (&name, &goes), &[], Some(Order::Fold(fold)));
     let left = tile(on, &mut sheet, members);
-    let room = width - 40.0 - crew::TIME - left;
+    let room = width - pad::IN - 28.0 - crew::TIME - left;
     let title = set.line(name, Theme::text(Face::Title, TEXT_META, theme.foreground), room);
     sheet.mark(Align2::LEFT_CENTER, pos2(left, NAME), title);
     let comma = Theme::text(Face::Text, TEXT_META, theme.muted);
@@ -214,12 +206,12 @@ fn several(on: &On, members: &[&Member], scene: &Scene) -> Sheet {
         comma.into_iter().chain([(said, crew::format(theme, state))])
     });
     sheet.mark(Align2::LEFT_CENTER, pos2(left, UNDER), crew::inks(set, under, room));
-    span(on, &mut sheet, pos2(width - 36.0, MIDDLE), members);
+    span(on, &mut sheet, pos2(width - pad::IN - 22.0, MIDDLE), members);
     let chevron = if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN };
-    sheet.mark(Align2::CENTER_CENTER, pos2(width - 18.0, MIDDLE), set.icon(chevron, 14.0, theme.subtle));
+    sheet.mark(Align2::CENTER_CENTER, pos2(width - pad::IN - 7.0, MIDDLE), set.icon(chevron, 14.0, theme.subtle));
     let mut top = HEAD;
     for member in members.iter().filter(|_| open) {
-        let place = Rect::from_min_size(pos2(4.0, top), vec2(width - 8.0, tall(&member)));
+        let place = Rect::from_min_size(pos2(6.0, top), vec2(width - 12.0, tall(&member)));
         crew::row(on, &mut sheet, (member, &member.name), place, crew::opens(member));
         top = place.bottom();
     }
@@ -254,15 +246,19 @@ fn workflow(on: &On, open: &Conversation, run: &Run, width: f32) -> Sheet {
     let order = Order::Follow(open.thread, run.id);
     let says = format!("{goes} · {progress}");
     crew::press(&mut sheet, place, (&run.name, &says), &[cause.as_deref()], Some(order));
-    let tile = Rect::from_min_size(pos2(10.0, MIDDLE - 14.0), vec2(28.0, 28.0));
+    let tile = Rect::from_min_size(pos2(pad::IN, MIDDLE - 14.0), vec2(28.0, 28.0));
     sheet.fill(tile, RADIUS_SM, theme.surface_3, Color32::TRANSPARENT);
     sheet.mark(Align2::CENTER_CENTER, tile.center(), set.icon(icon::TEAM, 15.0, theme.muted));
-    let (left, right) = (tile.right() + 10.0, width - 34.0);
+    let (left, right) = (tile.right() + 12.0, width - pad::IN - 22.0);
     match run.finished_at {
         Some(to) => lasted(on, &mut sheet, pos2(right, MIDDLE), run.created_at, to),
         None => sheet.clock(set, Align2::RIGHT_CENTER, pos2(right, MIDDLE), run.created_at, false),
     }
-    sheet.mark(Align2::CENTER_CENTER, pos2(width - 18.0, MIDDLE), set.icon(icon::CHEVRON_RIGHT, 14.0, theme.subtle));
+    sheet.mark(
+        Align2::CENTER_CENTER,
+        pos2(width - pad::IN - 7.0, MIDDLE),
+        set.icon(icon::CHEVRON_RIGHT, 14.0, theme.subtle),
+    );
 
     let room = right - crew::TIME - 12.0 - left;
     let title = set.line(&run.name, Theme::text(Face::Title, TEXT_META, theme.foreground), room);
@@ -297,8 +293,8 @@ fn workflow(on: &On, open: &Conversation, run: &Run, width: f32) -> Sheet {
         }
     }
     if let Some(cause) = cause {
-        let said = set.line(cause, Theme::text(Face::Text, TEXT_META, theme.danger), width - left - 14.0);
-        sheet.mark(Align2::LEFT_CENTER, pos2(left, HEAD + 9.0), said);
+        let said = set.line(cause, Theme::text(Face::Text, TEXT_META, theme.danger), width - left - pad::IN);
+        sheet.mark(Align2::LEFT_CENTER, pos2(left, HEAD + 4.0), said);
     }
     sheet
 }

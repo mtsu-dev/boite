@@ -1,7 +1,7 @@
 //! What a turn did among its words: a run of steps is laid out again only when something of it changed. Under the last
 //! words of a turn at work comes what it is at, laid out at each word.
 
-use super::{IN, Laid, Scene, Shapes, placed::is_made};
+use super::{Laid, Scene, Shapes, placed::is_made};
 use crate::{
     runs::{self, Now, Piece, Shows, shows},
     sheet::Sheet,
@@ -52,7 +52,7 @@ impl Work {
             (its.map(|message| message.done).max(), run).hash(&mut from);
         }
         (self.shows, scene.shapes.is_closed(turn)).hash(&mut from);
-        laid.keep(run.0[0], from.finish(), |_| runs::run(scene, message, run, self.shows, scene.width - IN))
+        laid.keep(run.0[0], from.finish(), |_| runs::run(scene, message, run, self.shows, scene.width))
     }
 
     /// What is laid out at each word, under all the rest.
@@ -202,7 +202,7 @@ mod tests {
         let tall = |waits: Value| {
             let tall = Cell::new(0.0);
             painted(&works(&[text("Reading."), waits]).open(), |scene| {
-                let sheet = lay(scene, 0, Shape::Whole, &mut Laid::default());
+                let sheet = lay(scene, 0, Shape::Whole, &mut Laid::default()).sheet;
                 tall.set(sheet.size.y);
                 sheet
             });
@@ -216,13 +216,7 @@ mod tests {
     #[test]
     fn the_line_of_a_turn_at_work_says_its_only_change() {
         let edit = makes(&json!({ "kind": "diff", "path": "a.ts", "oldText": "one", "newText": "two" }));
-        let line = |parts: &[Value]| {
-            painted(&works(parts).open(), |scene| {
-                let mut sheet = Sheet::default();
-                at_work(scene, None, &mut sheet);
-                sheet
-            })
-        };
+        let line = |parts: &[Value]| painted(&works(parts).open(), |scene| at_work(scene, None));
         for parts in [&[text("I fix it."), edit.clone(), text("Now")][..], &[edit]] {
             let said = line(parts);
             assert!(said.iter().any(|said| said.contains("1 file")), "{said:?}");
