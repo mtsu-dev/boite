@@ -134,6 +134,7 @@ pub fn need(question: &Question) -> Need {
         allow_text: question.allow_text,
         multiple: question.multiple,
         blocking: question.is_pressing(),
+        for_owner: question.is_for_owner(),
     }
 }
 

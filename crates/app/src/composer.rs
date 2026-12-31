@@ -247,8 +247,12 @@ impl Composer {
         // What is written answers this, or goes to the agent as a message.
         let asked = thread.and_then(|thread| self.asked(store, thread));
         if let Some(tall) = stopped::show(ui, view, area, orders) {
+            #[cfg(target_os = "android")]
+            crate::browser::handed(|handed| handed.misses((view.seat, shown)));
             return self.takes(ui, area.bottom() - tall, area.bottom());
         }
+        #[cfg(target_os = "android")]
+        buttons::handed(ui, view, orders);
         given(ui, orders);
         if let Some(project) = shown.draft().flatten() {
             let default = store.project(project).is_some_and(|project| project.worktree_default == Some(true));
@@ -370,6 +374,12 @@ impl Composer {
         self.seen.take_if(|seen| !seen.show(ui, view));
         let voice = self.voice.as_mut().filter(|voice| voice.is_of(shown));
         voice.into_iter().for_each(|voice| voice.show(ui, view, (rect, self.top), orders));
+    }
+
+    /// What still shows of it where something covers it: a person sees that they are heard.
+    pub fn covered(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_of(view.shown));
+        voice.into_iter().for_each(|voice| voice.over(ui, view, cover, orders));
     }
 
     /// Has the box keep the keyboard of a phone in the frame that sends. Whatever looks at the box after a click elsewhere

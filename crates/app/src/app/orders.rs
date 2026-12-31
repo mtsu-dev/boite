@@ -97,6 +97,8 @@ pub enum Order {
     Voice(voice::Wish),
     /// Why nothing came of what the person asked, until they put it away.
     Say(Text),
+    #[cfg(target_os = "android")]
+    Told(String),
     Dismiss,
     /// Shows for a few seconds the way back from what was just done, goes that way, or lets it go.
     Offer(Offer),
@@ -219,8 +221,8 @@ pub enum Order {
     Look(Picture, String),
     /// The same for a diagram, by its source.
     Enlarge(String),
-    /// Has a picture as it was made: in the downloads, or else in the clipboard.
-    Take(Seen, String, bool),
+    /// Has a picture as it was made.
+    Take(Seen, String, pictures::To),
     Copy(String),
     /// Goes to a file by the path that a text gives it.
     Linked(String, With),
@@ -310,6 +312,8 @@ impl App {
             Order::Secret(wish) => self.composer.secret.grant(ctx, &self.link, wish),
             Order::Unaside => self.composer.aside.take()?.leave(&self.link),
             Order::Say(text) => self.store.problems.say(self.words.say(text)),
+            #[cfg(target_os = "android")]
+            Order::Told(why) => self.store.problems.say(why),
             Order::Dismiss => self.store.problems.put_away(),
             Order::Offer(offer) => self.offer(ctx, offer),
             Order::TakeBack => self.take_back(ctx),
@@ -321,7 +325,11 @@ impl App {
             }
             Order::People(wish) => self.contacts(ctx, wish),
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
-            Order::Attach(given) => self.composer.attach(ctx, &self.link, self.shown, given),
+            Order::Attach(given) => {
+                // The window stays where something was put.
+                self.hub.opens = None;
+                self.composer.attach(ctx, &self.link, self.shown, given);
+            }
             Order::TakeOut(number) => self.composer.take_out(ctx, number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
@@ -370,7 +378,10 @@ impl App {
                 self.sidebar.is_taken();
                 self.composer.mention(ctx, self.shown, &path);
             }
-            Order::Write(text) => self.composer.add(ctx, self.shown, &text),
+            Order::Write(text) => {
+                self.hub.opens = None;
+                self.composer.add(ctx, self.shown, &text);
+            }
             Order::PutAway(project) => self.put_away(project),
             Order::Desks => self.mochis(),
             Order::Browse(path) => {
@@ -477,7 +488,7 @@ impl App {
                 self.looked = Some(Viewer::new(self.store.open.as_ref(), picture, name));
             }
             Order::Enlarge(source) => self.looked = Some(Viewer::chart(source, self.words)),
-            Order::Take(seen, name, saves) => seen.take((ctx, self.words), &self.link, &self.store, (name, saves))?,
+            Order::Take(seen, name, to) => seen.take((ctx, self.words), &self.link, &self.store, (name, to))?,
             Order::Copy(text) => ctx.copy_text(text),
             Order::Export(thread, to) => Export::of(thread, to).read(&self.link, None),
             Order::Page(html) => self.page(html),
@@ -549,7 +560,7 @@ impl App {
     }
 
     /// The pages of a mochi show what is known of it now.
-    fn open_sheet(&mut self, what: Option<What>) {
+    pub(super) fn open_sheet(&mut self, what: Option<What>) {
         self.drop_pages();
         self.sheet = what.map(Sheet::of);
         self.ask_page();

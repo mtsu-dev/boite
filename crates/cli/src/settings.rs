@@ -118,8 +118,8 @@ pub async fn explained(boite: &Boite, wanted: Option<&str>) -> Result<Said> {
 }
 
 /// What comes after a card, whatever it asks to change.
-pub const NEXT: &str =
-    "Keep working. The outcome arrives as a message quoting your reason; without one, nothing changed.";
+pub const NEXT: &str = "Keep working. The outcome arrives as a message quoting your reason; without one, nothing \
+                        changed. A subagent that has ended gets none: if it goes on later, it checks for itself.";
 
 /// A word that is no JSON is a text.
 fn typed(text: String) -> Value {

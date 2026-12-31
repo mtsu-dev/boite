@@ -210,3 +210,4 @@ pub const CLOCK_FADING: char = '\u{e0ce}';
 pub const PASTE: char = '\u{e0cf}';
 #[cfg(afar)]
 pub const SCAN: char = '\u{e0d0}';
+pub const SHARE: char = '\u{e0d1}';

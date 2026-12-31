@@ -21,6 +21,9 @@ pub const fn back(_: &egui::Context, _: bool) -> bool {
     false
 }
 
+/// Says to the finger that rests that it has what it waited for.
+pub const fn taps() {}
+
 /// Whether a finger is what this is touched with. A desktop has room for all of it.
 pub const fn is_touched() -> bool {
     false

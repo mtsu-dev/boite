@@ -334,7 +334,7 @@ impl Chrome {
             }
             "Target.targetCrashed" => {
                 if let Some(tab) = self.tab(&event.read::<Named>()?.target_id) {
-                    tab.page.send_modify(|page| page.crashed = true);
+                    tab.page.send_modify(|page| (page.crashed, page.ends) = (true, page.ends + 1));
                     self.told.send(Told::Crashed(tab)).ok();
                 }
             }
