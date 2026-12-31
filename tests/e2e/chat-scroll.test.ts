@@ -258,7 +258,7 @@ for (const phone of [false, true]) {
       expect(await page.evaluate(lastVisible)).toBe(true);
       // A phone has no room for the message rail.
       if (phone) expect(await page.evaluate(`document.querySelector('[data-testid=message-marker]') === null`)).toBe(true);
-      else if (history !== 'empty') expect(await page.evaluate(`document.querySelector('[data-testid=message-marker][aria-current=location]')?.dataset.messageId === window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'user').id`)).toBe(true);
+      else if (history !== 'empty') expect(await page.evaluate(`document.querySelector('[data-testid=message-outline]')?.dataset.activeMessage === window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'user').id`)).toBe(true);
       expect(await page.evaluate(`document.querySelector('${jump}') === null`)).toBe(true);
       await page.screenshot(join(artifacts, `prompt-card-${name}-${history}.png`));
 

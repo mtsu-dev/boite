@@ -23,7 +23,7 @@ use std::{
     process::Command,
 };
 
-/// A data folder with the models of three kinds, each of one word, and what runs them.
+/// A data folder with models of three kinds, each of one word, and what runs them.
 struct Shelf {
     folder: Folder,
 }
@@ -35,6 +35,7 @@ impl Shelf {
             ("parakeet", &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"][..]),
             ("nemotron", &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"]),
             ("cohere", &["encoder.int8.onnx.data", "encoder.int8.onnx", "decoder.int8.onnx"]),
+            ("cohere-nano", &["encoder.onnx.data", "encoder.onnx", "decoder.onnx.data", "decoder.onnx"]),
         ] {
             fs::create_dir_all(shelf.place(model)).unwrap();
             for file in files {
@@ -84,17 +85,17 @@ async fn a_process_of_its_own_holds_the_model() {
     let parakeet = shelf.loads("parakeet");
     assert_eq!(parakeet.len(), 1, "it is read once");
 
-    // Another model has another process, once this one is gone.
+    // Another model has another process, once this one is gone. Cohere hears half as much silence after the sound.
     let now = configure(&core, json!({ "model": "cohere-transcribe" })).await.unwrap();
     assert!(!runs(parakeet[0]));
-    assert_eq!(heard(&core, dictation(&now, "three")).await, "en 1000");
+    assert_eq!((heard(&core, dictation(&now, "three")).await, now.preview_interval_ms), ("en 1500".into(), 5000));
     let french = TranscribeParams { app_language: Some("fr".into()), ..dictation(&now, "four") };
-    assert_eq!(heard(&core, french.clone()).await, "fr 1000");
+    assert_eq!(heard(&core, french.clone()).await, "fr 1500");
     let refused = configure(&core, json!({ "language": "ru" })).await.unwrap_err();
     assert!(refused.contains("does not transcribe \"ru\""), "{refused}");
     let now = configure(&core, json!({ "language": "de" })).await.unwrap();
     let german = TranscribeParams { revision: now.revision, ..french };
-    assert_eq!(heard(&core, german).await, "de 1000");
+    assert_eq!(heard(&core, german).await, "de 1500");
     let cohere = shelf.loads("cohere");
     assert_eq!(cohere.len(), 1, "a language is no other model");
 
@@ -105,13 +106,15 @@ async fn a_process_of_its_own_holds_the_model() {
     let left = core.ask::<Uninstall>(json!({ "model": "parakeet-v3" })).await;
     assert!(!left.ready && left.error.unwrap().contains("does not transcribe \"ru\""));
     let now = configure(&core, json!({ "language": "" })).await.unwrap();
-    assert!(now.ready && now.error.is_none());
-    heard(&core, dictation(&now, "five")).await;
-    let cohere = *shelf.loads("cohere").last().unwrap();
+    // The first one that is there took its place.
+    assert!(now.ready && now.error.is_none() && now.preview_interval_ms == 1500);
+    assert_eq!(heard(&core, dictation(&now, "five")).await, "en 1500");
+    let nano = shelf.loads("cohere-nano");
+    assert_eq!(nano.len(), 1);
     // Even with one that leaves its agents to the next.
     core.call::<Restart>(Empty {}).await;
     core.ended().await;
-    soon("its process ends with the core", async || !runs(cohere)).await;
+    soon("its process ends with the core", async || !runs(nano[0])).await;
     Core::start(&shelf.folder).await.stop().await;
 }
 

@@ -3,7 +3,7 @@
 use crate::{
     app::{Order, View},
     facts::Mark,
-    folders::end,
+    folders::{end, ends, room, whole},
     form::named,
     menu,
     sheet::{Look, Setter},
@@ -15,7 +15,7 @@ use api::{
     MochiId, ThreadId,
     mochis::{NewSession, NewSessionParams, Who},
 };
-use egui::{Frame, Id, Margin, Modal, Rect, Role, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2};
+use egui::{Frame, Id, Margin, Rect, Role, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2};
 
 const NEW_SESSION: Text = Text("New session", "Nouvelle session");
 const TITLE: Text = Text("New session with {}?", "Nouvelle session avec {}\u{a0}?");
@@ -68,15 +68,17 @@ impl Afresh {
         }
         let (name, works) = (&*mochi.name, mochi.thread.is_some_and(|thread| works(view, thread)));
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20));
-        let shown = Modal::new(Id::unique("afresh"))
-            .frame(frame.fill(view.set.theme.overlay()))
-            .show(ui.ctx(), |ui| self.inside(ui, view, (name, works), orders));
+        let shown = {
+            let frame = frame.fill(view.set.theme.overlay());
+            whole(ui, Id::unique("afresh"), frame, |ui| self.inside(ui, view, (name, works), orders))
+        };
         !(shown.inner || shown.should_close())
     }
 
     /// What is in it. Says whether the person goes back.
     fn inside(&mut self, ui: &mut Ui, view: &View, (name, works): (&str, bool), orders: &mut Vec<Order>) -> bool {
         let (set, words, theme) = (view.set, view.set.words, view.set.theme);
+        let wide = WIDE.min(room(ui.ctx()).x);
         let small = Theme::text(Face::Text, TEXT_META, theme.muted);
         let title = Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground);
         for (text, look, ink) in [
@@ -86,7 +88,7 @@ impl Afresh {
         ] {
             read(ui, set, &text, look, ink);
         }
-        let field = ui.allocate_response(vec2(WIDE, TALL), Sense::hover()).rect;
+        let field = ui.allocate_response(vec2(wide, TALL), Sense::hover()).rect;
         ui.painter().rect(field, RADIUS_MD, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
         let id = Id::unique("handover note");
         let example = words.fill(NOTE_EXAMPLE, name);
@@ -97,7 +99,7 @@ impl Afresh {
             .hint_text(egui::RichText::new(example).color(theme.suggestion))
             .char_limit(MOST)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 8)))
-            .desired_width(WIDE);
+            .desired_width(wide);
         let inside = Rect::from_min_max(field.min + vec2(0.0, 2.0), field.max - vec2(0.0, 2.0));
         let mut lines = ui.new_child(egui::UiBuilder::new().max_rect(inside));
         let scroll = egui::ScrollArea::vertical().id_salt("handover note").max_height(inside.height());
@@ -111,17 +113,18 @@ impl Afresh {
         let long = self.note.chars().count();
         let count = if long > 0 { format!(" · {long} / {MOST}") } else { String::new() };
         read(ui, set, &format!("{}{count}", words.say(NOTE_HINT)), small, theme.muted);
-        let foot = ui.allocate_response(vec2(WIDE, 40.0), Sense::hover()).rect;
-        let does = words.say(if works { AFTER } else { NEW_SESSION });
-        let does = end(ui, set, foot.right_bottom(), does, Look::Primary);
-        let stays = end(ui, set, does.0 - vec2(8.0, 0.0), words.say(CANCEL), Look::Bare);
-        if does.1 && self.sent.is_none() {
+        let names = [if works { AFTER } else { NEW_SESSION }, CANCEL].map(|name| words.say(name));
+        let (places, tall) = ends(set, &names, wide);
+        let foot = ui.allocate_response(vec2(wide, tall + 6.0), Sense::hover()).rect.right_bottom();
+        let does = end(ui, set, foot, names[0], Look::Primary).1;
+        let stays = end(ui, set, foot + places[1], names[1], Look::Bare).1;
+        if does && self.sent.is_none() {
             let who = Who { agent_id: Some(self.mochi), thread_id: None };
             let note = Some(self.note.trim()).filter(|note| !note.is_empty()).map(Into::into);
             let mark = *self.sent.insert(Mark::next());
             orders.push(Order::hands::<NewSession>(mark, NewSessionParams { who, note }, |_| News::Done));
         }
-        stays.1
+        stays
     }
 }
 
@@ -132,8 +135,9 @@ fn works(view: &View, thread: ThreadId) -> bool {
 
 /// A paragraph that a person can have read to them.
 fn read(ui: &mut Ui, set: &Setter, text: &str, look: egui::TextFormat, ink: egui::Color32) {
-    let galley = set.text(text, look, WIDE);
-    let place = ui.allocate_response(vec2(WIDE, galley.size().y + 6.0), Sense::hover());
+    let wide = WIDE.min(room(ui.ctx()).x);
+    let galley = set.text(text, look, wide);
+    let place = ui.allocate_response(vec2(wide, galley.size().y + 6.0), Sense::hover());
     place.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     ui.painter().galley(pos2(place.rect.left(), place.rect.top()), galley, ink);
 }

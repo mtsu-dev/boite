@@ -269,16 +269,20 @@
     } finally { sending.delete(accountId); }
   }
 
+  // The program answers a moment before its install says it is over: the sign-in waits for both.
+  // A personal install can finish while the CLI account is already ready.
+  $effect(() => {
+    for (const provider of store.providers) {
+      if (!chained[provider.id] || busy !== null || !provider.available || (provider.id === 'antigravity' && !provider.login)) continue;
+      const step = stepOf(provider);
+      if (step === 'installing') continue;
+      unchain(provider.id);
+      if (store.gatewayOf(provider.id)) continue;
+      if (step === 'sign-in' || (provider.id === 'antigravity' && provider.login && !store.accountsOf(provider.id).some(a => a.isolationDir !== null && a.status === 'ok'))) void signIn(provider);
+    }
+  });
+
   onMount(() => {
-    // A personal install can finish while the CLI account is already ready.
-    const offProviders = store.client?.on('providers.updated', ({ loaded }) => {
-      for (const provider of loaded) {
-        if (!chained[provider.id] || !provider.available || (provider.id === 'antigravity' && !provider.login)) continue;
-        unchain(provider.id);
-        if (store.gatewayOf(provider.id)) continue;
-        if (stepOf(provider) === 'sign-in' || (provider.id === 'antigravity' && provider.login && !store.accountsOf(provider.id).some(a => a.isolationDir !== null && a.status === 'ok'))) void signIn(provider);
-      }
-    });
     const offInstall = store.client?.on('providers.installProgress', (event) => {
       if (event.state === 'failed' || event.state === 'absent') unchain(event.providerId);
     });
@@ -298,7 +302,7 @@
       }
     };
     window.addEventListener('focus', onFocus);
-    return () => { offProviders?.(); offInstall?.(); window.removeEventListener('focus', onFocus); chained = {}; };
+    return () => { offInstall?.(); window.removeEventListener('focus', onFocus); chained = {}; };
   });
 </script>
 

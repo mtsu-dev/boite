@@ -1,12 +1,15 @@
 //! What an agent did between two things it said: one line, which opens on each step, and a step on what came of it.
 
 mod line;
+mod now;
 mod step;
 
 pub use line::{Line, under};
+pub use now::{Now, Shows, state, written};
 
 use crate::{
-    edits, plan,
+    edits::{self, Edit},
+    plan,
     said::{Scene, asked},
     sheet::{Sheet, meta},
     store::Message,
@@ -22,7 +25,7 @@ use api::{
     steps::Deed,
 };
 use egui::{Color32, Rect, pos2, vec2};
-use step::{Step, steps};
+use step::{Stands, Step, found};
 
 pub const LINE: f32 = 30.0;
 pub const MIDDLE: f32 = LINE / 2.0;
@@ -98,7 +101,7 @@ pub fn pieces(parts: &[Part], left: &[usize], grouped: bool) -> Vec<Piece> {
 }
 
 /// A thought nobody wrote down shows once it lasts.
-fn shows(thought: &Thinking) -> bool {
+pub fn shows(thought: &Thinking) -> bool {
     let lasts = |from: Time| thought.finished_at.flatten().is_none_or(|to| to.0 - from.0 >= SOON);
     thought.title.is_some() || !thought.text.trim().is_empty() || thought.started_at.is_some_and(lasts)
 }
@@ -112,52 +115,89 @@ pub fn file(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// A run, and what the whole turn changed when its last change is here. Nothing when all of it waits for the person.
-pub fn run(scene: &Scene, message: &Message, run: &[usize], width: f32) -> Sheet {
+/// A run, but for those of its steps that stand `apart`, and what the whole turn changed when its last change is here.
+/// Nothing when all of it waits for the person.
+pub fn run(scene: &Scene, message: &Message, (run, apart): (&[usize], &[usize]), shows: Shows, width: f32) -> Sheet {
     let turn = message.head.turn_id;
-    let goes = scene.open.running().is_some_and(|running| running.id == turn);
-    let steps = steps(scene.set.words, message, run, goes);
-    let (answers, mut steps): (Vec<_>, Vec<_>) = steps.into_iter().partition(|step| step.answered().is_some());
+    let (goes, works) = (scene.open.running().is_some_and(|running| running.id == turn), scene.shapes.works(turn));
+    let found = found(message, run, goes).into_iter().filter(|step| !apart.contains(&step.at));
+    let steps = found.map(|step| Step::of(scene.set.words, message, step));
+    let (answers, mut steps): (Vec<_>, Vec<_>) = steps.partition(|step| step.answered().is_some());
     let edits = edits::of(scene, turn);
-    // While the steps are closed, their line says what they changed too.
+    // The line of the turn says what they changed while they are closed, and as long as it is at work.
     let is_last = edits.last.is_some_and(|(id, index)| id == message.head.id && run.contains(&index));
-    let edits = if is_last && !scene.shapes.is_closed(turn) { &edits.files[..] } else { &[] };
-    // All that the turn changed is open under its last change already.
-    if scene.store.reading.diffs && edits.is_empty() {
+    let edits = if is_last && !scene.shapes.tells_changes(turn) { &edits.files[..] } else { &[] };
+    // All that the turn changed is open under its last change already, or under its line.
+    if scene.store.reading.diffs && edits.is_empty() && !works {
         steps.iter_mut().for_each(Step::unfold);
     }
+    let sheet = match shows {
+        Shows::Counted => counted(scene, &steps, Fold::Run((message.head.id, run[0])), (turn, edits), width),
+        Shows::Each => {
+            let mut sheet = Sheet::default();
+            each(scene, &mut sheet, (&steps, works), (0.0, width));
+            sheet
+        }
+    };
+    answered(scene, &answers, sheet, width)
+}
+
+/// The steps of a run, in a turn that goes on or not.
+fn steps<'a>(words: &Words, message: &'a Message, run: &[usize], goes: bool) -> Vec<Step<'a>> {
+    found(message, run, goes).into_iter().map(|step| Step::of(words, message, step)).collect()
+}
+
+/// Each step on its line, this far in, with what a person opened of it.
+fn each(scene: &Scene, sheet: &mut Sheet, (steps, works): (&[Step], bool), (left, width): (f32, f32)) {
+    for step in steps {
+        opened(scene, sheet, (step, &step.line(scene, Stands::Among { works }, width - left)), (left, width));
+    }
+}
+
+/// Such a line, and its card.
+fn opened(scene: &Scene, sheet: &mut Sheet, (step, line): (&Step, &Sheet), (left, width): (f32, f32)) {
+    if sheet.size.y > 0.0 {
+        sheet.size.y += GAP;
+    }
+    sheet.place(line, vec2(left, sheet.size.y));
+    if let Some(card) = step.card(scene, width - left) {
+        under(sheet, &card, left + CARD);
+        sheet.size.y += 8.0;
+    }
+}
+
+/// The line of these steps, and each of them under it once a person opened it.
+fn counted(scene: &Scene, steps: &[Step], fold: Fold, (turn, edits): (TurnId, &[Edit]), width: f32) -> Sheet {
+    // Nobody counts thoughts: at work, those without a call wait for the line of the turn.
+    if scene.shapes.works(turn) && steps.iter().all(|step| step.call().is_none()) {
+        return Sheet::default();
+    }
     let room = if edits.is_empty() { width } else { width - 160.0 };
-    let mut sheet = match &*steps {
-        [] => return answered(scene, &answers, Sheet::default(), width),
-        [step] => step.line(scene, (edits.is_empty(), true), room),
-        steps => head(scene, steps, room),
+    let mut sheet = match steps {
+        [] => return Sheet::default(),
+        [step] => step.line(scene, Stands::Alone { tally: edits.is_empty() }, room),
+        steps => head(scene, steps, fold, room),
     };
     if !edits.is_empty() {
         edits::show(scene, &mut sheet, turn, edits, width);
     }
-    match &*steps {
+    match steps {
         [step] => {
             if let Some(card) = step.card(scene, width) {
                 under(&mut sheet, &card, CARD);
                 sheet.size.y += 8.0;
             }
         }
-        steps if scene.folds.contains(&Fold::Run(steps[0].from)) => {
+        steps if scene.folds.contains(&fold) => {
             let top = sheet.size.y + GAP;
-            for step in steps {
-                under(&mut sheet, &step.line(scene, (true, false), width - IN), IN);
-                if let Some(card) = step.card(scene, width - IN) {
-                    under(&mut sheet, &card, IN + CARD);
-                    sheet.size.y += 8.0;
-                }
-            }
+            each(scene, &mut sheet, (steps, scene.shapes.works(turn)), (IN, width));
             let rail = Rect::from_min_max(pos2(15.0, top), pos2(16.0, sheet.size.y + 4.0));
             sheet.fill(rail, 0, scene.set.theme.border, Color32::TRANSPARENT);
             sheet.size.y += GAP;
         }
         _ => {}
     }
-    answered(scene, &answers, sheet, width)
+    sheet
 }
 
 /// Under the steps, what the person decided of a call that is not one of them.
@@ -181,7 +221,7 @@ pub fn log(scene: &Scene, turn: TurnId, most: usize, width: f32) -> (Sheet, usiz
             if count > most {
                 continue;
             }
-            under(&mut sheet, &step.line(scene, (true, false), width), 0.0);
+            under(&mut sheet, &step.line(scene, Stands::Among { works: false }, width), 0.0);
             if let Some(card) = step.card(scene, width) {
                 under(&mut sheet, &card, CARD);
                 sheet.size.y += 8.0;
@@ -203,9 +243,8 @@ pub fn did<'a>(words: &Words, messages: impl Iterator<Item = &'a Message>) -> Op
 }
 
 /// What a run says of all its steps.
-fn head(scene: &Scene, steps: &[Step], width: f32) -> Sheet {
+fn head(scene: &Scene, steps: &[Step], fold: Fold, width: f32) -> Sheet {
     let Scene { set, folds, .. } = *scene;
-    let fold = Fold::Run(steps[0].from);
     let open = folds.contains(&fold);
     let live = steps.iter().rfind(|step| step.live);
     let last = steps.iter().rfind(|step| step.call().is_some());

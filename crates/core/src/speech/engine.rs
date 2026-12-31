@@ -45,7 +45,7 @@ pub enum Program {
     Server { path: PathBuf, model: PathBuf },
     /// `whisper-cli`, which reads it again for each recording.
     Cli { path: PathBuf, model: PathBuf },
-    /// `boite speech`, with a library and the folder of a model.
+    /// `boite speech`, with the folder of a library, empty where it needs none, and that of a model.
     Ear { voice: Voice, library: PathBuf, model: PathBuf },
     /// Whistle's own.
     Needle { path: PathBuf, model: PathBuf },
@@ -60,17 +60,18 @@ impl Program {
     /// `None` unless it is all there.
     pub fn of(shelf: &Shelf, config: &Config) -> Option<Self> {
         let Some(backend) = backend(config) else { return Self::whisper(shelf, config) };
-        let runtime = Runtime::of(Some(backend), OS, ARCH)?;
         if !shelf.runs(Some(backend)) || !shelf.has(&config.model) {
             return None;
         }
-        let folder = shelf.runtime(&runtime);
+        let runtime = Runtime::of(Some(backend), OS, ARCH);
+        let folder = runtime.as_ref().map(|runtime| shelf.runtime(runtime)).unwrap_or_default();
         let model = shelf.files(&config.model).swap_remove(0);
         let voice = match backend {
-            Backend::Whistle => return Some(Self::Needle { path: folder.join(runtime.files().next()?), model }),
+            Backend::Whistle => return Some(Self::Needle { path: folder.join(runtime?.files().next()?), model }),
             Backend::Nemotron => Voice::Nemotron,
             Backend::Parakeet => Voice::Parakeet,
             Backend::Cohere => Voice::Cohere,
+            Backend::Tinyasr => Voice::Tinyasr,
         };
         Some(Self::Ear { voice, library: folder, model: model.parent()?.into() })
     }
@@ -177,6 +178,10 @@ impl Slot {
                 return whistle::hear(app, path, model, chosen, asked.language.as_deref(), samples).await;
             }
             Program::Ear { voice: Voice::Cohere, .. } => language::for_cohere(chosen, asked.app_language.as_deref())?,
+            Program::Ear { voice: Voice::Tinyasr, .. } => {
+                language::check_for(Some(Backend::Tinyasr), chosen)?;
+                chosen
+            }
             // It finds the language itself, and takes none.
             Program::Ear { voice: Voice::Parakeet, .. } => "",
             Program::Ear { .. } | Program::Server { .. } => chosen,

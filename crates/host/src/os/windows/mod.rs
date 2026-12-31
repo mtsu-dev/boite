@@ -113,6 +113,18 @@ pub fn give_back_memory() {}
 /// Programs here do not read one.
 pub fn name_locale() {}
 
+/// The developer tools of a system that installs them apart, as only macOS does.
+pub fn has_tools() -> bool {
+    true
+}
+
+/// And only there does a program that needs them ask for them in a window.
+pub fn hush_tools() {}
+
+pub fn hushed() -> Option<(&'static str, Option<&'static str>)> {
+    None
+}
+
 /// A library, with those beside it that it needs: without the flag Windows takes the ones of its own folder first, and
 /// it has an older ONNX Runtime there.
 ///

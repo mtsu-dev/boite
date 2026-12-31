@@ -5,9 +5,9 @@ use crate::{
     ask::Ask,
     cut,
     experiments::{Experiment, Experiments},
-    folders::end,
+    folders::{end, room, whole},
     menu,
-    sheet::{Look, Setter, meta, press},
+    sheet::{Look, Setter, press},
     store::{News, Store},
     texts::{ACCOUNTS, CLOSE, Text},
     theme::{Face, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
@@ -18,7 +18,7 @@ use api::{
     projects::{Project, ProjectParams},
     threads::Thread,
 };
-use egui::{Frame, Id, Margin, Modal, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Frame, Id, Margin, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 
 const ITEM: Text = Text("Import a session", "Importer une session");
 const TITLE: Text = Text("Import a session into {}", "Importer une session dans {}");
@@ -108,14 +108,19 @@ impl Imports {
     pub fn show(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) -> bool {
         let (set, theme) = (view.set, view.set.theme);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
-        let room = ui.ctx().content_rect().size() - vec2(64.0, 64.0);
-        let shown = Modal::new(Id::unique("imports")).frame(frame).show(ui.ctx(), |ui| {
+        let room = room(ui.ctx());
+        let shown = whole(ui, Id::unique("imports"), frame, |ui| {
             let width = WIDE.min(room.x);
             ui.set_width(width);
             self.head(ui, view, width);
             let lines = self.found.as_ref().and_then(|found| found.as_ref().ok()).map_or(1, |all| all.len().max(1));
             let left = TALL.min(room.y) - ui.min_rect().height() - 54.0;
-            let list = ui.allocate_response(vec2(width, (lines as f32 * LINE).min(left)), Sense::hover()).rect;
+            let left = left.max(LINE * 3.0);
+            // What went wrong can take more than a line.
+            let why = self.found.as_ref().and_then(|found| found.as_ref().err());
+            let why = why.map(|why| set.text(why, Theme::text(Face::Text, TEXT_META, theme.muted), width).size().y);
+            let tall = (lines as f32 * LINE).min(left).max(why.unwrap_or_default());
+            let list = ui.allocate_response(vec2(width, tall), Sense::hover()).rect;
             ui.scope_builder(UiBuilder::new().max_rect(list), |ui| self.list(ui, view, orders));
             if let Some(problem) = &self.problem {
                 let text = set.text(problem, Theme::text(Face::Text, TEXT_META, theme.danger), width);
@@ -216,10 +221,13 @@ impl Row<'_> {
             None => words.ago(one.updated_at),
         };
         let account = if is_many { words.fill(ACCOUNTS, accounts.len()) } else { label(accounts[0]) };
-        let agent = self.is_mixed.then(|| view.store.agent(&one.provider_id).to_string());
+        // The title comes first in a dialog that is narrow.
+        let is_narrow = place.width() < 420.0;
+        let agent = (self.is_mixed && !is_narrow).then(|| view.store.agent(&one.provider_id).to_string());
+        let most = if is_narrow { place.width() * 0.3 } else { f32::INFINITY };
         let mut right = place.right() - PAD;
         for text in [Some(hint), Some(account), agent].into_iter().flatten() {
-            let text = meta(set, text, theme.muted);
+            let text = set.line(text, Theme::text(Face::Text, TEXT_META, theme.muted), most);
             right -= text.size().x;
             ui.painter().galley(pos2(right, place.center().y - text.size().y / 2.0), text, theme.muted);
             right -= PAD;
@@ -242,6 +250,6 @@ fn say(ui: &mut Ui, galley: std::sync::Arc<egui::Galley>, text: &str) {
 /// What stands where the lines would.
 fn alone(ui: &mut Ui, set: &Setter, text: &str) {
     let galley = set.text(text, Theme::text(Face::Text, TEXT_META, set.theme.muted), ui.available_width());
-    ui.add_space((LINE - galley.size().y) / 2.0);
+    ui.add_space(((LINE - galley.size().y) / 2.0).max(0.0));
     ui.vertical_centered(|ui| say(ui, galley, text));
 }

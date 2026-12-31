@@ -4,7 +4,7 @@ import { RELEASE_VERSION } from './release';
 import { signedDeviceRevocation, signedUngrouped, type DeviceKey } from './device-key';
 import {
   PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, RpcCloseCode, RpcErrorCode,
-  type ClientName, type CoreInfo, type DeviceRevokedData, type Principal, type UngroupedData,
+  type ClientLink, type ClientName, type CoreInfo, type DeviceRevokedData, type Principal, type UngroupedData,
   type RpcEventName, type RpcMethodName, type RpcParams, type RpcResult, type StreamChannel, type ThreadId
 } from '@boite/contracts';
 import type { CallOptions, ClientState, ConnectionOutage, EventHandler, FrameSocket, ObservableClient, Session, SocketLike, WsClientOptions } from './client';
@@ -62,6 +62,7 @@ export class WsClient implements ObservableClient {
   #onUnauthorized: ((error: RpcFailure) => void) | null;
   #onUngrouped: (() => void) | null;
   #principal: Principal | null = null;
+  #link: ClientLink | null = null;
   #socket: SocketLike | null = null;
   #state: ClientState = 'idle';
   #core: CoreInfo | null = null;
@@ -161,6 +162,10 @@ export class WsClient implements ObservableClient {
 
   get principal(): Principal | null {
     return this.#principal;
+  }
+
+  get link(): ClientLink | null {
+    return this.#link;
   }
 
   /** The id of the device key this client signs with, once loaded; null for a client with no device key. */
@@ -586,6 +591,7 @@ export class WsClient implements ObservableClient {
               }
             }
             this.#principal = result.principal;
+            this.#link = result.link ?? null;
             // A `resume()` starts from 0: the retry it made does not count as coming back alone.
             this.#recovered = this.#attempt > 0;
             this.#attempt = 0;

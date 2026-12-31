@@ -1,7 +1,7 @@
 //! How the store changes: nothing else writes in it what the core says.
 
 use super::{Change, Conversation, Request, Said, Store};
-use crate::{choices, chords::Chords, desk::away::Away, facts::Fact, mochis};
+use crate::{choices, chords::Chords, desk::away::Away, facts::Fact, kept::ahead::Ahead, mochis};
 use api::{
     ThreadId,
     core::CoreInfo,
@@ -86,14 +86,20 @@ impl Store {
             Change::Steps(turns) => return self.did(turns),
             Change::Stepped(stepped) => return self.step(stepped),
 
-            Change::Lost => self.connected = false,
+            Change::Lost => {
+                self.connected = false;
+                self.open.iter_mut().for_each(|open| open.stood = true);
+            }
             Change::Away(away) => {
                 if away == Away::Refused {
                     self.unstand();
+                    // Nothing of it is left on the disk.
+                    self.ahead = Ahead::default();
                 }
                 return self.away = away;
             }
             Change::Copy(copy) => self.stand(*copy),
+            Change::Ahead(came) => return self.came_ahead(came),
             Change::Projects(projects) => (self.projects, self.listed) = (projects, true),
             Change::Categories(categories) => self.categories = categories,
             Change::Project(project) => put(&mut self.projects, project, |project| project.id),
@@ -122,6 +128,7 @@ impl Store {
             }
             Change::Threads(threads) => {
                 (self.threads, self.heard[2], self.unlisted) = (threads.into(), true, false);
+                self.ahead.anew();
             }
             Change::Unlisted => return self.unlisted = true,
             Change::Archive(threads) => {
@@ -137,6 +144,7 @@ impl Store {
             Change::ThreadGone(id) => {
                 self.threads.retain(|thread| thread.id != id);
                 self.open.take_if(|open| open.thread == id);
+                self.ahead.lost(id);
             }
             Change::Progress(changed) => {
                 if let Some(thread) = self.threads.get_mut(changed.thread_id) {
@@ -218,9 +226,6 @@ impl Store {
     fn step(&mut self, stepped: Stepped) {
         if let Some(steps) = self.steps.get_mut(&stepped.thread_id) {
             put(steps, stepped.step, |step| (step.message_id, step.part_index));
-        }
-        if let Some(team) = self.open.as_mut().and_then(|open| open.team.as_mut()) {
-            team.step(stepped);
         }
     }
 }

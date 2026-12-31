@@ -9,7 +9,7 @@ use crate::{
     pictures::kept::{Stored, TILE},
     sheet::{Look, press},
     texts::Text,
-    theme::{Face, LEADING_READING, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme, icon},
+    theme::{Face, LEADING_READING, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme, icon, pad},
     web::points::{self, Points},
 };
 use api::{
@@ -55,14 +55,14 @@ const A_FILE: Text = Text("Attached file", "Fichier joint");
 const PINS: Text = Text("{} design pins", "{} épingles design");
 
 /// The line under a prompt, and the one under them all.
-const STATE: f32 = 26.0;
-const FOOT: f32 = 30.0;
-const GAP: f32 = 6.0;
+const STATE: f32 = 28.0;
+const FOOT: f32 = 32.0;
+const GAP: f32 = 8.0;
 const ROWS: usize = 3;
 /// How wide one is at most by what is below, and how much of the window they all take before they scroll.
 const SHARE: f32 = 0.75;
 const MOST: f32 = 0.35;
-const PAD: Vec2 = vec2(14.0, 10.0);
+const PAD: Vec2 = vec2(16.0, 12.0);
 /// The room of a count with its sign, and of how many more pictures there are.
 const COUNT: f32 = 32.0;
 const MORE: f32 = 28.0;
@@ -203,7 +203,7 @@ pub fn show(ui: &mut Ui, view: &View, written: &Written, below: Rect, orders: &m
     if waits.is_empty() {
         return 0.0;
     }
-    let bottom = below.top() - 8.0;
+    let bottom = below.top() - pad::APART;
     let note = foot(ui, view, (written, is_kept), below.with_max_y(bottom), orders);
     let bubbles: Vec<_> =
         waits.into_iter().map(|item| Bubble::of(view, written, item, below.width() * SHARE)).collect();
@@ -345,8 +345,8 @@ mod tests {
     #[test]
     fn a_line_of_pictures_has_room_for_how_many_more_there_are() {
         assert_eq!(
-            [(1, 40.0), (4, 242.0), (4, 241.0), (20, 400.0)].map(|(count, room)| shown(count, room)),
-            [1, 4, 3, 6]
+            [(1, 40.0), (4, 248.0), (4, 247.0), (20, 400.0)].map(|(count, room)| shown(count, room)),
+            [1, 4, 3, 5]
         );
     }
 }

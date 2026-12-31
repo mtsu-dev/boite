@@ -154,6 +154,7 @@ fn a_new_session_reads_the_note_and_a_notebook_opens() {
     window.harness.event(egui::Event::Text("The roof is half done.".into()));
     window.harness.step();
     window.see("22 / 4000");
+    window.fits(&["New session", "Cancel"]);
     window.click("New session");
     window.gone("Cancel");
     window.write("Here again.");

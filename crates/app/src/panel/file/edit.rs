@@ -231,17 +231,17 @@ impl File {
 fn strip(ui: &mut Ui, set: &Setter, text: &str, ink: Color32, ways: &[(Text, &'static str)]) -> Option<&'static str> {
     let room = ui.available_width() - 32.0;
     let said = set.text(text, Theme::text(Face::Text, crate::theme::TEXT_META, ink), room);
-    let under = if ways.is_empty() { 0.0 } else { 44.0 };
+    let names: Vec<_> = ways.iter().map(|(name, _)| set.words.say(*name)).collect();
+    let (places, tall) = folders::ends(set, &names, room);
+    let under = if ways.is_empty() { 0.0 } else { tall + 10.0 };
     let place = ui.allocate_response(vec2(room + 32.0, said.size().y + under + 20.0), Sense::hover());
     place.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     let place = place.rect;
     ui.painter().galley(place.min + vec2(16.0, 10.0), said, ink);
     let mut chosen = None;
-    let mut at = place.right_bottom() - vec2(16.0, 10.0);
-    for (name, does) in ways {
-        let (next, pressed) = folders::end(ui, set, at, set.words.say(*name), Look::Outline);
-        chosen = pressed.then_some(*does).or(chosen);
-        at = next - vec2(8.0, 0.0);
+    let end = place.right_bottom() - vec2(16.0, 10.0);
+    for ((name, at), (_, does)) in names.into_iter().zip(places).zip(ways) {
+        chosen = folders::end(ui, set, end + at, name, Look::Outline).1.then_some(*does).or(chosen);
     }
     chosen
 }

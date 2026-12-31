@@ -1,10 +1,13 @@
 //! What listens to a dictation: `boite speech`, a process that holds a model of up to four gigabytes, so that the core
-//! never does. It ends with its input, and leaves nothing behind.
+//! never does. It hears with a library that comes with its models, or by itself with [`tiny`]. It ends with its input,
+//! and leaves nothing behind.
 //!
 //! The core [asks](Ask) in frames, each with the sound it is about, and hears one line of JSON for each, an [`Answer`].
 //! What it asked and does not want any more gets none.
 
-pub use crate::os::sherpa::{LIBRARY, Voice};
+mod tiny;
+
+pub use crate::os::sherpa::LIBRARY;
 
 use crate::{
     frame,
@@ -23,6 +26,7 @@ use std::{
     },
     thread,
 };
+use tiny::Tiny;
 use tokio::{io::stdin, runtime::Builder};
 
 /// The longest piece a model hears at once: past half a minute Cohere leaves most of it out and Parakeet hears worse.
@@ -31,6 +35,19 @@ const LONGEST: usize = 28 * RATE;
 const SHORTEST: usize = 18 * RATE;
 /// A pause is looked for in steps of this.
 const PAUSE: usize = RATE / 10;
+
+/// How a model listens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Voice {
+    /// Parakeet: a whole recording at once, in the language it finds.
+    Parakeet,
+    /// Cohere: a whole recording at once, in the language it is told.
+    Cohere,
+    /// Nemotron: as the sound arrives.
+    Nemotron,
+    /// TinyASR: a whole recording at once, in the language it is told or finds, without a library.
+    Tinyasr,
+}
 
 /// Each has a number, higher than the one before.
 #[derive(Debug, Serialize, Deserialize)]
@@ -74,6 +91,7 @@ impl Voice {
             Self::Parakeet => "parakeet",
             Self::Cohere => "cohere",
             Self::Nemotron => "nemotron",
+            Self::Tinyasr => "tinyasr",
         }
     }
 }
@@ -87,15 +105,19 @@ pub async fn frame(ask: &Ask, sound: &[u8]) -> Result<Vec<u8>> {
 
 /// The process itself, until its input ends.
 pub fn run(library: &str, model: &str, voice: &str, threads: &str) -> Result<()> {
-    let voices = [Voice::Parakeet, Voice::Cohere, Voice::Nemotron];
+    let voices = [Voice::Parakeet, Voice::Cohere, Voice::Nemotron, Voice::Tinyasr];
     let Some(voice) = voices.into_iter().find(|one| one.name() == voice) else { bail!("no voice is called {voice}") };
-    let recognizer = Recognizer::load(Path::new(library), Path::new(model), voice, threads.parse()?)?;
+    let (library, model) = (Path::new(library), Path::new(model));
+    let engine = match voice {
+        Voice::Tinyasr => Engine::Tiny(Tiny::load(model, threads.parse()?)?.into()),
+        _ => Engine::Library(Recognizer::load(library, model, voice, threads.parse()?)?),
+    };
     let (asks, asked) = channel();
     let unwanted = Arc::new(AtomicU64::new(0));
     let stopped = unwanted.clone();
     thread::spawn(move || listen(&asks, &stopped));
     say(&Answer::Ready)?;
-    let mut ear = Ear { recognizer: &recognizer, is_live: voice == Voice::Nemotron, stream: None, unwanted: &unwanted };
+    let mut ear = Ear { engine: &engine, voice, stream: None, unwanted: &unwanted };
     for (Ask { id, what }, sound) in asked {
         match ear.answer(id, what, &sound) {
             Ok(Some(text)) => say(&Answer::Heard { id, text })?,
@@ -129,10 +151,14 @@ fn say(answer: &Answer) -> Result<()> {
     Ok(out.flush()?)
 }
 
+enum Engine {
+    Library(Recognizer),
+    Tiny(Box<Tiny>),
+}
+
 struct Ear<'a> {
-    recognizer: &'a Recognizer,
-    /// The model hears as the sound arrives.
-    is_live: bool,
+    engine: &'a Engine,
+    voice: Voice,
     stream: Option<Stream<'a>>,
     unwanted: &'a AtomicU64,
 }
@@ -145,13 +171,13 @@ impl Ear<'_> {
         match what {
             What::Stop => self.stream = None,
             _ if self.is_unwanted(id) => {}
-            What::Hear { language } if self.is_live => {
-                self.stream = Some(self.recognizer.stream(&language)?);
+            What::Hear { language } if self.voice == Voice::Nemotron => {
+                self.stream = Some(self.engine.stream(&language)?);
                 return self.follow(id, &samples, true);
             }
             What::Hear { language } => return self.whole(id, &samples, &language),
             What::Begin { language } => {
-                self.stream = Some(self.recognizer.stream(&language)?);
+                self.stream = Some(self.engine.stream(&language)?);
                 return Ok(Some(String::new()));
             }
             What::More => return self.follow(id, &samples, false),
@@ -165,13 +191,22 @@ impl Ear<'_> {
     }
 
     fn whole(&self, id: u64, samples: &[f32], language: &str) -> Result<Option<String>> {
+        if let Engine::Tiny(tiny) = self.engine {
+            return tiny.hear(samples, language, || self.is_unwanted(id));
+        }
         let mut texts = vec![];
         for piece in pieces(samples) {
             if self.is_unwanted(id) {
                 return Ok(None);
             }
-            let stream = self.recognizer.stream(language)?;
-            stream.hear(piece);
+            let stream = self.engine.stream(language)?;
+            if self.voice == Voice::Cohere {
+                // The library lets it write six tokens for a second of sound, silence included, and stops it there.
+                // Fast French passes that: 13.2 % of its words were wrong, and 6.4 % with half as much silence after it.
+                stream.hear(&[piece, &vec![0.; piece.len() / 2]].concat());
+            } else {
+                stream.hear(piece);
+            }
             stream.step();
             texts.push(stream.text().trim().to_string());
         }
@@ -195,6 +230,15 @@ impl Ear<'_> {
             self.stream = None;
         }
         Ok((!self.is_unwanted(id)).then_some(text))
+    }
+}
+
+impl Engine {
+    fn stream(&self, language: &str) -> Result<Stream<'_>> {
+        match self {
+            Self::Library(recognizer) => recognizer.stream(language),
+            Self::Tiny(_) => bail!("it hears a recording that is whole"),
+        }
     }
 }
 

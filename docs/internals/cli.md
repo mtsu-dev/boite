@@ -1132,7 +1132,9 @@ reports the desktop app's switches as its own.
 
 `settings request <key> <value> --why <text>` draws a settings card the same
 way `ask` draws a question: the agent keeps working and the card outlives the
-turn and a restart. The value is JSON when it parses (`60`, `false`, `null`,
+turn and a restart. The card of a subagent also outlives its work; the outcome
+is not sent to a subagent that has ended, and one resumed later reads the value
+with `boite settings`. The value is JSON when it parses (`60`, `false`, `null`,
 `["https://a.example"]`) and the bare word otherwise. It is refused when the
 key is not in the list (the refusal lists them), when `settings.set` would
 refuse the value, when the setting already holds it (`deviceStream

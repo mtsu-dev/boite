@@ -82,6 +82,10 @@ ones it started. Turn the switch off on the same page to stop it.
 
 ## Common problems on macOS
 
+- If Boite says that this Mac has no Git, run `xcode-select --install` in a
+  terminal and accept Apple's window, or install Git another way. Boite and
+  its agents work without Git, but show no changes, branches or worktrees.
+  Boite finds Git as soon as it is installed.
 - Boite refuses to open the first time: that build is signed ad hoc, not
   with a Developer ID ([install](install.md#install-on-macos)). Allow it in
   System Settings, Privacy & Security, or run once

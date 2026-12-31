@@ -5,7 +5,7 @@ use api::{
     Empty,
     plugins::{self, Plugin},
 };
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Key, Modifiers, accesskit::Role, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -105,8 +105,14 @@ fn what_an_extension_asks_for_is_shown_before_it_is_added() {
     assert!(core.plugin("greeter").is_none(), "it was only read");
 
     // Nothing is installed before the list of what it asks for was answered, nor by leaving it.
+    // In a window that is too low for the list, the list begins at its title and not at its buttons.
+    window.harness.set_size(vec2(1280.0, 240.0));
     window.reach("Install GREETER");
-    window.see("GREETER wants to access your Boite");
+    let title = "GREETER wants to access your Boite";
+    window.see(title);
+    window.harness.run_steps(30);
+    assert!(window.harness.get_by_label(title).rect().top() > 32.0);
+    window.harness.set_size(vec2(1280.0, 800.0));
     window.key(Modifiers::NONE, Key::Escape);
     window.gone("GREETER wants to access your Boite");
     assert!(core.plugin("greeter").is_none());
@@ -177,6 +183,19 @@ fn a_person_sets_what_an_extension_declares() {
     window.part("Off");
     window.until("it is there", |window| window.query_by_label("Settings of GREETER").is_some());
     assert!(window.is_named(Role::Switch, "GREETER"));
+    drop(window);
+
+    // On a phone, in the longer language, its ways out are apart, while it asks once more too.
+    let mut window = core.window_in("fr", |app| app);
+    window.page_by(["Retour aux conversations", "Réglages"], "Extensions");
+    window.click("Réglages de GREETER");
+    window.reach("Désinstaller");
+    window.harness.set_size(vec2(360.0, 740.0));
+    window.until("room for both", |window| {
+        let sure = window.query_by_role_and_label(Role::Button, "Confirmer\u{a0}: Désinstaller").map(|it| it.rect());
+        let mut ends = window.query_all_by_role_and_label(Role::Button, "Fermer").map(|it| it.rect());
+        sure.is_some_and(|sure| sure.right() < 360.0 && ends.all(|end| !end.intersects(sure)))
+    });
 }
 
 /// A Bun whose scripts are those of a shell, and one that says that it runs until it is told to end.
@@ -208,6 +227,14 @@ fn a_person_starts_and_stops_the_program_of_an_extension() {
     window.page("Plugins");
     window.click("Settings of CLOCK");
     window.see("Service · Running");
+    // On a phone its buttons leave these words their room.
+    let wide = window.harness.get_by_label("Service · Running").rect().width();
+    window.harness.set_size(vec2(360.0, 740.0));
+    window.until("whole words", |window| {
+        window.ctx.content_rect().width() == 360.0
+            && window.query_by_label("Service · Running").is_some_and(|said| said.rect().width() >= wide)
+    });
+    window.harness.set_size(vec2(1280.0, 800.0));
     window.reach("Stop");
     window.until("it ends", |_| app().status == AppStatus::Stopped);
     window.see("Service · Stopped");

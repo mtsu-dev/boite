@@ -6,6 +6,7 @@ pub mod installing;
 pub mod page;
 pub mod pairing;
 pub mod pasting;
+mod push;
 mod reader;
 pub mod screen;
 pub mod waking;

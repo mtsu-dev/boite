@@ -6,6 +6,11 @@ use egui::{Event, Key, Modifiers};
 const COMMAND: &str = if MAC { "Cmd" } else { "Ctrl" };
 const MAC: bool = cfg!(target_os = "macos");
 
+/// A sentence that names Ctrl, as a person reads it on this keyboard.
+pub fn here(text: &str) -> String {
+    text.replace("Ctrl", COMMAND)
+}
+
 /// The keys that the file names otherwise than egui does.
 const NAMES: [(&str, Key); 16] = [
     ("up", Key::ArrowUp),

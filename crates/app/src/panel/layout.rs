@@ -73,6 +73,11 @@ impl Layout {
         self.of.iter().find(|(of, _)| *of == thread).map(|(_, tabs)| tabs)
     }
 
+    /// How much higher the pill of a dictation stands over what is in front: a council has a field at its foot.
+    pub fn foot(&self, thread: ThreadId) -> f32 {
+        if self.tabs(thread).and_then(Tabs::front) == Some(&Surface::Council) { 48.0 } else { 0.0 }
+    }
+
     /// How wide it wants to be. What a mochi does and is, alone there, is a column beside its conversation.
     pub(super) fn wide(&self, thread: ThreadId) -> f32 {
         let is_alone = self

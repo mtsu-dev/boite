@@ -3,6 +3,7 @@
 use crate::{
     app::{Order, Shown, View},
     ask::Ask,
+    chords,
     mochis::sheet::routines::{MONTHS, WEEK},
     store::{Conversation, News},
     texts::{Text, UNDO},
@@ -78,7 +79,7 @@ impl Offer {
     }
 
     pub fn hint(words: &Words, word: &str) -> String {
-        words.fill(HINT, word)
+        words.fill(HINT, word).replace("Ctrl", &chords::here("Ctrl"))
     }
 
     /// What is out of sight until then.

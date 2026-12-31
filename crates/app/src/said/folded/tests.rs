@@ -1,7 +1,10 @@
 use super::*;
-use crate::said::{
-    checked::Times,
-    talk::{AGENT, MOCHI, Talk, call, compaction, shapes, shown, text},
+use crate::{
+    said::{
+        checked::Times,
+        talk::{AGENT, MOCHI, Talk, call, compaction, shapes, shown, text},
+    },
+    store::Store,
 };
 use api::{ThreadId, mochis::PassStatus};
 use serde_json::{Value, json};
@@ -198,12 +201,79 @@ fn a_summary_made_between_two_turns_is_on_the_line_of_the_first() {
     let talk = sums(sums(talk, "f", &failed, Some(&error)), "m", &json!({}), Some(&counted));
     let mut open = talk.open();
     let folded = shapes(&open, AGENT, &[]);
-    // The one that failed and the one that the person asked for stay in view.
-    assert_eq!(all(&folded, 8), [vec![Shape::Whole], vec![Shape::Gone; 3], vec![Shape::Whole; 4]].concat());
+    // What came of the one that failed and of the one that the person asked for stays in view.
+    let said = [vec![Shape::Whole], vec![Shape::Gone; 4], vec![Shape::Whole, Shape::Gone, Shape::Whole]];
+    assert_eq!(all(&folded, 8), said.concat());
     let summaries = &folded.under(turn).unwrap().summaries;
     assert_eq!(*summaries, [part(Some(76_000), Some(9_700)), part(None, None)]);
     open.messages.remove(0);
     assert!(shapes(&open, AGENT, &[]).shows(1), "with nothing before it, it stays where it is");
+}
+
+#[test]
+fn nobody_reads_what_the_core_wrote_for_a_summary() {
+    let of = |more: &Value, wave: bool| {
+        let talk = Talk::default().turn("a", None, &json!({})).says("a", "assistant", 0, &[text("one")]);
+        let talk = talk.turn("k", Some("compact"), more).says("k", "system", 0, &[text("/compact")]);
+        let open = talk.open();
+        let how = How { reads: AGENT, folds: &HashSet::new(), pass: None, wave };
+        let shapes = Shapes::of(&open, &how, Shapes::default());
+        assert!(!shapes.draws(&open, 1, 0) || shapes.shape(1) == Shape::Summed, "it shows with {more}");
+        assert_eq!(shapes.ends(&open.messages[1]), shapes.shape(1) == Shape::Whole, "only a failed one has a foot");
+        assert_eq!(
+            compacts::waits(&open),
+            more["status"] == "queued",
+            "the end of the conversation says that it waits"
+        );
+        shapes.shape(1)
+    };
+    for wave in [false, true] {
+        assert_eq!(of(&json!({ "status": "running", "finishedAt": null }), wave), Shape::Gone, "its line goes on");
+        assert_eq!(of(&json!({ "status": "queued", "startedAt": null, "finishedAt": null }), wave), Shape::Gone);
+        assert_eq!(of(&json!({}), wave), Shape::Summed, "its agent says nothing of it");
+        assert_eq!(of(&json!({ "status": "stopped" }), wave), Shape::Summed);
+        assert_eq!(of(&json!({ "status": "error", "error": "No room" }), wave), Shape::Whole, "it says why");
+    }
+    // Its agent says so in words alone, or the core had it done by itself and the turn before has no line but its wave.
+    let of = |more: &Value, said: &Value| {
+        let talk = Talk::default().turn("a", None, &json!({})).says("a", "assistant", 0, &[text("one")]);
+        let talk = talk.turn("k", Some("compact"), more).says("k", "system", 0, &[text("/compact")]);
+        let open = talk.says("k", "assistant", 0, std::slice::from_ref(said)).open();
+        let how = How { reads: AGENT, folds: &HashSet::new(), pass: None, wave: true };
+        all(&Shapes::of(&open, &how, Shapes::default()), 3)
+    };
+    assert_eq!(of(&json!({}), &text("Compacted.")), [Shape::Whole, Shape::Summed, Shape::Whole]);
+    let auto = json!({ "execution": { "automatic": true } });
+    assert_eq!(of(&auto, &compaction(Some(9), Some(3))), [Shape::Whole, Shape::Gone, Shape::Whole]);
+}
+
+#[test]
+fn a_command_of_the_person_comes_after_a_turn_and_a_summary_does_not() {
+    let newest = |then: &dyn Fn(Talk) -> Talk, name: &str| {
+        let talk = then(Talk::default().turn("a", None, &json!({})).says("a", "assistant", 0, &[text("one")]));
+        let id = talk.id(name);
+        shapes(&talk.open(), AGENT, &[]).newest() == Some(id)
+    };
+    let made = [compaction(Some(9), Some(3))];
+    let sums = |talk: Talk| talk.turn("k", Some("compact"), &json!({})).says("k", "assistant", 0, &made);
+    assert!(newest(&sums, "a"));
+    let mut ran = call("c");
+    ran["userRun"] = json!({});
+    let runs = |talk: Talk| talk.turn("r", None, &json!({})).says("r", "user", 0, std::slice::from_ref(&ran));
+    assert!(newest(&runs, "r"));
+}
+
+#[test]
+fn a_summary_goes_on_until_what_came_of_it_stands_there() {
+    let goes_on = |said: &[Value]| {
+        let running = json!({ "status": "running", "startedAt": 5, "finishedAt": null });
+        let talk = Talk::default().turn("k", Some("compact"), &running).says("k", "system", 0, &[text("/compact")]);
+        let open = talk.says("k", "assistant", 0, said).open();
+        compacts::since(&Store::default(), &open, &open.turns[0]).is_some()
+    };
+    let notice = json!({ "type": "notice", "notice": "info", "detail": "It begins" });
+    assert!(goes_on(&[]) && goes_on(&[text("One moment.")]) && goes_on(&[notice]));
+    assert!(!goes_on(&[compaction(Some(9), Some(3))]), "both lines are there until its turn ends");
 }
 
 #[test]

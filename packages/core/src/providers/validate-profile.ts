@@ -3,7 +3,7 @@ import type { OsProfile, Protocol, ProviderDescriptor } from '@boite/contracts';
 import { piArgs, PI_SESSION_OPTIONS, PI_VALUED } from '../drivers/pi/args.ts';
 import { OS_KEYS } from './expand.ts';
 import { reject, asObject, asString, asArray, checkKeys, checkStringMap } from './validate-primitives.ts';
-import { checkCandidate, checkInstall, checkUpdate } from './validate-install.ts';
+import { checkCandidate, checkInstalls, checkUpdate } from './validate-install.ts';
 
 function checkProfile(value: unknown, file: string, field: string): OsProfile {
   const obj = asObject(value, file, field);
@@ -57,7 +57,7 @@ function checkProfile(value: unknown, file: string, field: string): OsProfile {
     );
   }
 
-  if (obj['install'] !== undefined) profile.install = checkInstall(obj['install'], file, `${field}.install`);
+  if (obj['install'] !== undefined) profile.install = checkInstalls(obj['install'], file, `${field}.install`);
   if (obj['update'] !== undefined) profile.update = checkUpdate(obj['update'], file, `${field}.update`);
 
   return profile;

@@ -131,11 +131,13 @@ pub struct Started {
 }
 
 /// A browser that has just started. What drives it goes through a pipe of its own, which no other process can open,
-/// and it ends by itself when that pipe does.
+/// and it ends by itself when that pipe does. On Windows it ends with this.
 pub struct Driven {
     pub child: Child,
     /// To it, and from it.
     pub pipe: Option<(Box<dyn AsyncWrite + Send + Unpin>, Box<dyn AsyncRead + Send + Unpin>)>,
+    /// It was asked to close, and may still write its profile down once nobody drives it.
+    pub is_closing: bool,
     group: Group,
 }
 

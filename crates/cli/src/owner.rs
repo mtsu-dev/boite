@@ -25,16 +25,19 @@ use std::{
 use tokio::runtime::Builder;
 
 /// The options of the core that a value follows.
-const VALUED: [&str; 5] = ["--public-url", "--port", "--host", "--data-dir", "--channel"];
+const VALUED: [&str; 6] = ["--import", "--public-url", "--port", "--host", "--data-dir", "--channel"];
 
-/// The command of that name, if it is one of these. The answer alone goes to where a script reads it.
-pub fn run(name: &str, typed: &[&str]) -> Option<ExitCode> {
+/// The command that a line names, if it is one of these, before or after its options. The answer alone goes to where a
+/// script reads it.
+pub fn run(line: &[&str]) -> Option<ExitCode> {
+    let at = (0..line.len()).find(|at| is_word(line, *at))?;
+    let (name, typed) = (line[at], [&line[..at], &line[at + 1..]].concat());
     let runtime = || Ok::<_, anyhow::Error>(Builder::new_current_thread().enable_all().build()?);
     let done = match name {
-        "pair" => runtime().and_then(|runtime| runtime.block_on(pair(typed))),
-        "accounts" => runtime().and_then(|runtime| runtime.block_on(accounts(typed))),
-        "group" => runtime().and_then(|runtime| runtime.block_on(group(typed))),
-        "tailscale" => runtime().and_then(|runtime| runtime.block_on(tailscale(typed))),
+        "pair" => runtime().and_then(|runtime| runtime.block_on(pair(&typed))),
+        "accounts" => runtime().and_then(|runtime| runtime.block_on(accounts(&typed))),
+        "group" => runtime().and_then(|runtime| runtime.block_on(group(&typed))),
+        "tailscale" => runtime().and_then(|runtime| runtime.block_on(tailscale(&typed))),
         _ => return None,
     };
     Some(done.unwrap_or_else(|error| {
@@ -65,15 +68,13 @@ async fn ask<M: Method>(client: &Client, params: M::Params) -> Result<M::Answer>
     client.call::<M>(&params).await.map_err(refused)
 }
 
+fn is_word(line: &[&str], at: usize) -> bool {
+    !line[at].starts_with("--") && (at == 0 || !VALUED.contains(&line[at - 1]))
+}
+
 /// What is left of a line without the options and their values.
 fn words<'a>(typed: &[&'a str]) -> Vec<&'a str> {
-    let is_value = |at: usize| at > 0 && VALUED.contains(&typed[at - 1]);
-    typed
-        .iter()
-        .enumerate()
-        .filter(|(at, word)| !word.starts_with("--") && !is_value(*at))
-        .map(|(_, word)| *word)
-        .collect()
+    (0..typed.len()).filter(|at| is_word(typed, *at)).map(|at| typed[at]).collect()
 }
 
 /// A link that lets one device in, or with `--owner` another computer of the owner.
@@ -169,7 +170,7 @@ fn roster(group: &Group) -> String {
 
 /// `on` takes the address of the tailnet from what it leads to only with `--replace`.
 async fn tailscale(typed: &[&str]) -> Result<ExitCode> {
-    let action = typed.first().copied().filter(|word| !word.starts_with("--")).unwrap_or("status");
+    let action = words(typed).first().copied().unwrap_or("status");
     if !["status", "on", "off"].contains(&action) {
         bail!("tailscale takes status, on or off, got {action}");
     }

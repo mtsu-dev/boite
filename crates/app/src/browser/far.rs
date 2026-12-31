@@ -55,9 +55,12 @@ struct Passed<'a> {
     relay: &'a str,
 }
 
+pub fn is_name(core: &str) -> bool {
+    !core.is_empty() && core.bytes().all(|letter| letter.is_ascii_alphanumeric() || letter == b'-')
+}
+
 pub fn folder(home: &Path, core: &str) -> Option<PathBuf> {
-    let is_name = !core.is_empty() && core.bytes().all(|letter| letter.is_ascii_alphanumeric() || letter == b'-');
-    is_name.then(|| home.join("machines").join(core))
+    is_name(core).then(|| home.join("machines").join(core))
 }
 
 /// The key of a machine that left is worth nothing any more, and what it said is no more to be read here.
@@ -211,7 +214,9 @@ impl Way {
             Ok((_, welcome, _)) => {
                 // A phone may have gone to another machine meanwhile, which is not to have the key of this one.
                 if let Some(session) = &welcome.session {
-                    page::keep(&origin, &session.token);
+                    // The same one may have another address.
+                    let is_same = browser::kept(CORE).is_some_and(|core| core == welcome.core.core_id);
+                    page::keep(&origin, &session.token, is_same);
                 }
                 granted();
             }

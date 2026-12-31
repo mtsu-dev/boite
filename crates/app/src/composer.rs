@@ -42,7 +42,7 @@ use crate::{
     store::{Request, Store},
     suggest::Suggest,
     texts::{SEND, TASKS},
-    theme::{Ground, LEADING_READING, RADIUS_BUBBLE, Theme, icon},
+    theme::{Ground, LEADING_READING, RADIUS_BUBBLE, Theme, icon, pad},
     voice::{self, Dictation},
     waiting::Wish,
 };
@@ -277,7 +277,7 @@ impl Composer {
         };
         // Past its share of the window what is unfolded scrolls.
         let under = list.size.y.min(set.ctx.content_rect().height() * 0.3);
-        let heard = self.spoken(shown).map(|voice| voice::Live::of(voice, set, area.width() - 30.0));
+        let heard = self.spoken(shown).map(|voice| voice::Live::of(voice, set, area.width() - 2.0 * pad::IN));
         let line = recall::line(set, self.drafts.get(shown), area.width());
         let intent = line.as_ref().map_or(0.0, |line| line.size().y + 6.0);
         // The box of a new conversation makes room for what waits over it.
@@ -337,8 +337,8 @@ impl Composer {
         }
         if let Some(line) = line {
             let waited = matches!(self.drafts.of(shown).instead, Some(Instead::Waiting(..)));
-            let at = rect.min + vec2(15.0, deck_tall + under + 10.0);
-            if recall::intent(ui, set, line, at, rect.right() - 9.0, waited) {
+            let at = rect.min + vec2(pad::IN, deck_tall + under + 10.0);
+            if recall::intent(ui, set, line, at, rect.right() - 12.0, waited) {
                 self.drafts.of(shown).let_go();
             }
         }
@@ -372,6 +372,12 @@ impl Composer {
         voice.into_iter().for_each(|voice| voice.show(ui, view, (rect, self.top), orders));
     }
 
+    /// What still shows of it where something covers it: a person sees that they are heard.
+    pub fn covered(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_of(view.shown));
+        voice.into_iter().for_each(|voice| voice.over(ui, view, cover, orders));
+    }
+
     /// Has the box keep the keyboard of a phone in the frame that sends. Whatever looks at the box after a click elsewhere
     /// takes it, and a second pass of that frame does so again with nothing left to send: this is said last.
     pub fn stays(&self, ctx: &Context) {
@@ -386,7 +392,7 @@ impl Composer {
         if finger {
             return self.under_a_finger(view, area, (deck, heard), send);
         }
-        let (pad, least, foot) = if tall { (vec2(21.0, 19.0), 2, 31.7) } else { (vec2(15.0, 13.0), 1, 24.0) };
+        let (pad, least, foot) = if tall { (vec2(21.0, 19.0), 2, 31.7) } else { (vec2(pad::IN, 16.0), 1, 28.0) };
         let width = area.width() - pad.x * 2.0;
         let written = self.drafts.of(view.shown);
         let files = files::height(&written.files, width, written.unfolded) + pins::height(view, &written.points, width);
@@ -401,10 +407,10 @@ impl Composer {
             rect,
             files,
             text: Rect::from_min_size(files.left_bottom(), vec2(width, field)),
-            heard: pos2(rect.left() + 15.0, files.bottom() + field + 2.6),
+            heard: pos2(rect.left() + pad.x, files.bottom() + field + 2.6),
             middle: rect.bottom() - foot,
-            left: rect.left() + pad.x - 3.0,
-            end: pos2(rect.right() - if tall { 16.0 } else { 9.0 }, rect.bottom() - foot),
+            left: rect.left() + pad.x - 7.0,
+            end: pos2(rect.right() - if tall { 16.0 } else { 12.0 }, rect.bottom() - foot),
             ring: None,
             finger,
             writes: false,
@@ -414,7 +420,7 @@ impl Composer {
     /// The same on a phone: what sends stands at the end of the text, on its last line, and the row has the whole width
     /// for its words. How much context is left goes under it.
     fn under_a_finger(&mut self, view: &View, area: Rect, (deck, heard): (f32, f32), send: f32) -> Places {
-        let (pad, tools) = (vec2(15.0, 13.0), send + 48.0);
+        let (pad, tools) = (vec2(pad::IN, 14.0), send + 48.0);
         let width = area.width() - pad.x * 2.0;
         let written = self.drafts.of(view.shown);
         let files = files::height(&written.files, width, written.unfolded) + pins::height(view, &written.points, width);
@@ -437,9 +443,9 @@ impl Composer {
             rect,
             files,
             text,
-            heard: pos2(rect.left() + 15.0, text.bottom() + 10.0),
+            heard: pos2(rect.left() + pad.x, text.bottom() + 10.0),
             middle,
-            left: rect.left() + 16.0,
+            left: rect.left() + pad.x - 7.0,
             end: pos2(rect.right() - 6.0, text.bottom() - LEADING_READING / 2.0 + 4.0),
             ring: is_told.then_some(middle + 50.0),
             finger: true,

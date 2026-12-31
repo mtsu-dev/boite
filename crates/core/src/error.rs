@@ -1,8 +1,12 @@
 //! Why something did not happen: a reason to show the person who asked, or a fault of ours to log.
 
 use api::{Problem, code};
+use rusqlite::ErrorCode;
 use serde_json::{Value, json};
-use std::fmt::Display;
+use std::{
+    fmt::Display,
+    io::{self, ErrorKind},
+};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -116,6 +120,10 @@ impl Error {
             }
             Self::Invalid(message) | Self::Wrong(message, _) => (code::INVALID_PARAMS, message.as_str()),
             Self::Unavailable(message) | Self::Away(message, _) => (code::UNAVAILABLE, message.as_str()),
+            Self::Internal(error) if is_disk_full(error) => {
+                let message = "The disk of this machine is full. Make some room, then try again.".into();
+                return Problem { code: code::INTERNAL, message, data: Some(json!({ "says": "disk-full" })) };
+            }
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
         };
         let data = match self {
@@ -127,6 +135,15 @@ impl Error {
         };
         Problem { code, message: message.into(), data }
     }
+}
+
+/// Trying again changes nothing then, and the person can do something about it.
+fn is_disk_full(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        let kind = cause.downcast_ref::<io::Error>().map(io::Error::kind);
+        let code = cause.downcast_ref::<rusqlite::Error>().and_then(rusqlite::Error::sqlite_error_code);
+        matches!(kind, Some(ErrorKind::StorageFull | ErrorKind::QuotaExceeded)) || code == Some(ErrorCode::DiskFull)
+    })
 }
 
 /// The parameter that a refusal is about, for a form to show it there, and what it takes when the refusal says so: what
@@ -224,6 +241,17 @@ pub(crate) use log;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::Context;
+
+    #[test]
+    fn a_full_disk_is_named_wherever_it_shows() {
+        let said = |error: anyhow::Error| Error::from(error).said().map(|data| data["says"].clone());
+        let store = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+        assert_eq!(said(store.into()), Some("disk-full".into()));
+        let write = Err::<(), _>(io::Error::from(ErrorKind::StorageFull)).context("a copy");
+        assert_eq!(said(write.unwrap_err()), Some("disk-full".into()));
+        assert_eq!(said(io::Error::from(ErrorKind::NotFound).into()), None);
+    }
 
     #[test]
     fn a_refusal_names_its_field_and_a_sentence_names_none() {

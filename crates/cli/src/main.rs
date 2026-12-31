@@ -82,6 +82,10 @@ fn main() -> ExitCode {
     if is_core && typed.get(1).is_some_and(|word| Path::new(word).ends_with("core/main.js")) {
         typed.remove(1);
     }
+    // `boite core` beside the app goes through `boite-core cli`, and means the same as anywhere else.
+    if is_core && matches!(typed.get(1..3), Some([cli, core]) if cli == "cli" && core == "core") {
+        typed.remove(1);
+    }
     let args: Vec<_> = typed.iter().skip(1).map(String::as_str).collect();
     let own = args.strip_prefix(&["core"]).or(is_core.then_some(&args[..]));
     // What follows another word of `boite-core`, `cli` or `desktop-run`, is for the program that it names.
@@ -97,9 +101,7 @@ fn main() -> ExitCode {
         println!("{}", *update::VERSION);
         return ExitCode::SUCCESS;
     }
-    if let Some([name, options @ ..]) = own
-        && let Some(code) = owner::run(name, options)
-    {
+    if let Some(code) = own.and_then(owner::run) {
         return code;
     }
     let done = match args[..] {

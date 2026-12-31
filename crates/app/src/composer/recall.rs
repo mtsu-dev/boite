@@ -12,7 +12,7 @@ use crate::{
     sheet::Setter,
     store::{Conversation, Message, News},
     texts::Text,
-    theme::{Face, TEXT_META, Theme, icon},
+    theme::{Face, TEXT_META, Theme, icon, pad},
     waiting::Wish,
     web::points,
 };
@@ -180,7 +180,11 @@ pub(super) fn line(set: &Setter, written: Option<&Written>, width: f32) -> Optio
         Instead::Sent(..) => REPLACES,
         Instead::Waiting(..) => WAITED,
     };
-    Some(set.text(set.words.say(said), Theme::text(Face::Text, TEXT_META, set.theme.accent_text), width - 54.0))
+    Some(set.text(
+        set.words.say(said),
+        Theme::text(Face::Text, TEXT_META, set.theme.accent_text),
+        width - pad::IN - 57.0,
+    ))
 }
 
 /// Draws it, with the way out at its end. Says whether that was pressed.

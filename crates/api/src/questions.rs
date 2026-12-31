@@ -65,13 +65,14 @@ impl Question {
         self.r#async != Some(true) || self.pressing == Some(true)
     }
 
+    /// Whether it is about a setting of Boite or of a mochi, which stands whatever its agent does next.
+    pub fn is_of_settings(&self) -> bool {
+        self.setting.is_some() || self.agent_setting.is_some()
+    }
+
     /// Nobody else says what becomes of it: no parent, and no mochi.
     pub fn is_for_owner(&self) -> bool {
-        self.setting.is_some()
-            || self.agent_setting.is_some()
-            || self.model_switch.is_some()
-            || self.decision.is_some()
-            || self.mail_access.is_some()
+        self.is_of_settings() || self.model_switch.is_some() || self.decision.is_some() || self.mail_access.is_some()
     }
 
     /// It is answered only where all of it is seen: it takes more than one of its words, lets something change or be read,

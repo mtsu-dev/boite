@@ -4,11 +4,7 @@ pub use super::work::{gpus, held};
 use super::{super::unix::disk, kilobytes, line};
 use crate::machine::{Disk, Memory, Times};
 use rustix::system::uname;
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 /// What the system calls itself. A phone has no such file: there it is the kernel.
 pub fn label() -> Option<String> {
@@ -54,17 +50,6 @@ pub fn times() -> Option<Times> {
 pub fn memory() -> Option<Memory> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     Some(Memory { total: kilobytes(&text, "MemTotal:")?, available: kilobytes(&text, "MemAvailable:") })
-}
-
-/// The least memory that the groups this process is in were given. A container only sees its own.
-pub fn limit() -> Option<u64> {
-    let groups = fs::read_to_string("/proc/self/cgroup").ok()?;
-    let group = groups.lines().find_map(|line| line.strip_prefix("0::/")).unwrap_or_default();
-    let root = Path::new("/sys/fs/cgroup");
-    let newer = root.join(group);
-    let newer = newer.ancestors().map(|folder| folder.join("memory.max"));
-    let files = newer.chain([root.join("memory/memory.limit_in_bytes")]);
-    files.filter_map(|file| fs::read_to_string(file).ok()?.trim().parse().ok()).min()
 }
 
 /// One a device, at the shortest of the places where it is mounted.

@@ -157,7 +157,7 @@ pub fn edit(ui: &mut Ui, set: &Setter, (place, id, hint): (Rect, Id, &str), (tex
         ui.painter().galley(place.min, hint, theme.suggestion);
     }
     ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("to a contact"), |ui| {
-        ScrollArea::vertical().max_height(place.height()).show(ui, |ui| {
+        ScrollArea::vertical().max_height(place.height()).min_scrolled_height(place.height()).show(ui, |ui| {
             let edit = TextEdit::multiline(text)
                 .id(id)
                 .char_limit(LONGEST)

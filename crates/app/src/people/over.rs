@@ -10,6 +10,7 @@ use super::{Hand, Wish, hand, is_on, listed, with};
 use crate::{
     app::{Order, Shown, View},
     desk::sure::Sure,
+    folders::{room, whole},
     form::{CONTROL, Form, page},
     sheet::{Look, Setter, icon_button, spinner},
     store::News,
@@ -17,7 +18,7 @@ use crate::{
     theme::{Face, TEXT_META, TEXT_TITLE, Theme, icon},
 };
 use api::shared::{Connection, Revoke, RevokeParams, Scope, SharedThread, State, View as Shared};
-use egui::{Context, Frame, Id, Label, Modal, Rect, Sense, Ui, pos2, vec2};
+use egui::{Context, Frame, Id, Label, Rect, Sense, Ui, pos2, vec2};
 use std::collections::BTreeSet;
 
 pub const WITH: Text = Text("With {}", "Avec {}");
@@ -31,6 +32,8 @@ const REVOKE_BODY: Text = Text(
 );
 const WIDE: f32 = 700.0;
 const TALL: f32 = 640.0;
+/// How tall it is at least: one that has less room scrolls.
+const LEAST: f32 = 300.0;
 const HEAD: f32 = 60.0;
 
 #[derive(Clone)]
@@ -115,9 +118,10 @@ pub fn show(ui: &Ui, view: &View, orders: &mut Vec<Order>) {
         }
         let theme = view.set.theme;
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(0).fill(theme.background);
-        let room = ctx.content_rect().size() - vec2(64.0, 64.0);
-        let shown = Modal::new(Id::unique("shared project")).frame(frame).show(ctx, |ui| {
-            let area = ui.allocate_exact_size(vec2(WIDE, TALL).min(room), Sense::hover()).0;
+        let room = room(ctx);
+        let size = vec2(WIDE.min(room.x), room.y.clamp(LEAST, TALL));
+        let shown = whole(ui, Id::unique("shared project"), frame, |ui| {
+            let area = ui.allocate_exact_size(size, Sense::hover()).0;
             let (top, rest) = area.split_top_bottom_at_y(area.top() + HEAD);
             ui.painter().hline(top.x_range(), top.bottom(), Theme::hairline(theme.border));
             let closes = head(ui, view, top, &over);

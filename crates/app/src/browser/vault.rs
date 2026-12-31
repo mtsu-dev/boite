@@ -13,6 +13,8 @@ use wasm_bindgen_futures::JsFuture;
 pub const OWN: Option<&str> = Some("home");
 /// A phone goes where there is no network, and is read there.
 pub const TALKS: bool = true;
+/// Whether those that nobody opened yet are kept as well. Not in a browser, which may give a page little room.
+pub const AHEAD: bool = false;
 
 #[wasm_bindgen]
 extern "C" {

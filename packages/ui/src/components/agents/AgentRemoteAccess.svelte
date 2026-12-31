@@ -7,6 +7,7 @@
   import { experimentOn } from '../../lib/experiments.svelte';
   import { lockedBy } from '../../lib/policy';
   import { fill, strings } from '../../lib/strings';
+  import LinkNote from '../LinkNote.svelte';
   import PolicyLock from '../PolicyLock.svelte';
   import RemoteAccessCard from './RemoteAccessCard.svelte';
 
@@ -82,9 +83,10 @@
             onkeydown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); cancel(); } }} data-testid="remote-name" />
           <span class="hint">{t.nameHint}</span>
         </label>
+        <LinkNote link={view.store.link} typed={false} />
         {#if error}<p class="hint failed" role="alert" data-testid="remote-error">{error}</p>{/if}
         <div class="agent-actions">
-          <button type="submit" class="primary small" disabled={creating || !name.trim() || locked} data-testid="remote-create">{t.create}</button>
+          <button type="submit" class="primary small" disabled={creating || !name.trim() || locked || view.store.link === 'plain'} data-testid="remote-create">{t.create}</button>
           <button type="button" class="ghost small" onclick={cancel}>{strings.common.cancel}</button>
         </div>
       </form>
