@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn every_block_has_a_name_a_group_and_a_text() {
-        assert_eq!(BLOCKS.len(), 53);
+        assert_eq!(BLOCKS.len(), 52);
         for block in &*BLOCKS {
             assert!(!block.text().is_empty(), "{}", block.id);
             assert!(block.name.iter().all(|name| !name.is_empty()), "{}", block.id);

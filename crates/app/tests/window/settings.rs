@@ -187,7 +187,7 @@ fn a_page_explains_a_setting_and_has_its_updates_beside_its_machines() {
     let Some(core) = Core::start("tips") else { return };
     let mut window = core.window();
     window.page("General");
-    let about = "About Let agents ask without stopping";
+    let about = "About Suggest the next message";
     window.until(about, |window| window.query_by_role_and_label(Role::Button, about).is_some());
     window.click(about);
     window.click("Machines and updates");

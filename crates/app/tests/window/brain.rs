@@ -53,7 +53,7 @@ fn a_person_edits_what_boite_tells_the_agents_and_goes_back() {
     window.page("Instructions and skills");
     window.reach("Conversation start");
     window.see("You run in Boite");
-    window.reach("Edit");
+    window.reach_first("Edit");
     // Escape leaves the field, and gives up nothing of a long text.
     let field = |window: &Harness<App>| {
         let field = window.query_by_role_and_label(Role::MultilineTextInput, "Introduction");
@@ -75,7 +75,7 @@ fn a_person_edits_what_boite_tells_the_agents_and_goes_back() {
     window.until("no edit", |_| edits().is_empty());
     window.see("You run in Boite");
     // An empty one is left out, and one press gives them all back.
-    window.reach("Edit");
+    window.reach_first("Edit");
     window.wait();
     window.key(Modifiers::COMMAND, Key::A);
     window.key(Modifiers::NONE, Key::Backspace);
