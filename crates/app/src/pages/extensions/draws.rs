@@ -2,7 +2,7 @@
 
 use super::told::{self, Chip, Tone};
 use crate::{
-    form::{Form, TEXT_HEAD},
+    form::{Form, TEXT_HEAD, afresh},
     texts::{CLOSE, Text},
     theme::{Face, RADIUS_LG, RADIUS_SM, TEXT_META, Theme, icon},
 };
@@ -20,17 +20,22 @@ pub fn dialog(form: &mut Form, (id, wide): (Id, f32), inside: impl FnOnce(&mut F
     let Form { ui, view, written, orders, .. } = form;
     let (theme, ctx) = (view.set.theme, ui.ctx().clone());
     let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::ZERO).fill(theme.overlay());
-    let room = ctx.content_rect().size() - vec2(64.0, 64.0);
+    let room = (ctx.content_rect().size() - vec2(64.0, 64.0)).max(vec2(120.0, 60.0));
     let before = ctx.data(|data| data.get_temp::<f32>(id));
     let (mut tall, mut stays) = (0.0, true);
-    let shown = Modal::new(id).frame(frame).show(&ctx, |ui| {
+    let modal = Modal::new(id).frame(frame);
+    let is_new = !ctx.memory(|memory| memory.areas().visible_last_frame(&modal.area.layer()));
+    let shown = modal.show(&ctx, |ui| {
         let size = vec2(wide.min(room.x), before.unwrap_or(room.y).min(room.y));
         let place = ui.allocate_response(size, Sense::hover()).rect;
-        crate::form::page(ui, *view, (place, f32::INFINITY, id), (written, orders), |form| {
-            let top = form.ui.cursor().top();
-            stays = inside(form);
-            tall = form.ui.cursor().top() - top + 66.0;
-        });
+        let page = || {
+            crate::form::page(ui, *view, (place, f32::INFINITY, id), (written, orders), |form| {
+                let top = form.ui.cursor().top();
+                stays = inside(form);
+                tall = form.ui.cursor().top() - top + 66.0;
+            });
+        };
+        if is_new { afresh(&ctx, id, page) } else { page() }
     });
     if before.is_none_or(|before| (before - tall).abs() > 0.5) {
         ctx.data_mut(|data| data.insert_temp(id, tall));

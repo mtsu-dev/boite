@@ -10,15 +10,22 @@ use crate::{
 };
 use api::projects::{Add, AddParams, Browsed};
 use egui::{
-    Align2, FontId, Frame, Id, Key, Margin, Modal, Pos2, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, pos2, vec2,
+    Align2, Color32, Context, FontId, Frame, Galley, Id, Key, Margin, Modal, ModalResponse, Pos2, Rect, ScrollArea,
+    Sense, StrokeKind, TextEdit, Ui, Vec2, pos2, text_edit::TextEditState, vec2,
 };
+use std::sync::Arc;
 
 const CHOOSE_FOLDER: Text = Text("Choose this folder", "Choisir ce dossier");
 const FOLDER_PATH: Text = Text("Path of a folder", "Chemin d'un dossier");
 const FOLDER_ABOVE: Text = Text("Folder above", "Dossier parent");
-const SIZE: egui::Vec2 = vec2(520.0, 440.0);
+const SIZE: Vec2 = vec2(520.0, 440.0);
+/// How tall it is at least: one that has less room scrolls.
+const LEAST: f32 = 260.0;
 const LINE: f32 = 36.0;
 const FIELD: f32 = 38.0;
+/// How tall a button is at the end of a dialog, and what is between two.
+pub const HIGH: f32 = 34.0;
+const GAP: f32 = 8.0;
 
 /// The browser while it is open.
 #[derive(Default)]
@@ -39,22 +46,29 @@ impl Folders {
         let (set, theme) = (view.set, view.set.theme);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
         let mut chosen = false;
-        let shown = Modal::new(Id::unique("folders")).frame(frame).show(ui.ctx(), |ui| {
-            let area = ui.allocate_response(SIZE, Sense::hover()).rect;
+        let shown = whole(ui, Id::unique("folders"), frame, |ui| {
+            let room = room(ui.ctx());
+            let size = vec2(SIZE.x.min(room.x), room.y.clamp(LEAST, SIZE.y));
+            let area = ui.allocate_response(size, Sense::hover()).rect;
+            // The machine has a line of its own where one has no room for all.
+            let has_line = view.machines.is_several() && size.x < SIZE.x;
+            let names = [CHOOSE_FOLDER, CANCEL].map(|name| set.words.say(name));
+            let (places, tall) = ends(set, &names, size.x);
+            let foot = if has_line { tall + GAP + HIGH } else { tall };
             self.field(ui, set, area.with_max_y(area.top() + FIELD), orders);
             let list = Rect::from_min_max(
                 pos2(area.left(), area.top() + FIELD + 8.0),
-                pos2(area.right(), area.bottom() - 44.0),
+                pos2(area.right(), area.bottom() - foot - 10.0),
             );
             self.list(ui, set, list, orders);
-            machine(ui, view, area.left_bottom(), orders);
+            machine(ui, view, (area.left_bottom() - vec2(0.0, foot - HIGH), size.x), orders);
             let path = self.at.as_ref().map(|at| at.path.clone());
-            let choose = end(ui, set, area.right_bottom(), set.words.say(CHOOSE_FOLDER), Look::Primary);
-            if let Some(path) = path.filter(|_| choose.1) {
+            let choose = end(ui, set, area.right_bottom(), names[0], Look::Primary).1;
+            if let Some(path) = path.filter(|_| choose) {
                 orders.push(Order::ask::<Add>(AddParams { path, name: None }, News::Begun));
                 chosen = true;
             }
-            end(ui, set, choose.0 - vec2(8.0, 0.0), set.words.say(CANCEL), Look::Bare).1
+            end(ui, set, area.right_bottom() + places[1], names[1], Look::Bare).1
         });
         !(chosen || shown.inner || shown.should_close())
     }
@@ -111,15 +125,15 @@ impl Folders {
 }
 
 /// Whose folders these are, and those of which other machine a person can have instead.
-fn machine(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) {
+fn machine(ui: &Ui, view: &View, (at, wide): (Pos2, f32), orders: &mut Vec<Order>) {
     let (set, machines) = (view.set, view.machines);
     if !machines.is_several() {
         return;
     }
     let ink = set.theme.foreground;
     let name = machines.name(view.seat);
-    let text = set.line(name, Theme::text(Face::Text, TEXT_META, ink), 180.0);
-    let place = Align2::LEFT_BOTTOM.anchor_size(at, vec2(text.size().x + 66.0, 34.0));
+    let text = set.line(name, Theme::text(Face::Text, TEXT_META, ink), 180.0_f32.min(wide - 66.0));
+    let place = Align2::LEFT_BOTTOM.anchor_size(at, vec2(text.size().x + 66.0, HIGH));
     let said = format!("{}: {name}", set.words.say(MACHINE));
     let pressed = press(ui, end_id("machine"), place, &said, Look::Outline, set.theme);
     for (mark, left) in [(icon::MONITOR, place.left() + 12.0), (icon::CHEVRON_DOWN, place.right() - 24.0)] {
@@ -139,6 +153,101 @@ fn machine(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) {
     });
 }
 
+/// How large what is in a dialog can be. Something of the window shows on each side of it.
+pub fn room(ctx: &Context) -> Vec2 {
+    (ctx.content_rect().size() - vec2(72.0, 72.0)).max(vec2(120.0, 60.0))
+}
+
+/// Draws a dialog over the window. One that is taller than the window, as over the keyboard of a phone on its side,
+/// scrolls.
+pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T) -> ModalResponse<T> {
+    let tall = room(ui.ctx()).y;
+    // What reaches in the margin, as the button that closes it, is cut by nothing.
+    let margin = frame.inner_margin;
+    let high = tall + margin.sum().y;
+    let modal = Modal::new(id).frame(frame.inner_margin(0));
+    // What is only measured the first time holds no keyboard yet: the dialog comes with the pass after it.
+    let measured = id.with("measured");
+    let was_measured = ui.data_mut(|data| data.remove_temp::<bool>(measured)).is_some();
+    let is_new = was_measured || !ui.memory(|memory| memory.areas().visible_last_frame(&modal.area.layer()));
+    modal.show(ui.ctx(), |ui| {
+        if ui.is_sizing_pass() {
+            ui.data_mut(|data| data.insert_temp(measured, true));
+        }
+        // Its corners are round, and the shade of what goes on under an edge is not.
+        let shade = std::mem::replace(&mut ui.spacing_mut().scroll.fade.strength, 0.0);
+        let mut page = ScrollArea::vertical().content_margin(margin).max_height(high).min_scrolled_height(high);
+        if is_new {
+            page = page.vertical_scroll_offset(0.0);
+        }
+        let shown = page.show(ui, |ui| {
+            ui.spacing_mut().scroll.fade.strength = shade;
+            let inner = inside(ui);
+            follow(ui, id.with("written"), is_new, tall);
+            inner
+        });
+        shown.inner
+    })
+}
+
+/// How long a page inside a dialog can take to bring what has the keyboard in view, in seconds.
+const BROUGHT: f64 = 0.5;
+
+/// What has the keyboard, how tall the room was, and since when.
+type Followed = (Id, f32, f64);
+
+/// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
+/// phone takes half of it. A button that has it from the start stays where it is: the dialog opens on its title.
+fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
+    if is_new {
+        ui.data_mut(|data| data.remove::<Followed>(id));
+    }
+    let Some(focused) = ui.memory(|memory| memory.focused()) else { return };
+    let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
+    let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
+    if is_new && TextEditState::load(ui.ctx(), focused).is_none() {
+        ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY)));
+    }
+    if ui.is_sizing_pass() {
+        return;
+    }
+    // A long text goes on past its box: what is written there is at the caret.
+    let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect.expand(8.0)));
+    let place = caret.unwrap_or(drawn.rect);
+    let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
+    let since = ui.data_mut(|data| {
+        let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
+        data.insert_temp(id, before.unwrap_or((focused, tall, time)));
+        before.map_or(time, |before| before.2)
+    });
+    // A page in the dialog moves it meanwhile, and a hand goes before both.
+    if time - since < BROUGHT && !is_held && !ui.clip_rect().contains_rect(place) {
+        ui.scroll_to_rect(place.expand(8.0), None);
+    }
+}
+
+/// Where the lower right corners of these buttons are from that of their dialog, in lines that are no wider than this, and
+/// how tall the lines are. The first is the one in the corner.
+pub fn ends(set: &Setter, names: &[&str], width: f32) -> (Vec<Vec2>, f32) {
+    let (mut at, mut all) = (Vec2::ZERO, Vec::new());
+    for name in names {
+        let wide = own(set, name, set.theme.foreground).1.x;
+        if at.x < 0.0 && wide - at.x > width {
+            at = vec2(0.0, at.y - HIGH - GAP);
+        }
+        all.push(at);
+        at.x -= wide + GAP;
+    }
+    (all, HIGH - at.y)
+}
+
+/// The name on a button, and how large the button is.
+fn own(set: &Setter, name: &str, ink: Color32) -> (Arc<Galley>, Vec2) {
+    let text = set.line(name, Theme::text(Face::Title, TEXT_BODY, ink), f32::INFINITY);
+    let size = vec2(text.size().x + 32.0, HIGH);
+    (text, size)
+}
+
 /// What the keyboard knows the button of this name by.
 pub fn end_id(name: &str) -> Id {
     Id::unique(("folders", name))
@@ -147,10 +256,95 @@ pub fn end_id(name: &str) -> Id {
 /// A button whose lower right corner is `at`: its lower left one, and whether it was pressed.
 pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bool) {
     let ink = if look == Look::Primary { set.theme.accent_ink } else { set.theme.foreground };
-    let text = set.line(name, Theme::text(Face::Title, TEXT_BODY, ink), f32::INFINITY);
-    let size = vec2(text.size().x + 32.0, 34.0);
+    let (text, size) = own(set, name, ink);
     let place = Align2::RIGHT_BOTTOM.anchor_size(at, size);
     let pressed = press(ui, end_id(name), place, name, look, set.theme).clicked();
     ui.painter().galley(place.center() - text.size() / 2.0, text, ink);
     (place.left_bottom(), pressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dialog_taller_than_the_window_is_whole_in_it_and_scrolls() {
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
+        let mut frame = |by: f32| {
+            let scrolls = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, by),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Wheel,
+            };
+            let events = vec![egui::Event::PointerMoved(screen.center()), scrolls];
+            let (mut ends, mut shows) = (Rect::NOTHING, Rect::NOTHING);
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let output = ctx.run_ui(input, |ui| {
+                whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                    shows = ui.clip_rect();
+                    ui.allocate_space(vec2(300.0, 400.0));
+                    ends = ui.allocate_space(vec2(300.0, HIGH)).1;
+                });
+            });
+            output.drop_without_applying_deltas();
+            (ends, shows)
+        };
+        let (ends, shows) = [0.0, 0.0].map(&mut frame)[1];
+        assert!(screen.contains_rect(shows) && !shows.intersects(ends), "{shows:?} {ends:?}");
+        let (ends, shows) = [-2000.0; 30].map(&mut frame)[29];
+        assert!(shows.contains_rect(ends), "{shows:?} {ends:?}");
+    }
+    #[test]
+    fn what_reaches_in_the_margin_of_a_dialog_is_not_cut() {
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 480.0));
+        let frame = Frame::NONE.inner_margin(Margin::same(16));
+        let mut places = (Rect::NOTHING, Rect::NOTHING);
+        for _ in 0..3 {
+            let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let shown = whole(ui, Id::unique("margin"), frame, |ui| {
+                    let inside = ui.allocate_space(vec2(300.0, 100.0)).1;
+                    let closes = ui.interact(inside.translate(vec2(0.0, -4.0)), Id::unique("closes"), Sense::click());
+                    (inside, closes)
+                });
+                let (inside, closes) = shown.inner;
+                assert_eq!(closes.interact_rect, closes.rect);
+                places = (inside.expand(16.0), shown.response.rect);
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(places.0, places.1, "it is as large as with its margin");
+    }
+
+    #[test]
+    fn what_takes_the_keyboard_comes_in_view() {
+        // A field that takes it later, and a button that has it as the dialog comes or once it was measured.
+        for (takes, is_field) in [(2, true), (0, false), (1, false)] {
+            let ctx = Context::default();
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
+            let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
+            for nth in 0..40 {
+                let time = Some(f64::from(nth) / 60.0);
+                let input = egui::RawInput { screen_rect: Some(screen), time, ..Default::default() };
+                let output = ctx.run_ui(input, |ui| {
+                    whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                        ui.allocate_space(vec2(300.0, 400.0));
+                        let last = match is_field {
+                            true => ui.add(TextEdit::singleline(&mut text)),
+                            false => ui.button("Stay"),
+                        };
+                        if nth == takes {
+                            last.request_focus();
+                        }
+                        seen = (last.rect, ui.clip_rect());
+                    });
+                });
+                output.drop_without_applying_deltas();
+            }
+            assert_eq!(seen.1.contains_rect(seen.0), is_field, "{seen:?}");
+        }
+    }
 }

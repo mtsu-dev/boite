@@ -54,6 +54,9 @@ fn a_person_lends_a_key_that_shows_nowhere() {
     window.see("to_call_the_weather");
     window.see("Send for 1 hour");
     window.until("the field", |window| window.query_by_role(Role::PasswordInput).is_some());
+    window.click("Toggle the sidebar");
+    window.fits(&["Send for 1 hour", "Conversation", "Decline"]);
+    window.click("Toggle the sidebar");
     window.harness.get_by_role(Role::PasswordInput).focus();
     window.harness.step();
     window.harness.event(Event::Paste(KEY.into()));
@@ -104,6 +107,7 @@ fn a_pasted_key_goes_to_the_agent_by_a_reference() {
         assert!(!format!("{:#?}", window.harness.root()).contains(&key), "it is masked");
     };
     paste(&mut window);
+    window.fits(&["Once", "This turn", "1 hour", "Conversation", "Close"]);
     window.key(Modifiers::NONE, Key::Escape);
     window.gone("API key detected");
     assert_eq!(written(&window.harness).unwrap_or_default(), "");

@@ -5,7 +5,7 @@ use super::card::{SEES, fact, line, rule};
 use crate::{
     app::{Order, View},
     cut,
-    folders::end,
+    folders::{end, room, whole},
     sheet::{Look, Setter, press},
     texts::{CLOSE, EFFORT, MODEL, THINKING, Text},
     theme::{Face, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
@@ -15,7 +15,7 @@ use api::{
     ThreadId,
     threads::{GetShape, Shape, ShapeStatus, ThreadParams},
 };
-use egui::{Frame, Id, Margin, Modal, Rect, ScrollArea, Sense, Ui, pos2, vec2};
+use egui::{Frame, Id, Margin, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 
 const INTRO: Text = Text(
     "The system prompt and tools of the last request, as Claude Code recorded it.",
@@ -69,8 +69,8 @@ impl Seen {
     pub fn show(&mut self, ui: &Ui, view: &View) -> bool {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
-        let size = SIZE.min(ui.ctx().content_rect().size() - vec2(72.0, 72.0));
-        let shown = Modal::new(Id::unique("agent shape")).frame(frame).show(ui.ctx(), |ui| {
+        let size = SIZE.min(room(ui.ctx()));
+        let shown = whole(ui, Id::unique("agent shape"), frame, |ui| {
             ui.set_width(size.x);
             ui.spacing_mut().item_spacing.y = 0.0;
             let title = set.line(words.say(SEES), Theme::text(Face::Title, TEXT_TITLE, theme.foreground), size.x);
@@ -95,10 +95,13 @@ impl Seen {
             match known {
                 Err(why) => line(ui, set, &why, theme.muted),
                 Ok(shape) => {
-                    ScrollArea::vertical().max_height(size.y - 120.0).auto_shrink([false, true]).show(ui, |ui| {
-                        ui.set_width(size.x - 14.0);
-                        self.told(ui, view, shape);
-                    });
+                    ScrollArea::vertical()
+                        .max_height((size.y - ui.min_rect().height() - 48.0).max(120.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(size.x - 14.0);
+                            self.told(ui, view, shape);
+                        });
                 }
             }
             let foot = ui.allocate_response(vec2(size.x, 48.0), Sense::hover()).rect;
@@ -215,7 +218,7 @@ fn tools(ui: &mut Ui, set: &Setter, shape: &Shape) {
         let name = set.line(&*tool.name, Theme::text(Face::Mono, TEXT_META, theme.foreground), f32::INFINITY);
         let middle = place.center().y - name.size().y / 2.0;
         let bar = Rect::from_min_max(
-            pos2(place.right() - 190.0, place.center().y - 2.5),
+            pos2(place.right() - 70.0 - (place.width() * 0.3).min(120.0), place.center().y - 2.5),
             pos2(place.right() - 70.0, place.center().y + 2.5),
         );
         let text = Rect::from_min_max(pos2(place.left(), middle), pos2(bar.left() - 12.0, place.bottom()));
