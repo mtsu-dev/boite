@@ -18,6 +18,7 @@ use crate::{
 };
 use api::{
     ById, MailboxId, TriggerId,
+    core::Overheard,
     mails::{Access, Disconnect, DisconnectParams, Filter, Mailbox, Models, ModelsKnown, ModelsParams, Pasted, Sorter},
     mcp::{self, SignIn, SignInState},
     policy::Rule,
@@ -212,7 +213,8 @@ impl Mail {
         form.lock(lock(&form.view, &[Rule::MailTriggers, Rule::Mcp]));
         let rect = form.told(name, "", &label, button_wide(set, does));
         let client = (self.client.0.trim(), self.client.1.trim());
-        let is_ready = going.is_none() && (!asks || !client.0.is_empty() && !client.1.is_empty());
+        let may = form.view.store.link != Some(Overheard::Anywhere);
+        let is_ready = going.is_none() && (!asks || may && !client.0.is_empty() && !client.1.is_empty());
         if !is_ready {
             form.ui.disable();
         }
@@ -237,6 +239,7 @@ impl Mail {
         let look = Field { wide: 380.0, ..Field::default() };
         typed(form, words.say(CLIENT_ID), "", &mut self.client.0, look);
         typed(form, words.say(CLIENT_SECRET), "", &mut self.client.1, Field { secret: true, ..look });
+        form.overheard(form.view.store.link, true);
     }
 
     /// Why the last sign-in did not begin, until the client is another.

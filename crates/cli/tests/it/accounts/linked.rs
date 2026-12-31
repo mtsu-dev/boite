@@ -75,6 +75,7 @@ async fn antigravity_runs_the_program_of_the_person_for_one_account() {
     let personal = add(&core, "antigravity", true).await;
     let problem = core.refused::<providers::Probe>(probe(&personal)).await;
     assert_eq!(problem.message, "Antigravity is not installed on this machine.");
+    assert_eq!(problem.data.unwrap()["says"], "provider-absent", "a person reads it in their language");
     let proxy = json!({ "enabled": true, "kind": "douane", "baseUrl": "https://gateway.test/v1", "dashboardUrl": "https://gateway.test" });
     let mut proxy = json!({ "subscriptionProxy": proxy });
     core.ask::<gateway::Configure>(proxy.clone()).await;

@@ -12,6 +12,9 @@ pub(crate) fn prepare_command(command: &mut Command) {
             let path = home.join(relative);
             if !paths.contains(&path) { paths.push(path); }
         }
+        for path in kept_by_managers(&home) {
+            if !paths.contains(&path) { paths.push(path); }
+        }
     }
     for directory in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         let path = std::path::PathBuf::from(directory);
@@ -20,6 +23,29 @@ pub(crate) fn prepare_command(command: &mut Command) {
     let path = std::env::join_paths(paths).ok();
     if let Some(path) = &path { command.env("PATH", path); }
     leave_own_environment(command, |name| if name == "PATH" { path.clone() } else { std::env::var_os(name) });
+}
+
+/// Where the managers of Node versions and of packages put the programs of a
+/// person. Only a shell that read its startup files has these on its `PATH`:
+/// an agent that `npm` of nvm installed would not be found, nor its `node`.
+fn kept_by_managers(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let numbers = |name: &std::ffi::OsStr| -> Option<Vec<u32>> {
+        name.to_str()?.strip_prefix('v')?.split('.').map(|part| part.parse().ok()).collect()
+    };
+    // nvm has no folder for the version in use, so the newest one stands for it.
+    let installed = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten();
+    let newest = installed.max_by_key(|version| numbers(&version.file_name())).map(|version| version.path().join("bin"));
+    let shared = [
+        ".volta/bin",
+        "Library/Application Support/fnm/aliases/default/bin",
+        ".local/share/fnm/aliases/default/bin",
+        ".local/share/mise/shims",
+        ".asdf/shims",
+        "Library/pnpm",
+        ".local/share/pnpm",
+    ];
+    let shared = shared.into_iter().map(|relative| home.join(relative));
+    shared.chain(newest).chain(["/opt/local/bin".into()]).filter(|path| path.is_dir()).collect()
 }
 
 /// A program of the system runs in the environment of the user's session:
@@ -96,6 +122,18 @@ pub(crate) fn foreground<R: tauri::Runtime>(window: &tauri::Window<R>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folders_of_the_version_managers_that_are_there_are_searched() {
+        let home = std::env::temp_dir().join(format!("boite-managers-{}", std::process::id()));
+        for folder in [".volta/bin", ".nvm/versions/node/v9.11.2/bin", ".nvm/versions/node/v22.4.0/bin", ".nvm/versions/node/old"] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        let mut found = kept_by_managers(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        found.retain(|path| path.starts_with(&home));
+        assert_eq!(found, [home.join(".volta/bin"), home.join(".nvm/versions/node/v22.4.0/bin")]);
+    }
 
     /// What `AppRun` and its GTK hook export from the mount `m`, `own` being what the user's session had set.
     fn exported_by_the_appimage(m: &str, own: &[(&str, &str)]) -> std::collections::HashMap<String, String> {

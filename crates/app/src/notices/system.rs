@@ -33,7 +33,8 @@ mod shows;
 pub fn desk() -> Desk {
     let mut way: Option<Sender<Errand>> = None;
     Box::new(move |errand, hears| {
-        if way.is_none() && errand == Errand::Count(0) {
+        // A system shows no more of them once the window is closed, which is when they would be left there.
+        if matches!(errand, Errand::Waits { .. }) || (way.is_none() && errand == Errand::Count(0)) {
             return;
         }
         let way = way.get_or_insert_with(|| {
@@ -83,7 +84,7 @@ fn run<S: Shows>(errands: &Receiver<Errand>, hears: &Hears, waits: &[Duration], 
     while let Ok(errand) = errands.recv() {
         let errand = match errand {
             Errand::Show(notice) => Errand::Show(clean(notice)),
-            Errand::Close(_) | Errand::Count(_) | Errand::Try => errand,
+            Errand::Close(_) | Errand::Count(_) | Errand::Waits { .. } | Errand::Try => errand,
         };
         let mut came = does(&errand);
         while came == Came::Nobody

@@ -222,18 +222,6 @@ impl App {
         });
     }
 
-    /// Asks what each of them did since they were given work.
-    pub(super) fn works(&self, thread: ThreadId) {
-        let team = self.store.open.as_ref().and_then(|open| open.team.as_ref());
-        let Some(team) = team.filter(|_| self.timeline.score.is_some()) else {
-            return;
-        };
-        let thread_ids = team.members.iter().map(|member| member.thread).collect();
-        self.link.show::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |works| {
-            News::Said(thread, Said::Worked(works.turns))
-        });
-    }
-
     /// Asks what a person said before what is known of a conversation. An older core has no way to say it.
     pub(super) fn prompts(&self, thread_id: ThreadId) {
         self.link.try_ask::<Prompts>(threads::ThreadParams { thread_id }, move |answer| {

@@ -134,6 +134,7 @@ test('release downloads link the actual installers by platform before the change
     `Boite_${version}_arm64.deb`, `Boite_${version}_aarch64.AppImage`,
     `boite-server_${version}_x64.zip`, `boite-server_${version}_arm64.zip`,
     `boite-server_${version}_android.zip`, `boite-mobile_${version}_android.apk`,
+    `boite-window_${version}_android.apk`,
     // A reused APK keeps its own version, independently of the desktop release.
     'boite-server-android-1.0.0.apk',
   ];
@@ -179,11 +180,12 @@ test('the publication CLI reads desktop and reused Android artifacts from separa
     run(['git', 'init', '-q']);
     run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'feat: fixture']);
     writeFileSync(join(directory, 'released.json'), '[]');
-    for (const folder of ['artifacts', 'android-server', 'mobile']) mkdirSync(join(directory, folder));
+    for (const folder of ['artifacts', 'android-server', 'mobile', 'window']) mkdirSync(join(directory, folder));
     writeFileSync(join(directory, 'artifacts', 'Boite_2.0.0-nightly.20261025.1_x64-setup.exe'), 'fixture');
     writeFileSync(join(directory, 'android-server', 'boite-server-android-1.0.0.apk'), 'fixture');
     writeFileSync(join(directory, 'mobile', 'boite-mobile_2.0.0-nightly.20261025.1_android.apk'), 'fixture');
-    run([process.execPath, join(import.meta.dir, 'changelog.ts'), 'released.json', 'artifacts/release-notes.md', 'artifacts', 'android-server', 'mobile'], {
+    writeFileSync(join(directory, 'window', 'boite-window_2.0.0-nightly.20261025.1_android.apk'), 'fixture');
+    run([process.execPath, join(import.meta.dir, 'changelog.ts'), 'released.json', 'artifacts/release-notes.md', 'artifacts', 'android-server', 'mobile', 'window'], {
       GITHUB_REPOSITORY: 'example/boite', RELEASE_TAG: 'v2.0.0-nightly.20261025.1', RELEASE_ANNOUNCEMENT: '',
     });
     const notes = readFileSync(join(directory, 'artifacts/release-notes.md'), 'utf8');
@@ -191,6 +193,7 @@ test('the publication CLI reads desktop and reused Android artifacts from separa
     expect(notes).toContain('Boite_2.0.0-nightly.20261025.1_x64-setup.exe');
     expect(notes).toContain('boite-server-android-1.0.0.apk');
     expect(notes).toContain('boite-mobile_2.0.0-nightly.20261025.1_android.apk');
+    expect(notes).toContain('boite-window_2.0.0-nightly.20261025.1_android.apk');
     expect(notes).toContain('feat: fixture');
   } finally {
     rmSync(directory, { recursive: true, force: true });

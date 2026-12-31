@@ -1,6 +1,6 @@
 //! What opened a turn that nobody typed, and on what a turn ran when that is not what the one before ran on.
 
-use super::{Scene, line::Line, woken::split};
+use super::{Kind, Scene, Stack, line::Line, woken::split};
 use crate::{
     mail, markdown,
     runs::Fold,
@@ -35,8 +35,6 @@ const CAME_BACK: Text = Text(
 );
 /// No wider than this, the words of a wake wrap: none is lost.
 const NARROW: f32 = 560.0;
-/// Between a line and what ended before it.
-pub(super) const OVER: f32 = 6.0;
 
 /// What a text of the core is in the conversation, without what only the agent reads.
 pub(super) fn label(message: &Message) -> Option<&str> {
@@ -47,7 +45,7 @@ pub(super) fn label(message: &Message) -> Option<&str> {
 }
 
 /// What woke the agent, in the place of a prompt that nobody wrote. What it read unfolds under it.
-pub(super) fn wake(scene: &Scene, message: &Message) -> Option<Sheet> {
+pub(super) fn wake(scene: &Scene, message: &Message) -> Option<Stack> {
     let Scene { set, open, width, .. } = *scene;
     let turn = open.turns.iter().find(|turn| turn.id == message.head.turn_id)?;
     let operation = turn.execution.operation?;
@@ -89,14 +87,11 @@ pub(super) fn wake(scene: &Scene, message: &Message) -> Option<Sheet> {
     if let Some(read) = read.filter(|_| unfolded) {
         note(set, &mut sheet, read, width);
     }
-    let mut whole = Sheet::default();
-    whole.place(&sheet, vec2(0.0, OVER));
+    let mut stack = Stack::of(Kind::Event, sheet);
     if let Some(letters) = letters.filter(|letters| mail::has(&letters.text)) {
-        let below = whole.size.y + OVER;
-        whole.place(&mail::cards(set, scene.store, open.thread, &letters.text, width), vec2(0.0, below));
+        stack.put(Kind::Prompt, &mail::cards(set, scene.store, open.thread, &letters.text, width));
     }
-    whole.size.y += super::GAP;
-    Some(whole)
+    Some(stack)
 }
 
 /// Where a wake came from, what happened and when, on as many lines as they take.
@@ -117,7 +112,7 @@ pub(super) fn note(set: &Setter, sheet: &mut Sheet, words: &str, width: f32) {
     let ground = Rect::from_min_size(pos2(0.0, sheet.size.y + 4.0), vec2(width, words.size.y + 16.0));
     sheet.fill(ground, RADIUS_MD, set.theme.surface_2, Color32::TRANSPARENT);
     sheet.place(&words, ground.min.to_vec2() + vec2(12.0, 8.0));
-    sheet.size = vec2(width, ground.bottom() + 4.0);
+    sheet.size = vec2(width, ground.bottom());
 }
 
 /// Whether a message is the first of its turn.
@@ -142,7 +137,6 @@ pub(super) fn switched(scene: &Scene, message: &Message) -> Option<Sheet> {
         let why = scene.set.words.say(if given.session == Given::Resumed { CAME_BACK } else { FRESH });
         note(scene.set, &mut sheet, &format!("{why}\n{}", counts(scene.set.words, given)), scene.width);
     }
-    sheet.size.y += super::GAP;
     Some(sheet)
 }
 

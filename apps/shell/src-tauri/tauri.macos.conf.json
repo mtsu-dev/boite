@@ -2,6 +2,10 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "targets": ["app", "dmg"],
-    "macOS": { "minimumSystemVersion": "13.0", "entitlements": "Entitlements.plist" }
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "entitlements": "Entitlements.plist",
+      "files": { "Resources/fr.lproj/InfoPlist.strings": "fr.lproj/InfoPlist.strings" }
+    }
   }
 }

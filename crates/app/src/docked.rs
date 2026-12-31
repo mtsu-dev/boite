@@ -3,14 +3,15 @@
 use crate::{
     app::View,
     sheet::{Look, extent, press},
-    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme},
+    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, pad},
     tip,
 };
 use egui::{Color32, Rect, Response, Role, Sense, Ui, WidgetInfo, accesskit::Live, pos2, vec2};
 
-/// The room of the mark, and of what is under the title.
-const IN: f32 = 39.0;
-const BUTTON: f32 = 28.0;
+/// The middle of its title, and where what is under the title begins.
+const FIRST: f32 = 26.0;
+const UNDER: f32 = 40.0;
+const BUTTON: f32 = 30.0;
 
 pub struct Notice<'a> {
     pub sign: (char, Color32),
@@ -40,7 +41,7 @@ impl<'a> Way<'a> {
 pub fn show(ui: &Ui, view: &View, notice: &Notice, column: Rect) -> (f32, Vec<Response>) {
     let (set, theme) = (view.set, view.set.theme);
     let Notice { sign: (sign, ink), title, info, lines, ways } = *notice;
-    let room = column.width() - IN - 12.0;
+    let room = column.width() - pad::WORDS - pad::IN;
     let named = set.line(title, Theme::text(Face::Title, TEXT_BODY, theme.foreground), room - tip::ROOM);
     let told: Vec<_> =
         lines.iter().map(|line| set.text(line, Theme::text(Face::Text, TEXT_META, theme.subtle), room)).collect();
@@ -59,14 +60,14 @@ pub fn show(ui: &Ui, view: &View, notice: &Notice, column: Rect) -> (f32, Vec<Re
     let words = told.iter().map(|line| extent(line, room).x).fold(head, f32::max);
     let wide = names.iter().map(|name| name.size().x + 24.0).sum::<f32>() + 8.0 * names.len().saturating_sub(1) as f32;
     let beside = words + 14.0 + wide <= room;
-    let under = 34.0 + told.iter().map(|line| line.size().y + 2.0).sum::<f32>();
+    let under = UNDER + 2.0 + told.iter().map(|line| line.size().y + 2.0).sum::<f32>();
     let mut rows = vec![0.0_f32];
     for name in &names {
         let (size, last) = (name.size().x + 24.0, rows.last_mut().unwrap());
         if !beside && *last > 0.0 && *last + size > room { rows.push(size + 8.0) } else { *last += size + 8.0 }
     }
-    let feet = if beside || ways.is_empty() { 0.0 } else { rows.len() as f32 * (BUTTON + 6.0) };
-    let tall = (under + feet + 8.0).max(40.0);
+    let feet = if beside || ways.is_empty() { 0.0 } else { rows.len() as f32 * (BUTTON + 8.0) };
+    let tall = (under + feet + 12.0).max(2.0 * FIRST);
     let place = Rect::from_min_max(pos2(column.left(), column.bottom() - tall), column.max);
 
     let ground = if ink == theme.danger { theme.surface_2.lerp_to_gamma(ink, 0.08) } else { theme.surface_2 };
@@ -76,14 +77,18 @@ pub fn show(ui: &Ui, view: &View, notice: &Notice, column: Rect) -> (f32, Vec<Re
     whole.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
     ui.ctx().accesskit_node_builder(whole.id, |node| node.set_live(Live::Polite));
     let mark = set.icon(sign, 16.0, ink);
-    ui.painter().galley(pos2(place.left() + 12.0, place.top() + 20.0 - mark.size().y / 2.0), mark, ink);
-    let left = place.left() + IN;
+    ui.painter().galley(
+        pos2(place.left() + pad::SIGN - mark.size().x / 2.0, place.top() + FIRST - mark.size().y / 2.0),
+        mark,
+        ink,
+    );
+    let left = place.left() + pad::WORDS;
     let after = left + named.size().x;
-    ui.painter().galley(pos2(left, place.top() + 20.0 - named.size().y / 2.0), named, theme.foreground);
+    ui.painter().galley(pos2(left, place.top() + FIRST - named.size().y / 2.0), named, theme.foreground);
     if let Some(info) = info {
-        tip::show(ui, set, pos2(after, place.top() + 20.0), title, &[("", info)]);
+        tip::show(ui, set, pos2(after, place.top() + FIRST), title, &[("", info)]);
     }
-    let mut top = place.top() + 32.0;
+    let mut top = place.top() + UNDER;
     for line in told {
         let tall = line.size().y;
         ui.painter().galley(pos2(left, top), line, theme.subtle);
@@ -91,11 +96,11 @@ pub fn show(ui: &Ui, view: &View, notice: &Notice, column: Rect) -> (f32, Vec<Re
     }
 
     let start = if beside { left + words + 14.0 } else { left };
-    let mut at = pos2(start, if beside { place.top() + 6.0 } else { place.top() + under + 4.0 });
+    let mut at = pos2(start, if beside { place.top() + FIRST - BUTTON / 2.0 } else { place.top() + under + 4.0 });
     let pressed = ways.iter().zip(names).map(|(way, name)| {
         let size = vec2(name.size().x + 24.0, BUTTON);
         if !beside && at.x > left && at.x + size.x > left + room {
-            at = pos2(left, at.y + BUTTON + 6.0);
+            at = pos2(left, at.y + BUTTON + 8.0);
         }
         let place = Rect::from_min_size(at, size);
         at.x += size.x + 8.0;

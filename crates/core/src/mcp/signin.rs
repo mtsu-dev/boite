@@ -144,7 +144,11 @@ fn standing(view: &View, id: &str) -> Result<SignIn> {
 pub async fn start(Ctx { app, client, .. }: Ctx, StartParams { id, client: given }: StartParams) -> Result<SignIn> {
     policy::check(Rule::Mcp)?;
     if given.as_ref().is_some_and(|given| given.secret.is_some()) {
-        check_link(app, Some(client), "mcp.oauth.start: a client secret travels only over an encrypted link")?;
+        check_link(
+            app,
+            Some(client),
+            "mcp.oauth.start: a client secret does not travel in plain outside a private network",
+        )?;
     }
     let (server, url, saved) = door(app, &id)?;
     let given = given.map(whole).transpose()?;

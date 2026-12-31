@@ -1,6 +1,6 @@
 //! Where the conversation is, at its side: the bar and the button that goes to its end.
 
-use super::{BOTTOM, Place, Timeline};
+use super::{Place, Timeline};
 use crate::{
     cut,
     motion::{Arrival, arrive, entered},
@@ -19,13 +19,13 @@ const NEAR: std::ops::RangeInclusive<f32> = 20.0..=128.0;
 const GUESS: f32 = 160.0;
 
 impl Timeline {
-    /// What goes on above fades at the top too.
-    pub(super) fn bar(&mut self, ui: &Ui, view: Rect, open: &Conversation, seen: &[(usize, f32)]) {
+    /// What goes on above fades at the top too. `end` is how high all that follows the last message is.
+    pub(super) fn bar(&mut self, ui: &Ui, view: Rect, open: &Conversation, seen: &[(usize, f32)], end: f32) {
         let known = |(item, message): (usize, &Message)| {
             let guess = if self.shapes.1.shows(item) { GUESS } else { 0.0 };
             self.laid.get(&message.head.id).map_or(guess, |laid| laid.height)
         };
-        let heights: Vec<f32> = open.messages.iter().enumerate().map(known).chain([BOTTOM]).collect();
+        let heights: Vec<f32> = open.messages.iter().enumerate().map(known).chain([end]).collect();
         let all: f32 = heights.iter().sum();
         let Some((first, top)) = seen.first() else {
             return;
@@ -114,7 +114,7 @@ impl Timeline {
             press(ui, id, rect, &said, Look::Link, set.theme)
         });
         if pressed.clicked() {
-            self.go_to_end();
+            self.leaves_for_end();
         }
     }
 }

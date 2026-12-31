@@ -48,11 +48,32 @@
       "detect": {},
       "update": { "args": ["upgrade"], "latestNpm": "@opencode/cli", "standalone": { "npm": "@opencode/cli-darwin-{arch}", "path": "package/bin/opencode" } },
       "executable": [
+        { "kind": "file", "value": "{agentsDir}/package/bin/opencode" },
         { "kind": "path", "value": "opencode2" },
         { "kind": "file", "value": "{home}/.opencode/bin/opencode2" },
         { "kind": "file", "value": "{npmRoot}/@opencode/cli/bin/opencode.exe" },
         { "kind": "path", "value": "opencode", "major": 2 },
         { "kind": "file", "value": "{home}/.opencode/bin/opencode", "major": 2 }
+      ],
+      "install": [
+        {
+          "arch": "arm64",
+          "format": "tgz",
+          "version": "2.5.1",
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.5.1.tgz",
+          "sha256": "fec6baef922b37ce0e6f9b8bc01fa15a745091ac4ca780d2edde19173070ea47",
+          "archiveBytes": 118247088,
+          "files": [{ "path": "package/bin/opencode", "bytes": 237783808 }]
+        },
+        {
+          "arch": "x64",
+          "format": "tgz",
+          "version": "2.5.1",
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.5.1.tgz",
+          "sha256": "923c53f35fdad4338743ebe688d6d32e6e1483d41d6f92c7d2d35916446fc86d",
+          "archiveBytes": 118510321,
+          "files": [{ "path": "package/bin/opencode", "bytes": 240914528 }]
+        }
       ],
       "launch": { "args": ["acp"] },
       "isolation": { "XDG_DATA_HOME": "{isolationDir}", "XDG_CONFIG_HOME": "{isolationDir}", "XDG_STATE_HOME": "{isolationDir}/state" },

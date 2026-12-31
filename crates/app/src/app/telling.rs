@@ -41,6 +41,11 @@ pub(super) fn keys(heard: &secret::Heard) -> Option<Option<List>> {
 
 /// Whether the window is in front, on a screen that shows it.
 fn is_there(ctx: &Context) -> bool {
+    // A phone draws nothing more once it is put away, which it is before the system takes the focus.
+    #[cfg(target_os = "android")]
+    if crate::browser::page::is_hidden() {
+        return false;
+    }
     ctx.input(|input| {
         let window = input.viewport();
         window.focused.unwrap_or(input.focused) && window.visible() != Some(false)
@@ -79,7 +84,7 @@ impl App {
                 self.appear(ctx);
                 self.follow_press();
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(afar)]
             Heard::PressedOn(core, to) => {
                 self.hub.pressed = Some((Err(core), to, Instant::now()));
                 self.follow_press();
@@ -89,6 +94,44 @@ impl App {
                 self.store.problems.say(self.words.say(UNABLE));
             }
             Heard::Unable => {}
+        }
+    }
+
+    /// Has the machine of this phone reach it once Boite is closed, by itself: again when the window opens or that machine
+    /// forgot it, and for the first time with the first message that is sent from here, which is when a person has
+    /// something to wait for.
+    #[cfg(target_os = "android")]
+    pub(super) fn wakes(&mut self, ctx: &Context, sends: bool) {
+        use crate::{
+            browser::{push, waking},
+            pages::policy,
+        };
+        use api::policy::Rule;
+        self.at(HOME, |app| {
+            let notices = &app.sidebar.kept.notices;
+            let may = notices.on && !policy::is_held(&app.store, Rule::NetworkPush);
+            if if sends { may && push::is_open() } else { push::is_kept() } {
+                let order = waking::by_itself(notices, may, sends);
+                app.obey(ctx, order);
+            }
+        });
+    }
+
+    /// The phone heard nothing while it was put away, and Google may have brought what is not known here yet: no notice is
+    /// taken away before what waits was read again. The machine may have forgotten this phone too.
+    #[cfg(target_os = "android")]
+    pub(super) fn comes_back(&mut self, ctx: &Context) {
+        if !crate::browser::page::came_back() {
+            return;
+        }
+        self.each(|app| {
+            if app.store.connected {
+                app.notices.known.again();
+                app.requests();
+            }
+        });
+        if self.at(HOME, |app| app.store.connected) == Some(true) {
+            self.wakes(ctx, false);
         }
     }
 
@@ -117,6 +160,12 @@ impl App {
         if key == "window.notices.on" && self.sidebar.kept.notices.on {
             self.notices.send(Errand::Try);
         }
+        // Their lines are there without the card that says so, with the page of another machine and in the first steps.
+        #[cfg(afar)]
+        if key.starts_with("window.notices") {
+            let wanted = crate::browser::waking::wanted(&self.sidebar.kept.notices);
+            self.at(HOME, |app| app.link.try_ask::<api::push::Kinds>(wanted, |_| News::Done));
+        }
     }
 
     /// Says where the person looks, and in the title of the window how many conversations wait for them.
@@ -126,6 +175,8 @@ impl App {
             let title = if count == 0 { name.into() } else { format!("({count}) {name}") };
             ctx.send_viewport_cmd(ViewportCommand::Title(title));
         }
+        #[cfg(target_os = "android")]
+        crate::notices::system::sees(self.faces(ctx));
         self.looks.tend(ctx, &self.link, is_there(ctx), self.shown.thread(), &self.store.unsent);
         self.look_beside(ctx);
     }

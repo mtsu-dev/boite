@@ -215,7 +215,7 @@ test('a restart loses memory copies and closes cards left open, without opening 
   }
 });
 
-test('a phone answers over an encrypted link only, and declines over any', async () => {
+test('a phone answers over an encrypted link or inside a private network, and declines over any', async () => {
   h = await startTestCore();
   const owner = await h.connect();
   const { threadId } = await echoThread(h, owner);
@@ -230,18 +230,27 @@ test('a phone answers over an encrypted link only, and declines over any', async
   const plain = await pair({ host: 'phone.example' });
   try {
     expect(await plain.call('secrets.list', { projectId })).toMatchObject({ encrypted: false, secrets: [] });
-    expect(await thrown(plain.call('secrets.protect', { threadId, values: [secretValue()], lifetime: 'hour' }))).toThrow('encrypted link');
+    expect(await thrown(plain.call('secrets.protect', { threadId, values: [secretValue()], lifetime: 'hour' }))).toThrow('outside a private network');
     const card = await openCard(h, owner, threadId, 'API_KEY');
-    expect(await thrown(plain.call('secrets.answer', { threadId, requestId: card.requestId, value: secretValue(), keep: false }))).toThrow('encrypted link');
+    expect(await thrown(plain.call('secrets.answer', { threadId, requestId: card.requestId, value: secretValue(), keep: false }))).toThrow('outside a private network');
     expect(cardPart(h, threadId, card.requestId)?.status).toBe('pending');
     await plain.call('secrets.answer', { threadId, requestId: card.requestId, declined: true });
     expect(await card.asked).toMatchObject({ outcome: 'declined' });
   } finally { plain.close(); }
 
+  // The same page by the address the machine has at home: anyone there could read it, and nobody else.
+  const near = await pair({ host: '192.168.1.60:3773' });
+  try {
+    expect([owner.link, near.link, (await near.call('secrets.list', { projectId })).encrypted]).toEqual(['encrypted', 'private', false]);
+    const card = await openCard(h, owner, threadId, 'API_KEY');
+    await near.call('secrets.answer', { threadId, requestId: card.requestId, value: secretValue(), keep: false });
+    expect(await card.asked).toMatchObject({ outcome: 'saved' });
+  } finally { near.close(); }
+
   // On this machine, loopback both ways.
   const local = await pair();
   try {
-    expect((await local.call('secrets.list', { projectId })).encrypted).toBe(true);
+    expect(await local.call('secrets.list', { projectId })).toMatchObject({ encrypted: true });
     const card = await openCard(h, owner, threadId, 'API_KEY');
     await local.call('secrets.answer', { threadId, requestId: card.requestId, value: secretValue(), keep: false });
     expect(await card.asked).toMatchObject({ outcome: 'saved' });

@@ -4,7 +4,12 @@
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+    <queries>
+        <package android:name="com.google.android.gms" />
+    </queries>
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/stays"
@@ -24,5 +29,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Google Play services alone has the permission to speak to it. -->
+        <receiver
+            android:name="dev.mtsu.boite.window.Push"
+            android:exported="true"
+            android:permission="com.google.android.c2dm.permission.SEND">
+            <intent-filter>
+                <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

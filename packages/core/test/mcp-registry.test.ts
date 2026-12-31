@@ -89,15 +89,15 @@ test('credential patches follow the stdio host environment case rules', async ()
   }
 });
 
-test('an owner can send credentials only over an encrypted connection', async () => {
+test('an owner sends no credentials in plain from outside a private network', async () => {
   const client = await harness.connect();
   const saved = await client.call('mcp.save', { ...stdio('Saved tools'), secretEnv: { TOKEN: MOCK_SECRET } });
   const plain = await connect(harness.url, harness.token, { headers: { host: 'owner.example' } });
   try {
     expect((await plain.call('mcp.list', {})).encrypted).toBe(false);
     expect((await client.call('mcp.list', {})).encrypted).toBe(true);
-    expect(await thrown(plain.call('mcp.save', { ...stdio('Local tools'), secretEnv: { TOKEN: MOCK_SECRET } }))).toThrow('encrypted link');
-    expect(await thrown(plain.call('mcp.save', { ...http('https://example.test/mcp'), secretHeaders: { Authorization: MOCK_SECRET } }))).toThrow('encrypted link');
+    expect(await thrown(plain.call('mcp.save', { ...stdio('Local tools'), secretEnv: { TOKEN: MOCK_SECRET } }))).toThrow('outside a private network');
+    expect(await thrown(plain.call('mcp.save', { ...http('https://example.test/mcp'), secretHeaders: { Authorization: MOCK_SECRET } }))).toThrow('outside a private network');
     expect(await plain.call('mcp.save', stdio('Local tools'))).toMatchObject({ secretEnvKeys: [] });
     expect(await plain.call('mcp.save', { ...saved, secretEnv: { TOKEN: null } })).toMatchObject({ secretEnvKeys: [] });
   } finally { plain.close(); }

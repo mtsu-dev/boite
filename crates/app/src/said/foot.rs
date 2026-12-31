@@ -1,7 +1,7 @@
 //! The foot of a message: which model answered, how long it took and what it used.
 
 use super::{
-    GAP, IN, Scene,
+    Kind, NEAR, Scene, Stack,
     folded::Under,
     opener::{does, is_cut, is_news, memory, opener},
     placed::told,
@@ -29,12 +29,13 @@ use egui::{Align2, Pos2, Rect, Vec2, pos2, vec2};
 const AGAIN: Text = Text("Retry this answer", "Relancer cette réponse");
 const FORK: Text = Text("Fork from here", "Bifurquer depuis ici");
 /// Between two things of the foot.
-pub(super) const DOT: &str = "  ·  ";
+pub const DOT: &str = "  ·  ";
 const TOKENS: [Text; 2] = [Text("{} token", "{} jeton"), Text("{} tokens", "{} jetons")];
-const AFTER_ANSWER: f32 = 20.0;
-const AFTER_LAST: f32 = 34.0;
-/// What a count of files adds over the line, and under it.
-const COUNT: f32 = 3.5;
+/// The room of a sign and the words of a turn on the line of its wave, and what a tool takes on each side of its middle.
+const SAID: f32 = 360.0;
+const HALF: f32 = 14.0;
+/// How high the line of a turn is with nothing but words on it.
+const LINE: f32 = 20.0;
 
 /// Who answers: a mochi by its face, or the model by the mark of its agent.
 pub(super) fn name(scene: &Scene, message: &Message) -> Sheet {
@@ -83,23 +84,42 @@ fn details(scene: &Scene, turn: &Turn) -> String {
 }
 
 /// What the last message of a turn ends with: why it failed, how long it worked and what can be done with it.
-pub(super) fn end(scene: &Scene, message: &Message, sheet: &mut Sheet) {
-    let Some(foot) = under(scene, message) else {
-        sheet.size.y += if sheet.size.y > 0.0 { GAP } else { 0.0 };
-        return;
-    };
+pub(super) fn end(scene: &Scene, message: &Message, stack: &mut Stack) {
+    let foot = under(scene, message);
     let told = message.parts.iter().any(|part| matches!(part, Part::Error { .. }));
-    if let Some(turn) = foot.turn.filter(|turn| turn.status == TurnStatus::Error && !told) {
-        let why = wrong(scene, message, turn.error.as_deref().unwrap_or_default());
-        let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
-        sheet.place(&why, vec2(IN, top));
+    let failed = |turn: &&Turn| turn.status == TurnStatus::Error && !told;
+    if let Some(turn) = foot.as_ref().and_then(|foot| foot.turn).filter(failed) {
+        stack.put(Kind::Card, &wrong(scene, message, turn.error.as_deref().unwrap_or_default()));
     }
-    if scene.wave && foot.ends() {
-        let tiles = tiles(scene, message.head.turn_id);
-        let gap = if sheet.size.y > 0.0 && tiles.size.y > 0.0 { 22.0 } else { 0.0 };
-        sheet.place(&tiles, vec2(0.0, sheet.size.y + gap));
+    if scene.wave && scene.shapes.is_last(message.head.id, scene.open) && foot.is_some() {
+        stack.put(Kind::Answer, &tiles(scene, message.head.turn_id));
     }
-    foot.put(sheet);
+    if let Some(foot) = foot.filter(|_| !scene.wave) {
+        foot.put(stack);
+    }
+}
+
+/// What goes with the wave of a turn that is over: at the end of its line, whose middle is there, what can be done with the
+/// answer, and before that or on a line under it what there is to know. All of it shows under a pointer over the answer
+/// too, which stands this high over it.
+pub fn tools(scene: &Scene, message: &Message, over: f32, (middle, below): (f32, Option<f32>)) -> Sheet {
+    let mut sheet = Sheet::default();
+    let Some(foot) = under(scene, message) else { return sheet };
+    let (set, width) = (scene.set, scene.width);
+    let [mut tools, mut facts, mut all] = <[Sheet; 3]>::default();
+    let wide = foot.tools(Pos2::ZERO, &mut tools) - super::step(set) + HALF;
+    all.place(&tools, vec2(width - wide, middle));
+    let right = if below.is_some() { width } else { width - wide - HALF * 2.0 };
+    let line = below.unwrap_or(middle);
+    if let Some(pass) = foot.under.pass.as_ref().filter(|_| is_news(foot.under)) {
+        let end = memory(scene, &mut facts, Pos2::ZERO, pass);
+        sheet.place(&facts, vec2(right - end, line));
+    } else {
+        foot.facts(Pos2::ZERO, right - SAID, &mut facts);
+        all.place(&facts, vec2(right - facts.size.x, line));
+    }
+    sheet.tools(set, Rect::from_min_max(pos2(0.0, -over), pos2(width, line + HALF)), all);
+    sheet
 }
 
 /// The line under a message, when it is the last of a turn that is over.
@@ -124,43 +144,28 @@ impl Foot<'_> {
         self.under.steps.is_some()
     }
 
-    /// Whether the conversation ends there.
-    fn ends(&self) -> bool {
-        self.scene.shapes.is_last(self.message.head.id, self.scene.open)
-    }
-
-    /// Puts it under what is said, and under it the files that a person wants to see.
-    pub(super) fn put(&self, sheet: &mut Sheet) {
-        // One that says something at rest says so on a line of its own.
-        let (middle, after) = match (self.ends(), self.stays()) {
-            (true, _) => (22.0, AFTER_LAST),
-            (false, true) => (22.0, AFTER_LAST + AFTER_ANSWER),
-            (false, false) => (AFTER_ANSWER / 2.0, AFTER_ANSWER),
-        };
-        // The count of the files is a button, taller than the words it stands among.
-        let counts = self.turn.is_some_and(|turn| edits::of(self.scene, turn.id).last.is_some());
-        let taller = if counts && self.under.steps == Some(false) { COUNT } else { 0.0 };
-        let (middle, after) = (middle + taller, after + 2.0 * taller);
-        let (scene, bottom) = (self.scene, sheet.size.y);
-        self.draw(pos2(IN, bottom + middle), sheet);
-        sheet.size = vec2(scene.width, bottom + after);
+    /// Puts it under what is said, and under it the files that a person wants to see. One that says nothing at rest has
+    /// its line too: it shows there under the pointer, and nothing moves for it.
+    pub(super) fn put(&self, stack: &mut Stack) {
+        let (scene, over) = (self.scene, stack.column().next(Kind::Foot));
+        // The count of the files is a button, taller than the words it stands among, and so are the tools for a finger.
+        let counts = self.turn.is_some_and(|turn| edits::of(scene, turn.id).last.is_some());
+        let is_tall = counts && self.under.steps == Some(false) || phone::is_on(scene.set.ctx);
+        let tall = if is_tall { HALF * 2.0 } else { LINE };
+        let mut sheet = self.line(tall / 2.0, over);
+        sheet.size = vec2(scene.width, tall);
         if let Some(turn) = self.turn.filter(|turn| scene.shapes.is_closed(turn.id)) {
             let files = edits::files(scene, turn.id, &edits::of(scene, turn.id).files, scene.width);
-            sheet.place(&files, vec2(0.0, bottom + middle + 14.0));
-            sheet.size.y = bottom + after + files.size.y;
+            sheet.place(&files, vec2(0.0, tall));
         }
+        stack.put(Kind::Foot, &sheet);
     }
 
-    /// Whether it says something at rest. On a phone it always does: its tools show.
-    fn stays(&self) -> bool {
-        let is_cut = self.turn.is_some_and(|turn| is_cut(turn.status));
-        is_cut || self.opens() || is_news(self.under) || phone::is_on(self.scene.set.ctx)
-    }
-
-    /// How long a turn worked and what can be done with its answer. An old one that did it with no step, and well, says
-    /// it under the pointer.
-    fn draw(&self, at: Pos2, sheet: &mut Sheet) {
+    /// How long a turn worked and what can be done with its answer, on a line with its middle there, under what it ends,
+    /// which stands this high over it. An old one that did it with no step, and well, says it under the pointer.
+    fn line(&self, middle: f32, over: f32) -> Sheet {
         let Scene { shapes, width, .. } = *self.scene;
+        let at = pos2(0.0, middle);
         let (mut line, mut more) = (Sheet::default(), Sheet::default());
         let (mut left, mut end) = (at.x, width);
         // One that nobody knows the time of names what a press on it does.
@@ -184,8 +189,8 @@ impl Foot<'_> {
         }
         left = self.tools(pos2(left + 31.0, at.y), &mut more);
         self.facts(pos2(left - 8.0, at.y), end, &mut more);
-        sheet.place(&line, Vec2::ZERO);
-        super::beside(self.scene.set, sheet, vec2(width, at.y + 14.0), more);
+        line.tools(self.scene.set, Rect::from_min_max(pos2(0.0, -over), pos2(width, middle + NEAR)), more);
+        line
     }
 
     /// How long it worked, and when it was cut if it was. Says where that ends.

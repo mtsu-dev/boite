@@ -14,9 +14,9 @@
  * registry serves now (missingArtifacts, nowServed). A refused request (REFUSED)
  * or an artifact still missing beside an outage makes the failure real. One job
  * judged otherwise keeps the whole run failed: rerun-failed-jobs would run it
- * again too. A dry run is never rerun, nor an event older than the run's current
- * attempt, nor attempt MAX_ATTEMPTS, and the run is read once more just before
- * the rerun call (confirmRerun).
+ * again too. A job of SPARE is not judged at all. A dry run is never rerun, nor
+ * an event older than the run's current attempt, nor attempt MAX_ATTEMPTS, and
+ * the run is read once more just before the rerun call (confirmRerun).
  *
  * Env: GITHUB_REPOSITORY, GH_TOKEN, GITHUB_EVENT_PATH (a workflow_run event).
  */
@@ -86,6 +86,9 @@ export const DRY_RUN_TITLE = /\bdry run\b/i;
 
 /** A job the retry judges: anything but a success or a skip (`failure`, `timed_out`, `cancelled`). */
 export const judged = (conclusion: string | null) => conclusion !== 'success' && conclusion !== 'skipped' && conclusion !== 'neutral';
+
+/** A job the nightly is published without (`window-apk` of nightly.yml): its end keeps no other from a rerun. */
+export const SPARE = /^Window on Android(?: \/|$)/;
 
 const second = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
@@ -273,7 +276,7 @@ if (import.meta.main) {
       ? { total_count: 0, jobs: [] as ApiJob[] }
       : await (await api(`/repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`)).json() as { total_count: number; jobs: ApiJob[] };
     if (page.total_count > page.jobs.length) throw new Error(`${run.html_url} has ${page.total_count} jobs, more than one page of ${page.jobs.length}`);
-    const jobs = await Promise.all(page.jobs.map(async (job): Promise<Job> => {
+    const jobs = await Promise.all(page.jobs.filter((job) => !SPARE.test(job.name)).map(async (job): Promise<Job> => {
       if (!judged(job.conclusion)) return { name: job.name, conclusion: job.conclusion, annotations: [] };
       const annotations = await (await api(`/repos/${repo}/check-runs/${job.id}/annotations?per_page=100`)).json() as { message: string }[];
       const messages = annotations.map((annotation) => annotation.message);

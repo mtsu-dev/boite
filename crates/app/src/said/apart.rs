@@ -1,13 +1,13 @@
 //! What stands between the messages: a date, an event, an error.
 
-use super::{IN, Scene};
+use super::Scene;
 use crate::{
     app::Order,
     runs::Fold,
     sheet::{Look, Setter, Sheet, extent, meta},
     store::Message,
     texts::{RESUME, Text},
-    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon, pad},
 };
 use api::turns::{Resume, ResumeParams, TurnStatus};
 use egui::{Align2, Color32, Galley, Pos2, Rect, pos2, vec2};
@@ -15,7 +15,10 @@ use std::sync::Arc;
 
 const ATTEMPTS: Text = Text("{} failed attempts", "{} tentatives en échec");
 /// The line that unfolds the attempts.
-const LINE: f32 = 28.0;
+const LINE: f32 = 30.0;
+/// The middle of the title of an error, and where what is under it begins.
+const FIRST: f32 = 25.0;
+const UNDER: f32 = 38.0;
 const ERROR_TITLE: Text = Text("The agent couldn't continue", "L'agent n'a pas pu continuer");
 const UNREAD: Text = Text("New messages", "Nouveaux messages");
 
@@ -58,24 +61,24 @@ pub(super) fn event(set: &Setter, text: &str, width: f32) -> Sheet {
 /// Why the agent stopped, and how it goes on.
 pub(super) fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
     let Scene { set, open, .. } = *scene;
-    let (theme, width) = (set.theme, scene.width - IN);
+    let (theme, width) = (set.theme, scene.width);
     let mut sheet = Sheet::default();
     let last = open.turns.iter().rfind(|turn| turn.started_at.is_some());
     let resumes = last.is_some_and(|turn| turn.id == message.head.turn_id && turn.status == TurnStatus::Error);
-    let room = width - if resumes { 200.0 } else { 54.0 };
+    let room = width - if resumes { 212.0 } else { pad::WORDS + pad::IN };
     let title = set.line(set.words.say(ERROR_TITLE), Theme::text(Face::Title, TEXT_META, theme.foreground), room);
     let why = set.text(set.words.kept(why), Theme::text(Face::Text, TEXT_META, theme.muted), room);
     let past = scene.failed.map(|first| history(scene, message, first, width)).unwrap_or_default();
-    let ground = Rect::from_min_size(Pos2::ZERO, vec2(width, why.size().y + 41.0 + past.size.y));
+    let ground = Rect::from_min_size(Pos2::ZERO, vec2(width, UNDER + why.size().y + pad::IN - 4.0 + past.size.y));
     sheet.fill(ground, RADIUS_LG, theme.surface_2.lerp_to_gamma(theme.danger, 0.1), Color32::TRANSPARENT);
-    sheet.mark(Align2::CENTER_CENTER, pos2(20.0, 19.0), set.icon(icon::ALERT, 16.0, theme.danger));
-    let right = 38.0 + title.size().x.max(extent(&why, room).x) + 10.0;
-    sheet.mark(Align2::LEFT_CENTER, pos2(38.0, 19.0), title);
-    let under = 30.0 + why.size().y + 5.0;
-    sheet.text(pos2(38.0, 30.0), why);
+    sheet.mark(Align2::CENTER_CENTER, pos2(pad::SIGN, FIRST), set.icon(icon::ALERT, 16.0, theme.danger));
+    let right = pad::WORDS + title.size().x.max(extent(&why, room).x) + 14.0;
+    sheet.mark(Align2::LEFT_CENTER, pos2(pad::WORDS, FIRST), title);
+    let under = UNDER + why.size().y + 6.0;
+    sheet.text(pos2(pad::WORDS, UNDER), why);
     if resumes {
         let name = meta(set, set.words.say(RESUME), theme.muted);
-        let button = Rect::from_min_size(pos2(right, 6.0), vec2(name.size().x + 42.0, 26.0));
+        let button = Rect::from_min_size(pos2(right, FIRST - 15.0), vec2(name.size().x + 44.0, 30.0));
         let resume = ResumeParams {
             thread_id: open.thread,
             turn_id: message.head.turn_id,
@@ -85,8 +88,8 @@ pub(super) fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
         };
         sheet.press(button, set.words.say(RESUME), Look::Outline, Order::tell::<Resume>(resume));
         let mark = set.icon(icon::AGAIN, 13.0, theme.muted);
-        sheet.mark(Align2::CENTER_CENTER, button.left_center() + vec2(18.0, 0.0), mark);
-        sheet.mark(Align2::LEFT_CENTER, button.left_center() + vec2(31.0, 0.0), name);
+        sheet.mark(Align2::CENTER_CENTER, button.left_center() + vec2(19.0, 0.0), mark);
+        sheet.mark(Align2::LEFT_CENTER, button.left_center() + vec2(32.0, 0.0), name);
     }
     sheet.place(&past, vec2(0.0, under));
     sheet.size.y = ground.height();
@@ -106,19 +109,20 @@ fn history(scene: &Scene, message: &Message, first: usize, width: f32) -> Sheet 
     let name = set.words.fill(ATTEMPTS, attempts.len());
     sheet.press(place, &*name, Look::Bare, Order::Fold(fold));
     let mark = set.icon(if unfolded { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 14.0, theme.muted);
-    sheet.mark(Align2::CENTER_CENTER, pos2(20.0, LINE / 2.0), mark);
-    sheet.mark(Align2::LEFT_CENTER, pos2(38.0, LINE / 2.0), meta(set, name, theme.muted));
+    sheet.mark(Align2::CENTER_CENTER, pos2(pad::SIGN, LINE / 2.0), mark);
+    sheet.mark(Align2::LEFT_CENTER, pos2(pad::WORDS, LINE / 2.0), meta(set, name, theme.muted));
     let clock = |message: &Message| set.words.clock(message.head.created_at);
     let range = format!("{} - {}", clock(attempts[0].0), clock(message));
-    sheet.mark(Align2::RIGHT_CENTER, pos2(width - 16.0, LINE / 2.0), meta(set, range, theme.muted));
+    sheet.mark(Align2::RIGHT_CENTER, pos2(width - pad::IN, LINE / 2.0), meta(set, range, theme.muted));
     sheet.size = vec2(width, LINE);
     for (attempt, why) in attempts.iter().filter(|_| unfolded) {
         let top = sheet.size.y + 6.0;
         let time = meta(set, clock(attempt), theme.subtle);
-        let left = 38.0 + time.size().x.max(60.0) + 10.0;
-        let why = set.text(set.words.kept(why), Theme::text(Face::Text, TEXT_META, theme.muted), width - left - 16.0);
+        let left = pad::WORDS + time.size().x.max(60.0) + 10.0;
+        let why =
+            set.text(set.words.kept(why), Theme::text(Face::Text, TEXT_META, theme.muted), width - left - pad::IN);
         let bottom = top + why.size().y;
-        sheet.note(pos2(38.0, top), time);
+        sheet.note(pos2(pad::WORDS, top), time);
         sheet.text(pos2(left, top), why);
         sheet.size = vec2(width, bottom);
     }

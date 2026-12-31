@@ -2,7 +2,7 @@
 
 mod says;
 
-pub use says::{says, searches_web};
+pub use says::{is_for, says, searches_web};
 
 use crate::{
     app::Order,

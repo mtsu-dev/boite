@@ -116,7 +116,7 @@ impl Server {
         if builds::has_fleet() {
             core.features.insert("fleet".into(), true.into());
         }
-        Welcome { core, principal, thread_id, session: None, device: None }
+        Welcome { core, principal, thread_id, session: None, device: None, link: None }
     }
 }
 

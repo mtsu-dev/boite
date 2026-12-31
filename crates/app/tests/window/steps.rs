@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 /// It says what it does before each command, then what came of them.
 const FIXES: &str = "First I read.\n/tool read\nNow I write.\n/tool write\nIt is fixed.";
 /// It asks, and has work left until something is said to it.
-const ASKS: &str = "First I look.\n/tool look\nThen I ask.\n/wonder Which shelf?\n/hear\nDone.";
+const ASKS: &str = "First I look.\n/tool look\n/tool count\nThen I ask.\n/wonder Which shelf?\n/hear\nDone.";
 const LINE: &str = "Worked for";
 /// What it chose is among its steps.
 const CHOOSES: &str = "First I look.\n```decisions\nAll of them | only the red ones\n```\n/tool look\nIt is done.";
@@ -134,12 +134,13 @@ fn a_question_that_holds_nobody_waits_while_the_turn_goes_on() {
     window.click("Asks");
     window.see("Which shelf?");
     window.see("Skip question");
-    // Its steps have their line, which counts on: nobody waits.
+    // Its line counts on: nobody waits. What it said shows, and what it did by its count until that line is pressed.
     window.until("the time of the turn", |window| is_button(window, "Working for"));
-    assert_eq!(said(&window.harness, "First I look."), 1);
+    window.until("what it did", |window| said(window, "First I look.") == 2 && is_button(window, "Ran 2 commands"));
     assert!(core.works(thread));
     window.hit("its line", |window| buttons(window, "Working for").last());
-    window.until("its steps", |window| said(window, "First I look.") == 2);
+    window.until("its steps", |window| is_button(window, "echo look") && is_button(window, "echo count"));
+    assert!(!is_button(&window.harness, "Ran 2 commands"));
     window.write("The left one");
     window.until("the answer", |_| core.call::<questions::List>(json!({})).is_empty());
     window.gone("Skip question");

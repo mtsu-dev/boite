@@ -1,7 +1,7 @@
 //! The line of a turn as the way to its steps: how long it worked opens what it did, in its place over the answer. And
 //! what the line says besides: how its mochi looked back at it.
 
-use super::{GAP, IN, Scene, folded::Under, foot::DOT, spent};
+use super::{Scene, compacts, folded::Under, foot::DOT, spent};
 use crate::{
     app::Order,
     edits,
@@ -18,7 +18,6 @@ use api::{
     Time, TurnId,
     messages::Part,
     mochis::{Pass, PassStatus},
-    threads::Phase,
     turns::{Turn, TurnStatus},
 };
 use egui::{Align2, Pos2, Rect, pos2, vec2};
@@ -74,46 +73,49 @@ fn is_said(scene: &Scene, turn: TurnId) -> bool {
 }
 
 /// What a turn at work is at, under all that was said: since when, or what opens its steps while it waits for the person.
-pub(super) fn at_work(scene: &Scene, phase: Option<&str>, sheet: &mut Sheet) {
+pub(super) fn at_work(scene: &Scene, phase: Option<&str>) -> Sheet {
     let Scene { set, open, store, width, .. } = *scene;
-    let Some(running) = open.running().filter(|turn| turn.started_at.is_some()) else { return };
+    let mut sheet = Sheet::default();
+    // One that only makes room says so on a line of its own.
+    let works = |turn: &&Turn| turn.started_at.is_some() && !compacts::is_one(turn);
+    let Some(running) = open.running().filter(works) else { return sheet };
     let turn = running.id;
     // The card of a key says it all while it waits.
     let waits = open.waits() || store.secrets.iter().any(|asked| asked.thread_id == open.thread);
     let steps = scene.shapes.under(turn).and_then(|under| under.steps);
-    if steps.is_none() && (waits || is_said(scene, turn)) {
-        return;
+    // Of a turn that shows its work, this line alone says what it changed.
+    let changed = scene.shapes.works(turn) && edits::of(scene, turn).last.is_some();
+    // There it stands from the first word on: it would come and go with each call.
+    if steps.is_none() && !changed && (waits || !scene.shapes.works(turn) && is_said(scene, turn)) {
+        return sheet;
     }
-    let at = pos2(IN, sheet.size.y + 10.0);
-    let progress = store.thread(open.thread).and_then(|thread| thread.progress.as_ref());
-    let compacts = progress.is_some_and(|progress| progress.phase == Phase::Compacting);
+    let at = pos2(0.0, HALF);
     let mut right = at.x;
     if !waits {
-        right = clock(scene, running, phase, at, sheet);
+        right = clock(scene, running, phase, at, &mut sheet);
     }
     if let Some(is_open) = steps {
-        let mut from = at;
         let mut name = set.words.say(WORKING);
-        if waits || compacts {
-            // With no time to say, or with one that is of something else, the button names itself.
+        if waits {
+            // With no time to say, the button names itself.
             name = does(set.words, is_open);
-            from.x = if waits { right } else { right + 16.0 };
             let said = meta(set, name, set.theme.muted);
-            right = from.x + said.size().x;
-            sheet.mark(Align2::LEFT_CENTER, from, said);
+            right = at.x + said.size().x;
+            sheet.mark(Align2::LEFT_CENTER, at, said);
         }
-        right = opener(scene, sheet, turn, (from, right), name, is_open);
+        right = opener(scene, &mut sheet, turn, (at, right), name, is_open);
     }
-    if let Some(waited) = spent::waited(scene, running).filter(|_| !waits && !compacts) {
+    if let Some(waited) = spent::waited(scene, running).filter(|_| !waits) {
         let said = meta(set, format!("{DOT}{waited}"), set.theme.muted);
         let left = right;
         right += said.size().x;
         sheet.note(pos2(left, at.y - said.size().y / 2.0), said);
     }
-    if steps.is_some() {
-        changes(scene, sheet, turn, (right, at.y));
+    if steps.is_some() || changed {
+        changes(scene, &mut sheet, turn, (right, at.y));
     }
-    sheet.size = vec2(width, sheet.size.y.max(at.y + 10.0) + GAP);
+    sheet.size = vec2(width, sheet.size.y.max(HALF * 2.0));
+    sheet
 }
 
 /// What a turn is at and since when, on a clock that goes on: without the time it stood on the person, and with what its
@@ -145,7 +147,7 @@ fn clock(scene: &Scene, turn: &Turn, phase: Option<&str>, at: Pos2, sheet: &mut 
 /// see.
 fn changes(scene: &Scene, sheet: &mut Sheet, turn: TurnId, (left, middle): (f32, f32)) {
     let edits = edits::of(scene, turn);
-    if edits.last.is_none() || !scene.shapes.is_closed(turn) {
+    if edits.last.is_none() || !scene.shapes.tells_changes(turn) {
         return;
     }
     edits::counted(scene, sheet, turn, &edits.files, (left + 8.0, middle));
