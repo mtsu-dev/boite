@@ -386,9 +386,11 @@ async fn what_an_agent_started_gives_the_memory_back_and_the_agent_is_told() {
 #[tokio::test]
 async fn an_agent_that_had_nothing_to_give_back_is_soon_looked_at_again() {
     let folder = Folder::new();
+    // It has read all of it before it writes a word, which nobody reads. A `tail` that keeps a line moves it as it
+    // grows, and macOS counts nothing of what was moved until it is read again.
     let helper = format!(
         "[ -z \"$BOITE_THREAD_ID\" ] || {{
-            mkfifo '{0}'; {{ head -c 150000000 /dev/zero; read _ <'{0}'; }} | tail -n 1 >/dev/null & sleep 1
+            mkfifo '{0}'; dd if=/dev/zero bs=150000000 count=1 2>/dev/null | {{ read _ <'{0}'; }} & sleep 1
         }}; exec '{1}' \"$@\"",
         folder.path().join("never").display(),
         boite().display()
