@@ -228,8 +228,9 @@ impl Drafts {
         }
         let link = self.links;
         // The core was to be given what was written there, and that may be erased by now.
-        let is_unasked =
-            |written: &&mut Written| written.told != link && written.sent.is_none() && !written.is_unsure();
+        let is_unasked = |written: &&mut Written| {
+            written.told != link && written.sent.is_none() && !written.is_unsure() && written.known().is_some()
+        };
         self.boxes.values_mut().filter(is_unasked).for_each(|written| written.asked = false);
         let left = |written: &&mut Written| !written.asked && written.told != link && written.known().is_some();
         let left = self.boxes.values_mut().filter(left);
