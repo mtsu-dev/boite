@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, onTestFinished, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { MessagePart, Turn } from '@boite/contracts';
 import { test } from '../test/fake-client';
+import { AgentTimeline } from '../lib/agent-turns';
 import { setChatPref } from '../lib/chat-prefs.svelte';
 import type { Store } from '../lib/store.svelte';
 import MessageList from './MessageList.svelte';
@@ -99,8 +100,14 @@ test('the one thought of a turn, once words stand after it, opens from the line 
   thread.messages[1]!.parts.push(text('Found it.'));
   flushSync();
   expect(lines()).toEqual(['Found it.']);
+  // A word more of the answer builds nothing of the conversation again.
+  const builds = vi.spyOn(AgentTimeline.prototype, 'build');
+  onTestFinished(() => builds.mockRestore());
+  const answer = thread.messages[1]!.parts[1] as Extract<MessagePart, { type: 'text' }>;
+  for (const word of [' It', ' was', ' there.']) { answer.text += word; flushSync(); }
+  expect([lines(), builds.mock.calls.length]).toEqual([['Found it. It was there.'], 0]);
   press('[data-testid=turn-steps]');
-  expect(lines()).toEqual(['Where is it?', 'Found it.']);
+  expect(lines()).toEqual(['Where is it?', 'Found it. It was there.']);
 });
 
 test('what a run let go is a mark on its count, and a line of its own once its steps are laid flat', async ({ createStore }) => {

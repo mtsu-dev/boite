@@ -155,7 +155,8 @@ function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, a
 
 /**
  * Whether the line of a turn at work has steps to lay out: several, or one thought that words came after, which no line
- * stands for any more. A call that has a row of its own (`apart`) is laid out already. Of the thought it writes, no word is read.
+ * stands for any more. A call that has a row of its own (`apart`) is laid out already. No word is read of the thought or the
+ * answer it writes: the conversation would be built again at each.
  */
 function hasSteps(messages: readonly Message[], apart: (part: ToolPart) => boolean): boolean {
   let steps = 0, thought: Extract<MessagePart, { type: 'thinking' }> | null = null;
@@ -167,7 +168,7 @@ function hasSteps(messages: readonly Message[], apart: (part: ToolPart) => boole
         thought = part;
         steps += 1;
       } else if (isCall(part)) steps += apart(part) ? 0 : 1;
-      else if (thought && isWords(part) && part.text.trim() !== '' && thinkingShown(thought, false)) return true;
+      else if (thought && isWords(part) && thinkingShown(thought, false)) return true;
       if (steps > 1) return true;
     }
   }
