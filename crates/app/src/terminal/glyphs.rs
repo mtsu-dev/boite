@@ -88,6 +88,8 @@ impl Glyphs {
         let mut before = std::mem::take(&mut self.rows);
         let mut galley = Galley::clone(&base);
         galley.rows.clear();
+        // What is in it is not the letter it was measured by.
+        galley.job = Arc::default();
         for (nth, line) in lines.iter().enumerate() {
             let mut key = DefaultHasher::new();
             line.hash(&mut key);

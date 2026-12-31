@@ -12,9 +12,9 @@ use std::collections::{HashMap, HashSet};
 const LARGE: f32 = 0.25;
 /// How far apart two texts of one line are that are read as one.
 const APART: f32 = 24.0;
-/// What is left out by less than this shows.
-const OFF: f32 = 1.0;
-/// How far past its edge a page lets what is in it be painted.
+/// How far down a line the number of it is, of its own height.
+const FIRST: f32 = 1.5;
+/// How far from the edge of a page what is in it can be cut.
 const MARGIN: f32 = 8.0;
 
 pub struct Painted {
@@ -70,7 +70,9 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 
 /// Whether this is said there already: as it is, or each of its words when it has several.
 fn is_in(text: &str, all: &str) -> bool {
-    let (text, all) = (text.to_lowercase(), all.to_lowercase());
+    // One that was cut ends in a sign of its own.
+    let cut = text.trim_end_matches(|one: char| !one.is_alphanumeric());
+    let (text, all) = (if cut.is_empty() { text } else { cut }.to_lowercase(), all.to_lowercase());
     let ends = |rest: Option<char>| !rest.is_some_and(char::is_alphanumeric);
     let mut found = all.match_indices(&text);
     found.any(|(at, _)| ends(all[..at].chars().next_back()) && ends(all[at + text.len()..].chars().next())) || {
@@ -137,32 +139,43 @@ impl Heard {
         let beside = self.beside(nodes, around, painted);
         let mut places: HashMap<NodeId, Rect> = known.iter().map(|(id, one)| (*id, one.rect)).collect();
         places.extend(self.pages.iter().map(|(id, page)| (*id, page.seen)));
+        let is_shown = |(_, (id, node)): &(usize, &(NodeId, Node))| {
+            !node.is_hidden() && known.get(id).is_some_and(|one| one.interact_rect.is_positive())
+        };
+        let shown = nodes.iter().enumerate().filter(is_shown).map(|(nth, (id, node))| (nth, node.role(), known[id]));
+        let lines: Vec<_> = shown.filter(|(_, role, _)| *role == Role::Label || is_field(*role)).collect();
         let mut names = HashSet::new();
         for Beside { over, layer, text, all, seen } in beside {
             // The number of a line is read with it, wherever the page has each of them.
-            let is_next = |id: &NodeId| {
-                known.get(id).is_some_and(|one| {
-                    one.layer_id == layer
-                        && one.interact_rect.is_positive()
-                        && one.rect.height() < all.height() * 2.0
-                        && apart(all, one.rect).is_some_and(|by| (0.0..=APART).contains(&by))
-                })
-            };
-            let line =
-                nodes.iter_mut().find(|(id, node)| node.role() == Role::Label && !node.is_hidden() && is_next(id));
-            if let Some((_, line)) = line {
-                line.set_value(format!("{text}, {}", line.value().unwrap_or_default()));
-                continue;
+            let next = lines.iter().find(|(.., one)| {
+                let first = one.rect.with_min_x(one.interact_rect.left());
+                one.layer_id == layer
+                    && all.center().y < first.top() + all.height() * FIRST
+                    && apart(all, first).is_some_and(|by| (0.0..=APART).contains(&by))
+            });
+            match next {
+                Some((nth, Role::Label, _)) => {
+                    let line = &mut nodes[*nth].1;
+                    let said = line.value().filter(|said| !said.is_empty());
+                    let both = said.map_or_else(|| text.clone(), |said| format!("{text}, {said}"));
+                    line.set_value(both);
+                    continue;
+                }
+                // Those of a file that is written in say nothing of what is in it.
+                Some(_) if text.chars().all(char::is_numeric) => continue,
+                _ => {}
             }
             let parent = nodes[over].0;
-            // It is the same one in the next frame, also when it counts or its page moved.
-            let kind = if text.starts_with(char::is_numeric) { "" } else { &text };
-            let kind: String = kind.chars().filter(|one| !one.is_numeric()).collect();
-            let named = |nth: usize| Id::unique(("painted", parent.0, &kind, nth)).accesskit_id();
-            let Some(id) = (0..).map(named).find(|id| names.insert(*id)) else { continue };
             let mut inside = nodes[over].1.children().to_vec();
             let is_after = |id: &NodeId| places.get(id).is_some_and(|one| one.is_positive() && is_before(all, *one));
-            inside.insert(inside.iter().position(is_after).unwrap_or(inside.len()), id);
+            let at = inside.iter().position(is_after).unwrap_or(inside.len());
+            // It is the same one in the next frame, also when it counts, or when its page moved and others left it.
+            let next = inside[at..].iter().find(|id| known.contains_key(id)).map(|id| id.0);
+            let kind = if text.starts_with(char::is_numeric) { "" } else { &text };
+            let kind: String = kind.chars().filter(|one| !one.is_numeric()).collect();
+            let named = |nth: usize| Id::unique(("painted", parent.0, next, &kind, nth)).accesskit_id();
+            let Some(id) = (0..).map(named).find(|id| names.insert(*id)) else { continue };
+            inside.insert(at, id);
             nodes[over].1.set_children(inside);
             let mut node = Node::new(Role::Label);
             node.set_value(text);
@@ -214,11 +227,12 @@ impl Heard {
             // egui cuts what is in a page only in the ways that it goes.
             let is_cut = |page: &Page| {
                 let [across, down] = page.goes;
-                let room = page.seen.expand(MARGIN);
-                let is_within = |is: bool, one: Rangef, all: Rangef| !is || all.min <= one.min && one.max <= all.max;
-                clip.expand(OFF).contains_rect(page.seen)
-                    && is_within(across, clip.x_range(), room.x_range())
-                    && is_within(down, clip.y_range(), room.y_range())
+                let is_by = |is: bool, one: Rangef, page: Rangef| {
+                    !is || (one.min - page.min).abs().max((one.max - page.max).abs()) <= MARGIN
+                };
+                clip.is_positive()
+                    && is_by(across, clip.x_range(), page.seen.x_range())
+                    && is_by(down, clip.y_range(), page.seen.y_range())
             };
             let pages = || self.pages.iter().filter(|(id, page)| is_its(id) && is_cut(page)).map(|(id, _)| *id);
             let deep = |id: NodeId| self.over(id).count();
@@ -234,6 +248,9 @@ impl Heard {
                     )
             };
             let under: Vec<_> = there.iter().filter(is_on).collect();
+            if under.first().is_some_and(|one| is_field(nodes[one.nth].1.role())) {
+                continue;
+            }
             let told = beside.iter().filter(|one| one.layer == *layer && one.all.contains(all.center()));
             if under.iter().any(|one| has(&nodes[one.nth].1, text))
                 || told.into_iter().any(|one| is_in(text, &one.text))
@@ -441,8 +458,30 @@ mod tests {
     #[test]
     fn what_is_said_is_known_by_its_words() {
         assert!(is_in("Fix it", "fix it, 3 h") && is_in("mark done", "Mark as done") && is_in("3", "3 unread"));
+        assert!(is_in("Two\u{2026}", "Two, three") && !is_in("\u{1f44d}", "Sent"));
         assert!(!is_in("3", "13 unread") && !is_in("Do", "Done"));
         assert_eq!([said("\u{b7}"), said("\u{e000}")], [None, None]);
         assert_eq!(said("\u{1f44d}").as_deref(), Some("\u{1f44d}"));
+    }
+
+    #[test]
+    fn a_text_is_the_same_one_as_others_leave_the_page() {
+        let ctx = Context::default();
+        let ids = |from: usize| {
+            let (update, _) = found(&ctx, |ui| {
+                for nth in from..5 {
+                    let top = 100.0 * (nth - from) as f32 + 10.0;
+                    writes(ui, [10.0, top], "1. Caption");
+                    let place = Rect::from_min_size(pos2(10.0, top + 40.0), vec2(200.0, 30.0));
+                    let pressed = ui.interact(place, Id::unique(("row", nth)), Sense::click());
+                    pressed.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, "Open"));
+                }
+            });
+            let texts = update.nodes.iter().filter(|(_, node)| node.value() == Some("1. Caption"));
+            texts.map(|(id, _)| *id).collect::<HashSet<_>>()
+        };
+        let (all, less) = (ids(0), ids(2));
+        assert_eq!((all.len(), less.len()), (5, 3));
+        assert!(less.is_subset(&all));
     }
 }
