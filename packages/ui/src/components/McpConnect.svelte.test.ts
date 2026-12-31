@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { GMAIL_MCP_URL, type McpServer } from '@boite/contracts';
+import { GMAIL_MCP_URL, type ClientLink, type McpServer } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { setLocaleSetting } from '../lib/i18n.svelte';
 import { Store } from '../lib/store.svelte';
@@ -17,8 +17,8 @@ const type = (selector: string, value: string) => {
   flushSync();
 };
 
-async function gmail(endpointUrl?: string): Promise<{ client: FakeClient; store: Store; server: McpServer }> {
-  const client = new FakeClient({ delayMs: 0 });
+async function gmail(endpointUrl?: string, link: ClientLink | null = 'encrypted', listed?: ClientLink): Promise<{ client: FakeClient; store: Store; server: McpServer }> {
+  const client = new FakeClient({ delayMs: 0, link });
   const store = new Store();
   store.attach(client);
   await store.connect();
@@ -26,7 +26,7 @@ async function gmail(endpointUrl?: string): Promise<{ client: FakeClient; store:
   const server = await client.call('mcp.save', { name: 'Gmail', transport: 'http', url: GMAIL_MCP_URL, enabled: true, scope: 'global', projectIds: [], oauth: {} });
   // Google registers no client: the first Connect asks for the owner's.
   await client.call('mcp.oauth.start', { id: server.id });
-  const view = mount(McpConnect, { target: document.body, props: { store, server } });
+  const view = mount(McpConnect, { target: document.body, props: { store, server, ...(listed ? { link: listed } : {}) } });
   cleanup = () => unmount(view);
   await vi.waitFor(() => expect(document.querySelector('[data-testid=mcp-sign-in-client-id]')).not.toBeNull());
   return { client, store, server };
@@ -40,6 +40,16 @@ test('a server that takes no client without its secret asks for it: no Optional,
   type('[data-testid=mcp-sign-in-client-secret]', 'secret');
   expect(document.querySelector<HTMLButtonElement>('[data-testid=mcp-sign-in-connect]')!.disabled).toBe(false);
   await settle();
+});
+
+test.each([
+  ['private', undefined, 'someone on your network', false], ['plain', undefined, 'encrypted connection', true], [null, 'plain', 'encrypted connection', true],
+] as const)('over a link said %s by the hello and %s by the list, the client form says who could read the secret, and sends none from outside', async (link, listed, says, stays) => {
+  await gmail(undefined, link, listed);
+  expect(text('[data-testid=link-note]')).toContain(says);
+  type('[data-testid=mcp-sign-in-client-id]', 'owner.apps.googleusercontent.com');
+  type('[data-testid=mcp-sign-in-client-secret]', 'secret');
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=mcp-sign-in-connect]')!.disabled).toBe(stays);
 });
 
 test('the client form links its walkthrough, a refusal reads in the app\'s language, and a sign-in started elsewhere clears it', async () => {

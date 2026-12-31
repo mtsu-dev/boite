@@ -18,10 +18,11 @@ export interface Connection {
   readonly remote?: boolean;
   /**
    * The bytes cannot be read on the way: this machine's own loopback, a
-   * Tailscale peer, or HTTPS terminated on this machine. Unset counts as plain;
-   * a secret is answered or deleted only where it is true.
+   * Tailscale peer, or HTTPS terminated on this machine. Unset counts as plain.
    */
   readonly encrypted?: boolean;
+  /** A key may travel on it: it is encrypted, or in plain inside a private network (`linkOf` in server/peer.ts). Unset counts as no. */
+  readonly carries?: boolean;
   /** The client name hello gave (`shell`, `pwa`, `plugin`, `cli`); unset for tests that build a connection by hand. */
   readonly clientName?: string;
   /**

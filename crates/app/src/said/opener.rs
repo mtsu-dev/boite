@@ -81,7 +81,10 @@ pub(super) fn at_work(scene: &Scene, phase: Option<&str>, sheet: &mut Sheet) {
     // The card of a key says it all while it waits.
     let waits = open.waits() || store.secrets.iter().any(|asked| asked.thread_id == open.thread);
     let steps = scene.shapes.under(turn).and_then(|under| under.steps);
-    if steps.is_none() && (waits || is_said(scene, turn)) {
+    // Of a turn that shows its work, this line alone says what it changed.
+    let changed = scene.shapes.works(turn) && edits::of(scene, turn).last.is_some();
+    // There it stands from the first word on: it would come and go with each call.
+    if steps.is_none() && !changed && (waits || !scene.shapes.works(turn) && is_said(scene, turn)) {
         return;
     }
     let at = pos2(IN, sheet.size.y + 10.0);
@@ -110,7 +113,7 @@ pub(super) fn at_work(scene: &Scene, phase: Option<&str>, sheet: &mut Sheet) {
         right += said.size().x;
         sheet.note(pos2(left, at.y - said.size().y / 2.0), said);
     }
-    if steps.is_some() {
+    if steps.is_some() || changed {
         changes(scene, sheet, turn, (right, at.y));
     }
     sheet.size = vec2(width, sheet.size.y.max(at.y + 10.0) + GAP);
@@ -145,7 +148,7 @@ fn clock(scene: &Scene, turn: &Turn, phase: Option<&str>, at: Pos2, sheet: &mut 
 /// see.
 fn changes(scene: &Scene, sheet: &mut Sheet, turn: TurnId, (left, middle): (f32, f32)) {
     let edits = edits::of(scene, turn);
-    if edits.last.is_none() || !scene.shapes.is_closed(turn) {
+    if edits.last.is_none() || !scene.shapes.tells_changes(turn) {
         return;
     }
     edits::counted(scene, sheet, turn, &edits.files, (left + 8.0, middle));

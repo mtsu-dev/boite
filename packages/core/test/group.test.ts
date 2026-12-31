@@ -307,6 +307,8 @@ test('the tailnet address and name come first, then the LAN, and loopback only w
   expect(tailnetAddress({ Tailscale: [ts] }, {})).toBe('100.101.102.103');
   expect(tailnetAddress({ tailscale0: [ts] }, { BOITE_TAILNET: '0' })).toBeNull();
   expect(isTailnetAddress('100.128.0.1')).toBe(false);
+  expect(isTailnetAddress('100.64.boite.example')).toBe(false);
+  expect(isTailnetAddress('100.127.255.254')).toBe(true);
   const tailnet = { ip: '100.101.102.103', name: 'desk.tail.example' };
   expect(advertisedAddresses({ host: '127.0.0.1', port: 7000, tailnet: true, publicUrl: 'https://boite.example.com/' }, tailnet, '192.168.1.20'))
     .toEqual(['https://boite.example.com', 'http://desk.tail.example:7000', 'http://100.101.102.103:7000']);

@@ -68,10 +68,10 @@
         try {
           if (!client || owner.connection !== 'ready') throw new Error();
           const scope = threadId ? { threadId } : { projectId: project ?? owner.draftsProject?.id ?? (await client.call('projects.drafts', {})).id };
-          const link = await client.call('secrets.list', scope);
+          const listed = await client.call('secrets.list', scope);
           if (!current() || client !== owner.client) return;
-          if (!link.encrypted) { error = s.plainLinkPaste; return; }
-          if (!link.protectPaste) throw new Error();
+          if (!owner.link && !listed.encrypted) { error = s.plainLinkPaste; return; }
+          if (!listed.protectPaste) throw new Error();
           const { refs } = await client.call('secrets.protect', { ...scope, lifetime, values: keys.values });
           if (!current() || client !== owner.client) return;
           insertion = keys.replace(refs);
@@ -97,7 +97,7 @@
     busy = false;
     error = '';
     overlay.show();
-    void tick().then(() => focusInitial(tooMany ? dialog : protect, dialog));
+    void tick().then(() => focusInitial(tooMany || owner.link === 'plain' ? dialog : protect, dialog));
     return true;
   }
 
@@ -144,9 +144,11 @@
         {/each}
       </div>
       {#if tooMany}<p role="alert">{fill(s.tooMany, { max: String(SECRET_PASTE_BATCH_LIMIT) })}</p>
-      {:else if error}<p role="alert">{error}</p>{/if}
+      {:else if store.link === 'plain'}<p role="alert">{s.plainLinkPaste}</p>
+      {:else if error}<p role="alert">{error}</p>
+      {:else if store.link === 'private'}<p class="muted" data-testid="paste-key-link">{s.privateLink}</p>{/if}
       <div class="actions">
-        <button type="button" class="primary" data-testid="protect-key" disabled={busy || tooMany} bind:this={protect} onclick={() => choose?.(true)}>{many ? s.protectMany : s.protect}</button>
+        <button type="button" class="primary" data-testid="protect-key" disabled={busy || tooMany || store.link === 'plain'} bind:this={protect} onclick={() => choose?.(true)}>{many ? s.protectMany : s.protect}</button>
         <button type="button" class="ghost" data-testid="paste-anyway" disabled={busy} onclick={() => choose?.(false)}>{s.pasteAnyway}</button>
       </div>
     </div>

@@ -15,7 +15,8 @@ pub use stream::{Changed, Ear, Look, Piece};
 
 use crate::Caller;
 use api::{
-    Audience, Callers, DEVICE, Event, SessionId, ThreadId, Time, messages::SentFrom, plugins::permissions::Permissions,
+    Audience, Callers, DEVICE, Event, SessionId, ThreadId, Time, core::Overheard, messages::SentFrom,
+    plugins::permissions::Permissions,
 };
 use outbox::Outbox;
 use parking_lot::{Mutex, MutexGuard};
@@ -64,8 +65,8 @@ struct Client {
     unsent: Option<Vec<String>>,
     /// The app of the person who writes there, when it is one of Boite's.
     origin: Option<SentFrom>,
-    /// Nobody between it and this core can read what it says.
-    is_sealed: bool,
+    /// Who between it and this core can read what it says.
+    overheard: Overheard,
     /// The newer events it understands, as its hello names them.
     accepts: Vec<String>,
     /// It hears of every conversation and opens none: that is what plugins were always told.
@@ -173,7 +174,7 @@ impl State {
         Slot::new(self.clients.get(&client).map(|client| &client.outbox))
     }
 
-    pub fn join(&mut self, caller: Caller, key: String, is_sealed: bool) -> (ClientId, Outgoing) {
+    pub fn join(&mut self, caller: Caller, key: String, overheard: Overheard) -> (ClientId, Outgoing) {
         // An agent has its own conversation open from the start.
         let watched = match caller {
             Caller::Agent(own) => HashSet::from([Audience::Watchers(own)]),
@@ -196,7 +197,7 @@ impl State {
             look,
             unsent,
             origin,
-            is_sealed,
+            overheard,
             accepts,
             is_plugin,
             here,
@@ -236,8 +237,8 @@ impl State {
         }
     }
 
-    pub fn is_sealed(&self, client: ClientId) -> bool {
-        self.clients.get(&client).is_some_and(|client| client.is_sealed)
+    pub fn overheard(&self, client: ClientId) -> Overheard {
+        self.clients.get(&client).map_or(Overheard::Anywhere, |client| client.overheard)
     }
 
     /// Comes to an end when a client leaves.

@@ -178,7 +178,7 @@ test('a phone paired with one member reaches another through it, and keeps the k
   phone.close();
 });
 
-test('a phone on plain HTTP to one member stays plain on the member it is relayed to, so it sends that one no secret', async () => {
+test('plain HTTP from a phone to one member counts on the member it is relayed to, which takes a secret only from a private network', async () => {
   const { a, b, phone } = await home();
   const { threadId } = await echoThread(b, await b.connect());
   const relay = groupRelayUrl(a.url, id(b));
@@ -188,6 +188,9 @@ test('a phone on plain HTTP to one member stays plain on the member it is relaye
   const plain = await connect(relay, '', await options('phone.example'));
   expect(await plain.call('secrets.list', { threadId })).toMatchObject({ encrypted: false });
   plain.close();
+  const near = await connect(relay, '', await options('192.168.1.60:3773'));
+  expect([plain.link, near.link]).toEqual(['plain', 'private']);
+  near.close();
   const local = await connect(relay, '', await options(new URL(a.url).host));
   expect(await local.call('secrets.list', { threadId })).toMatchObject({ encrypted: true });
   local.close();

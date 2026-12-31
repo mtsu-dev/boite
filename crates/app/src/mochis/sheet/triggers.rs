@@ -298,6 +298,7 @@ fn once(form: &mut Form, secret: &str) {
     if form.does(words.say(SECRET), secret, words.say(COPY)) {
         form.orders.push(Order::Copy(secret.into()));
     }
+    form.overheard(form.view.store.link, true);
     if form.button("", words.say(SECRET_HINT), words.say(HIDE), Look::Outline) {
         form.orders.push(Order::Unlearn(|facts| {
             facts.forget::<Save>();
@@ -333,7 +334,7 @@ fn acts(
     if form.start(&mut left, middle, (Some(icon::PENCIL), words.say(EDIT)), Look::Bare).clicked() {
         wakes.drafts.push(Plan::from(trigger, here));
     }
-    if trigger.has_secret && form.start_sure(&mut left, middle, icon::AGAIN, (name, words.say(ROTATE))) {
+    if trigger.has_secret && form.start_secret(&mut left, middle, icon::AGAIN, (name, words.say(ROTATE))) {
         form.orders.push(Order::learn::<Rotate>(params));
     }
     if form.start_sure(&mut left, middle, icon::TRASH, (name, words.say(REMOVE))) {
