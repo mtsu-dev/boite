@@ -167,7 +167,8 @@ pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + u
                 page::keep_as(PUSH, Some(OFF));
                 return Err("denied".into());
             }
-            Err(_) => return Err(fails(UNANSWERED)),
+            // Another message does not ask it again.
+            Err(_) => return Err(page::words().say(UNANSWERED).into()),
         }
         let kept = read(page::kept(PUSH)).filter(|own| own.sender == key);
         let is_new = kept.is_none();

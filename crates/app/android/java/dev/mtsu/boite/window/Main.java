@@ -68,6 +68,7 @@ public final class Main extends NativeActivity {
     private Keys keys;
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
+    /** Whether the person had said no to notifications as they were asked again. */
     private boolean refusedBefore;
     /** What says to a reader of the screen what is in the window, while there is one. */
     private View heard;
@@ -284,8 +285,8 @@ public final class Main extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int asked, String[] names, int[] said) {
         if (asked == NOTICES) {
-            // Somebody who left without a word may be asked again, and Android gives the same answer for them.
-            boolean refused = refusedBefore || refuses();
+            // Android gives the same answer for somebody who left without a word, and nothing else changes then.
+            boolean refused = refusedBefore != refuses();
             allowed(may() ? 1 : said.length == 0 || !refused ? -1 : 0);
         } else {
             super.onRequestPermissionsResult(asked, names, said);
