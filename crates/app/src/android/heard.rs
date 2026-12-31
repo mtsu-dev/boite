@@ -15,6 +15,9 @@ const LEFT: f32 = 0.8;
 const HIDDEN: f32 = 1.0;
 /// How far from the edge of a page that moves itself a thing comes that was out of sight: what is there fades.
 const EDGE: f32 = 24.0;
+/// How much of a thing that is out of sight is said to be there, beside the edge of its page: enough for the reader to go to
+/// it, and too little to be over what a finger looks for in the head of the window.
+const SLIVER: f32 = 8.0;
 /// Where a page stands whose beginning is not known.
 const MIDDLE: f32 = 1e6;
 
@@ -26,13 +29,30 @@ pub struct Heard {
     pages: HashMap<NodeId, Page>,
     /// What each thing is in.
     holds: HashMap<NodeId, NodeId>,
-    /// Where each thing is, and what shows of it.
-    places: Vec<(NodeId, Rect, Rect)>,
+    places: Vec<Place>,
+}
+
+/// Where a thing is.
+struct Place {
+    id: NodeId,
+    all: Rect,
+    shows: Rect,
+    /// What Android is told.
+    told: Rect,
+}
+
+impl Place {
+    /// How far it is from where it is said to be.
+    fn is_off(&self) -> f32 {
+        (self.told.min - self.all.max).max(self.all.min - self.told.max).max_elem().max(0.0)
+    }
 }
 
 /// One that scrolls.
 struct Page {
     seen: Rect,
+    /// Whether it goes across and down.
+    goes: [bool; 2],
     /// How many times it is asked to, across and down, to go a page further, and the last thing in it, which is what is
     /// asked: egui hears of it for what is in a page, and too late for the page. None for one that moves itself.
     turns: Option<([usize; 2], NodeId)>,
@@ -53,7 +73,23 @@ fn page(id: NodeId, node: &mut Node, known: &Known, last: &HashMap<NodeId, NodeI
     scrolls(node, page.interact_rect, all);
     let far = page.interact_rect.size() * LEFT / TURN;
     let times = [far.x, far.y].map(|times| (times.round() as usize).max(1));
-    Some(Page { seen: page.interact_rect, turns: Some((times, *last)) })
+    let goes = [all[0].x + all[1].x > 0.0, all[0].y + all[1].y > 0.0];
+    Some(Page { seen: page.interact_rect, goes, turns: Some((times, *last)) })
+}
+
+/// What a page that shows here says of where a thing in it is. Android looks for what is under a finger in all that it is
+/// told of, also in what is hidden behind the head.
+fn within(place: Rect, seen: Rect) -> Rect {
+    let along = |place: Rangef, seen: Rangef| {
+        if place.max <= seen.min {
+            Rangef::new(seen.min - SLIVER, seen.min)
+        } else if place.min >= seen.max {
+            Rangef::new(seen.max, seen.max + SLIVER)
+        } else {
+            place.intersection(seen)
+        }
+    };
+    Rect::from_x_y_ranges(along(place.x_range(), seen.x_range()), along(place.y_range(), seen.y_range()))
 }
 
 fn bounds(node: &Node) -> Option<Rect> {
@@ -176,52 +212,68 @@ impl Heard {
                 }
                 Role::ScrollView => {
                     if let Some(seen) = bounds(node) {
-                        heard.pages.insert(*id, Page { seen, turns: None });
+                        heard.pages.insert(*id, Page { seen, goes: [false, true], turns: None });
                     }
                 }
                 _ => {}
             }
             if let Some(place) = bounds(node) {
                 let shows = known.get(id).map_or(place, |one| place.intersect(one.interact_rect));
-                heard.places.push((*id, place, shows));
+                heard.places.push(Place { id: *id, all: place, shows, told: place });
+            }
+        }
+        let Self { places, holds, pages, .. } = &mut heard;
+        let mut told = HashMap::new();
+        for place in &mut *places {
+            let over = std::iter::successors(holds.get(&place.id), |over| holds.get(over));
+            let over: Vec<_> = over.filter_map(|over| pages.get(over)).map(|page| page.seen).collect();
+            // The outer one is the last.
+            let seen = over.into_iter().rev().reduce(|outer, page| within(page, outer));
+            if let Some(seen) = seen {
+                place.told = within(place.all, seen);
+                told.insert(place.id, place.told);
+            }
+        }
+        for (id, node) in &mut update.nodes {
+            if let Some(told) = told.get(id) {
+                let [x0, y0, x1, y1] = [told.left(), told.top(), told.right(), told.bottom()].map(f64::from);
+                node.set_bounds(accesskit::Rect { x0, y0, x1, y1 });
             }
         }
         heard
     }
 
-    /// The thing that has this place, which may be off by as much on each side.
+    /// The thing that is said to have this place, which may be off by as much on each side. Of those that are out of sight it
+    /// is the nearest.
     pub fn at(&self, place: Rect, off: f32) -> Option<NodeId> {
         let far = |one: &Rect| (one.min - place.min).abs().max((one.max - place.max).abs()).max_elem();
-        let near = self.places.iter().map(|(id, one, _)| (*id, far(one))).filter(|(_, far)| *far <= off);
-        near.min_by(|(_, one), (_, other)| one.total_cmp(other)).map(|(id, _)| id)
+        let near = self.places.iter().map(|one| (one, far(&one.told))).filter(|(_, far)| *far <= off);
+        let near = near.map(|(one, far)| (one.id, one.is_off(), far));
+        near.min_by(|(_, one, by), (_, other, far)| one.total_cmp(other).then(by.total_cmp(far))).map(|(id, ..)| id)
     }
 
     /// What shows of this one, if it is still there.
     pub fn shows(&self, id: NodeId) -> Option<Rect> {
-        let (.., shows) = self.places.iter().find(|(one, ..)| *one == id)?;
-        Some(*shows).filter(|shows| shows.is_positive())
+        self.places.iter().find(|one| one.id == id).map(|one| one.shows).filter(Rect::is_positive)
     }
 
-    /// What brings this one in view, as a reader goes on to what is just out of sight. One that is taller than its page
-    /// is left as it is once something of it shows.
+    /// What brings this one in view, as a reader goes on to what is just out of sight. It is left as it is once something of
+    /// it shows: a finger may be on it, and is not to find another thing there.
     pub fn brings(&self, id: NodeId) -> Vec<ActionRequest> {
-        let Some((_, place, _)) = self.places.iter().find(|(one, ..)| *one == id) else { return Vec::new() };
+        let Some(place) = self.places.iter().find(|one| one.id == id).map(|one| one.all) else { return Vec::new() };
         let asks = |target_node, data| ActionRequest {
             action: Action::ScrollIntoView,
             target_tree: TreeId::ROOT,
             target_node,
             data,
         };
-        let is_out = |place: Rangef, seen: Rangef| {
-            let is_cut = place.min < seen.min - HIDDEN || place.max > seen.max + HIDDEN;
-            is_cut && (place.span() <= seen.span() || place.max <= seen.min || place.min >= seen.max)
-        };
+        let is_out = |place: Rangef, seen: Rangef| place.max <= seen.min + HIDDEN || place.min >= seen.max - HIDDEN;
         let (mut all, mut by_egui) = (Vec::new(), false);
         for over in std::iter::successors(self.holds.get(&id), |over| self.holds.get(over)) {
-            let Some(Page { seen, turns }) = self.pages.get(over) else { continue };
-            let is_past = is_out(place.y_range(), seen.y_range());
+            let Some(Page { seen, goes: [across, down], turns }) = self.pages.get(over) else { continue };
+            let is_past = *down && is_out(place.y_range(), seen.y_range());
             if turns.is_some() {
-                by_egui |= is_past || is_out(place.x_range(), seen.x_range());
+                by_egui |= is_past || *across && is_out(place.x_range(), seen.x_range());
             } else if is_past {
                 let up = if place.top() < seen.top() {
                     (seen.top() - place.top()).min(seen.bottom() - place.bottom()) + EDGE
@@ -376,8 +428,16 @@ mod tests {
         assert_eq!(heard.at(place.translate(vec2(0.0, 9.0)), 1.5), None, "nothing is there");
         let before = heard.shows(fifth).expect("it does not show");
         assert!(before.contains_rect(place.shrink(1.5)), "{before} is not {place}");
-        let (_, heard) = page.asks(&heard, Action::ScrollDown, list);
+        let (update, heard) = page.asks(&heard, Action::ScrollDown, list);
         assert_eq!(heard.shows(fifth), None, "it went out of sight");
+        // Nothing that is hidden is said to be over what stands above the page, and what was just there is still told apart.
+        let told = |id: NodeId| bounds(&update.nodes.iter().find(|(one, _)| *one == id).unwrap().1).unwrap();
+        let top = told(list).top();
+        let hidden: Vec<_> = heard.places.iter().filter(|one| one.all.max.y <= top && one.is_off() > 0.0).collect();
+        assert!(hidden.len() > 5 && hidden.iter().all(|one| told(one.id).top() >= top - SLIVER), "{}", hidden.len());
+        let last = hidden.iter().max_by(|one, other| one.all.bottom().total_cmp(&other.all.bottom())).unwrap();
+        let same = hidden.iter().filter(|one| one.told == last.told).count();
+        assert_eq!((heard.at(last.told, 1.5), same > 1), (Some(last.id), true));
         let (_, heard) = page.asks(&heard, Action::ScrollUp, list);
         assert_eq!(heard.shows(fifth), Some(before));
 

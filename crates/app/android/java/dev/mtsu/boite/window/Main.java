@@ -203,6 +203,20 @@ public final class Main extends NativeActivity {
         @Override
         public void invalidate() {
             super.invalidate();
+            Rect place = at();
+            // A frame may end between both, and with it another thing be where that one was.
+            for (int turn = 0; turn < 3; turn++) {
+                rests(place.left, place.top, place.right, place.bottom);
+                Rect now = at();
+                if (now.equals(place)) {
+                    return;
+                }
+                place = now;
+            }
+        }
+
+        /** Where the reader is, in this view. Empty when it is at nothing. */
+        private Rect at() {
             AccessibilityNodeProvider all = getAccessibilityNodeProvider();
             // Who does not explore by touch is no such reader, as for the ring of Android.
             boolean by = getContext().getSystemService(AccessibilityManager.class).isTouchExplorationEnabled();
@@ -214,7 +228,7 @@ public final class Main extends NativeActivity {
                 getLocationOnScreen(own);
                 place.offset(-own[0], -own[1]);
             }
-            rests(place.left, place.top, place.right, place.bottom);
+            return place;
         }
     }
 
