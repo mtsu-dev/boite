@@ -644,7 +644,7 @@ mod tests {
                     {
                         let top = [40.0, 300.0, 700.0][at] + up;
                         let place = Rect::from_min_size(pos2(20.0, top), vec2(90.0, tall));
-                        crate::sheet::part(ui, Id::unique(name), view).put(place, egui::Button::new(name));
+                        crate::sheet::part(ui, Id::unique(name), view).put(place, Button::new(name));
                     }
                 });
             });

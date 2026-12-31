@@ -128,7 +128,7 @@ mod tests {
     fn is_open_after(line: &str, behavior: PopupCloseBehavior) -> bool {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let mut frame = |pressed: Option<&str>| {
+        let frame = |pressed: Option<&str>| {
             let ids = ctx.data(|data| data.get_temp::<Vec<(String, Id)>>(Id::NULL)).unwrap_or_default();
             let asked = pressed.map(|name| ActionRequest {
                 action: Action::Click,
