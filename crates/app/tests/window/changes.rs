@@ -4,7 +4,7 @@ use super::{
     Core, Window,
     speed::{frame, left_alone, told},
 };
-use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, accesskit::Role, vec2};
+use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Sense, TouchPhase, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable;
 use std::{fmt::Write, fs, process::Command, time::Duration};
 
@@ -85,6 +85,24 @@ fn a_person_reads_every_change_in_one_document() {
     window.goes("stations.txt");
     window.gone("+ bike fifty");
     window.see("+ a station");
+    window.wait();
+    let head = |window: &Window| window.harness.get_by_role_and_label(Role::Button, "stations.txt").rect();
+    window.harness.event(Event::PointerMoved(head(&window).center() + vec2(0.0, 200.0)));
+    let (unit, phase, modifiers) = (MouseWheelUnit::Point, TouchPhase::Move, Modifiers::NONE);
+    let source = MouseWheelSource::Unknown;
+    window.harness.event(Event::MouseWheel { unit, delta: vec2(0.0, -290.0), phase, modifiers, source });
+    window.wait();
+    let (head, mut behind, mut below) = (head(&window).shrink(1.0), 0, 0);
+    window.harness.ctx.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        let all = widgets.layer_ids().flat_map(|layer| widgets.get_layer(layer));
+        for line in all.filter(|one| one.sense == Sense::hover() && one.rect.height() < 30.0) {
+            let place = line.interact_rect;
+            behind += usize::from(place.is_positive() && place.intersects(head));
+            below += usize::from(place.is_positive() && place.top() >= head.bottom());
+        }
+    });
+    assert!(behind == 0 && below > 5, "{behind} lines are behind the head of their file, {below} under it");
     window.click("stations.txt");
     window.until("its lines folded", |window| window.query_all_by_label("+ a station").next().is_none());
     // It is written for the person to send, and the way to read is kept.
