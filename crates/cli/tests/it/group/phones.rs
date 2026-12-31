@@ -45,6 +45,18 @@ async fn a_device_was_last_here_when_it_left_and_never_comes_back_once_removed()
     Client::open(&core.url, &Phone::new().offer(&grant)).await.unwrap();
 }
 
+/// It goes to every machine at once, and one of them can hear of it from the others after it came.
+#[tokio::test]
+async fn a_device_faster_than_its_group_waits_at_the_door() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut core, mut other) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (_, elsewhere) = join(&mut core, &mut other).await;
+    let phone = Phone::new();
+    let hello = phone.proof(&elsewhere, Time::now());
+    let (there, _here) = tokio::join!(Client::open(&other.url, &hello), add(&phone, &core));
+    there.expect("the group tells of it in time");
+}
+
 #[tokio::test]
 async fn news_reach_a_phone_through_the_machine_it_listens_to() {
     let folders = [Folder::new(), Folder::new()];

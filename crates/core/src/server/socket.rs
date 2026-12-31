@@ -38,7 +38,7 @@ use serde_json::{Value, json, value::RawValue};
 use std::{future, net::IpAddr, ops::RangeInclusive, time::Duration};
 use tokio::{
     sync::watch,
-    time::{Instant, timeout},
+    time::{Instant, sleep_until, timeout},
 };
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
@@ -113,9 +113,24 @@ async fn converse(
     mut door: watch::Receiver<()>,
 ) {
     let (near, began) = (knock.is_none(), Instant::now());
+    let mut news = group::changes(server.app);
     let greeting = timeout(HELLO, from.next()).await.ok().flatten();
+    let mut greeted = greeting.as_ref().map(|it| greet(server, it));
+    // A device goes to every machine of its group as soon as one lets it in, and can be faster than the news of it.
+    // Turned away, it would try again a minute later. It holds the door no longer than one that says nothing.
+    while let Some(Err((_, Some((_, Error::Unheard))))) = &greeted {
+        let told = tokio::select! {
+            told = news.changed() => told.is_ok(),
+            () = sleep_until(began + HELLO) => false,
+            _ = door.changed() => false,
+        };
+        if !told {
+            break;
+        }
+        greeted = greeting.as_ref().map(|it| greet(server, it));
+    }
     let (id, Known { caller, key, token, device }, program, accepts) =
-        match greeting.as_ref().map(|it| greet(server, it)) {
+        match greeted {
             Some(Ok(greeted)) => greeted,
             refused => {
                 if let Some(knock) = &knock {

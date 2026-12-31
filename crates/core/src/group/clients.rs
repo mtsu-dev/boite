@@ -133,17 +133,16 @@ pub fn sign_in(app: &'static App, id: &str, at: Time, nonce: &str, sig: &str, cl
         return Err(Error::Invalid("device.id must be the SHA-256 of the key of the device".into()));
     }
     let own = &app.keys.id;
-    let soon = "This machine has not heard of this device yet. Its group tells it within seconds.";
     let Some(roster) = app.read(|view| roster(view))? else {
         if is_entering(app) {
-            return Err(Error::Unavailable(soon.into()));
+            return Err(Error::Unheard);
         }
         // It keeps its key: another group that has this machine may know it.
         let sig = app.keys.sign(&format!("boite-group-ungrouped\n{own}\n{nonce}"));
         return Err(Error::Ungrouped(json!({ "reason": "ungrouped", "publicKey": app.keys.public, "sig": sig })));
     };
     let Some(device) = roster.device_keys.get(id) else {
-        return Err(Error::Unavailable(soon.into()));
+        return Err(Error::Unheard);
     };
     if Time::now().0.abs_diff(at.0) > SKEW.as_millis() as u64 {
         refuse!("The clocks of this device and of this machine are more than two minutes apart. Set the wrong one.");
