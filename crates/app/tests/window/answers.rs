@@ -376,7 +376,11 @@ fn a_question_with_steps_lists_them_and_is_answered_as_any_other() {
     window.until("the answer", |_| core.still_asks(thread).is_empty());
     window.gone("Skip question");
     // What the agent is told quotes the question: a person reads one line of it, and what they answered.
-    window.until("the answer as they gave it", |window| window.query_by_label("Another error").is_some());
+    // The echo says it again on the left, which may be there as soon.
+    let is_theirs = |window: &Harness<App>| {
+        window.query_all_by_label("Another error").any(|said| said.rect().left() > first.left())
+    };
+    window.until("the answer as they gave it", is_theirs);
     assert!(!window.says("> The first half"));
     // Where it was asked, a line opens on the question and its steps.
     window.press("Asked you: The first half");
