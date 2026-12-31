@@ -205,6 +205,8 @@ impl App {
                 if self.shown == Shown::Thread(thread) {
                     self.shown = Shown::Nothing;
                 }
+                #[cfg(target_os = "android")]
+                crate::browser::handed(|handed| handed.loses((self.hub.seat, Shown::Thread(thread))));
             }
 
             News::Opened(open) => drop(self.opened(ctx, open)),
@@ -216,7 +218,7 @@ impl App {
                 if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
             News::Held(_, held) => {
                 self.composer.held(&self.link, held);
-                self.shown = self.composer.drafts.named(self.shown);
+                self.names_shown();
             }
             News::Older(thread, asked, older) => self.prepend(thread, asked, older),
             News::Turn(turn) => {
@@ -241,12 +243,12 @@ impl App {
             News::Box(heard) => {
                 let problem = self.composer.hear(ctx, (&self.link, self.store.connected), *heard);
                 problem.into_iter().for_each(|why| self.store.problems.say(why));
-                self.shown = self.composer.drafts.named(self.shown);
+                self.names_shown();
                 self.hand_on();
             }
             News::Unsent(records, last) => {
                 records.into_iter().for_each(|record| self.composer.drafts.hear(record));
-                self.shown = self.composer.drafts.named(self.shown);
+                self.names_shown();
                 self.composer.drafts.carried.has_boxes |= last.is_none();
                 last.into_iter().for_each(|last| self.unsent(Some(last)));
             }
@@ -310,7 +312,7 @@ impl App {
             News::Fetched(thread, which, want, Ok(step)) => drop(self.had(ctx, thread, which, want, step)),
             News::Fetched(_, which, Want::Film, Err(why)) => film::came(ctx, which, Err(why)),
             News::Fetched(thread, which, want, Err(why)) => {
-                if let Some(viewer) = self.looked.as_mut().filter(|_| want == Want::Save) {
+                if let Some(viewer) = self.looked.as_mut().filter(|_| matches!(want, Want::Save | Want::Send)) {
                     viewer.tell(ctx, self.words, Err(why.clone()));
                 }
                 self.store.said(thread, Said::File(which, Some(Held::Failed(want, why))));
@@ -350,6 +352,8 @@ impl App {
                 self.composer.follow(from, to);
             }
             self.composer.drafts.goes_on(from, to);
+            #[cfg(target_os = "android")]
+            self.brings(from, (self.hub.seat, to));
             if is_shown {
                 self.visit(to);
                 ctx.request_repaint();
@@ -396,12 +400,22 @@ impl App {
         }
     }
 
+    /// Another device may have had the draft in view begin elsewhere, or the one that something was shared to.
+    fn names_shown(&mut self) {
+        let drafts = &self.composer.drafts;
+        #[cfg(target_os = "android")]
+        crate::browser::handed(|handed| handed.renames(self.hub.seat, |shown| drafts.named(shown)));
+        self.shown = drafts.named(self.shown);
+    }
+
     fn begun(&mut self, project: Project) {
         let shown = Shown::Draft(project.id);
         self.store.apply(Change::Project(project));
         // What was written for no project goes with the person.
         if self.shown.draft().is_some_and(|project| project.is_none() || project == self.store.apart()) {
             self.composer.drafts.carry(self.shown, shown);
+            #[cfg(target_os = "android")]
+            self.brings(self.shown, (self.hub.seat, shown));
         }
         self.hub.begins = self.is_beside();
         self.visit(shown);
@@ -477,6 +491,7 @@ impl App {
         match export.to {
             To::Clipboard => ctx.copy_text(text),
             To::File => export::save(&self.link, &thread.title, text),
+            To::Others => export::send(&self.link, &thread.title, text),
         }
         Some(())
     }
@@ -505,6 +520,8 @@ impl App {
             if let Some((from, _)) = &prompt {
                 self.composer.follow(*from, shown);
                 self.composer.drafts.aside.carry(*from, shown);
+                #[cfg(target_os = "android")]
+                self.brings(*from, (self.hub.seat, shown));
             }
             if is_there {
                 self.visit(shown);

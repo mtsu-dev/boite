@@ -1,23 +1,29 @@
 //! What the window asks of `android/java`, and what that one tells it: Android gives some things to nothing but Java.
 
 use super::{
+    handed,
+    handed::{MOST, weight},
     keys, page, push,
     sealed::{self, Shows},
 };
-use crate::{dialogs, files::Given, notices::system, words::Words};
+use crate::{dialogs, files::Given, notices::system, shown, texts::Text, words::Words};
 use jni::{
     Env, EnvUnowned, JValue, JavaVM,
     errors::{LogErrorAndDefault, Result},
     jni_sig, jni_str,
-    objects::{JByteArray, JClass, JObject, JObjectArray, JString},
+    objects::{JByteArray, JClass, JObject, JString},
     refs::Global,
     strings::JNIStr,
     sys::jint,
 };
 use std::{
+    cell::RefCell,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
 };
 use winit::platform::android::activity::AndroidApp;
 
@@ -83,6 +89,11 @@ pub fn lights(wanted: bool) {
     ask(|env, activity| env.call_method(activity, jni_str!("lights"), jni_sig!("(I)V"), &given).map(drop));
 }
 
+/// Has the phone move under the finger as it does for all that a long press opens, unless the person turned that off.
+pub fn taps() {
+    ask(|env, activity| env.call_method(activity, jni_str!("taps"), jni_sig!("()V"), &[]).map(drop));
+}
+
 /// Has the system open an address.
 pub fn follow(address: &str) {
     ask(|env, activity| {
@@ -141,11 +152,40 @@ pub fn told(file: &Path) -> String {
     name.map_or_else(|| file.into(), |name| Path::new(DOWNLOADS).join(name)).display().to_string()
 }
 
-/// Opens it, or shows the downloads.
-pub fn views(file: &Path, shows: bool) {
+/// What the system does with a file among the downloads.
+#[derive(Clone, Copy)]
+pub enum Views {
+    File,
+    Downloads,
+    /// Has the person choose the app that gets it.
+    Send,
+}
+
+pub fn views(file: &Path, how: Views) {
     let Some(number) = number(file) else { return };
-    let given = [JValue::Long(number), JValue::Int(shows.into())];
+    let given = [JValue::Long(number), JValue::Int(how as jint)];
     ask(|env, activity| env.call_method(activity, jni_str!("views"), jni_sig!("(JI)V"), &given).map(drop));
+}
+
+pub fn sends(file: &Path) {
+    views(file, Views::Send);
+}
+
+/// The same with a text.
+pub fn says(text: &str) {
+    if text.len() > LONG {
+        let text = text.to_owned();
+        std::thread::spawn(move || match shown::put("text.txt", text.as_bytes()) {
+            Ok(file) => sends(&file),
+            Err(problem) => page::say(&format!("a text was not given to another program: {problem}")),
+        });
+        return;
+    }
+    ask(|env, activity| {
+        let text = JString::from_str(env, text)?;
+        let given = [JValue::Object(&text)];
+        env.call_method(activity, jni_str!("says"), jni_sig!("(Ljava/lang/String;)V"), &given).map(drop)
+    });
 }
 
 /// Puts a file of this app among the downloads of the phone, where the person finds it, and says where it is there: with
@@ -244,6 +284,36 @@ fn written(notice: &Shows) -> String {
 
 fn text(env: &mut Env, given: &JString) -> Result<Option<String>> {
     if given.is_null() { Ok(None) } else { given.try_to_string(env).map(Some) }
+}
+
+/// More of a file than an agent is ever sent.
+const LARGEST: usize = 64 << 20;
+/// The letters that go to another program as they are: the system has no room for many more, and a file has.
+const LONG: usize = 100_000;
+
+thread_local! {
+    /// What came of the file that this thread reads, and the ones it read that a person chose.
+    static PART: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static FILES: RefCell<Vec<Given>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The bytes of all threads that read, which are not among what waits yet.
+static READING: AtomicUsize = AtomicUsize::new(0);
+
+/// One more file that was read. Says whether another one is still wanted.
+fn read(share: jint, file: Given) -> bool {
+    if share == 0 {
+        FILES.with_borrow_mut(|files| files.push(file));
+        return true;
+    }
+    let bytes = weight(&file);
+    let wanted = handed(|handed| {
+        // It counts once.
+        READING.fetch_sub(bytes, Relaxed);
+        handed.gives(share, file)
+    });
+    page::wakes();
+    wanted
 }
 
 /// The natives of `Main.java` and `Push.java`, by the names that Java looks for.
@@ -420,26 +490,86 @@ mod natives {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_dev_mtsu_boite_window_Main_files<'a>(
+    extern "system" fn Java_dev_mtsu_boite_window_Main_part<'a>(
         mut env: EnvUnowned<'a>,
         _: JClass<'a>,
-        names: JObjectArray<'a, JString<'a>>,
-        all: JObjectArray<'a, JByteArray<'a>>,
-    ) {
-        let hears = env.with_env(|env| -> Result<Vec<Given>> {
-            let mut given = Vec::new();
-            for at in 0..names.len(env)? {
-                let name = names.get_element(env, at)?;
-                let name = name.try_to_string(env)?;
-                let bytes = all.get_element(env, at)?;
-                given.push(if bytes.is_null() {
-                    Given::Lost(name)
-                } else {
-                    Given::Bytes(name, env.convert_byte_array(&bytes)?)
-                });
-            }
-            Ok(given)
+        share: jint,
+        part: JByteArray<'a>,
+        had: jint,
+    ) -> jint {
+        let takes = env.with_env(|env| -> Result<jint> {
+            // Whoever gives it can give one byte at a time: no more is copied than there is.
+            let mut came = vec![0; had.max(0) as usize];
+            part.get_region(env, 0, &mut came)?;
+            let came: Vec<u8> = came.into_iter().map(i8::cast_unsigned).collect();
+            Ok(PART.with_borrow_mut(|part| {
+                // One that goes from there to what waits counts in one of them.
+                let (all, wanted) =
+                    handed(|handed| (handed.weight() + READING.load(Relaxed), share == 0 || handed.wants(share)));
+                let has_room = wanted && part.len() + came.len() <= LARGEST && all + came.len() <= MOST;
+                if has_room {
+                    READING.fetch_add(came.len(), Relaxed);
+                    part.extend_from_slice(&came);
+                }
+                has_room.into()
+            }))
         });
-        dialogs::came(hears.resolve::<LogErrorAndDefault>());
+        takes.resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_file<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        share: jint,
+        name: JString<'a>,
+        whole: jint,
+    ) -> jint {
+        let wanted = env.with_env(|env| -> Result<jint> {
+            // Another app can say anything, and it is laid out in one line.
+            let (name, bytes) = (shown::cut(&name.try_to_string(env)?, 128), PART.take());
+            if whole == 1 {
+                return Ok(read(share, Given::Bytes(name, bytes)).into());
+            }
+            READING.fetch_sub(bytes.len(), Relaxed);
+            Ok(read(share, Given::Lost(name)).into())
+        });
+        wanted.resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_files(_: EnvUnowned, _: JClass) {
+        let files = FILES.take();
+        READING.fetch_sub(files.iter().map(weight).sum(), Relaxed);
+        dialogs::came(files);
+    }
+
+    /// Hears that another app gave something.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_begins<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        text: JString<'a>,
+        files: jint,
+        rest: jint,
+        cut: jint,
+    ) -> jint {
+        let begins = env.with_env(|env| -> Result<jint> {
+            let text = text.try_to_string(env)?;
+            let files = (files.max(0) as usize, rest.max(0) as usize);
+            let share = handed(|handed| {
+                let is_alone = !handed.waits();
+                let share = handed.begins(text, files, cut == 1);
+                if is_alone { -share } else { share }
+            });
+            page::wakes();
+            Ok(share)
+        });
+        begins.resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_waits(_: EnvUnowned, _: JClass) -> jint {
+        handed(|handed| handed.waits()).into()
     }
 }

@@ -1799,6 +1799,24 @@ away from a phone whose window is closed. What a delegated
 agent asks leads to the conversation it works for. Texts are in the language chosen in
 Boite, and the names of the two kinds in that of the phone.
 
+Another application shares a text, a picture or files with this one (`Main.takes`,
+`handed.rs`). The list of conversations comes, with a card that says to open the one it is
+for or to begin a new one, and what was shared goes in the box of that one. Where the list
+is beside a conversation, the card also has a button that adds it to that one. The card is
+there before the files are read, which one that is far takes its time for: they go in the
+box once all of them are. Up to 50 files are read, of 64 MB each, and 128 MB of them wait
+at most. Nothing is sent until the person sends it, and to close the card drops it. What
+waits comes back when Android ended the application meanwhile. Only an address that a
+provider serves is read, never a path of the disk, with the rights that this application
+has: it can be one that the person opened here before.
+
+The other way, `Share` is beside `Copy` and `Download` for a file, a picture, a
+conversation and words that are lit (`outside::SENDS`). A file goes in the downloads
+first, and the other application gets its address there. A page has no such button.
+
+A finger that is held gives a short tap back when a menu opens, a word lights or the
+field offers to paste (`over::taps`). The settings of the phone turn it off.
+
 What the phone keeps, its keys among it, is in the folder of the application, which no
 other one reads (`page.rs`), and goes to no backup and to no other phone
 (`android/res/xml/stays.xml`). The list, the conversations and what was written and not

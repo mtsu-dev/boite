@@ -1,5 +1,7 @@
 //! The buttons of the box.
 
+#[cfg(target_os = "android")]
+use crate::browser::Whole;
 use crate::{
     app::{Order, View},
     chip, dialogs,
@@ -24,6 +26,17 @@ const WORKTREE_ABOUT: Text =
     Text("Start in a git worktree on its own branch", "Démarrer dans un worktree git sur sa propre branche");
 const WORKTREE_ON: Text =
     Text("Starts in a git worktree on its own branch", "Démarre dans un worktree git sur sa propre branche");
+
+#[cfg(target_os = "android")]
+const NOT_READ: Text = Text("Could not be read: {}", "Lecture impossible : {}");
+#[cfg(target_os = "android")]
+const ONE_LEFT_OUT: Text =
+    Text("1 file was left out: 50 go with one message.", "1 fichier n'a pas été pris : un message en contient 50.");
+#[cfg(target_os = "android")]
+const LEFT_OUT: Text = Text(
+    "{} files were left out: 50 go with one message.",
+    "{} fichiers n'ont pas été pris : un message en contient 50.",
+);
 
 /// How wide the button at the end of the box is while it is a disc.
 pub(super) fn disc(ctx: &Context) -> f32 {
@@ -70,6 +83,31 @@ pub(super) fn more(
     });
     button.on_hover_text(words.say(ADD_TO_MESSAGE));
     sign
+}
+
+/// What another app gave for the box of this conversation.
+#[cfg(target_os = "android")]
+pub(super) fn handed(ui: &Ui, view: &View, orders: &mut Vec<Order>) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let Some(Whole { text, files, lost, rest }) =
+        crate::browser::handed(|handed| handed.take((view.seat, view.shown), pass))
+    else {
+        return;
+    };
+    let words = view.set.words;
+    let left_out = match rest {
+        0 => None,
+        1 => Some(words.say(ONE_LEFT_OUT).to_string()),
+        _ => Some(words.fill(LEFT_OUT, rest)),
+    };
+    let all = [
+        (!text.is_empty()).then_some(Order::Write(text)),
+        (!files.is_empty()).then_some(Order::Attach(files)),
+        (!lost.is_empty()).then(|| Order::Told(words.fill(NOT_READ, lost.join(", ")))),
+        left_out.map(Order::Told),
+    ];
+    // What the person asked for in this frame can lead to another box.
+    orders.splice(..0, all.into_iter().flatten());
 }
 
 /// What is dropped on the window or pasted, when it is not text.

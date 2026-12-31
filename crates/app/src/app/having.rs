@@ -210,6 +210,7 @@ impl App {
         match want {
             Want::Open => outside::open(&self.link, self.words, path),
             Want::Show => outside::show(&self.link, self.words, path),
+            Want::Send => outside::sends(&path),
             Want::Save | Want::Keep | Want::Film => {}
             Want::Play | Want::From(_) => self.link.aside(move || {
                 let sound = crate::shown::read(&path).map(Step::Sound).map_err(|error| error.to_string());

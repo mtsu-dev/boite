@@ -55,6 +55,9 @@ mod forked;
 mod form;
 pub mod glance;
 mod habits;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/handed.rs"]
+mod handed;
 mod home;
 mod imports;
 mod incidents;

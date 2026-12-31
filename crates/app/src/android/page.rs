@@ -44,7 +44,7 @@ static DOWNLOADS: OnceLock<PathBuf> = OnceLock::new();
 
 /// Says something in the log of the system.
 #[expect(unsafe_code, reason = "the log of the system is written through a pointer")]
-fn say(what: &str) {
+pub fn say(what: &str) {
     #[link(name = "log")]
     unsafe extern "C" {
         fn __android_log_write(level: c_int, tag: *const c_char, text: *const c_char) -> c_int;

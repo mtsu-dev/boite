@@ -55,6 +55,15 @@ const PULL: f32 = 56.0;
 /// How long it says that something is done.
 const TOLD: f64 = 1.8;
 
+/// Where a person has a picture go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum To {
+    Clipboard,
+    Downloads,
+    /// To another program, which they choose.
+    Others,
+}
+
 /// What is looked at.
 #[derive(Clone, Debug)]
 pub enum Seen {
@@ -86,24 +95,24 @@ impl Seen {
         }
     }
 
-    /// Gives it to the clipboard or to the downloads.
+    /// Gives it there.
     pub fn take(
         self,
         (ctx, words): (&Context, &'static Words),
         link: &Link,
         store: &Store,
-        (name, saves): (String, bool),
+        (name, to): (String, To),
     ) -> Option<()> {
         match self {
-            Self::Picture(picture) => picture.take(link, store.open.as_ref()?, name, saves),
+            Self::Picture(picture) => picture.take(link, store.open.as_ref()?, name, to),
             Self::Stored(kept) => link.try_ask::<AssetGet>(Asset { asset_id: kept.asset }, move |answer| {
                 let problem = answer.as_ref().err().map(|problem| problem.message.clone());
                 let came = answer.ok().and_then(|file| bytes(&file.data));
-                News::Taken(taken(came, problem, &name, saves))
+                News::Taken(taken(came, problem, &name, to))
             }),
             Self::Chart(source) => {
                 let set = Setter { ctx, theme: &Theme::of(ctx), words };
-                printed::take(&set, link, &source, name, saves)?;
+                printed::take(&set, link, &source, name, to)?;
             }
             // It is had as any file is.
             Self::Film(_) => return None,
@@ -314,14 +323,14 @@ impl Viewer {
             input.events.len() < before
         });
         if copies && COPIES {
-            self.take(false, orders);
+            self.take(To::Clipboard, orders);
         }
     }
 
     /// Hears the key that saves, which the window has another use for elsewhere.
     pub fn saves(&mut self, ui: &Ui, orders: &mut Vec<Order>) {
         if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S)) {
-            self.take(true, orders);
+            self.take(To::Downloads, orders);
         }
     }
 
@@ -341,13 +350,17 @@ impl Viewer {
         (self.view, self.settles) = (self.view.around(self.view.scale + by, Vec2::ZERO), true);
     }
 
-    fn take(&mut self, saves: bool, orders: &mut Vec<Order>) {
+    fn take(&mut self, to: To, orders: &mut Vec<Order>) {
         let (seen, name) = &self.items[self.at];
         if let Seen::Film(film) = seen {
-            orders.extend(saves.then_some(Order::File(film.of, Want::Save)));
-            return;
+            let want = match to {
+                To::Clipboard => return,
+                To::Downloads => Want::Save,
+                To::Others => Want::Send,
+            };
+            return orders.push(Order::File(film.of, want));
         }
-        orders.push(Order::Take(seen.clone(), name.clone(), saves));
+        orders.push(Order::Take(seen.clone(), name.clone(), to));
         self.told = None;
     }
 

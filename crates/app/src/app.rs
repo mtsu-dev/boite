@@ -128,6 +128,11 @@ impl Shown {
         if let Self::Thread(thread) = self { Some(thread) } else { None }
     }
 
+    /// Whether a person writes in a box there.
+    pub const fn has_box(self) -> bool {
+        matches!(self, Self::Nothing | Self::Draft(_) | Self::Unsent(_) | Self::Thread(_))
+    }
+
     /// The project of a conversation that is not sent yet, which can have none.
     pub const fn draft(self) -> Option<Option<ProjectId>> {
         match self {
@@ -433,6 +438,8 @@ impl App {
             return;
         }
         self.composer.drafts.forget(left);
+        #[cfg(target_os = "android")]
+        crate::browser::handed(|handed| handed.loses((self.hub.seat, left)));
         let root = |shown: Shown| shown.thread().map(|thread| self.store.root(thread));
         if let Some(thread_id) = root(left).filter(|root_id| root(self.shown) != Some(*root_id)) {
             self.tell::<Remove>(ThreadParams { thread_id });
