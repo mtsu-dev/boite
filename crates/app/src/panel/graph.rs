@@ -10,6 +10,7 @@ mod speed;
 pub use card::{Goes, HELD, PER_ITEM, ink, runs_on};
 pub use plan::Plan;
 
+use super::takes;
 use crate::{
     app::{Order, View},
     sheet::{Setter, Sheet, icon_button, meta, whole},
@@ -126,7 +127,7 @@ impl Graph {
             None => area,
         };
         area.show_viewport(ui, |ui, seen| {
-            ui.set_height(self.over + self.laid.tall);
+            takes(ui, self.over + self.laid.tall);
             let from = ui.min_rect().min;
             if seen.top() < self.over {
                 over.draw(ui, ui.scope_id().with("over"), from, orders);

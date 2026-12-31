@@ -318,9 +318,7 @@ fn older(ui: &mut Ui, view: &View, open: bool) -> bool {
 
 fn note(ui: &mut Ui, view: &View, said: &str) {
     let ink = view.set.theme.subtle;
-    let name = said;
     let said = view.set.text(said, Theme::text(Face::Text, TEXT_META, ink), ui.available_width() - 38.0);
-    let place = ui.allocate_response(vec2(ui.available_width(), said.size().y + 12.0), Sense::hover());
-    crate::menu::says(&place, name);
-    ui.painter().galley(place.rect.min + vec2(30.0, 4.0), said, Color32::PLACEHOLDER);
+    let place = ui.allocate_response(vec2(ui.available_width(), said.size().y + 12.0), Sense::hover()).rect;
+    ui.painter().galley(place.min + vec2(30.0, 4.0), said, Color32::PLACEHOLDER);
 }

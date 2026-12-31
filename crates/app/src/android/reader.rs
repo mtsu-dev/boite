@@ -3,7 +3,7 @@
 
 use super::page;
 use crate::{
-    heard::Heard,
+    heard::{Heard, Painted},
     texts::CLOSE,
     theme::{RADIUS_SM, Theme},
 };
@@ -86,6 +86,7 @@ struct Reader {
     reads: bool,
     /// What the reader is at.
     at: Option<NodeId>,
+    painted: Vec<Painted>,
 }
 
 pub fn begin(ctx: &Context) {
@@ -114,8 +115,9 @@ impl Plugin for Reader {
         input.events.extend(events.into_iter().map(Event::AccessKitActionRequest));
     }
 
-    /// Rings what the reader is at, as Android does where it draws the window itself.
+    /// Reads what is painted, and rings what the reader is at, as Android does where it draws the window itself.
     fn on_end_pass(&mut self, ui: &mut Ui) {
+        self.painted = if self.reads { Painted::all(ui.ctx()) } else { Vec::new() };
         let shows = |at| held(&SEEN).as_ref()?.1.shows(at);
         let Some(shows) = self.at.and_then(shows) else { return };
         let painter = ui.ctx().layer_painter(LayerId::new(Order::Debug, Id::unique("reader")));
@@ -129,7 +131,7 @@ impl Plugin for Reader {
         let under = (ctx.content_rect(), page::words().say(CLOSE));
         let (layers, asks): (Vec<_>, _) = ctx.memory(|memory| (memory.layer_ids().collect(), memory.top_modal_layer()));
         let heard = ctx.viewport_for(ViewportId::ROOT, |viewport| {
-            Heard::of(&mut update, &viewport.prev_pass.widgets, (&layers, asks), under)
+            Heard::of(&mut update, &viewport.prev_pass.widgets, (&layers, asks), under, &self.painted)
         });
         // Where the reader is is asked of both at once.
         let mut seen = held(&SEEN);

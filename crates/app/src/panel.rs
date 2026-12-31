@@ -39,7 +39,7 @@ pub use file::{SAVE, Saving, Typed, bring, is_in_file, saves};
 pub use graph::{Goes, ink, phases};
 use layout::Tabs;
 pub use layout::{Layout, Wish};
-pub use page::dropped;
+pub use page::{dropped, takes};
 pub use strip::front;
 use switcher::Switcher;
 pub use unsent::Asides;

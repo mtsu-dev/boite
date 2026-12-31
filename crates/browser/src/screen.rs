@@ -2,6 +2,7 @@
 //! link is not sent what a desk is. Chrome draws only for them, and only when the page changed.
 
 use crate::{
+    program::SCALE,
     tab::{Page, Tab},
     wire::{Event, Session},
 };
@@ -41,6 +42,8 @@ const TALLEST: u32 = 4320;
 const MOVES: usize = 4;
 const MOVES_WITHIN: Duration = Duration::from_millis(300);
 const MOVING_QUALITY: u32 = 50;
+/// How often a page is drawn again for a picture at its full size, later each time.
+const REDRAWS: u32 = 4;
 /// A page in a panel is no wider: it scrolls as sharp as it rests.
 const NARROW: u32 = 960;
 
@@ -60,13 +63,18 @@ impl Picture {
     }
 
     /// Whether it shows a page of that size. Chrome goes back to the size of its window when it shows another tab, and
-    /// says the size that a page has as the picture leaves, which can have another shape than what is in it.
-    fn is_of(&self, size: Option<(u32, u32)>) -> bool {
+    /// says the size that a page has as the picture leaves, which can have another shape than what is in it. Or the page
+    /// is in it, shrunk into that window: such a picture is narrower than both `least`, what was asked, and the page
+    /// at `scale`.
+    fn is_of(&self, size: Option<(u32, u32)>, least: u32, scale: u32) -> bool {
         let (width, height) = (f64::from(self.width), f64::from(self.height));
         let is_whole = size_of(&self.jpeg).is_none_or(|(wide, high)| {
             let ratio = height / width;
-            // Each side of a smaller one is rounded.
+            let least = f64::from(least).min(width * f64::from(scale)).min(f64::from(TALLEST) / ratio);
+            // Each side of a smaller one is rounded, and one may follow from the other: a pixel of the height of a wide
+            // page is several of its width.
             (f64::from(high) - f64::from(wide) * ratio).abs() <= 1.0 + ratio
+                && f64::from(wide) + 1.0 + 1.0 / ratio >= least
         });
         is_whole && size.is_none_or(|size| size == (self.width, self.height))
     }
@@ -82,6 +90,12 @@ pub(crate) struct Look {
 pub struct Screen {
     look: Look,
     width: u32,
+    /// The width asked for before, when it was smaller, until a picture has the new one.
+    least: u32,
+    /// How many pixels a picture has for one of the page. More than it has costs a few redraws.
+    scale: u32,
+    /// How often the page was drawn again since a picture had its full size.
+    redraws: u32,
     quality: u32,
     last: Vec<u8>,
     on_their_way: Arc<AtomicU32>,
@@ -150,6 +164,9 @@ impl Tab {
         let mut screen = Screen {
             look,
             width,
+            least: width,
+            scale: *SCALE,
+            redraws: 0,
             quality,
             last: vec![],
             on_their_way: Arc::default(),
@@ -235,13 +252,24 @@ impl Screen {
             if self.on_their_way.fetch_add(1, Relaxed) > 0 || self.motion.is_on {
                 self.again = Some(at + RESTS);
             }
-            let was_off = std::mem::replace(&mut self.is_off, !picture.is_of(self.look.tab.page().size));
+            let size = self.look.tab.page().size;
+            let is_full = picture.is_of(size, self.width, self.scale);
+            if is_full {
+                (self.least, self.redraws) = (self.width, 0);
+            }
+            let is_shown = is_full || picture.is_of(size, moving_width(self.least), 1);
+            let was_off = std::mem::replace(&mut self.is_off, !is_shown);
             if self.is_off {
                 if !was_off {
                     self.look.tab.hold_size();
                 }
                 self.again.get_or_insert(at + TURNS);
-            } else if picture.jpeg != self.last {
+            } else if !is_full && self.again.is_none() && self.redraws < REDRAWS {
+                // One of a movement, or shrunk into a window that is not much smaller: it does until the next.
+                self.redraws += 1;
+                self.again = Some(at + TURNS * self.redraws);
+            }
+            if !self.is_off && picture.jpeg != self.last {
                 self.last.clone_from(&picture.jpeg);
                 return Some(picture);
             }
@@ -272,6 +300,7 @@ impl Screen {
 
     pub fn resize(&mut self, width: u32) {
         if self.width != width {
+            self.least = self.least.min(width);
             self.width = width;
             self.again();
         }
@@ -320,6 +349,26 @@ mod tests {
     use crate::wire::Wire;
     use tokio::{sync::mpsc::unbounded_channel, time::timeout};
 
+    /// Chrome shrinks the page into the window that it had, and says the size of the page.
+    #[test]
+    fn a_picture_smaller_than_what_was_asked_is_not_of_the_page() {
+        let is_at = |(wide, high): (u16, u16), (width, height), least, scale| {
+            let ([w, x], [h, y]) = (wide.to_be_bytes(), high.to_be_bytes());
+            let jpeg = vec![0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, h, y, w, x, 3, 0];
+            Picture::still(jpeg, width, height).is_of(Some((width, height)), least, scale)
+        };
+        let is_of = |drawn, page, least| is_at(drawn, page, least, 1);
+        assert!(!is_of((111, 200), (780, 1400), 390));
+        assert!(is_of((390, 700), (780, 1400), 390));
+        // No wider than the page, on any screen, and no taller than any picture.
+        assert!(is_of((780, 1400), (780, 1400), 1280) && is_of((1280, 2297), (780, 1400), 1280));
+        assert!(is_of((216, 4320), (400, 8000), 390));
+        // What Chrome draws of a page that is wide and low.
+        assert!(is_of((947, 148), (1920, 300), 950) && !is_of((900, 141), (1920, 300), 950));
+        // On a card a whole picture has twice the pixels of the page.
+        assert!(is_at((1560, 2400), (780, 1200), 1560, 2) && !is_at((927, 1426), (780, 1200), 1560, 2));
+    }
+
     /// Around a change of size, and once Chrome showed another tab.
     #[tokio::test]
     async fn a_picture_of_another_size_or_shape_is_not_shown_and_the_page_measures_again() {
@@ -340,6 +389,8 @@ mod tests {
         // That of the window of Chrome, said to be of the page and then of the window.
         drawn((492, 274), (984, 1458));
         drawn((492, 274), (1280, 713));
+        // Or the page shrunk into that window.
+        drawn((185, 274), (984, 1458));
         assert!(timeout(Duration::from_millis(100), screen.next()).await.is_err());
         let ordered: Vec<_> = std::iter::from_fn(|| ordered.try_recv().ok()).collect();
         let sized: Vec<_> = ordered.iter().filter(|order| order.contains("setDeviceMetricsOverride")).collect();
@@ -347,6 +398,54 @@ mod tests {
         drawn((492, 729), (984, 1458));
         let picture = timeout(Duration::from_secs(5), screen.next()).await.unwrap().unwrap();
         assert_eq!((picture.width, picture.height), (984, 1458));
+    }
+
+    /// It is shown, as those of a movement are, but a page at rest does not keep it.
+    #[tokio::test]
+    async fn a_picture_a_little_smaller_than_what_was_asked_is_drawn_again() {
+        let (orders, mut ordered) = unbounded_channel();
+        let (root, _events) = Wire::new(orders).session("");
+        let tab = Tab::attach(&root, "view", "tab", Some("frame".into()), None, unbounded_channel().0);
+        let mut screen = tab.watch(600, 70).await.unwrap();
+        let drawn = |(wide, high): (u16, u16)| {
+            let ([w, x], [h, y]) = (wide.to_be_bytes(), high.to_be_bytes());
+            let data = STANDARD.encode([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, h, y, w, x, 3, 0]);
+            let metadata = json!({ "deviceWidth": 1920, "deviceHeight": 1080 });
+            let params = json!({ "data": data, "metadata": metadata, "sessionId": 1 });
+            root.hear(&json!({ "method": "Page.screencastFrame", "sessionId": "view", "params": params }).to_string());
+        };
+        let next = async |screen: &mut Screen| {
+            let picture = timeout(Duration::from_secs(5), screen.next()).await.unwrap().unwrap();
+            // As if it was taken at once: it is alone on its way.
+            screen.on_their_way.store(0, Relaxed);
+            size_of(&picture.jpeg).unwrap().0
+        };
+        drawn((600, 338));
+        assert!(next(&mut screen).await == 600 && screen.again.is_none());
+        // One was on its way when whoever looks at it made it wider.
+        screen.resize(1920);
+        drawn((600, 338));
+        assert_eq!(next(&mut screen).await, 600);
+        drawn((1920, 1080));
+        assert_eq!(next(&mut screen).await, 1920);
+        screen.again = None;
+        while ordered.try_recv().is_ok() {}
+        drawn((1268, 713));
+        assert!(next(&mut screen).await == 1268 && screen.again.is_some());
+        // The window can be as small once it is drawn again. It is not for ever, should no picture be larger.
+        for redraws in 2..=REDRAWS + 1 {
+            screen.again = None;
+            drawn((1268, 713));
+            assert!(timeout(Duration::from_millis(50), screen.next()).await.is_err(), "it is the same");
+            screen.on_their_way.store(0, Relaxed);
+            assert_eq!(screen.again.is_some(), redraws <= REDRAWS);
+        }
+        drawn((600, 338));
+        let starts = async { while !ordered.recv().await.unwrap().contains("startScreencast") {} };
+        let both = async {
+            tokio::select! { _ = screen.next() => panic!("it is too small"), () = starts => {} }
+        };
+        timeout(Duration::from_secs(5), both).await.unwrap();
     }
 
     /// Or whoever looks at it would keep the light picture of a page that moved.

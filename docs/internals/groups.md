@@ -254,6 +254,9 @@ sig }` on any member, `sig` signing `boite-device-hello`, the id of that member,
 removed, admitted by a machine that is still a member; that the signature names
 it; that `at` is within two minutes of its clock; and that it never saw the
 nonce. Nothing the device sends opens another member or opens this one twice.
+A device says it to every member as soon as one lets it in, and can be faster
+than the roster: a member that does not list it yet waits for its roster to
+change, 5 s after the connection opened at most, before it refuses.
 The member keeps a session row of its own for the device, made on its first
 visit, whose token it throws away: it carries the device's last visit, its push
 subscription and its sockets. The device's `group.get` lists its own entry only.

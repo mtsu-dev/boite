@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { StreamCdp } from '../src/browser/frames.ts';
+import { MAX_HEIGHT, screencastSurface, type StreamCdp } from '../src/browser/frames.ts';
 import {
   motionScale, PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_MOTION_MIN_WIDTH, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
 } from '../src/browser/push-stream.ts';
@@ -119,6 +119,83 @@ test('wide pictures come at half size and lighter while the viewer scrolls, and 
   await settle();
   expect(chromium.of('Page.startScreencast').at(-1)!.params).toMatchObject({ maxWidth: 640 });
   stream.close();
+});
+
+test('a picture smaller than the page asked for is refused, unless the page scrolls or the viewer just grew', async () => {
+  const chromium = fakeCdp(), taken: Picture[] = [];
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 1920, quality: 70 }, run => run());
+  stream.attach(picture => { taken.push(picture); picture.ack(); });
+  const draw = (width: number, height: number, deviceWidth: number, deviceHeight: number) => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]);
+    chromium.draw({ data: jpeg.toString('base64'), metadata: { deviceWidth, deviceHeight } });
+    return taken.at(-1)!.surface!.width === deviceWidth;
+  };
+  try {
+    await stream.start();
+    expect(draw(1920, 1080, 1920, 1080)).toBe(true);
+    expect(draw(300, 169, 1920, 1080)).toBe(false);
+    // A tall page in motion is as high as its pictures may be then.
+    expect(draw(897, 2160, 1080, 2600)).toBe(true);
+    // Not much smaller: shown, and a page at rest is shown whole after it.
+    await Bun.sleep(SCREENCAST_SETTLE_MS + 400);
+    const stills = chromium.of('Page.captureScreenshot').length;
+    expect(draw(1268, 713, 1920, 1080)).toBe(true);
+    await until(() => chromium.of('Page.captureScreenshot').length === stills + 1);
+    // A whole one follows at once: the only still is that of two pictures in a row.
+    draw(1141, 642, 1920, 1080);
+    draw(1920, 1080, 1920, 1080);
+    await until(() => chromium.of('Page.captureScreenshot').length === stills + 2);
+    await Bun.sleep(300);
+    expect(chromium.of('Page.captureScreenshot')).toHaveLength(stills + 2);
+    // A viewer made narrower while it scrolls is still sent the pictures of a movement.
+    stream.scrolledAt = Date.now();
+    for (let i = 0; i < 5; i++) draw(960, 540, 1920, 1080);
+    stream.resize(1100);
+    await settle();
+    expect(chromium.of('Page.startScreencast').at(-1)!.params).toMatchObject({ maxWidth: 960 });
+    // Chromium rounds the height of a wide page, then its width to it.
+    stream.resize(950);
+    expect(draw(947, 148, 1920, 300)).toBe(true);
+    stream.resize(600);
+    expect(draw(600, 338, 1920, 1080)).toBe(true);
+    // One was on its way when the viewer grew; none is once a picture has the new width.
+    stream.resize(900);
+    expect(draw(600, 337, 1920, 1080)).toBe(true);
+    expect(draw(900, 506, 1920, 1080)).toBe(true);
+    expect(draw(600, 338, 1920, 1080)).toBe(false);
+  } finally { stream.close(); }
+});
+
+test('a still has the width that is asked for: a smaller picture is refused after it, and no other still follows', async () => {
+  const chromium = fakeCdp(), taken: Picture[] = [];
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 600, quality: 70 }, run => run());
+  stream.attach(picture => { taken.push(picture); picture.ack(); });
+  const draw = (width: number, height: number) => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]);
+    chromium.draw({ data: jpeg.toString('base64'), metadata: { deviceWidth: 1920, deviceHeight: 1080 } });
+    return taken.at(-1)!.surface!.width === 1920;
+  };
+  try {
+    await stream.start();
+    stream.resize(900);
+    await Bun.sleep(150);
+    // On its way when the viewer grew: shown, and drawn again unless something else does it first.
+    expect(draw(600, 338)).toBe(true);
+    await until(() => chromium.of('Page.captureScreenshot').length === 2);
+    await settle();
+    expect(draw(600, 337)).toBe(false);
+    await Bun.sleep(400);
+    expect(chromium.of('Page.captureScreenshot')).toHaveLength(2);
+  } finally { stream.close(); }
+});
+
+test('a whole picture has twice the pixels of the page where a card draws it', () => {
+  const at = (width: number, height: number, scale: number) => screencastSurface(
+    { metadata: { deviceWidth: 780, deviceHeight: 1200 } },
+    Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]), 1560, MAX_HEIGHT, scale)!.width;
+  expect(at(1560, 2400, 2)).toBe(780);
+  expect(at(927, 1426, 2)).toBe(927);
+  expect(at(927, 1426, 1)).toBe(780);
 });
 
 test('a page shown no wider than a panel scrolls in whole pictures', async () => {
@@ -340,6 +417,8 @@ test('a pulled frame waits past the pictures of another shape than the surface C
     await until(() => sized.length === 1);
     await Bun.sleep(20);
     draw(492, 274);
+    // The page shrunk into that window, in its own shape.
+    draw(185, 274);
     await Bun.sleep(20);
     expect(answered).toBe(false);
     draw(492, 729);
@@ -350,7 +429,7 @@ test('a pulled frame waits past the pictures of another shape than the surface C
   } finally { drive.dropTab('tab'); }
 });
 
-test('a picture of another shape than the surface Chromium announces is not shown: the page is sized again and a still follows', async () => {
+test.each([['of another shape', 492], ['much smaller', 185]])('a picture %s than the surface Chromium announces is not shown: the page is sized again and a still follows', async (_kind, width) => {
   const { drive, connection, viewport, sized, draw } = fittedPage(), shown: string[] = [];
   const answer = drive.remoteStream({ threadId: 'thread', tabId: 'tab', maxWidth: 492 }, connection);
   if (!('path' in answer)) throw new Error('expected a stream');
@@ -365,7 +444,7 @@ test('a picture of another shape than the surface Chromium announces is not show
     expect(shown).toEqual(['still', '492x729']);
     // Past the still that settles a burst: the one that comes now is the repair's.
     await Bun.sleep(SCREENCAST_SETTLE_MS + 50);
-    draw(492, 274);
+    draw(width, 274);
     await until(() => shown.length === 3);
     expect(shown).toEqual(['still', '492x729', 'still']);
     expect(sized).toEqual([expect.objectContaining(viewport)]);

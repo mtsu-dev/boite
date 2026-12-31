@@ -8,7 +8,7 @@
  * full still once the page rests; and one picture on the wire at a time, with
  * only the newest waiting behind it.
  */
-import { screencastSurface, type StreamCdp, type Surface } from './frames.ts';
+import { MAX_HEIGHT, screencastSurface, type StreamCdp, type Surface } from './frames.ts';
 import { renderScale } from './chromium.ts';
 import { jpegSize, shrunkJpeg } from './shrink.ts';
 
@@ -42,7 +42,6 @@ export const VIEWER_OUTPUT_LIMIT = 64;
 export const DEFAULT_QUALITY = 70;
 /** The widest and tallest picture when the viewer names no width. */
 export const DEFAULT_MAX_WIDTH = 1280;
-const MAX_HEIGHT = 4320;
 /** A viewer whose socket holds more than this unsent is disconnected. */
 export const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 /** After a change of document or size, the still that shows it is taken this long after the last one. */
@@ -71,6 +70,7 @@ export class PushStream {
   #scale = 1;
   #settle?: ReturnType<typeof setTimeout>;
   #refresh?: ReturnType<typeof setTimeout>;
+  #redraw?: ReturnType<typeof setTimeout>;
   /** Acknowledgements waiting for their pace, in the order their pictures came. One timer sends them, so they never overtake each other. */
   #acks: { due: number; sessionId: unknown; session: string }[] = [];
   #ackTimer?: ReturnType<typeof setTimeout>;
@@ -78,6 +78,8 @@ export class PushStream {
   #output: Picture[] = [];
   #take: ((picture: Picture) => void) | null = null;
   #options: PushOptions;
+  /** The width asked for before, when it was smaller, until a picture has the new one. */
+  #least: number;
   /** When the viewer last scrolled the page: only then are pictures sent smaller. */
   scrolledAt = 0;
   #drivenAt = -Infinity;
@@ -85,6 +87,7 @@ export class PushStream {
 
   constructor(private cdp: StreamCdp, private targetId: string, options: PushOptions, private capture: Capture) {
     this.#options = { ...options };
+    this.#least = options.maxWidth;
   }
 
   /** Attaches the session and starts the screencast; a page at rest draws nothing for it, so a still comes first. */
@@ -170,8 +173,22 @@ export class PushStream {
     (this.#settle as { unref?: () => void }).unref?.();
     let acked = false;
     const jpeg = Buffer.from(frame.data, 'base64');
+    const { maxWidth } = this.#options, page = frame.metadata as { deviceWidth?: number; deviceHeight?: number } | undefined;
+    const isPage = (surface?: Surface) => surface?.width === page?.deviceWidth && surface?.height === page?.deviceHeight;
+    const isFull = isPage(screencastSurface(frame, jpeg, maxWidth, MAX_HEIGHT, this.#renderScale));
+    if (isFull) this.#least = maxWidth;
+    const surface = screencastSurface(frame, jpeg, this.#least * motionScale(this.#least), MAX_HEIGHT * motionScale(maxWidth));
+    // A still ends a movement by itself.
+    if (isFull || this.#motion) clearTimeout(this.#redraw);
+    // The last one of a movement, or shrunk into a window not much smaller: it does until the still. Whoever refuses
+    // a smaller one asks for a still too.
+    else if (!repeat && isPage(surface)) {
+      clearTimeout(this.#redraw);
+      this.#redraw = setTimeout(() => void this.still(), REFRESH_MS);
+      (this.#redraw as { unref?: () => void }).unref?.();
+    }
     this.#push({
-      surface: screencastSurface(frame, jpeg),
+      surface,
       jpeg,
       ack: () => {
         if (acked) return;
@@ -231,7 +248,7 @@ export class PushStream {
   async still(): Promise<void> {
     const session = this.#session;
     if (this.closed || !session) return;
-    const { maxWidth, quality } = this.#options;
+    const { maxWidth, quality } = this.#options, redraw = this.#redraw;
     const shot = await this.capture(() => this.cdp.send<{ data?: string }>('Page.captureScreenshot', { format: 'jpeg', quality }, session, 10_000)).catch(() => null);
     if (typeof shot?.data !== 'string') return;
     let jpeg: Uint8Array = Buffer.from(shot.data, 'base64');
@@ -242,6 +259,9 @@ export class PushStream {
       if (this.closed) return;
       if (shrunk) jpeg = Buffer.from(shrunk, 'base64');
     }
+    // What it was to be drawn again for is on it, but not what came since.
+    clearTimeout(redraw);
+    if (maxWidth === this.#options.maxWidth) this.#least = maxWidth;
     this.#push({ surface, jpeg, ack: () => {} });
   }
 
@@ -257,14 +277,15 @@ export class PushStream {
   resize(maxWidth: number): void {
     if (this.closed || maxWidth === this.#options.maxWidth) return;
     this.#options.maxWidth = maxWidth;
-    void this.#startScreencast(this.#scale);
+    this.#least = Math.min(this.#least, maxWidth);
+    void this.#startScreencast(this.#motion ? motionScale(maxWidth) : 1);
     this.refresh();
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    clearTimeout(this.#settle); clearTimeout(this.#refresh);
+    clearTimeout(this.#settle); clearTimeout(this.#refresh); clearTimeout(this.#redraw);
     this.#off?.(); this.#off = null;
     this.#output = []; this.#take = null;
     void this.#params.then(async () => {

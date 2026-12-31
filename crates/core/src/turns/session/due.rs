@@ -3,9 +3,11 @@
 use super::agent::Agent;
 use crate::{
     App,
+    checkpoints::Copying,
     errand::patience,
     error::Result,
     settings::settings,
+    store::Document,
     turns::{
         ahead::GRACE,
         ends::{Again, End},
@@ -138,10 +140,12 @@ impl Agent {
                 self.run.change(self.app, |run, tx| run.show(tx))?;
             }
             Due::Close => {
+                // One that is freed after this look has not rung yet.
+                let was_held = is_held(self.app, self.run.thread)?;
                 // A prompt of this very moment still finds it ready.
                 self.hand_over()?;
                 if self.run.turn.is_none() {
-                    if is_held(self.app, self.run.thread)? {
+                    if was_held || is_held(self.app, self.run.thread)? {
                         // Its bell rings once the prompt can go.
                         self.close_at = None;
                     } else {
@@ -193,10 +197,11 @@ fn pace(bytes: usize) -> Duration {
     GLANCE.max(Duration::from_millis(bytes as u64 / 16))
 }
 
-/// Whether a prompt is on its way to the agent, and waits for its folder or for the copy of its files.
+/// Whether a prompt is on its way to the agent, and waits for its folder or for a copy of its files: its own, or that of
+/// a turn before it, which can be over first.
 pub fn is_held(app: &'static App, thread: ThreadId) -> Result<bool> {
     let held = "SELECT 1 FROM commands WHERE thread = ?1 AND held IS NOT NULL LIMIT 1";
-    app.read(|view| Ok(view.one::<i64>(held, [thread])?.is_some()))
+    app.read(|view| Ok(view.one::<i64>(held, [thread])?.is_some() || !Copying::of(view, thread)?.is_empty()))
 }
 
 #[cfg(test)]
