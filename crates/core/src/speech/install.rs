@@ -2,7 +2,7 @@
 
 use super::{
     File,
-    catalogue::{Runtime, entry, plain},
+    catalogue::{Runtime, can_run, entry, plain},
     engine::backend,
     language, link,
     models::{Added, Shelf, gone, is_added, part},
@@ -134,8 +134,8 @@ pub async fn install(Ctx { app, .. }: Ctx, InstallParams { model, url }: Install
     super::check_model(&shelf, &id, added.is_some())?;
     let added = added.or_else(|| shelf.added(&id));
     // It becomes the model in use: refused now, rather than at the first recording.
-    if config.engine == Engine::Local && kind(&id) == Some(Backend::Cohere) {
-        language::for_cohere(&config.language, None)?;
+    if config.engine == Engine::Local {
+        language::check_for(kind(&id), &config.language)?;
     }
     if begin(app, &shelf, &id, added)? {
         activate(app, id, None).await?;
@@ -146,7 +146,7 @@ pub async fn install(Ctx { app, .. }: Ctx, InstallParams { model, url }: Install
 /// Brings what is not there. Says whether all of it is.
 fn begin(app: &'static App, shelf: &Shelf, id: &str, added: Option<Added>) -> Result<bool> {
     let (needed, runtime) = (kind(id), Runtime::of(kind(id), OS, ARCH));
-    if needed.is_some() && runtime.is_none() {
+    if needed.is_some() && !can_run(needed, OS, ARCH) {
         refuse!(
             { "says": "speech-system", "os": OS, "arch": ARCH },
             "Boite has nothing that runs this model on {OS} with {ARCH}."

@@ -382,7 +382,7 @@ impl App {
         if self.store.whip.is_none() {
             self.whip.drop();
         }
-        self.timeline.try_out(on(Experiment::Wave), on(Experiment::Score));
+        self.timeline.try_out(on(Experiment::Wave));
         self.store.follows = on(Experiment::WorkDetails);
         self.store.designs = web::draws() && on(Experiment::Design);
         if !self.store.designs {

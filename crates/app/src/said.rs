@@ -44,7 +44,6 @@ use api::{
     MessageId, Time,
     hooks::Outcome,
     messages::{Part, Role},
-    threads::Thread,
 };
 use egui::{Align2, Color32, CornerRadius, Galley, Pos2, Rect, Vec2, pos2, vec2};
 pub use folded::{How, Shape, Shapes};
@@ -87,8 +86,6 @@ pub struct Scene<'a> {
     pub store: &'a Store,
     pub open: &'a Conversation,
     pub width: f32,
-    /// The conversation that gave this one its work, where that is told.
-    pub parent: Option<&'a Thread>,
     pub folds: &'a HashSet<Fold>,
     /// What of it shows, and what a line stands for.
     pub shapes: &'a Shapes,
@@ -206,7 +203,7 @@ pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Sheet {
 }
 
 fn whole(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
-    let given = went::given(scene, message, scene.parent.filter(|_| given(scene.open, message)));
+    let given = went::given(scene, message);
     let line = given.or_else(|| went::line(scene, message)).or_else(|| marker::wake(scene, message));
     let mut sheet = match (line, message.head.role) {
         (Some(line), _) => line,
@@ -218,11 +215,6 @@ fn whole(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
         foot.put(&mut sheet);
     }
     sheet
-}
-
-/// Whether a prompt is the work that another conversation gave.
-fn given(open: &Conversation, message: &Message) -> bool {
-    open.before.is_none() && open.messages.first().is_some_and(|first| first.head.id == message.head.id)
 }
 
 /// How wide the words of a prompt are at most.

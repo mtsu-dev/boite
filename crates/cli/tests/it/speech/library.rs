@@ -37,7 +37,8 @@ unsafe fn load(settings: *const Word, encoders: &[usize], words: usize, processo
     let word = |at: usize| read(unsafe { *settings.add(at) });
     let named: Vec<_> = encoders.iter().map(|at| word(*at)).filter(|name| !name.is_empty()).collect();
     let [encoder] = &*named else { return null() };
-    if !Path::new(encoder).is_file() || word(processor) != "cpu" {
+    let is_encoder = ["encoder.onnx", "encoder.int8.onnx"].iter().any(|name| Path::new(encoder).ends_with(name));
+    if !is_encoder || !Path::new(encoder).is_file() || word(processor) != "cpu" {
         return null();
     }
     let words = word(words);

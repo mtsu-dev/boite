@@ -9,8 +9,6 @@ use std::collections::HashSet;
 pub enum Experiment {
     /// A turn as the wave of what was done in it, and the results it left.
     Wave,
-    /// A team as a line of work for each of its agents, on the same clock.
-    Score,
     /// The projects in categories that the person names, in their own order.
     Categories,
     /// What a person said to an agent outside Boite, brought in as a conversation.
@@ -53,7 +51,7 @@ mod tests {
     fn what_was_switched_on_is_on_the_next_time() {
         assert!(!Experiments::default().is_on(Experiment::Wave), "nothing is on at first");
         let read = |text: &str| serde_json::from_str::<Experiments>(text).expect("a list of names");
-        let kept = read(r#"["score", "gone"]"#);
-        assert!(kept.is_on(Experiment::Score) && !kept.is_on(Experiment::Wave));
+        let kept = read(r#"["wave", "gone"]"#);
+        assert!(kept.is_on(Experiment::Wave) && !kept.is_on(Experiment::Design));
     }
 }

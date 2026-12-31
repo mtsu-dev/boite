@@ -239,6 +239,11 @@ impl App {
         crate::browser::handed(|handed| handed.leads((self.hub.seat, self.shown)));
         self.begin_waiting(&ctx);
         self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
+        // That may have heard what the core said while the disk was being read.
+        self.shown = self.composer.drafts.named(self.shown);
+        if !self.is_beside() {
+            self.goes_on(&ctx);
+        }
         self.composer.drafts.trouble(self.words).into_iter().for_each(|why| self.store.problems.say(why));
         self.composer.drafts.prepare(&self.link, &self.store, self.shown);
         self.settle_carried(&ctx);
@@ -279,6 +284,7 @@ impl App {
     fn keep_written(&mut self, ctx: &Context) {
         self.begin_waiting(ctx);
         self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
+        self.shown = self.composer.drafts.named(self.shown);
         self.hold_front(ctx);
         self.hub.sides.iter_mut().for_each(|side| side.keep(ctx, &self.folder));
     }
@@ -517,17 +523,10 @@ impl App {
 fn conversation(
     ui: &mut Ui,
     view: &View,
-    mut page: Rect,
+    page: Rect,
     (timeline, composer): (&mut Timeline, &mut Composer),
     orders: &mut Vec<Order>,
 ) {
-    let score = timeline.score.as_mut().filter(|score| score.open);
-    let team = view.store.open.as_ref().and_then(|open| open.team.as_ref());
-    if let Some((score, team)) = score.zip(team.filter(|team| !team.members.is_empty())) {
-        let (above, foot) = page.split_top_bottom_at_y(page.bottom() - score.tall(team, page));
-        score.show(ui, view.set, team, foot, orders);
-        page = above;
-    }
     // In a narrow page it goes further on both sides than what is said.
     let air = if phone::is_on(ui.ctx()) { phone::BOX } else { vec2(21.0, 17.0) };
     let width = (page.width() - 2.0 * air.x).min(Theme::column(ui.ctx()));

@@ -11,7 +11,7 @@ use crate::{
         away::Away,
         far::{self, Far, Way},
     },
-    drafts::{Drafts, Wish},
+    drafts::{Drafts, KNOWN, Wish},
     home,
     incidents::Register,
     kept::Past,
@@ -381,8 +381,16 @@ impl App {
             #[cfg(target_os = "android")]
             crate::browser::handed(|handed| handed.departs(side.seat));
             let file = standing::unsent(&self.folder, (side.seat, &side.has.store.core));
+            let known = side.has.composer.drafts.knows_no_more();
             // A phone that is of that machine itself now has taken up what was there.
             if own != side.has.store.core {
+                // One that was being written would come back once the folder went.
+                if let Some(file) = file.as_ref().map(|file| file.with_file_name(KNOWN)) {
+                    side.link.later(move || async move {
+                        let _ = known.write(&file).await;
+                        News::Inside
+                    });
+                }
                 side.has.composer.hold_last(&side.link, file);
                 far::forget(&self.folder, &side.has.store.core);
             }
