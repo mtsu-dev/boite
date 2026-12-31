@@ -1204,7 +1204,9 @@ the turn's other events, which no channel holds back.
   picture above 8 KiB of base64 arrives as its decoded size, and loads through
   `messages.attachment` once within 400 px of what the timeline shows. The
   observer is rooted at the scrolling timeline, whose clipping would otherwise
-  hide the margin. Edit fetches a prompt's deferred files and pictures before
+  hide the margin. The picture is asked for a frame after it came that near:
+  the timeline first draws its rows at their guessed heights, and one that the
+  measured heights drop from the page asks for nothing (`onView`). Edit fetches a prompt's deferred files and pictures before
   it fills the composer.
 - A deferred picture also carries its `width` and `height`, read from its
   header (`packages/contracts/src/image-size.ts`): PNG, GIF, WebP and JPEG, with

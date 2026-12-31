@@ -30,7 +30,11 @@ function watchFor(root: Element | null, margin: string): Watch {
   if (!watch) {
     const seen = new Map<Element, () => void>();
     const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) if (entry.isIntersecting) seen.get(entry.target)?.();
+      const near = entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target);
+      if (near.length === 0) return;
+      // A timeline draws its rows at their guessed heights, and the next frame drops those their real ones put too far:
+      // the node still there by then is one the reader can reach (`MessageList`).
+      requestAnimationFrame(() => { for (const node of near) seen.get(node)?.(); });
     }, { root, rootMargin: margin });
     byMargin.set(margin, watch = { observer, seen });
   }
@@ -41,6 +45,8 @@ function watchFor(root: Element | null, margin: string): Watch {
  * Calls `seen` each time `node` comes within `margin` of what its scrolling
  * container shows: what a picture a light page left on the core waits for
  * before it is fetched, and again on the way back to one whose fetch failed.
+ * It is called a frame after the node came near, and not at all if the node
+ * left the page meanwhile.
  * The caller ignores the calls it no longer needs. Without
  * `IntersectionObserver` it is called once, at once.
  */
