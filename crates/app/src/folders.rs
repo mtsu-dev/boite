@@ -196,8 +196,9 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
 /// How long a page inside a dialog can take to bring what has the keyboard in view, in seconds.
 const BROUGHT: f64 = 0.5;
 
-/// What has the keyboard, how tall the room was, since when, and how far down in it the caret is.
-type Followed = (Id, f32, f64, Option<f32>);
+/// What has the keyboard, how tall the room was, since when, how far down in it the caret is, and whether the page was asked
+/// to move just now.
+type Followed = (Id, f32, f64, Option<f32>, bool);
 
 /// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
 /// phone takes half of it. A button that has it from the start stays where it is: the dialog opens on its title.
@@ -210,7 +211,7 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
     let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
     if is_new && TextEditState::load(ui.ctx(), focused).is_none() {
-        ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY, None::<f32>)));
+        ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY, None::<f32>, false)));
     }
     if ui.is_sizing_pass() {
         return;
@@ -224,19 +225,26 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
     // What egui says that a key or a word did to the field, which is drawn by now: many keys write, and Alt does not.
     let writes = ui.output(|output| output.events.iter().any(is_written));
-    let since = ui.data_mut(|data| {
-        let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
+    let (since, was_asked) = ui.data(|data| {
+        let last = data.get_temp::<Followed>(id);
+        let before = last.filter(|before| (before.0, before.1) == (focused, tall));
         // Who writes goes with the caret, also in a box that is taller than the room, or that they had scrolled away.
         let moves = |was: Option<f32>| at.zip(was).is_some_and(|(at, was)| (at - was).abs() > 1.0);
         let stays = before.filter(|before| !writes && !moves(before.3));
         let since = stays.map_or(time, |before| if leaves { f64::NEG_INFINITY } else { before.2 });
-        data.insert_temp(id, (focused, tall, since, at));
-        since
+        (since, last.is_some_and(|last| last.4))
     });
     // A page in the dialog moves it meanwhile, and a hand goes before both.
-    if time - since < BROUGHT && !is_held && !ui.clip_rect().expand(0.5).contains_rect(place) {
+    let is_out = time - since < BROUGHT && !is_held && !ui.clip_rect().expand(0.5).contains_rect(place);
+    // egui moves the page after it placed what is in it: in the pass after one that asked, all is where it was, and who
+    // asks again goes twice as far, then back, and so on.
+    let asks = is_out && !was_asked;
+    if asks {
         ui.scroll_to_rect(place.expand(8.0).intersect(all), None);
+    } else if is_out {
+        ui.ctx().request_repaint();
     }
+    ui.data_mut(|data| data.insert_temp::<Followed>(id, (focused, tall, since, at, asks)));
 }
 
 /// Whether a field was written in or its caret moved.
@@ -296,14 +304,14 @@ mod tests {
         let ctx = Context::default();
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
         let mut frame = |by: f32| {
-            let scrolls = egui::Event::MouseWheel {
+            let scrolls = Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: vec2(0.0, by),
                 phase: egui::TouchPhase::Move,
-                modifiers: egui::Modifiers::NONE,
+                modifiers: Modifiers::NONE,
                 source: egui::MouseWheelSource::Wheel,
             };
-            let events = vec![egui::Event::PointerMoved(screen.center()), scrolls];
+            let events = vec![Event::PointerMoved(screen.center()), scrolls];
             let (mut ends, mut shows) = (Rect::NOTHING, Rect::NOTHING);
             let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
             let output = ctx.run_ui(input, |ui| {
@@ -409,7 +417,9 @@ mod tests {
                         });
                         ui.allocate_space(vec2(300.0, 100.0));
                         let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect));
-                        seen = (caret.unwrap_or(Rect::NOTHING), ui.clip_rect());
+                        let now = (caret.unwrap_or(Rect::NOTHING), ui.clip_rect());
+                        assert!(nth < 70 || now == seen, "{event:?}: it goes to and fro, {seen:?} {now:?}");
+                        seen = now;
                     });
                 });
                 output.drop_without_applying_deltas();
@@ -437,7 +447,7 @@ mod tests {
                     target_node: field.accesskit_id(),
                     data: None,
                 });
-                let events = asked.into_iter().map(egui::Event::AccessKitActionRequest).collect();
+                let events = asked.into_iter().map(Event::AccessKitActionRequest).collect();
                 let time = Some(f64::from(nth) / 60.0);
                 let input = egui::RawInput { screen_rect: Some(screen), time, events, ..Default::default() };
                 let output = ctx.run_ui(input, |ui| {
