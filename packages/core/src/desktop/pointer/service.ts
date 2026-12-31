@@ -81,7 +81,7 @@ export class DexterPointer {
     try { return this.#readKey() !== null; } catch { return false; }
   }
 
-  /** `desktop.pointerKey`: the owner's, over an encrypted link for a key. */
+  /** `desktop.pointerKey`: the owner's, never in plain outside a private network for a key. */
   saveKey({ key }: RpcParams<'desktop.pointerKey'>, connection?: Connection): RpcResult<'desktop.pointerKey'> {
     const path = this.#keyPath();
     if (key === undefined) return { keySaved: this.#keySaved() };
@@ -93,7 +93,7 @@ export class DexterPointer {
     const notHere = experimentStartRefusal('dexter-pointer', this.#core.version);
     if (notHere) throw refused(notHere, { field: 'key' });
     if (typeof key !== 'string' || !validKey(key)) throw invalidParams('key: expected the server key, 1 to 4096 printable characters without spaces', { field: 'key' });
-    if (connection && connection.encrypted !== true) throw refused('desktop.pointerKey: a key travels only over an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    if (connection && connection.carries !== true) throw refused('desktop.pointerKey: a key does not travel in plain outside a private network', { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
     const temp = `${path}.${process.pid}.tmp`;
     writeFileSync(temp, JSON.stringify({ key }), { mode: 0o600 });
     renameSync(temp, path);

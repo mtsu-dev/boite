@@ -9,6 +9,7 @@ use crate::{
 };
 use api::{
     ById,
+    core::Overheard,
     mcp::{Client, Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Start, StartParams, Way},
 };
 
@@ -115,14 +116,19 @@ fn registered(form: &mut Form, server: &Server, sign: &SignIn, (id, secret): &mu
     let look = Field { wide: 380.0, ..Field::default() };
     super::entry::typed(form, words.say(CLIENT_ID), "", id, look);
     super::entry::typed(form, words.say(CLIENT_SECRET), "", secret, Field { secret: true, ..look });
-    let is_ready = !id.trim().is_empty() && (sign.needs_secret != Some(true) || !secret.is_empty());
-    if form.button("", "", words.say(CONNECT), Look::Primary) && is_ready {
-        let secret = std::mem::take(secret);
-        let client =
-            Client { id: std::mem::take(id).trim().into(), secret: Some(secret).filter(|text| !text.is_empty()) };
-        form.written.clear();
-        form.orders.push(begin(server, Some(client)));
-    }
+    let link = form.view.store.link;
+    form.overheard(link, true);
+    let may = secret.is_empty() || link != Some(Overheard::Anywhere);
+    let is_ready = may && !id.trim().is_empty() && (sign.needs_secret != Some(true) || !secret.is_empty());
+    form.part("connect", is_ready, |form| {
+        if form.button("", "", words.say(CONNECT), Look::Primary) {
+            let secret = std::mem::take(secret);
+            let client =
+                Client { id: std::mem::take(id).trim().into(), secret: Some(secret).filter(|text| !text.is_empty()) };
+            form.written.clear();
+            form.orders.push(begin(server, Some(client)));
+        }
+    });
 }
 
 fn begin(server: &Server, client: Option<Client>) -> Order {

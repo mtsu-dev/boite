@@ -12,7 +12,10 @@ use crate::{
     theme::icon,
     words::Words,
 };
-use api::remote::{Access, AccessParams, Draft, Outcome, Remove, Rotate, Save, SaveParams, Try, Went};
+use api::{
+    core::Overheard,
+    remote::{Access, AccessParams, Draft, Outcome, Remove, Rotate, Save, SaveParams, Try, Went},
+};
 
 const MOST: usize = 8;
 const HINT: Text = Text(
@@ -81,14 +84,17 @@ pub fn show(form: &mut Form, here: &Here) {
             return form.note(&words.fill(FULL, MOST), theme.muted);
         }
         let look = Field { hint: words.say(ADD_HINT), wide: 380.0, ..Field::default() };
-        if let Some(name) = form.sends(words.say(ADD), "", "", look, words.say(texts::ADD)) {
+        let link = form.view.store.link;
+        form.part("add", link != Some(Overheard::Anywhere), |form| {
+            let Some(name) = form.sends(words.say(ADD), "", "", look, words.say(texts::ADD)) else { return };
             let agent_id = here.profile.id;
             let value = Draft { agent_id, name, enabled: true, notify_url: None, notify_header: None, on_reply: true };
             let (mark, params) =
                 (form.entrust(words.say(ADD)), SaveParams { id: None, expected_revision: None, value });
             // The answer has its key, which shows until it is hidden.
             form.orders.push(Order::hands::<Save>(mark, params, |made| News::Learned(Fact::of::<Save>(Ok(made)))));
-        }
+        });
+        form.overheard(link, false);
     });
 }
 
@@ -166,7 +172,7 @@ fn acts(form: &mut Form, access: &Access) {
             form.orders.push(Order::tell::<Try>(params));
         }
     });
-    if form.start_sure(&mut left, middle, icon::AGAIN, ("", words.say(ROTATE))) {
+    if form.start_secret(&mut left, middle, icon::AGAIN, ("", words.say(ROTATE))) {
         form.orders.push(Order::learn::<Rotate>(params));
     }
     if form.start_sure(&mut left, middle, icon::TRASH, ("", words.say(REMOVE))) {
@@ -181,6 +187,7 @@ fn once(form: &mut Form, token: &str) {
     if form.button(token, words.say(TOKEN), words.say(COPY), Look::Primary) {
         form.orders.push(Order::Copy(token.to_string()));
     }
+    form.overheard(form.view.store.link, true);
     if form.button("", "", words.say(HIDE), Look::Bare) {
         form.orders.push(Order::Unlearn(|facts| {
             facts.forget::<Save>();
@@ -194,10 +201,15 @@ fn notice(form: &mut Form, access: &Access, same: &Draft, save: impl Fn(Mark, Dr
     let words = form.view.set.words;
     let hint = if access.notify.has_header { words.say(KNOWN) } else { "" };
     let look = Field { wide: 380.0, hint, secret: true, ..Field::default() };
-    if let Some(header) = form.sends(words.say(HEADER), words.say(HEADER_HINT), "", look, words.say(SAVE)) {
-        let mark = form.entrust(words.say(HEADER));
-        form.orders.push(save(mark, Draft { notify_header: Some(Some(header)), ..same.clone() }));
-    }
+    let (link, mut typed) = (form.view.store.link, false);
+    form.part("header", link != Some(Overheard::Anywhere), |form| {
+        if let Some(header) = form.sends(words.say(HEADER), words.say(HEADER_HINT), "", look, words.say(SAVE)) {
+            let mark = form.entrust(words.say(HEADER));
+            form.orders.push(save(mark, Draft { notify_header: Some(Some(header)), ..same.clone() }));
+        }
+        typed = form.held(words.say(HEADER)).is_some_and(|header| !header.is_empty());
+    });
+    form.overheard(link, typed);
     if access.notify.has_header && form.sure("", words.say(CLEAR)) {
         form.orders.push(save(Mark::next(), Draft { notify_header: Some(None), ..same.clone() }));
     }

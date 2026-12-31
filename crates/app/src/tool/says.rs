@@ -79,7 +79,7 @@ pub fn searches_web(call: &Tool) -> bool {
 pub fn says(words: &Words, call: &Tool, over: bool) -> String {
     let about = match deed(call) {
         Deed::Command => {
-            if let Some(why) = purpose(call).filter(|_| !over) {
+            if let Some(why) = is_for(call).filter(|_| !over) {
                 return why;
             }
             program(command(call).unwrap_or_default())
@@ -104,7 +104,10 @@ pub fn says(words: &Words, call: &Tool, over: bool) -> String {
 }
 
 /// What the agent said a command is for, in a line.
-fn purpose(call: &Tool) -> Option<String> {
+pub fn is_for(call: &Tool) -> Option<String> {
+    if deed(call) != Deed::Command {
+        return None;
+    }
     let why = call.input.get("description")?.as_str()?.trim().lines().next()?.trim();
     (!why.is_empty()).then(|| why.chars().take(MOST).collect())
 }

@@ -23,6 +23,7 @@ use crate::{
 };
 use api::{
     ProjectId, ThreadId, Time,
+    core::Overheard,
     secrets::{CardId, Held, HeldChanged, Lifetime, Pending, SecretHeld, SecretRef, SecretRequest},
     threads::AboutParams,
 };
@@ -41,6 +42,14 @@ const SIZE: Text = Text("{} of {max} KiB", "{} sur {max} Kio");
 const TOO_LONG: Text =
     Text("Too long by {} bytes: {max} KiB at most", "Trop long de {} octets\u{a0}: {max} Kio au plus");
 const PLACE: Text = Text("Question {} of {all}", "Question {} sur {all}");
+const PLAIN: Text = Text(
+    "This connection is not encrypted, so a key cannot be sent from here. Open Boite over HTTPS, Tailscale or its local address, or answer on the computer it runs on.",
+    "Cette connexion n'est pas chiffrée\u{a0}: la clé ne peut pas partir d'ici. Ouvrez Boite en HTTPS, par Tailscale ou par son adresse locale, ou répondez sur l'ordinateur où il tourne.",
+);
+const NEAR: Text = Text(
+    "This connection is not encrypted: someone on your network could read this key.",
+    "Cette connexion n'est pas chiffrée\u{a0}: quelqu'un sur votre réseau pourrait lire cette clé.",
+);
 /// The largest value the core takes, in bytes.
 const LARGEST: usize = 16 << 10;
 const PAD: f32 = 14.0;
@@ -201,6 +210,11 @@ impl Card {
             return 0.0;
         };
         let (asked, set, theme, words) = (cards[at], view.set, view.set.theme, view.set.words);
+        // By a way that anybody could read, nothing is asked for: it could not be sent.
+        let is_open = view.store.link == Some(Overheard::Anywhere);
+        if is_open && !self.value.is_empty() {
+            self.wipe(ui.ctx());
+        }
         let left = (asked.expires_at.0 - Time::now().0) as f32 / 1000.0;
         ui.ctx().request_repaint_after_secs(left.max(0.0) + 0.05);
 
@@ -210,12 +224,22 @@ impl Card {
         let reason_tall = reason.size().y.min(set.ctx.content_rect().height() * 0.25);
         let by = view.store.thread(asked.thread_id).filter(|by| by.id != thread);
         let by_tall = if by.is_some() { 30.0 } else { 0.0 };
-        let note = self.note(view).map(|(text, ink)| small(&text, ink, width));
-        let note_tall = note.as_ref().map_or(0.0, |note| note.size().y + 8.0);
+        let way = match view.store.link {
+            Some(Overheard::Nearby) => Some(NEAR),
+            Some(Overheard::Anywhere) => Some(PLAIN),
+            _ => None,
+        };
+        let way = way.map(|text| (small(words.say(text), theme.live, width), false));
+        let note = self.note(view).map(|(text, ink)| (small(&text, ink, width), true));
+        let notes: Vec<_> = note.into_iter().chain(way).collect();
+        let notes_tall: f32 = notes.iter().map(|(note, _)| note.size().y + 8.0).sum();
         let decline = button_wide(set, words.say(DECLINE));
-        let about = small(words.say(lasts::about(self.lifetime)), theme.muted, width - decline - 12.0);
+        let about = if is_open { "" } else { words.say(lasts::about(self.lifetime)) };
+        let about = small(about, theme.muted, width - decline - 12.0);
         let foot = about.size().y.max(CONTROL);
-        let rest = by_tall + reason_tall + 10.0 + CONTROL + note_tall + 10.0 + CONTROL + 10.0 + foot + 12.0;
+        // The field, and how long the key is lent.
+        let (write_tall, lasts_tall) = if is_open { (0.0, 0.0) } else { (CONTROL, CONTROL + 10.0) };
+        let rest = by_tall + reason_tall + 10.0 + write_tall + notes_tall + 10.0 + lasts_tall + foot + 12.0;
         let tall = if self.folded { 42.0 } else { 40.0 + rest };
         let place =
             Rect::from_min_max(pos2(below.left(), below.top() - 8.0 - tall), pos2(below.right(), below.top() - 8.0));
@@ -248,21 +272,27 @@ impl Card {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| lit::label(ui, reason));
         });
         top += reason_tall + 10.0;
-        self.write(ui, view, asked, Rect::from_min_size(pos2(room.left(), top), vec2(width, CONTROL)), orders);
-        top += CONTROL;
-        if let Some(note) = note {
+        if !is_open {
+            self.write(ui, view, asked, Rect::from_min_size(pos2(room.left(), top), vec2(width, CONTROL)), orders);
+            top += write_tall;
+        }
+        for (note, is_news) in notes {
             let place = Rect::from_min_size(pos2(room.left(), top + 8.0), note.size());
-            let told = ui.interact(place, self.field().with("note"), Sense::hover());
+            let told = ui.interact(place, self.field().with(("note", is_news)), Sense::hover());
             told.widget_info(|| WidgetInfo::labeled(Role::Label, true, note.text()));
-            ui.ctx().accesskit_node_builder(told.id, |node| node.set_live(Live::Assertive));
+            if is_news {
+                ui.ctx().accesskit_node_builder(told.id, |node| node.set_live(Live::Assertive));
+            }
+            top = place.bottom();
             ui.painter().galley(place.min, note, theme.muted);
-            top += note_tall;
         }
         top += 10.0;
         let rest = UiBuilder::new().max_rect(place).id_salt("lasts");
         ui.scope_builder(if self.sent { rest.disabled() } else { rest }, |ui| {
-            lasts::choose(ui, set, pos2(room.left(), top), width, &mut self.lifetime);
-            top += CONTROL + 10.0;
+            if !is_open {
+                lasts::choose(ui, set, pos2(room.left(), top), width, &mut self.lifetime);
+                top += lasts_tall;
+            }
             ui.painter().galley(pos2(room.left(), top + (foot - about.size().y) / 2.0), about, theme.muted);
             let no = Rect::from_min_size(pos2(place.right() - PAD - decline, top), vec2(decline, foot));
             if button(ui, set, no, ("secret", words.say(DECLINE)), Look::Outline) {
@@ -366,7 +396,8 @@ impl Card {
         if written.changed() {
             self.refused = None;
         }
-        let ready = !self.sent && (1..=LARGEST).contains(&self.value.len());
+        // Cut off, it would wait for a link that may not be this one.
+        let ready = !self.sent && view.store.connected && (1..=LARGEST).contains(&self.value.len());
         let rest = UiBuilder::new().max_rect(button_place).id_salt("send");
         let pressed = ui.scope_builder(if ready { rest } else { rest.disabled() }, |ui| {
             button(ui, set, button_place.with_min_x(button_place.left() + 8.0), ("secret", send), Look::Primary)
