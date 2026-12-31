@@ -239,6 +239,14 @@ impl World {
         };
         self.doubt.extend(self.returned.iter().filter(is_new).map(|(word, _)| word));
         self.unread(at);
+        if self.devices[at].left.is_some() {
+            // What the core had is read with the rest, and may come after what it has.
+            let known = self.devices[at].known.clone();
+            for key in self.devices[at].drafts.knew(known) {
+                let core = self.cores.iter().find(|core| core.record.key.id == key.id).unwrap();
+                self.devices[at].said.push_back(Said::Record(Box::new(core.record.clone())));
+            }
+        }
         self.devices[at].reads();
         // A core that lost all it had, and counted up to the same number since, has another text by that number, and others that
         // wait. Nothing but its date tells so, and what goes to it does not have that.
@@ -447,8 +455,6 @@ impl World {
         device.said.clear();
         device.opens();
         if !late {
-            // What the core has is read with the rest, unless it was there first.
-            device.drafts.knew(device.known.clone());
             self.reads(at);
             self.devices[at].behind = None;
         }
