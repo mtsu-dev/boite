@@ -179,6 +179,8 @@ mod spelling;
 mod spoken;
 #[path = "window/stable.rs"]
 mod stable;
+#[path = "window/stands.rs"]
+mod stands;
 #[path = "window/start.rs"]
 mod start;
 #[path = "window/starts.rs"]
@@ -214,6 +216,9 @@ mod update;
 mod voice;
 #[path = "window/walk.rs"]
 mod walk;
+#[cfg(unix)]
+#[path = "window/watched.rs"]
+mod watched;
 #[path = "window/web.rs"]
 mod web;
 #[path = "window/welcome.rs"]

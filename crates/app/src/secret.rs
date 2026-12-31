@@ -18,7 +18,7 @@ use crate::{
     sheet::{Look, meta},
     store::{News, Store},
     texts::{DECLINE, FOLD_QUESTION, NEXT_QUESTION, OPEN, PREVIOUS_QUESTION, SEND, Text, UNFOLD_QUESTION},
-    theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon, pad},
     tip,
 };
 use api::{
@@ -52,7 +52,8 @@ const NEAR: Text = Text(
 );
 /// The largest value the core takes, in bytes.
 const LARGEST: usize = 16 << 10;
-const PAD: f32 = 14.0;
+/// The row of its name, which is all that is left of one that is folded.
+const HEAD: f32 = 52.0;
 
 /// What the core says about keys.
 pub enum Heard {
@@ -218,7 +219,7 @@ impl Card {
         let left = (asked.expires_at.0 - Time::now().0) as f32 / 1000.0;
         ui.ctx().request_repaint_after_secs(left.max(0.0) + 0.05);
 
-        let width = below.width() - PAD * 2.0;
+        let width = below.width() - 2.0 * pad::IN;
         let small = |text: &str, ink, width| set.text(text, Theme::text(Face::Text, TEXT_META, ink), width);
         let reason = set.text(&asked.reason, Theme::text(Face::Text, TEXT_BODY, theme.foreground), width);
         let reason_tall = reason.size().y.min(set.ctx.content_rect().height() * 0.25);
@@ -239,39 +240,40 @@ impl Card {
         let foot = about.size().y.max(CONTROL);
         // The field, and how long the key is lent.
         let (write_tall, lasts_tall) = if is_open { (0.0, 0.0) } else { (CONTROL, lasts::tall(set, width) + 10.0) };
-        let rest = by_tall + reason_tall + 10.0 + write_tall + notes_tall + 10.0 + lasts_tall + foot + 12.0;
-        let tall = if self.folded { 42.0 } else { 40.0 + rest };
-        let place =
-            Rect::from_min_max(pos2(below.left(), below.top() - 8.0 - tall), pos2(below.right(), below.top() - 8.0));
+        let rest = by_tall + reason_tall + 14.0 + write_tall + notes_tall + 14.0 + lasts_tall + foot + pad::IN;
+        let tall = if self.folded { HEAD } else { HEAD + rest };
+        let bottom = below.top() - pad::APART;
+        let place = Rect::from_min_max(pos2(below.left(), bottom - tall), pos2(below.right(), bottom));
         let card = ui.interact(place, self.field().with("card"), Sense::hover());
         card.widget_info(|| WidgetInfo::labeled(Role::Group, true, words.say(CARD)));
         ui.painter().rect(place, RADIUS_LG, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
         self.head(ui, view, (&cards, at), place, orders);
         if self.folded {
-            return tall + 8.0;
+            return tall + pad::APART;
         }
 
-        let mut top = place.top() + 40.0;
+        let mut top = place.top() + HEAD;
         if let Some(by) = by {
             let said = small(&words.fill(ASKED_BY, &by.title), theme.muted, f32::INFINITY);
             let open = Rect::from_min_size(
-                pos2(place.right() - 8.0 - button_wide(set, words.say(OPEN)), top - 4.0),
+                pos2(place.right() - pad::IN + 10.0 - button_wide(set, words.say(OPEN)), top - 4.0),
                 vec2(button_wide(set, words.say(OPEN)), 30.0),
             );
             let mark = set.icon(icon::BOT, 14.0, theme.muted);
-            ui.painter().galley(pos2(place.left() + PAD, top + 3.0), mark, theme.muted);
-            let room = Rect::from_min_max(pos2(place.left() + PAD + 22.0, top), pos2(open.left() - 8.0, top + 24.0));
+            ui.painter().galley(pos2(place.left() + pad::IN, top + 3.0), mark, theme.muted);
+            let room =
+                Rect::from_min_max(pos2(place.left() + pad::IN + 22.0, top), pos2(open.left() - 8.0, top + 24.0));
             crate::cut::line(ui, said, room);
             if button(ui, set, open, ("secret", words.say(OPEN)), Look::Bare) {
                 orders.push(Order::Show(Shown::Thread(by.id)));
             }
             top += by_tall;
         }
-        let room = Rect::from_min_size(pos2(place.left() + PAD, top), vec2(width + 8.0, reason_tall));
+        let room = Rect::from_min_size(pos2(place.left() + pad::IN, top), vec2(width + 8.0, reason_tall));
         ui.scope_builder(UiBuilder::new().max_rect(room).id_salt(("reason", &asked.id)), |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| lit::label(ui, reason));
         });
-        top += reason_tall + 10.0;
+        top += reason_tall + 14.0;
         if !is_open {
             self.write(ui, view, asked, Rect::from_min_size(pos2(room.left(), top), vec2(width, CONTROL)), orders);
             top += write_tall;
@@ -286,7 +288,7 @@ impl Card {
             top = place.bottom();
             ui.painter().galley(place.min, note, theme.muted);
         }
-        top += 10.0;
+        top += 14.0;
         let rest = UiBuilder::new().max_rect(place).id_salt("lasts");
         ui.scope_builder(if self.sent { rest.disabled() } else { rest }, |ui| {
             if !is_open {
@@ -294,12 +296,12 @@ impl Card {
                 top += lasts_tall;
             }
             ui.painter().galley(pos2(room.left(), top + (foot - about.size().y) / 2.0), about, theme.muted);
-            let no = Rect::from_min_size(pos2(place.right() - PAD - decline, top), vec2(decline, foot));
+            let no = Rect::from_min_size(pos2(place.right() - pad::IN - decline, top), vec2(decline, foot));
             if button(ui, set, no, ("secret", words.say(DECLINE)), Look::Outline) {
                 orders.push(answer(asked, true));
             }
         });
-        tall + 8.0
+        tall + pad::APART
     }
 
     /// What the agent calls the key, and the way to the other cards.
@@ -312,20 +314,20 @@ impl Card {
         orders: &mut Vec<Order>,
     ) {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-        let middle = place.top() + 21.0;
+        let middle = place.top() + HEAD / 2.0;
         let mark = set.icon(icon::KEY, 16.0, theme.live);
-        ui.painter().galley(pos2(place.left() + PAD, middle - mark.size().y / 2.0), mark, theme.live);
+        ui.painter().galley(pos2(place.left() + pad::IN, middle - mark.size().y / 2.0), mark, theme.live);
         let said = words.fill(PLACE, at + 1).replace("{all}", &all.len().to_string());
         let said = meta(set, said, theme.muted);
-        let ways = if all.len() < 2 { 44.0 } else { said.size().x + 114.0 };
+        let ways = pad::SIGN + if all.len() < 2 { 22.0 } else { said.size().x + 92.0 };
         let name = Theme::text(Face::Mono, TEXT_BODY, theme.foreground);
         // The sign beside it has its room too.
-        let name = set.line(&all[at].name, name, (place.width() - PAD - 53.0 - ways).max(40.0));
-        let from = pos2(place.left() + PAD + 25.0, middle);
+        let name = set.line(&all[at].name, name, (place.width() - pad::IN - 53.0 - ways).max(40.0));
+        let from = pos2(place.left() + pad::IN + 25.0, middle);
         let right = from.x + name.size().x;
         ui.painter().galley(from - vec2(0.0, name.size().y / 2.0), name, theme.foreground);
         tip::show(ui, set, pos2(right, middle), words.say(CARD), &[("", words.say(NEVER))]);
-        let mut end = pos2(place.right() - 24.0, middle);
+        let mut end = pos2(place.right() - pad::SIGN, middle);
         let (mark, name) =
             if self.folded { (icon::CHEVRON_DOWN, UNFOLD_QUESTION) } else { (icon::CHEVRON_UP, FOLD_QUESTION) };
         let fold = menu::small(ui, set, self.field().with("fold"), end, mark, words.say(name));

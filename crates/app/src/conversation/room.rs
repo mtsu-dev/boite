@@ -133,7 +133,7 @@ impl Timeline {
         let mut tall = self.height(shown, item);
         let laid = open.messages.get(item).and_then(|prompt| self.laid.get(&prompt.head.id));
         // What stands over the prompt goes out of view with the rest.
-        let over = laid.map_or(shown.over, |laid| laid.lead.size.y + laid.parts.over);
+        let over = laid.map_or(self.end.said + shown.over, |laid| laid.tops.said + laid.parts.over);
         tall -= over;
         let mut whole = view - TOP;
         if !is_whole {

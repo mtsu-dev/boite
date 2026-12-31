@@ -9,13 +9,18 @@ use api::{
     threads,
     turns::{self, StartParams},
 };
+use app::App;
 use egui::{Key, Modifiers, accesskit::Role, vec2};
-use egui_kittest::kittest::{self, Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{self, Queryable},
+};
 use serde_json::{Value, json};
 use std::{
     env, fs,
     io::copy,
     net::{Shutdown, TcpListener, TcpStream},
+    ops::Range,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -145,17 +150,20 @@ impl Window<'_> {
         }
     }
 
-    /// Whether the conversation says this: the rail of the prompts does on a button.
-    fn says(&self, text: &str) -> bool {
-        let said = kittest::By::new().role(Role::Label).label_contains(text);
-        self.harness.query_all(said).next().is_some()
+    pub(super) fn says(&self, text: &str) -> bool {
+        says(&self.harness, text)
     }
 }
 
+/// Whether the conversation says this: the rail of the prompts does on a button.
+fn says(window: &Harness<App>, text: &str) -> bool {
+    window.query_all(kittest::By::new().role(Role::Label).label_contains(text)).next().is_some()
+}
+
 /// A conversation of thirty prompts, the first ones on another page than the last ones.
-fn long(core: &Core) {
-    let thread = core.conversation("A long one", "Station 100 of all");
-    for at in 101..130 {
+fn long(core: &Core, prompts: Range<usize>) {
+    let thread = core.conversation("A long one", &format!("Station {} of all", prompts.start));
+    for at in prompts.skip(1) {
         core.rests(thread);
         let next: StartParams =
             serde_json::from_value(json!({ "threadId": thread, "prompt": format!("Station {at} of all") })).unwrap();
@@ -168,33 +176,54 @@ fn long(core: &Core) {
 }
 
 #[test]
-fn every_prompt_of_a_long_conversation_is_a_press_away() {
+fn the_marks_are_those_of_the_last_prompts_and_an_arrow_goes_past_them() {
     let Some(core) = Core::paced("bars", 0) else { return };
-    long(&core);
+    long(&core, 80..130);
     let mut window = core.window();
     window.click("A long one");
-    // The page it opens on has the last twenty. All of them are there under the pointer, which moves none.
-    window.see("Go to message 30: Station 129 of all");
-    let marks: Vec<_> = (1..=30).map(|prompt| window.mark(prompt, 30).unwrap()).collect();
+    // The page it opens on has the last twenty. They are there under the pointer, which moves none.
+    window.see("Go to message 50: Station 129 of all");
+    let marks: Vec<_> = (1..=20).map(|mark| window.mark(mark, 20).unwrap()).collect();
     for (at, mark) in marks.iter().enumerate() {
         window.points(mark.center(), None);
-        window.see(&format!("Go to message {}: Station {} of all", at + 1, at + 100));
-        assert_eq!(window.mark(at + 1, 30), Some(*mark));
+        window.see(&format!("Go to message {}: Station {} of all", at + 31, at + 110));
+        assert_eq!(window.mark(at + 1, 20), Some(*mark));
     }
     // A press that goes along them says each, and only its release goes there.
-    window.points(marks[29].center(), Some(true));
+    window.points(marks[19].center(), Some(true));
     window.points(marks[9].center(), None);
-    window.see("Go to message 10: Station 109 of all");
-    assert!(!window.says("Station 100 of all"));
+    window.see("Go to message 40: Station 119 of all");
+    assert!(!window.says("Station 110 of all"));
     window.points(marks[0].center(), Some(false));
-    let first = || kittest::By::new().role(Role::Label).label_contains("Station 100 of all");
-    window.until("the first prompt", |window| window.query_all(first()).next().is_some());
+    window.until("the first of its page", |window| says(window, "Station 110 of all"));
+    // The arrow goes on from there and stays under the pointer. What it leads to gets a mark, the first one, also when it
+    // came with an earlier page, and when so many are closer to each other.
+    let arrow = |window: &Window| window.harness.query_by_label("Previous prompt").map(|arrow| arrow.rect());
+    let place = arrow(&window).unwrap();
+    for station in (80..110).rev() {
+        assert_eq!(arrow(&window), Some(place), "before {station}");
+        window.points(place.center(), Some(true));
+        window.points(place.center(), Some(false));
+        window.until("the one before", |window| says(window, &format!("Station {station} of all")));
+        window.wait();
+        assert_eq!(window.mark(1, 2), Some(marks[0]), "at {station}");
+        window.points(marks[0].center(), None);
+        window.see(&format!("Go to message {}: Station {station} of all", station - 79));
+        window.points(place.center(), None);
+    }
+    assert_eq!(arrow(&window), None, "there is nothing before the first one");
+    // They go back to the middle once it left them.
+    window.points(place.center() + vec2(400.0, 0.0), None);
+    window.harness.step();
+    assert!(window.mark(1, 50).unwrap().top() < marks[0].top());
+    window.points(window.mark(1, 50).unwrap().center(), None);
+    window.see("Go to message 1: Station 80 of all");
 }
 
 #[test]
 fn older_messages_come_after_the_core_was_away() {
     let Some(core) = Core::paced("earlier", 0) else { return };
-    long(&core);
+    long(&core, 100..130);
     let road = Road::of(&core);
     let mut window = core.window();
     window.click("A long one");

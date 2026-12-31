@@ -40,6 +40,8 @@ pub(super) enum Shape {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
     pub(super) shape: Shape,
+    /// What is laid out there: one that failed stands among what the others did, with the room that theirs has.
+    pub(super) among: Kind,
     /// Which step it is of.
     pub step: usize,
     pub(super) lines: f32,
@@ -68,19 +70,12 @@ pub(super) fn born(nth: usize) -> f32 {
     if nth == 0 { 0.0 } else { 4.0 * (((nth as f32 - 0.5) / 2.0).exp2() - 1.0) }
 }
 
-/// The widest a turn may be: sixteen times longer is twice as wide, and two hours are 520 points.
-pub fn reach(seconds: f32) -> f32 {
-    520.0 * (seconds.max(1.0) / 7200.0).powf(0.25)
-}
-
 impl Step {
     pub(super) fn marks(self, index: usize) -> impl Iterator<Item = Mark> {
         let count = if self.kind == Kind::Wait && self.end == End::Open { 1 } else { count(self.seconds) };
         (0..count).map(move |nth| {
             let to = if nth + 1 == count { self.seconds } else { born(nth + 1) };
-            // An edit climbs as it is written.
-            let written = if self.kind == Kind::Edit && self.seconds > 0.0 { to / self.seconds } else { 1.0 };
-            self.mark(index, born(nth), to, self.lines * written)
+            self.mark(index, born(nth), to, self.lines)
         })
     }
 
@@ -98,11 +93,18 @@ impl Step {
             (Kind::Wait, End::Open) => Shape::Waiting,
             (Kind::Wait, _) => Shape::Answered,
         };
-        Mark { shape, step, lines, seconds: to - from }
+        Mark { shape, among: shape.kind(), step, lines, seconds: to - from }
     }
 }
 
-/// Every mark of some steps.
+/// Every mark of some steps, in the order they came: what goes on beside something else puts its own at the end too. Those of
+/// a wait stay together, as they have one place.
 pub fn marks(steps: &[Step]) -> Vec<Mark> {
-    steps.iter().enumerate().flat_map(|(index, step)| step.marks(index)).collect()
+    let of = |(index, step): (usize, &Step)| {
+        let (start, waits) = (step.start, step.kind == Kind::Wait);
+        step.marks(index).enumerate().map(move |(nth, mark)| (if waits { start } else { start + born(nth) }, mark))
+    };
+    let mut marks: Vec<_> = steps.iter().enumerate().flat_map(of).collect();
+    marks.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    marks.into_iter().map(|(_, mark)| mark).collect()
 }

@@ -1,17 +1,15 @@
 //! A card over the box: what is asked, what goes with it, and the buttons that answer.
 
-use super::{Body, body_room, permission::Choice, rows::Rows};
+use super::{BESIDE, Body, FIRST, TITLE, UNDER, body_room, permission::Choice, rows::Rows};
 use crate::{
     app::Order,
     sheet::{Look, Setter, Sheet},
     texts::{NONE, Text},
-    theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme},
+    theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, pad},
     words::Words,
 };
 use egui::{Color32, Rect, Vec2, pos2, text::LayoutJob, vec2};
 
-/// Where its words begin.
-const LEFT: f32 = 38.0;
 /// The names of the facts have this much, and what they are is beside them where it has this much left.
 const NAME: f32 = 190.0;
 const VALUE: f32 = 150.0;
@@ -32,10 +30,11 @@ impl<'a> Card<'a> {
         let theme = set.theme;
         let mut sheet = Sheet::default();
         // The button that folds it is at the end of its first line.
-        let title = set.text(title, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
-        sheet.fill(Rect::from_center_size(pos2(22.0, 26.0), Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
-        let top = 14.0 + title.size().y + 8.0;
-        sheet.text(pos2(LEFT, 14.0), title);
+        let title = set.text(title, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - BESIDE);
+        let dot = Rect::from_center_size(pos2(pad::SIGN, FIRST), Vec2::splat(6.0));
+        sheet.fill(dot, 3, theme.live, Color32::TRANSPARENT);
+        let top = TITLE + title.size().y + UNDER;
+        sheet.text(pos2(pad::WORDS, TITLE), title);
         Self { set, sheet, width, top }
     }
 
@@ -58,9 +57,9 @@ impl<'a> Card<'a> {
     pub fn line(&mut self, text: &str, goes: bool) {
         let theme = self.set.theme;
         let (size, ink) = if goes { (TEXT_BODY, theme.foreground) } else { (TEXT_META, theme.muted) };
-        let line = self.set.text(text, Theme::text(Face::Text, size, ink), self.width - LEFT - 14.0);
+        let line = self.set.text(text, Theme::text(Face::Text, size, ink), self.width - pad::WORDS - pad::IN);
         let below = self.top + line.size().y + 5.0;
-        self.sheet.text(pos2(LEFT, self.top), line);
+        self.sheet.text(pos2(pad::WORDS, self.top), line);
         self.top = below;
     }
 
@@ -72,7 +71,7 @@ impl<'a> Card<'a> {
     /// The same of what changes: what it was first, when it was there.
     pub fn becomes(&mut self, name: &str, was: Option<&str>, is: &str) {
         let theme = self.set.theme;
-        let wide = self.width - LEFT - 14.0;
+        let wide = self.width - pad::WORDS - pad::IN;
         let is_beside = wide - NAME - 10.0 >= VALUE;
         let ink = |ink| Theme::text(Face::Text, TEXT_BODY, ink);
         let mut value = LayoutJob::default();
@@ -86,12 +85,12 @@ impl<'a> Card<'a> {
         let room = if is_beside { NAME } else { wide };
         let name = self.set.text(name, Theme::text(Face::Text, TEXT_META, theme.muted), room);
         let (tall, value_tall) = (name.size().y, value.size().y);
-        self.sheet.text(pos2(LEFT, self.top + 1.0), name);
+        self.sheet.text(pos2(pad::WORDS, self.top + 1.0), name);
         if is_beside {
-            self.sheet.text(pos2(LEFT + NAME + 10.0, self.top), value);
+            self.sheet.text(pos2(pad::WORDS + NAME + 10.0, self.top), value);
             self.top += tall.max(value_tall).max(20.0) + 4.0;
         } else {
-            self.sheet.text(pos2(LEFT, self.top + tall + 2.0), value);
+            self.sheet.text(pos2(pad::WORDS, self.top + tall + 2.0), value);
             self.top += tall + value_tall + 8.0;
         }
     }
@@ -99,9 +98,9 @@ impl<'a> Card<'a> {
     /// What else the person must know, on a ground of its own.
     pub fn note(&mut self, text: &str) {
         let theme = self.set.theme;
-        let wide = self.width - LEFT - 14.0;
+        let wide = self.width - pad::WORDS - pad::IN;
         let note = self.set.text(text, Theme::text(Face::Text, TEXT_META, theme.muted), wide - 24.0);
-        let ground = Rect::from_min_size(pos2(LEFT, self.top + 4.0), vec2(wide, note.size().y + 14.0));
+        let ground = Rect::from_min_size(pos2(pad::WORDS, self.top + 4.0), vec2(wide, note.size().y + 14.0));
         self.sheet.fill(ground, RADIUS_SM, theme.live_soft, Color32::TRANSPARENT);
         self.sheet.text(ground.min + vec2(12.0, 7.0), note);
         self.top = ground.bottom() + 4.0;
@@ -110,11 +109,8 @@ impl<'a> Card<'a> {
     /// Its buttons, from the right.
     pub fn foot<const N: usize>(mut self, ways: [Option<(Text, Look, Order)>; N]) -> Sheet {
         let plain = |(name, look, order)| Choice::plain(self.set.words.say(name), look, order);
-        let rows = Rows::of(self.set, ways.into_iter().flatten().rev().map(plain), self.width - 28.0);
-        let foot = self.top + 49.0 + rows.more();
-        rows.put(&mut self.sheet, self.width - 14.0, self.top + 23.0);
-        let line = Rect::from_min_size(pos2(14.0, foot), vec2(self.width - 28.0, 1.0));
-        self.sheet.fill(line, 0, self.set.theme.border, Color32::TRANSPARENT);
+        let rows = Rows::of(self.set, ways.into_iter().flatten().rev().map(plain), self.width - 2.0 * pad::IN);
+        rows.end(&mut self.sheet, self.set, self.width, self.top);
         self.sheet
     }
 }
