@@ -102,6 +102,24 @@ impl Window<'_> {
         self.until(&format!("the end of {name}"), |window| window.query_by_label(name).is_none());
     }
 
+    /// A dialog has all of its buttons in a window that is no wider than a phone, and none over another.
+    #[track_caller]
+    pub(super) fn fits(&mut self, buttons: &[&str]) {
+        let phone = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 740.0));
+        let before = self.harness.ctx.content_rect().size();
+        self.harness.set_size(phone.size());
+        self.until(&format!("room for {buttons:?}"), |window| {
+            let place = |name: &&str| window.query_by_role_and_label(Role::Button, name).map(|button| button.rect());
+            let places: Vec<_> = buttons.iter().filter_map(place).collect();
+            let is_apart = |(nth, one): (usize, &Rect)| places[..nth].iter().all(|other| !other.intersects(*one));
+            places.len() == buttons.len()
+                && places.iter().all(|place| phone.contains_rect(*place))
+                && places.iter().enumerate().all(is_apart)
+        });
+        self.harness.set_size(before);
+        self.harness.step();
+    }
+
     /// Clicks the one thing of this kind with this name.
     #[track_caller]
     pub(super) fn take(&mut self, kind: Role, name: &str) {

@@ -10,15 +10,20 @@ use crate::{
 };
 use api::projects::{Add, AddParams, Browsed};
 use egui::{
-    Align2, FontId, Frame, Id, Key, Margin, Modal, Pos2, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, pos2, vec2,
+    Align2, Color32, Context, FontId, Frame, Galley, Id, Key, Margin, Modal, Pos2, Rect, ScrollArea, Sense, StrokeKind,
+    TextEdit, Ui, Vec2, pos2, vec2,
 };
+use std::sync::Arc;
 
 const CHOOSE_FOLDER: Text = Text("Choose this folder", "Choisir ce dossier");
 const FOLDER_PATH: Text = Text("Path of a folder", "Chemin d'un dossier");
 const FOLDER_ABOVE: Text = Text("Folder above", "Dossier parent");
-const SIZE: egui::Vec2 = vec2(520.0, 440.0);
+const SIZE: Vec2 = vec2(520.0, 440.0);
 const LINE: f32 = 36.0;
 const FIELD: f32 = 38.0;
+/// How tall a button is at the end of a dialog, and what is between two.
+pub const HIGH: f32 = 34.0;
+const GAP: f32 = 8.0;
 
 /// The browser while it is open.
 #[derive(Default)]
@@ -40,21 +45,24 @@ impl Folders {
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
         let mut chosen = false;
         let shown = Modal::new(Id::unique("folders")).frame(frame).show(ui.ctx(), |ui| {
-            let area = ui.allocate_response(SIZE, Sense::hover()).rect;
+            let size = SIZE.min(room(ui.ctx()));
+            let area = ui.allocate_response(size, Sense::hover()).rect;
+            // The machine has a line of its own where one has no room for all.
+            let above = if view.machines.is_several() && size.x < SIZE.x { HIGH + GAP } else { 0.0 };
             self.field(ui, set, area.with_max_y(area.top() + FIELD), orders);
             let list = Rect::from_min_max(
                 pos2(area.left(), area.top() + FIELD + 8.0),
-                pos2(area.right(), area.bottom() - 44.0),
+                pos2(area.right(), area.bottom() - 44.0 - above),
             );
             self.list(ui, set, list, orders);
-            machine(ui, view, area.left_bottom(), orders);
+            machine(ui, view, area.left_bottom() - vec2(0.0, above), orders);
             let path = self.at.as_ref().map(|at| at.path.clone());
             let choose = end(ui, set, area.right_bottom(), set.words.say(CHOOSE_FOLDER), Look::Primary);
             if let Some(path) = path.filter(|_| choose.1) {
                 orders.push(Order::ask::<Add>(AddParams { path, name: None }, News::Begun));
                 chosen = true;
             }
-            end(ui, set, choose.0 - vec2(8.0, 0.0), set.words.say(CANCEL), Look::Bare).1
+            end(ui, set, choose.0 - vec2(GAP, 0.0), set.words.say(CANCEL), Look::Bare).1
         });
         !(chosen || shown.inner || shown.should_close())
     }
@@ -119,7 +127,7 @@ fn machine(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) {
     let ink = set.theme.foreground;
     let name = machines.name(view.seat);
     let text = set.line(name, Theme::text(Face::Text, TEXT_META, ink), 180.0);
-    let place = Align2::LEFT_BOTTOM.anchor_size(at, vec2(text.size().x + 66.0, 34.0));
+    let place = Align2::LEFT_BOTTOM.anchor_size(at, vec2(text.size().x + 66.0, HIGH));
     let said = format!("{}: {name}", set.words.say(MACHINE));
     let pressed = press(ui, end_id("machine"), place, &said, Look::Outline, set.theme);
     for (mark, left) in [(icon::MONITOR, place.left() + 12.0), (icon::CHEVRON_DOWN, place.right() - 24.0)] {
@@ -139,6 +147,33 @@ fn machine(ui: &Ui, view: &View, at: Pos2, orders: &mut Vec<Order>) {
     });
 }
 
+/// How large what is in a dialog can be. Something of the window shows on each side of it.
+pub fn room(ctx: &Context) -> Vec2 {
+    ctx.content_rect().size() - vec2(72.0, 72.0)
+}
+
+/// Where the lower right corners of these buttons are from that of their dialog, in lines that are no wider than this, and
+/// how tall the lines are. The first is the one in the corner.
+pub fn ends(set: &Setter, names: &[&str], width: f32) -> (Vec<Vec2>, f32) {
+    let (mut at, mut all) = (Vec2::ZERO, Vec::new());
+    for name in names {
+        let wide = own(set, name, set.theme.foreground).1.x;
+        if at.x < 0.0 && wide - at.x > width {
+            at = vec2(0.0, at.y - HIGH - GAP);
+        }
+        all.push(at);
+        at.x -= wide + GAP;
+    }
+    (all, HIGH - at.y)
+}
+
+/// The name on a button, and how large the button is.
+fn own(set: &Setter, name: &str, ink: Color32) -> (Arc<Galley>, Vec2) {
+    let text = set.line(name, Theme::text(Face::Title, TEXT_BODY, ink), f32::INFINITY);
+    let size = vec2(text.size().x + 32.0, HIGH);
+    (text, size)
+}
+
 /// What the keyboard knows the button of this name by.
 pub fn end_id(name: &str) -> Id {
     Id::unique(("folders", name))
@@ -147,8 +182,7 @@ pub fn end_id(name: &str) -> Id {
 /// A button whose lower right corner is `at`: its lower left one, and whether it was pressed.
 pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bool) {
     let ink = if look == Look::Primary { set.theme.accent_ink } else { set.theme.foreground };
-    let text = set.line(name, Theme::text(Face::Title, TEXT_BODY, ink), f32::INFINITY);
-    let size = vec2(text.size().x + 32.0, 34.0);
+    let (text, size) = own(set, name, ink);
     let place = Align2::RIGHT_BOTTOM.anchor_size(at, size);
     let pressed = press(ui, end_id(name), place, name, look, set.theme).clicked();
     ui.painter().galley(place.center() - text.size() / 2.0, text, ink);

@@ -3,7 +3,7 @@
 use crate::{
     app::{Order, View},
     facts::Mark,
-    folders::end,
+    folders::{end, room},
     form::named,
     menu,
     sheet::{Look, Setter},
@@ -77,6 +77,7 @@ impl Afresh {
     /// What is in it. Says whether the person goes back.
     fn inside(&mut self, ui: &mut Ui, view: &View, (name, works): (&str, bool), orders: &mut Vec<Order>) -> bool {
         let (set, words, theme) = (view.set, view.set.words, view.set.theme);
+        let wide = WIDE.min(room(ui.ctx()).x);
         let small = Theme::text(Face::Text, TEXT_META, theme.muted);
         let title = Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground);
         for (text, look, ink) in [
@@ -86,7 +87,7 @@ impl Afresh {
         ] {
             read(ui, set, &text, look, ink);
         }
-        let field = ui.allocate_response(vec2(WIDE, TALL), Sense::hover()).rect;
+        let field = ui.allocate_response(vec2(wide, TALL), Sense::hover()).rect;
         ui.painter().rect(field, RADIUS_MD, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
         let id = Id::unique("handover note");
         let example = words.fill(NOTE_EXAMPLE, name);
@@ -97,7 +98,7 @@ impl Afresh {
             .hint_text(egui::RichText::new(example).color(theme.suggestion))
             .char_limit(MOST)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(12, 8)))
-            .desired_width(WIDE);
+            .desired_width(wide);
         let inside = Rect::from_min_max(field.min + vec2(0.0, 2.0), field.max - vec2(0.0, 2.0));
         let mut lines = ui.new_child(egui::UiBuilder::new().max_rect(inside));
         let scroll = egui::ScrollArea::vertical().id_salt("handover note").max_height(inside.height());
@@ -111,7 +112,7 @@ impl Afresh {
         let long = self.note.chars().count();
         let count = if long > 0 { format!(" · {long} / {MOST}") } else { String::new() };
         read(ui, set, &format!("{}{count}", words.say(NOTE_HINT)), small, theme.muted);
-        let foot = ui.allocate_response(vec2(WIDE, 40.0), Sense::hover()).rect;
+        let foot = ui.allocate_response(vec2(wide, 40.0), Sense::hover()).rect;
         let does = words.say(if works { AFTER } else { NEW_SESSION });
         let does = end(ui, set, foot.right_bottom(), does, Look::Primary);
         let stays = end(ui, set, does.0 - vec2(8.0, 0.0), words.say(CANCEL), Look::Bare);
@@ -132,8 +133,9 @@ fn works(view: &View, thread: ThreadId) -> bool {
 
 /// A paragraph that a person can have read to them.
 fn read(ui: &mut Ui, set: &Setter, text: &str, look: egui::TextFormat, ink: egui::Color32) {
-    let galley = set.text(text, look, WIDE);
-    let place = ui.allocate_response(vec2(WIDE, galley.size().y + 6.0), Sense::hover());
+    let wide = WIDE.min(room(ui.ctx()).x);
+    let galley = set.text(text, look, wide);
+    let place = ui.allocate_response(vec2(wide, galley.size().y + 6.0), Sense::hover());
     place.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     ui.painter().galley(pos2(place.rect.left(), place.rect.top()), galley, ink);
 }

@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::{Order, Seat, View},
-    folders::{end, end_id},
+    folders::{end, end_id, room},
     form::named,
     naming,
     order::key,
@@ -70,21 +70,22 @@ impl Prompt {
         let id = Id::unique("category name");
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.surface_2);
         let shown = Modal::new(id.with("asked")).frame(frame).show(ui.ctx(), |ui| {
-            let area = ui.allocate_response(vec2(WIDE, 138.0), Sense::hover()).rect;
+            let wide = WIDE.min(room(ui.ctx()).x);
+            let area = ui.allocate_response(vec2(wide, 138.0), Sense::hover()).rect;
             let bold = Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground);
             let plain = Theme::text(Face::Text, TEXT_META, theme.foreground);
             for (text, look, top) in [(title, bold, 0.0), (NAME, plain, 36.0)] {
-                let galley = set.line(words.say(text), look, WIDE);
+                let galley = set.line(words.say(text), look, wide);
                 let place = Rect::from_min_size(area.min + vec2(0.0, top), galley.size());
                 let read = ui.interact(place, id.with(words.say(text)), Sense::hover());
                 read.widget_info(|| WidgetInfo::labeled(Role::Label, true, words.say(text)));
                 ui.painter().galley(place.min, galley, theme.foreground);
             }
-            let place = Rect::from_min_size(area.min + vec2(0.0, 61.0), vec2(WIDE, TALL));
+            let place = Rect::from_min_size(area.min + vec2(0.0, 61.0), vec2(wide, TALL));
             let edge = if ui.memory(|memory| memory.has_focus(id)) { theme.composer_focus } else { theme.edge };
             ui.painter().rect(place, RADIUS_MD, theme.card, Theme::hairline(edge), StrokeKind::Inside);
             let edit = TextEdit::singleline(&mut self.text).id(id).frame(Frame::NONE).margin(Margin::ZERO);
-            let edit = edit.text_color(theme.foreground).desired_width(WIDE - 24.0);
+            let edit = edit.text_color(theme.foreground).desired_width(wide - 24.0);
             let inside = place.shrink2(vec2(12.0, 1.0));
             let field = ui.place(inside, edit.min_size(inside.size()).align(Align2::LEFT_CENTER));
             field.widget_info(|| named(words.say(NAME), &self.text));

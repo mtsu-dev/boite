@@ -3,15 +3,15 @@
 use super::{Wish, away::RESTART};
 use crate::{
     app::Order,
-    folders::{end, end_id},
+    folders::{end, end_id, ends, room},
     form,
     sheet::{Look, Setter},
     texts::{CANCEL, DELETE, STOP, Text},
     theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme},
 };
 use egui::{
-    FontId, Frame, Id, Key, Margin, Modal, Pos2, Rect, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, accesskit::Role,
-    pos2, vec2,
+    FontId, Frame, Id, Key, Margin, Modal, Rect, Sense, StrokeKind, TextEdit, Ui, WidgetInfo, accesskit::Role, pos2,
+    vec2,
 };
 
 const AGENTS_STAY: Text = Text(
@@ -168,11 +168,15 @@ impl Sure {
         let (theme, words) = (set.theme, set.words);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let shown = Modal::new(Id::unique("sure")).frame(frame).show(ui.ctx(), |ui| {
-            let title = set.text(&*self.title, Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground), WIDE);
-            let body = set.text(&*self.body, Theme::text(Face::Text, TEXT_META, theme.muted), WIDE);
+            let wide = WIDE.min(room(ui.ctx()).x);
+            let title = set.text(&*self.title, Theme::text(Face::Title, TEXT_BODY + 2.0, theme.foreground), wide);
+            let body = set.text(&*self.body, Theme::text(Face::Text, TEXT_META, theme.muted), wide);
             let below = title.size().y + 10.0;
             let field = if self.typed.is_some() { FIELD } else { 0.0 };
-            let size = vec2(WIDE, below + body.size().y + field + 20.0 + 34.0);
+            let instead = self.instead.as_ref().map(|(name, _)| words.say(*name));
+            let names = [Some(words.say(self.does)), instead, Some(words.say(self.stays))];
+            let (places, tall) = ends(set, &names.into_iter().flatten().collect::<Vec<_>>(), wide);
+            let size = vec2(wide, below + body.size().y + field + 20.0 + tall);
             let area = ui.allocate_response(size, Sense::hover()).rect;
             let above = area.with_max_y(area.top() + title.size().y);
             let under = area.with_min_y(area.top() + below).with_max_y(area.top() + below + body.size().y);
@@ -182,21 +186,17 @@ impl Sure {
             }
             ui.painter().galley(area.min, title, theme.foreground);
             ui.painter().galley(pos2(area.left(), area.top() + below), body, theme.muted);
-            let place = Rect::from_min_size(pos2(area.left(), under.bottom() + 16.0), vec2(WIDE, FIELD - 16.0));
+            let place = Rect::from_min_size(pos2(area.left(), under.bottom() + 16.0), vec2(wide, FIELD - 16.0));
             let mut entered = false;
             let is_ready = self.typed.as_mut().is_none_or(|typed| {
                 entered = writes(ui, set, place, typed);
                 typed.2.trim() == typed.0.trim()
             });
             let does = words.say(self.does);
-            let does = ui.add_enabled_ui(is_ready, |ui| end(ui, set, area.right_bottom(), does, Look::Primary)).inner;
-            let next = |from: Pos2| from - vec2(8.0, 0.0);
-            let instead = self.instead.as_ref().map(|(name, _)| {
-                let place = next(does.0);
-                (end(ui, set, place, words.say(*name), Look::Outline), end_id(words.say(*name)))
-            });
-            let before = instead.map_or(does.0, |(instead, _)| instead.0);
-            let stays = end(ui, set, next(before), words.say(self.stays), Look::Bare);
+            let foot = area.right_bottom();
+            let does = ui.add_enabled_ui(is_ready, |ui| end(ui, set, foot, does, Look::Primary)).inner;
+            let instead = instead.map(|name| (end(ui, set, foot + places[1], name, Look::Outline), end_id(name)));
+            let stays = end(ui, set, foot + places[places.len() - 1], words.say(self.stays), Look::Bare);
             let [first, other] = if self.is_plain { [self.does, self.stays] } else { [self.stays, self.does] }
                 .map(|name| end_id(words.say(name)));
             let first = if self.typed.is_some() { Id::unique(TYPED) } else { first };

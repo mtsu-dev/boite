@@ -3,7 +3,7 @@
 use super::{aside, further, grave, item, line, told};
 use crate::{
     app::{Order, View},
-    folders::end,
+    folders::{end, room},
     form::named,
     pages::archived::DELETED,
     sheet::{Look, Setter},
@@ -206,7 +206,7 @@ impl Later {
         };
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.overlay());
         let shown = Modal::new(Id::unique("later")).frame(frame).show(ui.ctx(), |ui| {
-            let area = ui.allocate_response(SIZE, Sense::hover()).rect;
+            let area = ui.allocate_response(SIZE.min(room(ui.ctx())), Sense::hover()).rect;
             let write = |ui: &Ui, text: &str, face, size, ink, top: f32| {
                 let text = set.line(text, Theme::text(face, size, ink), area.width());
                 ui.painter().galley(area.left_top() + vec2(0.0, top), text, ink);

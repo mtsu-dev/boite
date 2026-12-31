@@ -3,7 +3,7 @@
 use super::Composer;
 use crate::{
     app::{Order, View},
-    folders::end,
+    folders::{end, ends, room},
     sheet::{Look, Setter},
     theme::{Face, TEXT_BODY, TEXT_META, Theme},
 };
@@ -32,11 +32,12 @@ pub fn show<W: Clone>(
     let theme = set.theme;
     let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
     let shown = Modal::new(Id::unique(name)).frame(frame).show(ui.ctx(), |ui| {
-        ui.set_width(WIDE);
+        let wide = WIDE.min(room(ui.ctx()).x);
+        ui.set_width(wide);
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut say = |text: String, face, size, ink| {
-            let said = set.text(text, Theme::text(face, size, ink), WIDE);
-            let place = ui.allocate_response(vec2(WIDE, said.size().y), Sense::hover());
+            let said = set.text(text, Theme::text(face, size, ink), wide);
+            let place = ui.allocate_response(vec2(wide, said.size().y), Sense::hover());
             place.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, said.text()));
             ui.painter().galley(place.rect.min, said.clone(), ink);
             ui.add_space(10.0);
@@ -45,12 +46,12 @@ pub fn show<W: Clone>(
         say(body, Face::Text, TEXT_META, theme.muted);
         more(ui);
         ui.add_space(14.0);
-        let foot = ui.allocate_response(vec2(WIDE, 34.0), Sense::hover()).rect;
-        let (mut at, mut chosen) = (foot.right_bottom(), None);
-        for (name, look, wish) in answers {
-            let (left, pressed) = end(ui, set, at, name, *look);
+        let (places, tall) = ends(set, &answers.iter().map(|(name, ..)| *name).collect::<Vec<_>>(), wide);
+        let foot = ui.allocate_response(vec2(wide, tall), Sense::hover()).rect.right_bottom();
+        let mut chosen = None;
+        for ((name, look, wish), at) in answers.iter().zip(places) {
+            let pressed = end(ui, set, foot + at, name, *look).1;
             chosen = chosen.or_else(|| pressed.then(|| wish.clone()));
-            at = left - vec2(8.0, 0.0);
         }
         chosen
     });

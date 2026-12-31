@@ -3,7 +3,7 @@
 
 use crate::{
     app::Order,
-    folders::{end, end_id},
+    folders::{end, end_id, ends, room},
     sheet::{Look, Setter},
     store::{News, Store},
     texts::{CANCEL, MOVE_LATER, Text},
@@ -105,30 +105,32 @@ impl Leaving {
         let (theme, words) = (set.theme, set.words);
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(20)).fill(theme.overlay());
         let shown = Modal::new(Id::unique("leaving")).frame(frame).show(ui.ctx(), |ui| {
-            ui.set_width(WIDE);
+            let wide = WIDE.min(room(ui.ctx()).x);
+            ui.set_width(wide);
             ui.spacing_mut().item_spacing.y = 0.0;
             for (text, face, size, ink, after) in [
                 (words.say(self.title), Face::Title, TEXT_BODY + 2.0, theme.foreground, 10.0),
                 (&self.body, Face::Text, TEXT_META, theme.muted, 20.0),
             ] {
-                let said = set.text(text, Theme::text(face, size, ink), WIDE);
-                let place = ui.allocate_response(vec2(WIDE, said.size().y), Sense::hover());
+                let said = set.text(text, Theme::text(face, size, ink), wide);
+                let place = ui.allocate_response(vec2(wide, said.size().y), Sense::hover());
                 place.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
                 ui.painter().galley(place.rect.min, said, ink);
                 ui.add_space(after);
             }
-            let mut at = ui.allocate_response(vec2(WIDE, 34.0), Sense::hover()).rect.right_bottom();
+            let names: Vec<_> =
+                self.ways.iter().map(|(does, _)| *does).chain([CANCEL]).map(|name| words.say(name)).collect();
+            let (places, tall) = ends(set, &names, wide);
+            let foot = ui.allocate_response(vec2(wide, tall), Sense::hover()).rect.right_bottom();
             let mut chosen = None;
-            for (number, (does, stops)) in self.ways.iter().enumerate() {
+            for (number, ((_, stops), at)) in self.ways.iter().zip(&places).enumerate() {
                 let look = if number == 0 { Look::Primary } else { Look::Outline };
-                let (left, pressed) = end(ui, set, at, words.say(*does), look);
+                let pressed = end(ui, set, foot + *at, names[number], look).1;
                 chosen = chosen.or(pressed.then_some(*stops));
-                at = left - vec2(8.0, 0.0);
             }
-            let stays = end(ui, set, at, words.say(CANCEL), Look::Bare).1;
+            let stays = end(ui, set, foot + places[self.ways.len()], words.say(CANCEL), Look::Bare).1;
             // What was written in behind the question has the keyboard otherwise. A slip of it costs nothing.
-            let names = self.ways.iter().map(|(does, _)| *does).chain([CANCEL]);
-            let ours: Vec<_> = names.map(|name| end_id(words.say(name))).collect();
+            let ours: Vec<_> = names.iter().map(|name| end_id(name)).collect();
             ui.memory_mut(|memory| {
                 if !memory.focused().is_some_and(|id| ours.contains(&id)) {
                     memory.request_focus(end_id(words.say(CANCEL)));
