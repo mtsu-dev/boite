@@ -11,8 +11,8 @@ use crate::{
 };
 use api::projects::{Add, AddParams, Browsed};
 use egui::{
-    Align2, Color32, Context, FontId, Frame, Galley, Id, Key, Margin, Modal, ModalResponse, Pos2, Rect, ScrollArea,
-    Sense, StrokeKind, TextEdit, Ui, Vec2, pos2, text_edit::TextEditState, vec2,
+    Align2, Color32, Context, Event, FontId, Frame, Galley, Id, ImeEvent, Key, Margin, Modal, ModalResponse, Pos2,
+    Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, Vec2, pos2, text_edit::TextEditState, vec2,
 };
 use std::sync::Arc;
 
@@ -221,8 +221,11 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     // Past the end of the page there is nothing to go to, and each frame would go further.
     let all = ui.min_rect() + margin;
     let place = caret.unwrap_or(drawn.rect).intersect(all);
+    // Wayland answers a caret that moves on the screen with a word that is empty, which nobody wrote.
+    let is_empty = |event: &Event| matches!(event, Event::Ime(ImeEvent::Preedit { text, .. }) if text.is_empty());
+    let types = |event: &Event| late::is_typed(event) && !is_empty(event);
     let (time, is_held, is_typed) =
-        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(late::is_typed)));
+        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(types)));
     let writes = is_typed && ui.ctx().text_edit_focused();
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
@@ -368,13 +371,17 @@ mod tests {
 
     #[test]
     fn who_writes_sees_the_caret_in_a_box_that_is_taller_than_the_room_or_out_of_sight() {
-        // Some lines at once, or a word once the page was scrolled back to its top.
-        for (above, leaves, written) in [(0.0, false, "one\ntwo\nthree\nfour\nfive"), (300.0, true, "one")] {
+        let paste = |text: &str| Event::Paste(text.to_owned());
+        let nothing = Event::Ime(ImeEvent::Preedit { text: String::new(), active_range_chars: None });
+        // Some lines at once, or a word once the page was scrolled back to its top, or what nobody wrote.
+        for (above, leaves, event) in
+            [(0.0, false, paste("one\ntwo\nthree\nfour\nfive")), (300.0, true, paste("one")), (300.0, true, nothing)]
+        {
             let ctx = Context::default();
             ctx.all_styles_mut(|style| style.scroll_animation = ScrollAnimation::none());
             let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
             for nth in 0..90 {
-                let writes = (nth == 60).then(|| egui::Event::Paste(written.into()));
+                let writes = (nth == 60).then(|| event.clone());
                 let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 136.0));
                 let (time, events) = (Some(f64::from(nth) / 60.0), writes.into_iter().collect());
                 let input = egui::RawInput { screen_rect: Some(screen), time, events, ..Default::default() };
@@ -400,8 +407,10 @@ mod tests {
                 output.drop_without_applying_deltas();
                 assert!(!leaves || nth != 59 || seen.0 == Rect::NOTHING, "the box is out of sight: {seen:?}");
             }
+            let written = if let Event::Paste(written) = &event { written.as_str() } else { "" };
             assert_eq!(text, written);
-            assert!(seen.0.is_positive() && seen.1.contains_rect(seen.0), "{seen:?}");
+            let shows = seen.0.is_positive() && seen.1.contains_rect(seen.0);
+            assert_eq!(shows, !written.is_empty(), "{seen:?}");
         }
     }
 
