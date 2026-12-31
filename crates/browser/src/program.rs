@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     env,
     path::{MAIN_SEPARATOR, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::{
@@ -96,11 +96,22 @@ pub const IDENTITY: &str = r#"(async () => {
   return { userAgent: navigator.userAgent, metadata };
 })()"#;
 
-pub fn flags(folder: &Path) -> Vec<String> {
+fn card() -> Option<&'static [&'static str]> {
     let off = env::var(GRAPHICS).is_ok_and(|set| set.eq_ignore_ascii_case("off"));
-    let card = graphics().filter(|_| !off);
-    // A screencast is as sharp as the screen is, whatever a page is told. On the processor that is paid four times.
-    let scale = if card.is_some() { 2 } else { 1 };
+    graphics().filter(|_| !off)
+}
+
+/// A screencast is as sharp as the screen is, whatever a page is told. On the processor that is paid four times.
+fn scale_on(card: Option<&[&str]>) -> u32 {
+    if card.is_some() { 2 } else { 1 }
+}
+
+/// How many pixels a picture has for one of the page, at most.
+pub static SCALE: LazyLock<u32> = LazyLock::new(|| scale_on(card()));
+
+pub fn flags(folder: &Path) -> Vec<String> {
+    let card = card();
+    let scale = scale_on(card);
     let mut flags: Vec<String> = card.unwrap_or(&["--disable-gpu"]).iter().map(ToString::to_string).collect();
     flags.extend([
         format!("--force-device-scale-factor={scale}"),

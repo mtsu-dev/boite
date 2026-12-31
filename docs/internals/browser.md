@@ -1210,7 +1210,14 @@ size while the page still reports the fitted or pinned dimensions. The core
 checks the screencast surface against the tab's viewport before delivering
 a picture. Chromium announces the surface it has when the picture leaves, which
 on a busy machine is not always the one it was drawn on, so a picture of other
-proportions than its announced surface is a mismatch too. For stills it uses
+proportions than its announced surface is a mismatch too. So is one smaller
+than the pictures of a scrolled page: Chromium shrinks the page into the window
+it had, 111 by 200 pixels for a page of 780 by 1400 asked for at 390. One in
+between is shown, and the page is drawn again: a whole picture has the width
+asked for, or that of the page at the scale the browser draws at.
+`Picture::is_of` does the same in the Rust core
+(`crates/browser/src/screen.rs`).
+For stills it uses
 the JPEG dimensions before shrinking, divided by the rendering scale. Viewers
 drop mismatches and share a screen turn to reapply the current viewport. A pull
 asks for a fresh frame. A push requests a still and reconnects if no matching
@@ -1497,7 +1504,8 @@ while the viewer scrolls a view wider than 960 pixels and the still that
 follows, whole ones in a narrower view, two viewers of a page at rest that
 take one still each after a burst and none for each other, the queue of 64 and
 the single picture on the wire, a screencast that drew nothing yet, and a
-picture of another shape than its announced surface, pushed and pulled.
+picture of another shape than its announced surface or much smaller, pushed and
+pulled.
 `browser-profile-lifecycle.test.ts` checks the
 scale of 2 on a GPU and of 1 without one. `browser-stream.test.ts` opens the socket on a
 real core and browser: a ticket opens one socket and an unknown one none, the

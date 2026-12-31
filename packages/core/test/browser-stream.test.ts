@@ -292,8 +292,9 @@ real('a moving page comes at the pace of the acknowledgements, a viewer that hol
   await Bun.sleep(2000);
   const rate = (viewer.pictures.length - from) / ((Date.now() - started) / 1000);
   // Each picture is acknowledged 100 ms after it came and Chromium keeps two unacknowledged: some twenty a second, never the screen's sixty.
-  expect(rate).toBeGreaterThan(3);
   expect(rate).toBeLessThan(35);
+  // A busy machine draws few of them: 3 a second on an Intel Mac. They keep coming all the same.
+  await waitFor(() => viewer.pictures.length > from + 6, 20_000);
   // The still that opens the stream included, which the page shrinks itself.
   expect(Math.max(...viewer.pictures.map(one => size(one.jpeg).width))).toBe(800);
 
