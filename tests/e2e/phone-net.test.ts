@@ -73,7 +73,7 @@ test('the Tailscale switch serves the core, the links follow it, and 443 held by
   await capture(desk, 'tailscale-off-desktop.png');
 
   // Turned on, it opens Machines on the group card, the new address's link and code drawn.
-  await desk.click(id('tailscale-enable'));
+  await desk.click(`${id('tailscale-enable')}:enabled`);
   await desk.waitFor(`document.querySelector('${id('machines-page')}') && document.querySelector('${id('group-card')}')`);
   await desk.waitFor(`(${LINK}).startsWith('https://${DNS}/?grant=')`);
   await desk.waitFor(`!!document.querySelector('${id('add-device-qr')} svg')`);
@@ -87,7 +87,7 @@ test('the Tailscale switch serves the core, the links follow it, and 443 held by
   await capture(desk, 'tailscale-on-desktop.png');
 
   // Off: nothing served, and the public URL it set goes with it.
-  await desk.click(id('tailscale-disable'));
+  await desk.click(`${id('tailscale-disable')}:enabled`);
   await desk.waitFor(`document.querySelector('${id('confirm-dialog')}')`);
   await desk.click(id('confirm-ok'));
   await desk.waitFor(`document.querySelector('${id('tailscale-access')}[data-state="off"]')`);
@@ -101,12 +101,12 @@ test('the Tailscale switch serves the core, the links follow it, and 443 held by
 
   // Something else on 443: named, and replaced only after the dialog.
   writeState({ TCP: { 443: { HTTPS: true } }, Web: { [`${DNS}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:17338' } } } } });
-  await desk.click(id('tailscale-refresh'));
+  await desk.click(`${id('tailscale-refresh')}:enabled`);
   await desk.waitFor(`document.querySelector('${id('tailscale-access')}[data-state="conflict"]')`);
   expect(await desk.text(id('tailscale-state'))).toContain('http://127.0.0.1:17338');
   await scrollTo(desk, id('tailscale-access'));
   await capture(desk, 'tailscale-conflict-desktop.png');
-  await desk.click(id('tailscale-replace'));
+  await desk.click(`${id('tailscale-replace')}:enabled`);
   await desk.waitFor(`document.querySelector('${id('confirm-dialog')}')`);
   await capture(desk, 'tailscale-replace-confirm-desktop.png');
   await desk.click(id('confirm-cancel'));
@@ -114,7 +114,7 @@ test('the Tailscale switch serves the core, the links follow it, and 443 held by
   expect(JSON.parse(readFileSync(statePath, 'utf8')).serve.Web[`${DNS}:443`].Handlers['/'].Proxy).toBe('http://127.0.0.1:17338');
 
   writeState();
-  await desk.click(id('tailscale-refresh'));
+  await desk.click(`${id('tailscale-refresh')}:enabled`);
   await desk.waitFor(`document.querySelector('${id('tailscale-access')}[data-state="off"]')`);
 }, 90_000);
 
