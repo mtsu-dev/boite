@@ -385,6 +385,8 @@ impl<T: 'static> EventLoop<T> {
                     MotionAction::Move => Some(event::TouchPhase::Moved),
                     MotionAction::Cancel => Some(event::TouchPhase::Cancelled),
                     _ => {
+                        // Boite: what this has no use for is for the views of the activity.
+                        input_status = InputStatus::Unhandled;
                         None // TODO mouse events
                     },
                 };

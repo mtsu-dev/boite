@@ -45,6 +45,7 @@ final class Keys extends View {
         setFocusableInTouchMode(true);
         setDefaultFocusHighlightEnabled(false);
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     /** {@code heard} is the text that the window heard of last, when it is the same field. */

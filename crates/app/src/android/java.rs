@@ -1,6 +1,6 @@
 //! What the window asks of `android/java`, and what that one tells it: Android gives some things to nothing but Java.
 
-use super::{keys, page};
+use super::{keys, page, reader};
 use crate::{dialogs, files::Given};
 use jni::{
     Env, EnvUnowned, JValue, JavaVM,
@@ -262,6 +262,20 @@ mod natives {
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_looks(_: EnvUnowned, _: JClass, dark: jint) {
         page::is_dark(dark != 0);
+    }
+
+    /// Somebody reads the screen, from this view, or nobody does any more.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_heard<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        view: JObject<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            reader::over(env, &view);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
     }
 
     #[unsafe(no_mangle)]

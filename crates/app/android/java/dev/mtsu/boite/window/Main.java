@@ -29,6 +29,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityManager;
 import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -61,6 +62,8 @@ public final class Main extends NativeActivity {
     private Keys keys;
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
+    /** What says to a reader of the screen what is in the window, while there is one. */
+    private View heard;
     /** Whether the first picture of the window is there. */
     private volatile boolean drawn;
 
@@ -89,6 +92,9 @@ public final class Main extends NativeActivity {
     private static native void reaches();
 
     private static native void back();
+
+    /** Somebody reads the screen, from this view, or nobody does any more. */
+    private static native void heard(View all);
 
     private static native void files(String[] names, byte[][] all);
 
@@ -144,6 +150,9 @@ public final class Main extends NativeActivity {
                     }
                 });
         looks(getResources().getConfiguration());
+        AccessibilityManager readers = getSystemService(AccessibilityManager.class);
+        readers.addAccessibilityStateChangeListener(this::reads);
+        reads(readers.isEnabled());
         getOnBackInvokedDispatcher()
                 .registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, Main::back);
         getSystemService(ConnectivityManager.class)
@@ -154,6 +163,21 @@ public final class Main extends NativeActivity {
                                 reaches();
                             }
                         });
+    }
+
+    private void reads(boolean somebody) {
+        if (somebody == (heard != null)) {
+            return;
+        }
+        View had = heard;
+        heard = somebody ? new View(this) : null;
+        if (somebody) {
+            int all = ViewGroup.LayoutParams.MATCH_PARENT;
+            addContentView(heard, new ViewGroup.LayoutParams(all, all));
+        } else {
+            ((ViewGroup) had.getParent()).removeView(had);
+        }
+        heard(heard);
     }
 
     private void around(WindowInsets insets) {

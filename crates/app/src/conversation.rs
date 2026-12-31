@@ -316,6 +316,8 @@ impl Timeline {
         self.first = seen.first().copied().unwrap_or_default();
         // It is under the last message.
         self.away = seen.last().is_none_or(|(item, top)| item + 1 < count || top + 40.0 > view.height());
+        #[cfg(any(test, target_os = "android"))]
+        crate::heard::pages(ui, view, open.before.is_some() || self.first.0 > 0 || self.first.1 < 0.0, self.away);
 
         self.crew = self.sees(&shown, &seen, view.height());
         let left = view.center().x - width / 2.0;
@@ -533,6 +535,8 @@ impl Timeline {
         }
         let taken = self.thread.map_or(0.0, |thread| self.finger.takes(ui, view, own(thread)));
         let pushed = pushed + taken;
+        #[cfg(any(test, target_os = "android"))]
+        let pushed = pushed + crate::heard::turns(ui) * view.height();
         let keyed = crate::wheel::keyed(ui.ctx());
         let mut goes = taken != 0.0;
         let moved = ui.input(|input| {

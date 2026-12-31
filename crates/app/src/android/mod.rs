@@ -10,6 +10,7 @@ pub mod page;
 pub mod pairing;
 #[path = "../browser/pasting.rs"]
 pub mod pasting;
+pub mod reader;
 #[path = "../browser/screen.rs"]
 pub mod screen;
 mod ways;

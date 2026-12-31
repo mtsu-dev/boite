@@ -1773,6 +1773,13 @@ Java in `android/java/` is what the system gives to nobody else:
   changed as the events of an input method. Each text that is given has a number:
   what the keyboard did to an older one is left.
 
+TalkBack reads the window as a screen reader does on a computer, from what egui says of it.
+`Main` lays a view that shows nothing over the window while Android says that somebody reads
+the screen, and `src/android/reader.rs` answers for it. `heard.rs` adds what Android wants to
+know and egui does not say: which parts scroll and how far, what a button does, and what an
+empty field is for. winit has the system give that view where a finger passes
+(`vendor/winit/Cargo.toml`). Whether a line is folded is not said yet.
+
 What the phone keeps, its keys among it, is in the folder of the application, which no
 other one reads (`page.rs`), and goes to no backup and to no other phone
 (`android/res/xml/stays.xml`). The list, the conversations and what was written and not
@@ -1787,9 +1794,9 @@ which also takes another link: its address may have changed. What let the phone 
 the machine before stays aside until the one of the link lets it in (`ways.rs`).
 
 What a page has and this does not yet: the camera that reads a code (the link is
-pasted), notifications, a reader of the screen, films, the copy of a picture,
+pasted), notifications, films, the copy of a picture,
 dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
-reach the terminal. The tests of `change.rs` and `ways.rs` run on a computer. The
+reach the terminal. The tests of `change.rs`, `heard.rs` and `ways.rs` run on a computer. The
 rest is seen on an emulator.
 
 ## Phones and tablets

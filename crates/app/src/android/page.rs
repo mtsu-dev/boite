@@ -1,7 +1,7 @@
 //! Where the window begins on a phone, what it keeps there, and what the system tells it: that it is put away, what the
 //! bars and the keyboard take of the screen, and the step back.
 
-use super::{ORIGIN, TOKEN, java, keys, ways};
+use super::{ORIGIN, TOKEN, java, keys, reader, ways};
 use crate::{App, Desk, Words, kept::On, notices::system};
 use eframe::NativeOptions;
 use egui::{Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, Ui, UiBuilder, epaint::MarginF32};
@@ -75,6 +75,7 @@ fn open(app: AndroidApp) -> eframe::Result {
         options,
         Box::new(move |cc| {
             let _ = CTX.set(cc.egui_ctx.clone());
+            reader::begin(&cc.egui_ctx);
             // What a finger that rests does comes as soon as elsewhere on a phone.
             cc.egui_ctx.options_mut(|options| options.input_options.max_click_duration = 0.5);
             let app = App::on(&cc.egui_ctx, Desk::plain(folder), Words::of_system())?.telling(system::desk());
