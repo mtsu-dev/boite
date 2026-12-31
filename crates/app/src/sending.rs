@@ -13,7 +13,7 @@ use api::{
     Problem, ProjectId,
     attachments::{Append, AppendParams, Appended, Begin, BeginParams, PIECE},
     code,
-    composer::{Asset, AssetGet, AssetPut, AssetPutParams, Get, Named, Put, PutAnswer, Record},
+    composer::{Asset, AssetGet, AssetPut, AssetPutParams, Get, Key, Named, Put, PutAnswer, Record},
     messages::{Attachment, Kind},
     projects::{Files, FilesParams, ListFiles},
 };
@@ -164,6 +164,16 @@ fn weigh(link: &Link, place: Place, asset_id: String) {
     link.try_ask::<AssetGet>(Asset { asset_id: asset_id.clone() }, move |file| match file {
         Err(problem) if problem.code == code::UNAVAILABLE => Late::Weight(place, asset_id).after(&problem),
         file => Heard::Weighed(place, file.ok().map(Box::new)).into(),
+    });
+}
+
+/// Asks for what the core has of one box.
+fn ask_box(link: &Link, key: Key) {
+    link.try_ask::<Get>(key, |answer| match answer {
+        Ok(record) => Heard::Kept(record).into(),
+        // It is asked again once the core is back.
+        Err(problem) if problem.code == code::UNAVAILABLE => News::Done,
+        Err(problem) => News::Refused(problem.message),
     });
 }
 
@@ -409,15 +419,20 @@ impl Composer {
         }
     }
 
+    /// The disk said what the core had the last time.
+    pub fn knew(&mut self, link: &Link, known: Vec<Record>) {
+        self.drafts.knew(known).into_iter().for_each(|key| ask_box(link, key));
+    }
+
+    /// The core said what it has of every box: those that it no longer names are asked for.
+    pub fn is_whole(&mut self, link: &Link) {
+        self.drafts.is_whole().into_iter().for_each(|key| ask_box(link, key));
+    }
+
     /// Asks for the box of what is shown, and writes down those that changed.
     pub fn keep(&mut self, ctx: &Context, (link, is_there): (&Link, bool), shown: Shown) {
         if let Some(key) = self.drafts.missing(shown) {
-            link.try_ask::<Get>(key, |answer| match answer {
-                Ok(record) => Heard::Kept(record).into(),
-                // It is asked again once the core is back.
-                Err(problem) if problem.code == code::UNAVAILABLE => News::Done,
-                Err(problem) => News::Refused(problem.message),
-            });
+            ask_box(link, key);
         }
         let now = self.now(ctx);
         if is_there && self.later.is_some_and(|at| at <= now) {
