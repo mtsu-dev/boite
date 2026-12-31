@@ -387,16 +387,17 @@ mod natives {
         _: JClass<'a>,
         thread: JString<'a>,
         core: JString<'a>,
+        tag: JString<'a>,
     ) {
         let hears = env.with_env(|env| -> Result<()> {
-            system::leads(text(env, &thread)?, text(env, &core)?);
+            system::leads(text(env, &thread)?, text(env, &core)?, text(env, &tag)?);
             Ok(())
         });
         hears.resolve::<LogErrorAndDefault>();
     }
 
     /// What Google brought to the one with this name, as the phone is to show it, given the folder of this app: its window
-    /// may never have been there. Nothing when it was not sealed for this phone.
+    /// may never have been there. Nothing when it was not sealed for this phone, and no text when the person reads there.
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Push_opens<'a>(
         mut env: EnvUnowned<'a>,
@@ -409,8 +410,11 @@ mod natives {
             let (folder, name) = (folder.try_to_string(env)?, name.try_to_string(env)?);
             let sealed = env.convert_byte_array(&sealed)?;
             let own = page::own(Path::new(&folder), &name);
-            let shows = own.and_then(|own| sealed::reads(&own.opens(&sealed)?, Words::of_system()));
-            shows.map_or_else(|| Ok(JString::null()), |shows| JString::from_str(env, written(&shows)))
+            match own.and_then(|(own, words)| sealed::reads(&own.opens(&sealed)?, words)) {
+                Some(shows) if system::is_read(&shows) => JString::from_str(env, ""),
+                Some(shows) => JString::from_str(env, written(&shows)),
+                None => Ok(JString::null()),
+            }
         });
         opened.resolve::<LogErrorAndDefault>()
     }

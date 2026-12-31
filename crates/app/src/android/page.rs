@@ -2,7 +2,7 @@
 //! bars and the keyboard take of the screen, and the step back.
 
 use super::{ORIGIN, TOKEN, java, keys, push, sealed::Own, ways};
-use crate::{App, Desk, Words, desk::far::CORE, kept::On, notices::system, pages::Page};
+use crate::{App, Desk, Words, app::Shown, desk::far::CORE, kept::On, notices::system};
 use eframe::NativeOptions;
 use egui::{Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, Ui, UiBuilder, epaint::MarginF32};
 use std::{
@@ -140,11 +140,19 @@ pub fn keep_as(name: &str, value: Option<&str>) {
     });
 }
 
-/// What is kept for the notifications that have this name. Google wakes the app for one without its window, so this looks
-/// for it in the file.
-pub fn own(folder: &Path, name: &str) -> Option<Own> {
-    let all = serde_json::from_slice(&fs::read(folder.join(FILE)).ok()?).ok()?;
-    push::all(&all).into_iter().find(|own| own.name == name)
+/// The language that the person chose here, when it is not that of the phone.
+const SPEAKS: &str = "speaks";
+
+pub fn speaks(chosen: Option<&Words>) {
+    keep_as(SPEAKS, chosen.map(Words::code));
+}
+
+/// What is kept for the notifications that have this name, and the language they are said in. Google wakes the app for one
+/// without its window, so this looks for them in the file.
+pub fn own(folder: &Path, name: &str) -> Option<(Own, &'static Words)> {
+    let all: BTreeMap<String, String> = serde_json::from_slice(&fs::read(folder.join(FILE)).ok()?).ok()?;
+    let own = push::all(&all).into_iter().find(|own| own.name == name)?;
+    Some((own, all.get(SPEAKS).map_or_else(Words::of_system, |chosen| Words::of(chosen))))
 }
 
 /// Where what a person saves is until all of it is there, and the phone has it.
@@ -223,7 +231,11 @@ pub fn granted(given: &str) {
 /// Where the notification that opened the window leads, and the machine it is of when that is another one.
 pub fn pressed() -> Option<(Option<String>, On)> {
     let (core, to) = system::pressed()?;
-    let on = to.thread().map_or(On::Settings(Page::Limits), On::Thread);
+    let on = match to {
+        Shown::Thread(thread) => On::Thread(thread),
+        Shown::Settings(page) => On::Settings(page),
+        _ => On::Home,
+    };
     Some((core.filter(|core| kept(CORE).as_ref() != Some(core)), on))
 }
 

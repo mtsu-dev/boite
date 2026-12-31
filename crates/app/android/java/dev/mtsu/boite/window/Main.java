@@ -101,8 +101,8 @@ public final class Main extends NativeActivity {
     /** What Google calls this phone for the one with this name, or nothing. */
     private static native void reached(String name, String given);
 
-    /** A notification was pressed, on this conversation or on the limits, and on this machine when it is another one. */
-    private static native void leads(String thread, String core);
+    /** The notification with this name was pressed, on this conversation if there is one, and on this machine. */
+    private static native void leads(String thread, String core, String tag);
 
     @Override
     protected void onCreate(Bundle kept) {
@@ -194,7 +194,7 @@ public final class Main extends NativeActivity {
     private static void leads(Intent given) {
         boolean old = (given.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (!old && given.hasExtra(Notices.THREAD)) {
-            leads(given.getStringExtra(Notices.THREAD), given.getStringExtra(Notices.CORE));
+            leads(given.getStringExtra(Notices.THREAD), given.getStringExtra(Notices.CORE), given.getIdentifier());
         }
     }
 

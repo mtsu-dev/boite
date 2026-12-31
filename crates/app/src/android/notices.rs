@@ -5,7 +5,7 @@ use super::Desk;
 use crate::{
     app::{HOME, Shown},
     browser::{
-        java, push,
+        java, page, push,
         sealed::{Shows, tag},
     },
     desk::far,
@@ -45,8 +45,8 @@ pub fn begin(hears: Hears) {
     let _ = HEARS.set(hears);
 }
 
-/// Hears that one was pressed, on this conversation or on the limits.
-pub fn leads(thread: Option<String>, core: Option<String>) {
+/// Hears that the one with this name was pressed, on this conversation if there is one.
+pub fn leads(thread: Option<String>, core: Option<String>, tag: Option<String>) {
     // Any app can say this, and the name goes into a path.
     if core.as_ref().is_some_and(|core| !far::is_name(core)) {
         return;
@@ -54,6 +54,7 @@ pub fn leads(thread: Option<String>, core: Option<String>) {
     let to = match thread.map(|thread| thread.parse()) {
         Some(Ok(thread)) => Shown::Thread(thread),
         Some(Err(_)) => return,
+        None if tag.as_deref() == Some("test") => Shown::Settings(Page::Notices),
         None => Shown::Settings(Page::Limits),
     };
     match (HEARS.get(), core) {
@@ -71,9 +72,16 @@ pub fn pressed() -> Option<(Option<String>, Shown)> {
     FIRST.lock().ok()?.take()
 }
 
+static SEEN: Mutex<Option<ThreadId>> = Mutex::new(None);
+
+/// Whether this one came just after its conversation was in front of the person, before the core heard that it is.
+pub fn is_read(shows: &Shows) -> bool {
+    let thread = shows.thread.as_ref().filter(|_| !shows.calls && !page::is_hidden());
+    thread.is_some_and(|thread| SEEN.lock().is_ok_and(|seen| seen.is_some_and(|seen| seen.to_string() == *thread)))
+}
+
 /// Takes away what led to the conversation that the person has in front of them.
 pub fn sees(thread: Option<ThreadId>) {
-    static SEEN: Mutex<Option<ThreadId>> = Mutex::new(None);
     let Ok(mut seen) = SEEN.lock() else { return };
     if std::mem::replace(&mut *seen, thread) != thread
         && let Some(thread) = thread

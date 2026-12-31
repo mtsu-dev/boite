@@ -33,7 +33,7 @@ public final class Push extends BroadcastReceiver {
     /** A question that has an answer, in the way that the service is spoken to. */
     private static final int ASKS = 1;
 
-    /** What this one was brought, as {@link Notices#shows} takes it, or nothing. */
+    /** What this one was brought, as {@link Notices#shows} takes it. Nothing if it is for another, no text if it is read. */
     private static native String opens(String folder, String name, byte[] sealed);
 
     @Override
@@ -46,7 +46,7 @@ public final class Push extends BroadcastReceiver {
         String notice = opens(app.getFilesDir().getPath(), name.substring(PAGE.length()), sealed);
         if (notice == null) {
             Log.w("boite", "a notification was not for this phone");
-        } else {
+        } else if (!notice.isEmpty()) {
             Notices.shows(app, notice);
         }
     }

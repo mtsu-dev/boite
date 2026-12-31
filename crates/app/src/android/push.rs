@@ -6,6 +6,7 @@ use super::{java, origin, page, sealed::Own, ways::PUSH};
 use crate::{tasks, texts::Text};
 use api::push::{Subscription, Wanted};
 use std::{
+    mem,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -102,10 +103,21 @@ pub fn is_due() -> bool {
     !DONE.load(Relaxed) || !HEARD.load(Relaxed)
 }
 
+/// The machine that the person was asked for since the window opened.
+static ASKED: Mutex<Option<String>> = Mutex::new(None);
+
 /// Whether nobody said yet if they want them from this machine.
 pub fn is_open() -> bool {
-    static ASKED: AtomicBool = AtomicBool::new(false);
-    page::kept(PUSH).is_none() && java::carries() && !ASKED.swap(true, Relaxed)
+    let machine = Some(origin());
+    page::kept(PUSH).is_none()
+        && java::carries()
+        && ASKED.lock().is_ok_and(|mut asked| mem::replace(&mut *asked, machine.clone()) != machine)
+}
+
+/// The person let it, and it was not done: the next message tries again.
+fn fails(why: &str) -> String {
+    ASKED.lock().iter_mut().for_each(|asked| **asked = None);
+    why.into()
 }
 
 /// Where this phone is reached, or why it is not: `denied` when the person said no.
@@ -123,22 +135,30 @@ pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + u
             }
             Err(_) => return Err("The question was not answered".into()),
         }
-        let own = read(page::kept(PUSH)).filter(|own| own.sender == key).or_else(|| Own::new(&key));
-        let (own, keys) = own.and_then(|own| Some((own.clone(), own.keys()?))).ok_or("This phone gave no key")?;
+        let kept = read(page::kept(PUSH)).filter(|own| own.sender == key);
+        let is_new = kept.is_none();
+        let own = kept.or_else(|| Own::new(&key));
+        let own = own.and_then(|own| Some((own.clone(), own.keys()?)));
+        let (own, keys) = own.ok_or_else(|| fails("This phone gave no key"))?;
         let reached = REACHED.waits(&own.name);
         java::reaches(&own.sender, &own.name, false);
         let name = select! {
             name = reached => name.ok(),
             () = tasks::sleep(ANSWERS) => None,
         };
-        let name = name.ok_or("Google Play services did not answer")?;
-        if origin() != machine {
-            return Err("This phone went to another machine".into());
-        }
-        if ENDED.load(Relaxed) != ended {
-            java::reaches(&own.sender, &own.name, true);
-            return Err("Notifications were turned off meanwhile".into());
-        }
+        let left = match &name {
+            None => Some("Google Play services did not answer"),
+            _ if origin() != machine => Some("This phone went to another machine"),
+            _ if ENDED.load(Relaxed) != ended => Some("Notifications were turned off meanwhile"),
+            _ => None,
+        };
+        let Some(name) = name.filter(|_| left.is_none()) else {
+            // They may have given the name all the same, and nobody sends to it.
+            if is_new {
+                java::reaches(&own.sender, &own.name, true);
+            }
+            return Err(fails(left.unwrap_or_default()));
+        };
         DONE.store(true, Relaxed);
         page::keep_as(PUSH, serde_json::to_string(&own).ok().as_deref());
         Ok(Subscription { endpoint: format!("{SERVICE}{name}"), keys, wanted: Wanted::default() })

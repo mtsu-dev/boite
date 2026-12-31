@@ -50,14 +50,19 @@ fn turns(form: &mut Form, now: &Subscribed) {
     let words = form.view.set.words;
     let wanted = wanted(&kept::Notices::deserialize(value(&form.view, "window.notices")).unwrap_or_default());
     form.lock(policy::lock(&form.view, &[Rule::NetworkPush]));
-    if form.switch(words.say(ON), "", now.subscribed) {
-        form.orders.push(if now.subscribed {
+    // The person can take back in the settings of the phone what they allowed here.
+    #[cfg(target_os = "android")]
+    let on = now.subscribed && push::is_kept();
+    #[cfg(not(target_os = "android"))]
+    let on = now.subscribed;
+    if form.switch(words.say(ON), "", on) {
+        form.orders.push(if on {
             rests()
         } else {
             wakes(now.public_key.clone(), wanted.clone(), Some(words.say(DENIED)))
         });
     }
-    if !now.subscribed {
+    if !on {
         return;
     }
     if form.button(words.say(TRY), "", words.say(texts::TEST), Look::Outline) {
@@ -99,10 +104,10 @@ fn wakes(key: String, wanted: Wanted, denied: Option<&'static str>) -> Order {
                 (Err(_), None) => News::Done,
                 (Err(why), Some(denied)) => News::Refused(if why == "denied" { denied.into() } else { why }),
                 (Ok(given), _) => {
-                    let ask = Ask::of::<Subscribe>(Subscription { wanted, ..given }, |answer| {
+                    let ask = Ask::of::<Subscribe>(Subscription { wanted, ..given }, move |answer| {
                         #[cfg(target_os = "android")]
                         push::is_heard(answer.is_ok());
-                        again(answer)
+                        if answer.is_err() && denied.is_none() { News::Done } else { again(answer) }
                     });
                     News::Then(Box::new(Order::Ask(ask)))
                 }

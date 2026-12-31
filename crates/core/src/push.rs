@@ -56,7 +56,8 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Status>(|view, _| {
         let push = devices::own(view, view.caller)?.push;
         let public_key = BASE64.encode(view.app.keys.push.public_key());
-        let subscribed = push.is_some();
+        // One that hears of nothing shows its own notifications.
+        let subscribed = push.is_some() && policy::check(Rule::NetworkPush).is_ok();
         let mut wanted = push.map(|push| push.wanted).unwrap_or_default();
         wanted.kinds = wanted.kinds.or(subscribed.then(|| Kind::ALL.into()));
         Ok(Subscribed { public_key, subscribed, wanted })
@@ -151,30 +152,31 @@ fn note(
 }
 
 pub fn permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), &push::permission(asked), Kind::Approvals)
+    request(tx, asked.thread_id, format!("request-{}", asked.id), &push::permission(asked), Kind::Approvals)
 }
 
 pub fn question(tx: &mut Tx, asked: &Question) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), &told::head(&asked.text), push::question(asked))
+    request(tx, asked.thread_id, format!("request-{}", asked.id), &told::head(&asked.text), push::question(asked))
 }
 
 /// Only that somebody is wanted.
 pub fn secret(tx: &mut Tx, asked: &SecretRequest) -> Result<()> {
-    request(tx, asked.thread_id, asked.id.to_string(), "", Kind::Questions)
+    request(tx, asked.thread_id, format!("request-{}", asked.id), "", Kind::Questions)
 }
 
-/// An agent wants to look at the window of a program.
+/// An agent wants to look at the window of a program. That is in no list of what waits, by which a device takes away the
+/// others.
 pub fn capture(tx: &mut Tx, thread: ThreadId, asked: &windows::Ask) -> Result<()> {
     let what = format!("Wants to capture {}", asked.process);
-    request(tx, thread, asked.request_id.to_string(), &what, Kind::Approvals)
+    request(tx, thread, format!("window-{}", asked.request_id), &what, Kind::Approvals)
 }
 
-fn request(tx: &mut Tx, thread: ThreadId, id: String, what: &str, kind: Kind) -> Result<()> {
+fn request(tx: &mut Tx, thread: ThreadId, tag: String, what: &str, kind: Kind) -> Result<()> {
     let (body, label) = match excerpt(what) {
         empty if empty.is_empty() => ("Needs your answer".into(), Some(Label::NeedsYou)),
         body => (body, None),
     };
-    let note = note(Some(thread), format!("request-{id}"), body, label, Some(kind));
+    let note = note(Some(thread), tag, body, label, Some(kind));
     tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: true, covered: vec![] })
 }
 
@@ -236,6 +238,8 @@ fn is_heard(tx: &Tx) -> Result<bool> {
 fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
     if is_heard(tx)? {
         let about = news.thread_id.map(|thread| tx.get::<Thread>(thread)).transpose()?;
+        // What a helper asks is answered in the conversation it works for.
+        news.note.thread_id = about.as_ref().and_then(|thread| thread.parent_thread_id).or(news.thread_id);
         if about.is_some_and(|thread| thread.is_private()) {
             // A device keeps what it showed for longer than such a conversation lasts.
             let label = if news.note.kind == Some(Kind::Finished) { Label::Done } else { Label::NeedsYou };

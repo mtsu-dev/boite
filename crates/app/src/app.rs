@@ -480,6 +480,8 @@ impl App {
             Language::English => Words::of("en"),
             Language::French => Words::of("fr"),
         };
+        #[cfg(target_os = "android")]
+        crate::browser::page::speaks((self.sidebar.kept.look.language != Language::System).then_some(words));
         self.words = words.with(self.sidebar.kept.look.hours);
         self.each(|app| app.link.speak(app.words));
         ctx.set_theme(match self.sidebar.kept.look.theme {
