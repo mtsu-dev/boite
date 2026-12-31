@@ -40,8 +40,10 @@ pub fn held(ui: &Ui) -> Option<(Id, Rect)> {
     let focused = ui.memory(|memory| memory.focused())?;
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied())?;
     // What is beside the page is not cut where the page is.
-    let is_mine =
-        drawn.layer_id == ui.layer_id() && drawn.interact_rect.intersect(ui.clip_rect()) == drawn.interact_rect;
+    let (seen, clip) = (drawn.interact_rect, ui.clip_rect());
+    // What is out of sight was cut at an end of its own page, and not at one of another over or under this one.
+    let is_cut_here = seen.height() >= 0.0 || seen.top() == clip.top() || seen.bottom() == clip.bottom();
+    let is_mine = drawn.layer_id == ui.layer_id() && seen.intersect(clip) == seen && is_cut_here;
     is_mine.then_some((focused, drawn.rect))
 }
 

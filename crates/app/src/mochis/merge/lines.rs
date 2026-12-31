@@ -82,7 +82,7 @@ pub fn tells(ui: &Ui, set: &Setter, place: Rect, text: &str) {
         }
         job.append(part, 0.0, Theme::text(Face::Text, TEXT_META, ink));
     }
-    job.wrap = TextWrapping::truncate_at_width(place.width());
+    job.wrap = TextWrapping { max_width: place.width(), max_rows: 2, ..TextWrapping::default() };
     let said = set.job(job);
     let at = pos2(place.left(), place.center().y - said.size().y / 2.0);
     let read = ui.interact(Rect::from_min_size(at, said.size()), ui.scope_id().with("tally"), Sense::hover());

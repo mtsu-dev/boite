@@ -162,10 +162,13 @@ pub fn room(ctx: &Context) -> Vec2 {
 /// scrolls.
 pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T) -> ModalResponse<T> {
     let tall = room(ui.ctx()).y;
-    let modal = Modal::new(id).frame(frame);
+    // What reaches in the margin, as the button that closes it, is cut by nothing.
+    let margin = frame.inner_margin;
+    let high = tall + margin.sum().y;
+    let modal = Modal::new(id).frame(frame.inner_margin(0));
     let is_new = !ui.memory(|memory| memory.areas().visible_last_frame(&modal.area.layer()));
     modal.show(ui.ctx(), |ui| {
-        let mut page = ScrollArea::vertical().max_height(tall).min_scrolled_height(tall);
+        let mut page = ScrollArea::vertical().content_margin(margin).max_height(high).min_scrolled_height(high);
         if is_new {
             page = page.vertical_scroll_offset(0.0);
         }
@@ -178,11 +181,17 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
     })
 }
 
-/// Brings what has the keyboard in view, once, as it takes it, as the dialog comes or as the room changes: the keyboard
-/// of a phone takes half of it.
+/// How long a page inside a dialog can take to bring what has the keyboard in view, in seconds.
+const BROUGHT: f64 = 0.5;
+
+/// What has the keyboard, how tall the room was, and since when.
+type Followed = (Id, f32, f64);
+
+/// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
+/// phone takes half of it.
 fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
     if is_new {
-        ui.data_mut(|data| data.remove::<(Id, u32)>(id));
+        ui.data_mut(|data| data.remove::<Followed>(id));
     }
     if ui.is_sizing_pass() {
         return;
@@ -190,13 +199,14 @@ fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
     let Some(focused) = ui.memory(|memory| memory.focused()) else { return };
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
     let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
-    let now = (focused, tall.to_bits());
-    let before = ui.data_mut(|data| {
-        let before = data.get_temp::<(Id, u32)>(id);
-        data.insert_temp(id, now);
-        before
+    let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
+    let since = ui.data_mut(|data| {
+        let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
+        data.insert_temp(id, before.unwrap_or((focused, tall, time)));
+        before.map_or(time, |before| before.2)
     });
-    if before != Some(now) && !ui.clip_rect().contains_rect(drawn.rect) {
+    // A page in the dialog moves it meanwhile, and a hand goes before both.
+    if time - since < BROUGHT && !is_held && !ui.clip_rect().contains_rect(drawn.rect) {
         ui.scroll_to_rect(drawn.rect.expand(8.0), None);
     }
 }
@@ -272,6 +282,28 @@ mod tests {
         let (ends, shows) = [-2000.0; 30].map(&mut frame)[29];
         assert!(shows.contains_rect(ends), "{shows:?} {ends:?}");
     }
+    #[test]
+    fn what_reaches_in_the_margin_of_a_dialog_is_not_cut() {
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 480.0));
+        let frame = Frame::NONE.inner_margin(Margin::same(16));
+        let mut places = (Rect::NOTHING, Rect::NOTHING);
+        for _ in 0..3 {
+            let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let shown = whole(ui, Id::unique("margin"), frame, |ui| {
+                    let inside = ui.allocate_space(vec2(300.0, 100.0)).1;
+                    let closes = ui.interact(inside.translate(vec2(0.0, -4.0)), Id::unique("closes"), Sense::click());
+                    (inside, closes)
+                });
+                let (inside, closes) = shown.inner;
+                assert_eq!(closes.interact_rect, closes.rect);
+                places = (inside.expand(16.0), shown.response.rect);
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(places.0, places.1, "it is as large as with its margin");
+    }
+
     #[test]
     fn what_takes_the_keyboard_comes_in_view() {
         let ctx = Context::default();
