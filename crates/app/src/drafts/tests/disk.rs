@@ -814,6 +814,9 @@ fn what_the_core_has_shows_in_a_window_that_opens_without_it() {
     next.again();
     next.is_whole();
     assert!(next.knows(f64::MAX).is_err(), "it is not written over before it was read");
+    assert!(next.recalls());
+    next.knows_no_more();
+    assert!(!next.recalls(), "that machine let go of this device meanwhile");
     let mut next = folder.next();
     next.knew(wait(read_known(&file)));
     assert_eq!(next.of(shown).text, "Half a sentence");

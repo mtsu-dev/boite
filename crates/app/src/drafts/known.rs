@@ -125,6 +125,11 @@ impl Drafts {
         Known { nth: last.nth.fetch_add(1, Relaxed) + 1, last, all: Vec::new() }
     }
 
+    /// What the core had is being read, and still wanted.
+    pub fn recalls(&self) -> bool {
+        self.known_here.last.reads.load(Relaxed)
+    }
+
     /// The window goes, and what is being written may go with it.
     pub(super) fn knows_again(&mut self) {
         let last = &self.known_here.last;
