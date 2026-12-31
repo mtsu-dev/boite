@@ -89,7 +89,7 @@ const fn is_chord(key: Key, held: Modifiers) -> bool {
     (held.command || held.ctrl || held.alt) && !matches!(key, Key::Enter | Key::Z)
 }
 
-const fn is_typed(event: &Event) -> bool {
+pub const fn is_typed(event: &Event) -> bool {
     matches!(event, Event::Text(_) | Event::Paste(_) | Event::Ime(_) | Event::Key { pressed: true, .. })
 }
 

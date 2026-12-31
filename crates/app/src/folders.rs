@@ -1,7 +1,7 @@
 //! Choosing the folder of a new project among those of a machine.
 
 use crate::{
-    app::{Order, Reached, View},
+    app::{Order, Reached, View, late},
     cut, menu,
     sheet::{Look, Setter, press},
     store::News,
@@ -221,21 +221,15 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     // Past the end of the page there is nothing to go to, and each frame would go further.
     let all = ui.min_rect() + margin;
     let place = caret.unwrap_or(drawn.rect).intersect(all);
-    let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
+    let (time, is_held, is_typed) =
+        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(late::is_typed)));
+    let writes = is_typed && ui.ctx().text_edit_focused();
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
-        // Who writes goes with the caret, also in a box that is taller than the room.
-        let writes = |was: Option<f32>| at.zip(was).is_some_and(|(at, was)| (at - was).abs() > 1.0);
-        let since = match before {
-            Some(before) if !writes(before.3) => {
-                if leaves {
-                    f64::NEG_INFINITY
-                } else {
-                    before.2
-                }
-            }
-            _ => time,
-        };
+        // Who writes goes with the caret, also in a box that is taller than the room, or that they had scrolled away.
+        let moves = |was: Option<f32>| at.zip(was).is_some_and(|(at, was)| (at - was).abs() > 1.0);
+        let stays = before.filter(|before| !writes && !moves(before.3));
+        let since = stays.map_or(time, |before| if leaves { f64::NEG_INFINITY } else { before.2 });
         data.insert_temp(id, (focused, tall, since, at));
         since
     });
@@ -286,6 +280,7 @@ pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bo
 mod tests {
     use super::*;
     use egui::{
+        Align,
         accesskit::{Action, ActionRequest, TreeId},
         style::ScrollAnimation,
     };
@@ -372,33 +367,42 @@ mod tests {
     }
 
     #[test]
-    fn who_writes_in_a_box_that_is_taller_than_the_room_sees_the_caret() {
-        let ctx = Context::default();
-        ctx.all_styles_mut(|style| style.scroll_animation = ScrollAnimation::none());
-        let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
-        for nth in 0..90 {
-            let events =
-                if nth == 60 { vec![egui::Event::Paste("one\ntwo\nthree\nfour\nfive".into())] } else { Vec::new() };
-            let (screen, time) = (Rect::from_min_size(Pos2::ZERO, vec2(640.0, 136.0)), Some(f64::from(nth) / 60.0));
-            let input = egui::RawInput { screen_rect: Some(screen), time, events, ..Default::default() };
-            let output = ctx.run_ui(input, |ui| {
-                whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
-                    // The box has a page of its own, which takes what egui asks for the caret.
-                    ScrollArea::vertical().max_height(110.0).min_scrolled_height(110.0).show(ui, |ui| {
-                        let field = ui.add(TextEdit::multiline(&mut text).min_size(vec2(300.0, 110.0)));
-                        if nth == 2 {
-                            field.request_focus();
+    fn who_writes_sees_the_caret_in_a_box_that_is_taller_than_the_room_or_out_of_sight() {
+        // Some lines at once, or a word once the page was scrolled back to its top.
+        for (above, leaves, written) in [(0.0, false, "one\ntwo\nthree\nfour\nfive"), (300.0, true, "one")] {
+            let ctx = Context::default();
+            ctx.all_styles_mut(|style| style.scroll_animation = ScrollAnimation::none());
+            let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
+            for nth in 0..90 {
+                let writes = (nth == 60).then(|| egui::Event::Paste(written.into()));
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 136.0));
+                let (time, events) = (Some(f64::from(nth) / 60.0), writes.into_iter().collect());
+                let input = egui::RawInput { screen_rect: Some(screen), time, events, ..Default::default() };
+                let output = ctx.run_ui(input, |ui| {
+                    whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                        if leaves && nth == 50 {
+                            ui.scroll_to_rect(Rect::from_min_size(ui.min_rect().min, Vec2::ZERO), Some(Align::TOP));
                         }
+                        ui.allocate_space(vec2(300.0, above));
+                        // The box has a page of its own, which takes what egui asks for the caret.
+                        let page = ScrollArea::vertical().max_height(110.0).min_scrolled_height(110.0);
+                        page.show(ui, |ui| {
+                            let field = ui.add(TextEdit::multiline(&mut text).min_size(vec2(300.0, 110.0)));
+                            if nth == 2 {
+                                field.request_focus();
+                            }
+                        });
+                        ui.allocate_space(vec2(300.0, 100.0));
+                        let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect));
+                        seen = (caret.unwrap_or(Rect::NOTHING), ui.clip_rect());
                     });
-                    ui.allocate_space(vec2(300.0, 100.0));
-                    let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect));
-                    seen = (caret.unwrap_or(Rect::NOTHING), ui.clip_rect());
                 });
-            });
-            output.drop_without_applying_deltas();
+                output.drop_without_applying_deltas();
+                assert!(!leaves || nth != 59 || seen.0 == Rect::NOTHING, "the box is out of sight: {seen:?}");
+            }
+            assert_eq!(text, written);
+            assert!(seen.0.is_positive() && seen.1.contains_rect(seen.0), "{seen:?}");
         }
-        assert_eq!(text.lines().count(), 5);
-        assert!(seen.1.contains_rect(seen.0), "{seen:?}");
     }
 
     #[test]
