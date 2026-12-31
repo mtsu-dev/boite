@@ -27,7 +27,7 @@ impl Kept {
 
     pub fn put(&self, thread: &Thread) {
         if let Some(kept) = &mut *self.0.borrow_mut() {
-            if kept.len() >= MOST {
+            if kept.len() >= MOST && !kept.contains_key(&thread.id) {
                 kept.clear();
             }
             kept.insert(thread.id, thread.clone());
@@ -35,28 +35,30 @@ impl Kept {
     }
 }
 
+/// A conversation for the tests.
+#[cfg(test)]
+pub(super) fn sample() -> Thread {
+    use api::accounts::{Account, AccountStatus};
+    let account = Account {
+        id: api::AccountId::new(),
+        provider_id: "echo".into(),
+        label: "Echo".into(),
+        isolation_dir: None,
+        status: AccountStatus::Ok,
+        identity: None,
+        created_at: api::Time(0),
+        login_revision: None,
+    };
+    crate::threads::blank(api::Time(0), &account, "/".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::threads::blank;
-    use api::{
-        AccountId, Time,
-        accounts::{Account, AccountStatus},
-    };
 
     #[test]
     fn a_change_keeps_its_last_conversations_until_it_is_over() {
-        let account = Account {
-            id: AccountId::new(),
-            provider_id: "echo".into(),
-            label: "Echo".into(),
-            isolation_dir: None,
-            status: AccountStatus::Ok,
-            identity: None,
-            created_at: Time(0),
-            login_revision: None,
-        };
-        let mut thread = blank(Time(0), &account, "/".into());
+        let mut thread = sample();
         let kept = Kept::default();
         let title = |thread: &Thread| kept.find(thread.id).map(|thread| thread.title);
         kept.put(&thread);

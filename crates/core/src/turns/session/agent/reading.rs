@@ -107,6 +107,7 @@ impl Agent {
             }
             Ok(out)
         })?;
+        self.run.leaves_by = None;
         // What waited for its word is for it now, or for another one. Or it waits for ours, or for what is added.
         let is_sure = was_unsure && self.codec.is_fit().is_some();
         if is_sure || self.codec.stands().is_some() || self.codec.is_between() { self.hand_over() } else { Ok(()) }

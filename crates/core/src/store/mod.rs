@@ -220,8 +220,9 @@ impl Db {
 
     /// Begins a change. While another program holds the journal, the other tasks of this thread go on, and what the core
     /// does by itself, such as a turn that runs, waits for as long as that lasts: it has written nothing yet. Says whether
-    /// it had to wait.
+    /// it had to wait. What was read before may be of another moment.
     fn begin(&self, is_asked: bool) -> Result<bool> {
+        self.1.begin();
         let begin = || match self.0.execute_batch("BEGIN IMMEDIATE") {
             Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => Ok(false),
             begun => begun.map(|()| true),
@@ -304,7 +305,10 @@ impl Db {
         if let Some(row) = R::kept(&id, &self.1) {
             // Whoever writes one in another way than `put` would be read by nobody.
             #[cfg(debug_assertions)]
-            assert_eq!(written()?.map(|row| row.json()).transpose()?, Some(row.json()?), "{} {id} is another", R::NAME);
+            if !self.0.is_autocommit() {
+                let written = written()?.map(|row| row.json()).transpose()?;
+                assert_eq!(written, Some(row.json()?), "{} {id} was written another way", R::NAME);
+            }
             return Ok(Some(row));
         }
         let row = written()?;
@@ -394,7 +398,7 @@ mod tests {
     use super::{tx::upsert, *};
     use crate::turns::Run;
     use agents::Session;
-    use api::ThreadId;
+    use api::{ThreadId, threads::Thread};
     use serde_json::{Value, json};
     use std::fs;
 
@@ -406,6 +410,34 @@ mod tests {
         let place = |db: &Db| db.one::<i64>("PRAGMA temp_store", []).unwrap();
         let (writer, reader) = (place(&store.writer.lock()), place(&store.reader().unwrap()));
         assert_eq!((writer, reader), (Some(2), Some(2)));
+        drop(store);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_change_reads_a_conversation_as_it_is() {
+        let folder = std::env::temp_dir().join(format!("boite-kept-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let store = Store::open(&folder.join("journal")).unwrap();
+        let db = store.writer.lock();
+        let mut thread = kept::sample();
+        let write =
+            |thread: &Thread| db.0.execute(&upsert::<Thread>(), (thread.id.to_string(), thread.json().unwrap()));
+        let title = || db.find::<Thread>(thread.id).unwrap().unwrap().title;
+        write(&thread).unwrap();
+
+        db.1.begin();
+        let first = title();
+        thread.title = "Another".into();
+        write(&thread).unwrap();
+        assert_eq!(title(), first, "it is read once");
+        db.begin(false).unwrap();
+        assert_eq!(title(), "Another", "another program could write until here");
+        thread.title = "A third".into();
+        write(&thread).unwrap();
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(title));
+        assert_eq!(read.is_err(), cfg!(debug_assertions), "whoever writes one another way hears of it");
+        drop(db);
         drop(store);
         fs::remove_dir_all(folder).unwrap();
     }

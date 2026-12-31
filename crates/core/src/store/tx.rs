@@ -10,6 +10,7 @@ use crate::{
     team::{self, far},
     threads, turns,
 };
+use anyhow::anyhow;
 use api::{Event, ProjectId, ThreadId, Time};
 use rusqlite::Params;
 use serde::Serialize;
@@ -200,9 +201,12 @@ impl Tx<'_> {
             if self.db.begin(self.client.is_some())? {
                 self.now = Time::now();
             }
-            // Until here another program could write.
-            self.db.1.begin();
             self.wrote = true;
+        } else if self.db.0.is_autocommit() {
+            // For want of room or of memory SQLite undoes a change by itself. Some who hear of an error go on, and what
+            // they write would stay alone.
+            self.db.1.begin();
+            return Err(anyhow!("the journal undid this change").into());
         }
         Ok(())
     }
