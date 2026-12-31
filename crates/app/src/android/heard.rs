@@ -303,4 +303,23 @@ mod tests {
         names(&mut written);
         assert_eq!((written.label(), written.value()), (None, Some("Ada")), "its name hides what is in it");
     }
+    #[test]
+    fn what_is_drawn_apart_is_in_the_page_that_it_stands_in() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut around = None;
+        let output = ctx.run_ui(RawInput::default(), |ui| {
+            ui.scope(|ui| {
+                around = Some(ui.unique_id().accesskit_id());
+                let shown = ui.max_rect();
+                drop(crate::sheet::part(ui, egui::Id::unique("apart"), shown).button("Copy"));
+            });
+        });
+        let update = output.platform_output.accesskit_update.clone().expect("nothing is said");
+        output.drop_without_applying_deltas();
+        let over = |id: NodeId| update.nodes.iter().find(|(_, node)| node.children().contains(&id)).map(|(id, _)| *id);
+        let (button, _) = update.nodes.iter().find(|(_, node)| node.role() == Role::Button).expect("it is not there");
+        let mut all = std::iter::successors(over(*button), |id| over(*id));
+        assert!(all.any(|id| Some(id) == around), "it is beside the page");
+    }
 }

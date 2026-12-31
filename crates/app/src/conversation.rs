@@ -539,7 +539,11 @@ impl Timeline {
         let taken = self.thread.map_or(0.0, |thread| self.finger.takes(ui, view, own(thread)));
         let pushed = pushed + taken;
         #[cfg(any(test, target_os = "android"))]
-        let pushed = pushed + crate::heard::turns(ui) * view.height();
+        let pushed = {
+            let turns = crate::heard::turns(ui);
+            self.goal.take_if(|_| turns != 0.0);
+            pushed + turns * view.height()
+        };
         let keyed = crate::wheel::keyed(ui.ctx());
         let mut goes = taken != 0.0;
         let moved = ui.input(|input| {

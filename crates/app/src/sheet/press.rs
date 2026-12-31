@@ -12,7 +12,9 @@ use egui::{
 
 /// A place of the same layer that is hidden or cut apart from the rest.
 pub fn part(ui: &Ui, id: Id, shown: Rect) -> Ui {
-    let mut part = Ui::new(ui.ctx().clone(), id, UiBuilder::new().layer_id(ui.layer_id()).max_rect(shown));
+    // Who reads the screen finds it where it stands, and what scrolls it around it.
+    let builder = UiBuilder::new().layer_id(ui.layer_id()).max_rect(shown).accessibility_parent(ui.unique_id());
+    let mut part = Ui::new(ui.ctx().clone(), id, builder);
     part.set_clip_rect(ui.clip_rect().intersect(shown));
     part
 }

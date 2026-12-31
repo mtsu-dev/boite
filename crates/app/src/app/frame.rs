@@ -510,7 +510,7 @@ fn conversation(
     );
     let above = pos2(page.right() - 1.0, foot.bottom() - composer.height);
     let place = Rect::from_min_max(page.min + vec2(1.0, 1.0), above);
-    ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("timeline"), |ui| {
+    ui.scope_builder(UiBuilder::new().max_rect(place).scope_id(Id::unique("timeline")), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(place));
         if view.shown.thread().is_none() || view.store.open.is_none() {
             return timeline.wait(ui, view.set, view.store, view.shown, orders);
