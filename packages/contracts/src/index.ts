@@ -332,7 +332,7 @@ export {
   agentFaceAvatar, clampRobot, encodeRobot, parseRobot, ROBOT_FAMILIES, ROBOT_PARTS, ROBOT_PASTEL, ROBOT_ROWS, seededRobot, shuffledRobot,
   type Robot, type RobotFamily, type RobotNumberPart, type RobotPart,
 } from './robots.ts';
-export { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_CATALOGUE, SPEECH_COHERE_MIN_MEMORY, SPEECH_CUSTOM_ID, isSpeechModelId, speechDefaultModel, speechUrlProblem, type SpeechBackend, type SpeechCatalogueModel, type SpeechModelTier } from './speech-models.ts';
+export { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, SPEECH_DEFAULT_MODEL, isSpeechModelId, speechUrlProblem, type SpeechBackend, type SpeechCatalogueModel, type SpeechModelTier } from './speech-models.ts';
 
 export { sideQuestionSnapshot } from './side-question-snapshot.ts';
 export { acpSteeringKind, deriveThreadCapabilities, providerSupportsSteering, type ThreadCapabilitySnapshot } from './thread-capabilities.ts';

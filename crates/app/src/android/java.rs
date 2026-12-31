@@ -1,19 +1,29 @@
 //! What the window asks of `android/java`, and what that one tells it: Android gives some things to nothing but Java.
 
-use super::{keys, page};
-use crate::{dialogs, files::Given};
+use super::{
+    handed,
+    handed::{MOST, weight},
+    keys, page, push, reader,
+    sealed::{self, Shows},
+};
+use crate::{dialogs, files::Given, notices::system, shown, texts::Text, words::Words};
 use jni::{
     Env, EnvUnowned, JValue, JavaVM,
     errors::{LogErrorAndDefault, Result},
     jni_sig, jni_str,
-    objects::{JByteArray, JClass, JObject, JObjectArray, JString},
+    objects::{JByteArray, JClass, JObject, JString},
     refs::Global,
+    strings::JNIStr,
     sys::jint,
 };
 use std::{
+    cell::RefCell,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
 };
 use winit::platform::android::activity::AndroidApp;
 
@@ -68,6 +78,11 @@ pub fn drawn() {
     ask(|env, activity| env.call_method(activity, jni_str!("drawn"), jni_sig!("()V"), &[]).map(drop));
 }
 
+/// Has the window be drawn as often as the screen can for a while.
+pub fn moves() {
+    ask(|env, activity| env.call_method(activity, jni_str!("moves"), jni_sig!("()V"), &[]).map(drop));
+}
+
 /// Whether what the bars are drawn over is light.
 pub fn bars(light: bool) {
     let given = [JValue::Int(light.into())];
@@ -77,6 +92,11 @@ pub fn bars(light: bool) {
 pub fn lights(wanted: bool) {
     let given = [JValue::Int(wanted.into())];
     ask(|env, activity| env.call_method(activity, jni_str!("lights"), jni_sig!("(I)V"), &given).map(drop));
+}
+
+/// Has the phone move under the finger as it does for all that a long press opens, unless the person turned that off.
+pub fn taps() {
+    ask(|env, activity| env.call_method(activity, jni_str!("taps"), jni_sig!("()V"), &[]).map(drop));
 }
 
 /// Has the system open an address.
@@ -137,11 +157,40 @@ pub fn told(file: &Path) -> String {
     name.map_or_else(|| file.into(), |name| Path::new(DOWNLOADS).join(name)).display().to_string()
 }
 
-/// Opens it, or shows the downloads.
-pub fn views(file: &Path, shows: bool) {
+/// What the system does with a file among the downloads.
+#[derive(Clone, Copy)]
+pub enum Views {
+    File,
+    Downloads,
+    /// Has the person choose the app that gets it.
+    Send,
+}
+
+pub fn views(file: &Path, how: Views) {
     let Some(number) = number(file) else { return };
-    let given = [JValue::Long(number), JValue::Int(shows.into())];
+    let given = [JValue::Long(number), JValue::Int(how as jint)];
     ask(|env, activity| env.call_method(activity, jni_str!("views"), jni_sig!("(JI)V"), &given).map(drop));
+}
+
+pub fn sends(file: &Path) {
+    views(file, Views::Send);
+}
+
+/// The same with a text.
+pub fn says(text: &str) {
+    if text.len() > LONG {
+        let text = text.to_owned();
+        std::thread::spawn(move || match shown::put("text.txt", text.as_bytes()) {
+            Ok(file) => sends(&file),
+            Err(problem) => page::say(&format!("a text was not given to another program: {problem}")),
+        });
+        return;
+    }
+    ask(|env, activity| {
+        let text = JString::from_str(env, text)?;
+        let given = [JValue::Object(&text)];
+        env.call_method(activity, jni_str!("says"), jni_sig!("(Ljava/lang/String;)V"), &given).map(drop)
+    });
 }
 
 /// Puts a file of this app among the downloads of the phone, where the person finds it, and says where it is there: with
@@ -164,13 +213,116 @@ pub fn saves(file: &Path) -> io::Result<PathBuf> {
     Ok(Path::new(DOWNLOADS).join(saved))
 }
 
+/// Whether the phone has what brings notifications to an app that is closed.
+pub fn carries() -> bool {
+    ask(|env, activity| env.call_method(activity, jni_str!("carries"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
+}
+
+/// Whether this app may show notifications.
+pub fn may() -> bool {
+    ask(|env, activity| env.call_method(activity, jni_str!("may"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
+}
+
+/// Asks the person for that when they did not say yet, which `push::allowed` hears of.
+pub fn allows() {
+    let asked = ask(|env, activity| env.call_method(activity, jni_str!("allows"), jni_sig!("()V"), &[]).map(drop));
+    if asked.is_none() {
+        push::allowed(None);
+    }
+}
+
+/// Has Google take what this core sends to the one with this name, which `push::reached` hears of, or take no more of it.
+pub fn reaches(sender: &str, name: &str, gone: bool) {
+    let asked = ask(|env, activity| {
+        let (sender, name) = (JString::from_str(env, sender)?, JString::from_str(env, name)?);
+        let given = [JValue::Object(&sender), JValue::Object(&name), JValue::Int(gone.into())];
+        env.call_method(activity, jni_str!("reaches"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;I)V"), &given)
+            .map(drop)
+    });
+    if asked.is_none() && !gone {
+        push::reached(name, None);
+    }
+}
+
+/// Gives a text to a method of the notifications.
+fn notes(method: &'static JNIStr, what: &str) {
+    ask(|env, activity| {
+        let what = JString::from_str(env, what)?;
+        env.call_method(activity, method, jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&what)]).map(drop)
+    });
+}
+
+pub fn shows(notice: &Shows) {
+    notes(jni_str!("shows"), &written(notice));
+}
+
+/// Takes the notification with this name away.
+pub fn hides(tag: &str) {
+    notes(jni_str!("hides"), tag);
+}
+
+/// The same for all that lead to this conversation.
+pub fn seen(thread: &str) {
+    notes(jni_str!("seen"), thread);
+}
+
+/// The same for what waited for an answer on this machine, but for these.
+pub fn settles(core: &str, waiting: Option<&str>) {
+    ask(|env, activity| {
+        let core = JString::from_str(env, core)?;
+        let waiting = waiting.map_or_else(|| Ok(JString::null()), |waiting| JString::from_str(env, waiting))?;
+        let given = [JValue::Object(&core), JValue::Object(&waiting)];
+        let about = jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V");
+        env.call_method(activity, jni_str!("settles"), about, &given).map(drop)
+    });
+}
+
 /// How many letters are before a place in a text of Java.
 fn letters(text: &str, halves: jint) -> usize {
     let mut before = 0;
     text.chars().take_while(|letter| (before < halves, before += letter.len_utf16() as jint).0).count()
 }
 
-/// The natives of `Main.java`, by the names that Java looks for.
+/// A notification as Java reads it.
+fn written(notice: &Shows) -> String {
+    serde_json::to_string(notice).unwrap_or_default()
+}
+
+fn text(env: &mut Env, given: &JString) -> Result<Option<String>> {
+    if given.is_null() { Ok(None) } else { given.try_to_string(env).map(Some) }
+}
+
+/// More of a file than an agent is ever sent.
+const LARGEST: usize = 64 << 20;
+/// The letters that go to another program as they are: the system has no room for many more, and a file has.
+const LONG: usize = 100_000;
+
+thread_local! {
+    /// What came of the file that this thread reads, and the ones it read that a person chose.
+    static PART: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static FILES: RefCell<Vec<Given>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The bytes of all threads that read, which are not among what waits yet.
+static READING: AtomicUsize = AtomicUsize::new(0);
+
+/// One more file that was read. Says whether another one is still wanted.
+fn read(share: jint, file: Given) -> bool {
+    if share == 0 {
+        FILES.with_borrow_mut(|files| files.push(file));
+        return true;
+    }
+    let bytes = weight(&file);
+    let wanted = handed(|handed| {
+        // It counts once.
+        READING.fetch_sub(bytes, Relaxed);
+        handed.gives(share, file)
+    });
+    page::wakes();
+    wanted
+}
+
+/// The natives of `Main.java` and `Push.java`, by the names that Java looks for.
 #[expect(unsafe_code, reason = "Java finds them by their names")]
 mod natives {
     use super::*;
@@ -264,6 +416,32 @@ mod natives {
         page::is_dark(dark != 0);
     }
 
+    /// Somebody reads the screen, from this view, or nobody does any more.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_heard<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        view: JObject<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            reader::over(env, &view);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_rests(
+        _: EnvUnowned,
+        _: JClass,
+        left: jint,
+        top: jint,
+        right: jint,
+        bottom: jint,
+    ) {
+        reader::rests([left, top, right, bottom]);
+    }
+
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_leaves(_: EnvUnowned, _: JClass) {
         page::hides();
@@ -286,26 +464,148 @@ mod natives {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_dev_mtsu_boite_window_Main_files<'a>(
+    extern "system" fn Java_dev_mtsu_boite_window_Main_allowed(_: EnvUnowned, _: JClass, is: jint) {
+        push::allowed((is >= 0).then_some(is != 0));
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_reached<'a>(
         mut env: EnvUnowned<'a>,
         _: JClass<'a>,
-        names: JObjectArray<'a, JString<'a>>,
-        all: JObjectArray<'a, JByteArray<'a>>,
+        name: JString<'a>,
+        given: JString<'a>,
     ) {
-        let hears = env.with_env(|env| -> Result<Vec<Given>> {
-            let mut given = Vec::new();
-            for at in 0..names.len(env)? {
-                let name = names.get_element(env, at)?;
-                let name = name.try_to_string(env)?;
-                let bytes = all.get_element(env, at)?;
-                given.push(if bytes.is_null() {
-                    Given::Lost(name)
-                } else {
-                    Given::Bytes(name, env.convert_byte_array(&bytes)?)
-                });
-            }
-            Ok(given)
+        let hears = env.with_env(|env| -> Result<()> {
+            push::reached(&name.try_to_string(env)?, text(env, &given)?);
+            Ok(())
         });
-        dialogs::came(hears.resolve::<LogErrorAndDefault>());
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    /// A notification was pressed, on a conversation or on the limits.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_leads<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        thread: JString<'a>,
+        core: JString<'a>,
+        tag: JString<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            system::leads(text(env, &thread)?, text(env, &core)?, text(env, &tag)?);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    /// What Google brought to the one with this name, as the phone is to show it, given the folder of this app: its window
+    /// may never have been there. Nothing when it was not sealed for this phone, and no text when the person reads there.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Push_opens<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        folder: JString<'a>,
+        name: JString<'a>,
+        sealed: JByteArray<'a>,
+    ) -> JString<'a> {
+        let opened = env.with_env(|env| -> Result<JString<'a>> {
+            let (folder, name) = (folder.try_to_string(env)?, name.try_to_string(env)?);
+            let sealed = env.convert_byte_array(&sealed)?;
+            let own = page::own(Path::new(&folder), &name);
+            match own.and_then(|(own, words)| sealed::reads(&own.opens(&sealed)?, words)) {
+                Some(shows) if system::is_read(&shows) => JString::from_str(env, ""),
+                Some(shows) => JString::from_str(env, written(&shows)),
+                None => Ok(JString::null()),
+            }
+        });
+        opened.resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_part<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        share: jint,
+        part: JByteArray<'a>,
+        had: jint,
+    ) -> jint {
+        let takes = env.with_env(|env| -> Result<jint> {
+            // Whoever gives it can give one byte at a time: no more is copied than there is.
+            let mut came = vec![0; had.max(0) as usize];
+            part.get_region(env, 0, &mut came)?;
+            let came: Vec<u8> = came.into_iter().map(i8::cast_unsigned).collect();
+            Ok(PART.with_borrow_mut(|part| {
+                // One that goes from there to what waits counts in one of them. Two can be read at once: the room is taken
+                // as it is counted.
+                let has_room = handed(|handed| {
+                    let all = handed.weight() + READING.load(Relaxed) + came.len();
+                    let wanted = share == 0 || handed.wants(share);
+                    let has_room = wanted && part.len() + came.len() <= LARGEST && all <= MOST;
+                    READING.fetch_add(if has_room { came.len() } else { 0 }, Relaxed);
+                    has_room
+                });
+                if has_room {
+                    part.extend_from_slice(&came);
+                }
+                has_room.into()
+            }))
+        });
+        takes.resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_file<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        share: jint,
+        name: JString<'a>,
+        whole: jint,
+    ) -> jint {
+        let wanted = env.with_env(|env| -> Result<jint> {
+            // Another app can say anything, and it is laid out in one line.
+            let (name, bytes) = (shown::cut(&name.try_to_string(env)?, 128), PART.take());
+            if whole == 1 {
+                return Ok(read(share, Given::Bytes(name, bytes)).into());
+            }
+            READING.fetch_sub(bytes.len(), Relaxed);
+            Ok(read(share, Given::Lost(name)).into())
+        });
+        wanted.resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_files(_: EnvUnowned, _: JClass) {
+        let files = FILES.take();
+        READING.fetch_sub(files.iter().map(weight).sum(), Relaxed);
+        dialogs::came(files);
+    }
+
+    /// Hears that another app gave something.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_begins<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        text: JString<'a>,
+        files: jint,
+        rest: jint,
+        cut: jint,
+    ) -> jint {
+        let begins = env.with_env(|env| -> Result<jint> {
+            let text = text.try_to_string(env)?;
+            let files = (files.max(0) as usize, rest.max(0) as usize);
+            let share = handed(|handed| {
+                let is_alone = !handed.waits();
+                let share = handed.begins(text, files, cut == 1);
+                if is_alone { -share } else { share }
+            });
+            page::wakes();
+            Ok(share)
+        });
+        begins.resolve::<LogErrorAndDefault>()
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_waits(_: EnvUnowned, _: JClass) -> jint {
+        handed(|handed| handed.waits()).into()
     }
 }

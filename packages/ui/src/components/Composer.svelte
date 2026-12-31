@@ -4,7 +4,7 @@
   import { isDesignPinReference, COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
-  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, insertComposerReference, routeListKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands, ownSlashCommand } from '../lib/composer-menus';
+  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, insertComposerReference, routeListKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands, shownChips, ownSlashCommand } from '../lib/composer-menus';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
@@ -264,7 +264,7 @@
   });
 
   /** Boite's prompt controls follow the agent's own commands. */
-  let boiteItems = $derived.by((): PaletteItem[] => boiteSlashItems(CHIP_COMMANDS, !!thread && !!provider && supportsSideQuestions(provider.protocol), name => store.keyLabel(`composer-${name}` as 'composer-model'), { undo: undoablePrompt(store) !== null, redo: redoableUndo(store) !== null, runs: canRun(store) }));
+  let boiteItems = $derived.by((): PaletteItem[] => boiteSlashItems(shownChips(CHIP_COMMANDS, store, choice), !!thread && !!provider && supportsSideQuestions(provider.protocol), name => store.keyLabel(`composer-${name}` as 'composer-model'), { undo: undoablePrompt(store) !== null, redo: redoableUndo(store) !== null, runs: canRun(store) }));
 
   /** Agent commands first, so a tie goes to the agent's own. */
   let slashItems = $derived(rankItems(slashQuery ?? '', [...agentItems, ...skillItems, ...boiteItems]));

@@ -139,9 +139,10 @@ fn the_keyboard_leaves_when_held_or_pressed_twice() {
     let closes = |window: &Window| asked(&window.harness, &ViewportCommand::Close);
     key(&mut window, true);
     assert!(!closes(&window));
-    window.see("Maintenez Ctrl+Q pour quitter");
+    let hint = format!("Maintenez {}+Q pour quitter", if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" });
+    window.see(&hint);
     key(&mut window, false);
-    window.gone("Maintenez Ctrl+Q pour quitter");
+    window.gone(&hint);
     for _ in 0..8 {
         window.harness.step();
     }

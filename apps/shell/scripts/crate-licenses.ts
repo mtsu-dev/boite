@@ -34,7 +34,8 @@ export function cratesOf({ packages, resolve }: Metadata): Crate[] {
   for (const id of taken) {
     for (const { pkg, dep_kinds: kinds } of nodes.get(id) ?? []) if (kinds.some(({ kind }) => kind !== 'dev')) taken.add(pkg);
   }
-  return packages.filter((crate) => taken.has(crate.id) && crate.source !== null);
+  // Those of vendor/ have no source either.
+  return packages.filter((crate) => taken.has(crate.id) && (crate.source !== null || !crate.name.startsWith('boite-')));
 }
 
 export function crateLicenses(targets: string[]): string {

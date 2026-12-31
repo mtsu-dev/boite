@@ -11,7 +11,7 @@ use crate::{
         away::Away,
         far::{self, Far, Way},
     },
-    drafts::{Drafts, Wish},
+    drafts::{Drafts, KNOWN, Wish},
     home,
     incidents::Register,
     kept::Past,
@@ -144,6 +144,7 @@ impl Side {
     fn tend(&mut self, ctx: &Context, home: &Path) {
         if let Some(folder) = standing::folder(home, (self.seat, &self.has.store.core)) {
             self.has.store.copies(ctx, &self.link, || Some(folder.clone()));
+            self.has.store.ahead(ctx, &self.link, &folder);
         }
         self.has.store.shells.sweep();
         self.keep(ctx, home);
@@ -302,6 +303,8 @@ impl App {
         (self.sidebar.later, self.sidebar.leaving) = Default::default();
         (self.looked, self.large, self.visit, self.sidebar.kept.last) = (None, None, None, None);
         (self.hub.handing, self.hub.pressed, self.hub.opens, self.hub.grouped) = (None, None, None, false);
+        #[cfg(target_os = "android")]
+        crate::browser::handed(|handed| handed.departs(self.hub.seat));
         self.go(Shown::Nothing);
         if !self.hub.beside {
             self.timeline.leave();
@@ -375,9 +378,19 @@ impl App {
         for mut side in self.hub.sides.extract_if(.., |side| gone(side.store())) {
             // It has yet to take some of what was written there, and may come back.
             side.has.composer.drafts.leave();
+            #[cfg(target_os = "android")]
+            crate::browser::handed(|handed| handed.departs(side.seat));
             let file = standing::unsent(&self.folder, (side.seat, &side.has.store.core));
+            let known = side.has.composer.drafts.knows_no_more();
             // A phone that is of that machine itself now has taken up what was there.
             if own != side.has.store.core {
+                // One that was being written would come back once the folder went.
+                if let Some(file) = file.as_ref().map(|file| file.with_file_name(KNOWN)) {
+                    side.link.later(move || async move {
+                        let _ = known.write(&file).await;
+                        News::Inside
+                    });
+                }
                 side.has.composer.hold_last(&side.link, file);
                 far::forget(&self.folder, &side.has.store.core);
             }

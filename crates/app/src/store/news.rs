@@ -13,7 +13,7 @@ use crate::{
     export::Export,
     facts::{Fact, Mark},
     imports,
-    kept::copy::Copy,
+    kept::{ahead, copy::Copy},
     link, logo,
     mochis::{What, moves},
     notices, panel,
@@ -28,7 +28,7 @@ use api::{
     activity::{ActivityChanged, ActivityKind, Suggestion},
     asides::AsideAnswered,
     composer::{Key, Queued, Record},
-    core::{CoreInfo, Principal},
+    core::Welcome,
     incidents::Incident,
     installs::InstallState,
     keybindings::Keybindings,
@@ -83,7 +83,7 @@ pub enum News {
     /// Only the conversation has to, when it is on screen.
     Said(ThreadId, Said),
     /// The core is there, and says what it is.
-    Connected(Box<CoreInfo>, Principal),
+    Connected(Box<Welcome>),
     Projects(Vec<Project>),
     Project(Project),
     /// The one a person just added.
@@ -139,8 +139,9 @@ pub enum News {
     Opened(Box<Conversation>),
     /// The same as it was when the machine last said it, until that says it again.
     Stood(Box<Conversation>),
-    /// What the window before this one had in its boxes, and the core has yet to hear of, with the file that has it.
-    Held(PathBuf, Vec<drafts::Held>),
+    /// What the window before this one had in its boxes, and the core has yet to hear of, with the file that has it. Then
+    /// what the core had of them the last time.
+    Held(PathBuf, Vec<drafts::Held>, Vec<Record>),
     /// What was said before this message, and before which there is more. Or why it did not come.
     Older(ThreadId, MessageId, Result<Older, Option<String>>),
     Turn(Box<Turn>),
@@ -233,6 +234,8 @@ pub enum Change {
     Away(Away),
     /// What it had the last time.
     Copy(Box<Copy>),
+    /// Of the conversations that are kept before a person opens them.
+    Ahead(ahead::Came),
     Projects(Vec<Project>),
     Categories(Vec<Category>),
     Project(Project),
@@ -301,11 +304,10 @@ pub enum Said {
     Suggested(Option<Suggestion>),
     /// The pull requests it is about.
     Pulls(Vec<LinkedPullRequest>),
-    /// Who works for it, then what each of them did.
+    /// Who works for it.
     Team(Box<Team>),
     /// The workflows it started.
     Runs(Vec<Run>),
-    Worked(Vec<Work>),
     /// Whether a person has to let it write to the others again.
     Cut(bool),
     /// Where one of its files stands on this machine.

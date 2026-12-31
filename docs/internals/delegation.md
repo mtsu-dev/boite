@@ -659,8 +659,8 @@ child, its question, its options and whether it is blocked, and wakes an idle
 parent like a result does. The question tool of a child's harness always blocks
 it, unlike that of an ordinary conversation
 ([providers](providers.md#a-question-that-does-not-hold-the-turn)): the open
-cards of a child close with its turn, so an answer that came later would find
-none. `boite ask` lets it go on, unless it says `--wait`: such a card counts as
+questions of a child close with its turn, so an answer that came later would
+find none. `boite ask` lets it go on, unless it says `--wait`: such a card counts as
 one that blocks, here and for `delegate wait`. A permission request reaches the parent only if
 it is still open after 30 seconds, since the user may be watching the child, and
 says that only the user can approve it, in the child's conversation. Settings
@@ -680,10 +680,23 @@ child runs again.
 A question message not yet delivered is withdrawn when the card closes first
 (the user answered it in the child, or its turn ended). A child that finishes
 its turn, unless it waits on its own background work, or that is stopped has
-its open asynchronous questions closed, so nothing is left asking on the
-parent's side. `delegate list` and `delegate wait` print each open card under
-the child (`asks (blocked): "..." options: ...` or `needs the user's
-approval: <tool>`), and the child's state reads `question` or `approval`.
+its open asynchronous questions closed, so nothing is left for the parent to
+answer. `delegate list` and `delegate wait` print each open card under the
+child (`asks (blocked): "..." options: ...` or `needs the user's approval:
+<tool>`), and the child's state reads `question` or `approval`.
+
+Its settings cards (`settings request`, `settings mochi request`) stay open
+after that end, since what they ask holds whatever the child does next.
+Archiving or deleting the child, or its parent, still closes them. Such a card
+holds neither the child's result, nor `delegate wait`, nor a workflow; the
+commands above print it as `waits for the user: "..."` (`forOwner` in
+`needsInput`), and the parent's row keeps naming the child. An open card also
+refuses Done on the parent, as any open question does. Once the card is
+settled, the child is put away, unless its last turn was stopped or failed. If
+it has ended by then, the card shows the outcome, no turn starts and the parent
+hears nothing. A child still at work, or that something may still wake
+(background work, a scheduled wake, a watched pull request), gets the outcome
+as a message.
 
 `delegate wait` returns as soon as a child it covers waits on a blocking
 question or a permission, with state `needs_input`, instead of holding until

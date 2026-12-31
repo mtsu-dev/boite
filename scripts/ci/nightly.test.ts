@@ -81,6 +81,18 @@ test('the bench of a nightly measures what was published, and holds nothing back
   expect(run).toMatch(/bench\/answers\.ts .*--limits/);
 });
 
+test('a nightly is published once every build passed, and whatever became of the application on trial', () => {
+  type Called = { name?: string; needs?: string[]; if?: string };
+  const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/nightly.yml'), 'utf8')) as { jobs: Record<string, Called> };
+  const { needs, if: when } = jobs.publish!;
+  // `prepare` is what each of them needs. nightly-retry.ts knows the one left out by this name.
+  expect(needs!.filter((job) => job !== 'prepare' && !when!.includes(`needs.${job}.result == 'success'`))).toEqual(['window-apk']);
+  // Without a word on the state of the run, GitHub asks that every one of them passed, that one too.
+  expect(when).toContain('!cancelled()');
+  expect(when).toContain('!inputs.dry-run');
+  expect(jobs['window-apk']!.name).toBe('Window on Android');
+});
+
 test('the reservation creates a missing tag, keeps its own and refuses another commit or a failed read', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/nightly.yml'), 'utf8')) as { jobs: Record<string, { steps?: { id?: string; run?: string }[] }> };
   const run = jobs.publish!.steps!.find((step) => step.id === 'reserve')!.run!;

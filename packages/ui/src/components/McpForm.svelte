@@ -1,22 +1,24 @@
 <script lang="ts">
   import { ExternalLink, Folder, Plus, TriangleAlert, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { MCP_PRESETS, mcpEnvKey, mcpHttpOriginChanged, type McpOAuthConfig, type McpPreset, type McpPresetField, type McpScope, type McpServer, type McpServerInput, type McpTransport, type Os, type Project } from '@boite/contracts';
+  import { MCP_PRESETS, mcpEnvKey, mcpHttpOriginChanged, type ClientLink, type McpOAuthConfig, type McpPreset, type McpPresetField, type McpScope, type McpServer, type McpServerInput, type McpTransport, type Os, type Project } from '@boite/contracts';
   import { errorText } from '../lib/errors';
   import { projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
+  import LinkNote from './LinkNote.svelte';
   import McpOAuthOption from './McpOAuthOption.svelte';
   import Notice from './Notice.svelte';
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
 
-  let { server, preset, defaultName, projects, os, encrypted = true, needs = null, checkFolder, pickFolder, onsave, oncancel }: {
+  let { server, preset, defaultName, projects, os, link = 'encrypted', needs = null, checkFolder, pickFolder, onsave, oncancel }: {
     server?: McpServer;
     preset?: McpPreset;
     defaultName?: string;
     projects: Project[];
     os: Os;
-    encrypted?: boolean;
+    /** Who can read this connection: over a `plain` one no credential is saved. */
+    link?: ClientLink;
     /** What the preset needs installed on the machine, said above its fields. */
     needs?: string | null;
     /** Whether a folder is there on the machine: a root directory that is not is refused before saving. */
@@ -296,7 +298,7 @@
       {/if}
     </fieldset>
 
-    {#if !encrypted && hasSecretRows}<Notice icon={TriangleAlert} tone="caution" detail={t.plainLinkSecrets} />{/if}
+    {#if hasSecretRows}<LinkNote {link} />{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="actions">
       <button type="button" onclick={oncancel} disabled={pending}>{strings.common.cancel}</button>

@@ -25,7 +25,7 @@ on a managed machine.
 | MCP servers | Servers you add and their sign-in services | Setup, tests, tool calls and background sign-in renewal | Disconnect the account or remove the server |
 | [Mail triggers](mail-trigger.md) | Gmail through the configured MCP server | While a connected mailbox has a Mail trigger | Disconnect the mailbox or remove the trigger |
 | Cloud dictation | Groq or OpenRouter, with your key | Each dictation with the API engine | Settings, Voice: the Local engine, fallback off |
-| Phone notifications | Your browser vendor's push service, encrypted | Each notification | Turn notifications off on the device |
+| Phone notifications | Your browser vendor's push service, or Google's for the Android app, encrypted | Each notification | Turn notifications off on the device |
 | Issue reports | GitHub, through your `gh` or a prefilled issue page | When you report a problem | Do not report |
 | Pull requests | GitHub, or the host in `GH_HOST`, through your `gh` | While `gh` is signed in | Policy file |
 | Agent browser and previews | Any site the agent or you open | Agent browser commands, opening a preview | Policy file only |

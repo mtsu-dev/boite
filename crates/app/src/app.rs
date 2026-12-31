@@ -128,6 +128,11 @@ impl Shown {
         if let Self::Thread(thread) = self { Some(thread) } else { None }
     }
 
+    /// Whether a person writes in a box there.
+    pub const fn has_box(self) -> bool {
+        matches!(self, Self::Nothing | Self::Draft(_) | Self::Unsent(_) | Self::Thread(_))
+    }
+
     /// The project of a conversation that is not sent yet, which can have none.
     pub const fn draft(self) -> Option<Option<ProjectId>> {
         match self {
@@ -157,6 +162,8 @@ pub struct App {
     /// What the icon beside the clock is told, and what looks at the computer found.
     wishes: (Sender<Wish>, Receiver<Wish>),
     tray: Option<Tray>,
+    #[cfg(target_os = "macos")]
+    menu: Option<crate::desk::menu::Bar>,
     hold: Hold,
     /// What is left of each account, over that icon.
     glance: Glance,
@@ -312,6 +319,8 @@ impl App {
             sure: None,
             wishes: channel(),
             tray: None,
+            #[cfg(target_os = "macos")]
+            menu: None,
             hold: Hold::default(),
             glance: Glance::default(),
             hidden: desk.alone,
@@ -347,7 +356,7 @@ impl App {
     pub fn telling(mut self, desk: notices::Desk) -> Self {
         let tell = self.newsman();
         let hears: notices::Hears = Arc::new(move |heard| tell(News::Notice(heard)));
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(afar)]
         notices::system::begin(hears.clone());
         self.notices.show_on(desk, hears);
         self
@@ -373,7 +382,7 @@ impl App {
         if self.store.whip.is_none() {
             self.whip.drop();
         }
-        self.timeline.try_out(on(Experiment::Wave), on(Experiment::Score));
+        self.timeline.try_out(on(Experiment::Wave));
         self.store.follows = on(Experiment::WorkDetails);
         self.store.designs = web::draws() && on(Experiment::Design);
         if !self.store.designs {
@@ -430,6 +439,11 @@ impl App {
         }
         self.composer.drafts.forget(left);
         let root = |shown: Shown| shown.thread().map(|thread| self.store.root(thread));
+        // One of its subagents may be in view, and it is still there then.
+        #[cfg(target_os = "android")]
+        if root(left).is_none() || root(left) != root(self.shown) {
+            crate::browser::handed(|handed| handed.loses((self.hub.seat, left)));
+        }
         if let Some(thread_id) = root(left).filter(|root_id| root(self.shown) != Some(*root_id)) {
             self.tell::<Remove>(ThreadParams { thread_id });
         }
@@ -476,6 +490,8 @@ impl App {
             Language::English => Words::of("en"),
             Language::French => Words::of("fr"),
         };
+        #[cfg(target_os = "android")]
+        crate::browser::page::speaks((self.sidebar.kept.look.language != Language::System).then_some(words));
         self.words = words.with(self.sidebar.kept.look.hours);
         self.each(|app| app.link.speak(app.words));
         ctx.set_theme(match self.sidebar.kept.look.theme {

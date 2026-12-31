@@ -5,6 +5,7 @@ use crate::{
     app::Order,
     diff,
     motion::takes,
+    said::DOT,
     sheet::{Look, Setter, Sheet, meta, press},
     texts::{SHOW_STEPS, STOPPED, Text},
     theme::{Face, RADIUS_LG, TEXT_BODY, Theme, icon},
@@ -22,7 +23,7 @@ const FOLD: Text = Text("Fold", "Replier");
 
 impl Strip {
     pub(super) fn place(&self, at: Pos2) -> Rect {
-        Rect::from_min_size(at, vec2(wave::width(&self.bars), LINE))
+        Rect::from_min_size(at, vec2(wave::width(self.wave.bars()), LINE))
     }
 
     pub(super) fn paint(&self, on: &Stage, pointed: Option<usize>, over: bool, unfolded: f32) {
@@ -32,30 +33,43 @@ impl Strip {
             Open::Steps(None) | Open::Folded | Open::Wave => None,
         };
         let step = pointed.or(self.pick).or(own);
-        if let Some((from, to)) = step.and_then(|step| wave::span(&self.bars, step)) {
+        for (from, to) in step.into_iter().flat_map(|step| wave::spans(self.wave.bars(), step)) {
             let across = place.left() + from - 3.0..=place.left() + to + 3.0;
             painter.rect_filled(Rect::from_x_y_ranges(across, place.y_range().expand(4.0)), 5, theme.active);
         }
         let works = self.work.live && !on.turn.waits;
         let (lit, time) = (works || over || pointed.is_some(), takes(on.set.ctx, LIT));
         let lit = on.set.ctx.animate_bool_with_time(on.id().with("lit"), lit, time);
-        let still = !self.work.live && self.settling(on.set.ctx, on.turn) >= 1.0;
         let shown = place.with_max_x(place.left() + (place.width() + 2.0) * unfolded);
         let painter = painter.with_clip_rect(painter.clip_rect().intersect(shown));
-        wave::paint(&painter, theme, place, &self.bars, wave::Look { lit, step, still });
+        wave::paint(&painter, theme, place, self.wave.bars(), wave::Look { lit, step, still: self.wave.is_still() });
+    }
+
+    /// What it left, how long it took, and when it was cut if it was: its words once it is over.
+    fn over(&self, set: &Setter, turn: &Turn) -> Arc<Galley> {
+        let (words, seconds) = (set.words, self.work.seconds);
+        let text = |ink| Theme::text(Face::Text, TEXT_BODY, ink);
+        let cut = turn.course.to.filter(|_| turn.course.cut).map(|to| words.ended(turn.status, to));
+        // Nothing else says how it ended.
+        let is_alone = self.left.is_empty();
+        let mut took =
+            if is_alone || cut.is_some() { words.worked(turn.status, seconds) } else { words.lasted(seconds) };
+        took.extend(cut.iter().flat_map(|cut| [DOT, cut]));
+        let mut job = LayoutJob::default();
+        job.append(&self.left, 0.0, text(set.theme.foreground));
+        job.append(&took, if is_alone { 0.0 } else { 12.0 }, text(set.theme.suggestion));
+        set.job(job)
     }
 
     /// What it does now, or what it left, and for how long.
     pub(super) fn words(&self, set: &Setter, turn: &Turn, width: f32) -> Arc<Galley> {
+        let Some(now) = self.work.now().filter(|_| self.work.live) else {
+            return self.over(set, turn);
+        };
         let theme = set.theme;
         let text = |ink| Theme::text(Face::Text, TEXT_BODY, ink);
         let mut job = LayoutJob::default();
         let mut seconds = self.work.seconds;
-        let Some(now) = self.work.now().filter(|_| self.work.live) else {
-            job.append(&self.left, 0.0, text(theme.foreground));
-            job.append(&set.words.lasted(seconds), 12.0, text(theme.suggestion));
-            return set.job(job);
-        };
         let (step, about) = (&self.work.steps[now], &self.abouts[now]);
         let thinks = step.kind == Kind::Think;
         let does = match turn.phase.filter(|_| about.name.is_empty()) {
@@ -101,16 +115,27 @@ impl Strip {
         pressed.on_hover_text(name);
     }
 
-    /// The card of the step somebody points at, over what is below.
-    pub(super) fn peek(&mut self, on: &Stage, step: usize) {
-        let Stage { set, at, width, .. } = *on;
+    /// The card of the step somebody points at, there on the wave or by the arrows: over what is below, or over what the
+    /// wave follows where it would leave the page.
+    pub(super) fn peek(&mut self, on: &Stage, (step, x): (usize, Option<f32>), below: f32) {
+        let Stage { ui, set, at, width, .. } = *on;
         if self.card.as_ref().is_none_or(|(known, _)| *known != step) {
             self.card = Some((step, self.moment(set, step, width.min(460.0))));
         }
         let Some((_, card)) = &self.card else { return };
-        let (from, to) = wave::span(&self.bars, step).unwrap_or_default();
+        let spans = wave::spans(self.wave.bars(), step);
+        // A step that others cut in two is where the pointer is.
+        let span = match x {
+            Some(x) => {
+                let off = |(from, to): &(f32, f32)| (from - x).max(x - to);
+                spans.min_by(|a, b| off(a).total_cmp(&off(b)))
+            }
+            None => spans.reduce(|all, next| (all.0, next.1)),
+        };
+        let (from, to) = span.unwrap_or_default();
         let left = ((from + to - card.size.x) / 2.0).clamp(0.0, (width - card.size.x).max(0.0)).round();
-        let rect = Rect::from_min_size(at + vec2(left, 0.0), card.size);
+        let top = if below + card.size.y > ui.clip_rect().bottom() { at.y - card.size.y - 8.0 } else { below };
+        let rect = Rect::from_min_size(pos2(at.x + left, top), card.size);
         let painter = set.ctx.layer_painter(LayerId::new(egui::Order::Tooltip, Id::unique("moment")));
         painter.add(set.theme.shadow().as_shape(rect, RADIUS_LG));
         painter.rect(rect, RADIUS_LG, set.theme.overlay(), Theme::hairline(set.theme.edge), StrokeKind::Inside);
@@ -150,7 +175,7 @@ impl Strip {
     }
 }
 
-/// What a turn left: the files it changed, else those it read, else how many commands it ran.
+/// What a turn left: the files it changed, else those it read, else how many commands it ran. Nothing when it only thought.
 pub(super) fn left(set: &Setter, work: &Work, abouts: &[About]) -> String {
     let of =
         |kind: Kind| work.steps.iter().zip(abouts).filter(move |(step, _)| step.kind == kind).map(|(_, about)| about);
@@ -167,5 +192,5 @@ pub(super) fn left(set: &Setter, work: &Work, abouts: &[About]) -> String {
         (Deed::Command, of(Kind::Run).filter(|about| about.code).count()),
     ];
     let left = counts.into_iter().find(|(_, count)| *count > 0);
-    left.map_or_else(|| set.words.verb(Kind::Think, None, true).into(), |(deed, count)| set.words.deeds(deed, count))
+    left.map(|(deed, count)| set.words.deeds(deed, count)).unwrap_or_default()
 }

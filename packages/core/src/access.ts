@@ -52,10 +52,10 @@
  * what a card may change (agent-setting-requests.ts) is within its reach.
  * push.kinds lets a paired device choose which kinds of notification its own
  * subscription receives; it reaches no other device's destination.
- * secrets.answer and secrets.protect accept values only over an encrypted link
- * (`Connection.encrypted`): loopback, Tailscale, or HTTPS terminated on this
- * machine. Plain HTTP from the LAN is refused with the reason, so a key never
- * crosses the network in clear.
+ * secrets.answer and secrets.protect accept values only where
+ * `Connection.carries`: loopback, Tailscale, HTTPS terminated on this machine,
+ * or plain HTTP inside a private network, which the card says. Plain HTTP from
+ * elsewhere is refused with the reason, so a key never leaves the network in clear.
  * policy.get lets a paired device draw the controls the admin policy locks,
  * as the desktop does. It holds no secret, only what the file says and where
  * it lies; no RPC changes it, only an administrator editing the file.

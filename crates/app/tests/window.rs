@@ -142,11 +142,15 @@ mod panel;
 mod people;
 #[path = "window/pictured.rs"]
 mod pictured;
+#[path = "window/plain.rs"]
+mod plain;
 #[path = "window/points.rs"]
 mod points;
 #[cfg(unix)]
 #[path = "window/programs.rs"]
 mod programs;
+#[path = "window/raised.rs"]
+mod raised;
 #[path = "window/reach.rs"]
 mod reach;
 #[path = "window/read.rs"]
@@ -175,6 +179,8 @@ mod spelling;
 mod spoken;
 #[path = "window/stable.rs"]
 mod stable;
+#[path = "window/stands.rs"]
+mod stands;
 #[path = "window/start.rs"]
 mod start;
 #[path = "window/starts.rs"]
@@ -210,6 +216,9 @@ mod update;
 mod voice;
 #[path = "window/walk.rs"]
 mod walk;
+#[cfg(unix)]
+#[path = "window/watched.rs"]
+mod watched;
 #[path = "window/web.rs"]
 mod web;
 #[path = "window/welcome.rs"]

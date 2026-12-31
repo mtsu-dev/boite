@@ -1,6 +1,6 @@
 //! The lines that stand for the times an agent woke and had nothing for the person.
 
-use super::{GAP, Scene, line::Line};
+use super::{Kind, Scene, Stack, line::Line};
 use crate::{
     runs::Fold,
     sheet::{Setter, Sheet},
@@ -9,7 +9,6 @@ use crate::{
     words::Words,
 };
 use api::{Time, messages::Part};
-use egui::{Vec2, vec2};
 
 const CHECKED: Text = Text("Checked: {}", "Vérifié\u{a0}: {}");
 const CHECKED_NOTHING: Text = Text("Checked, nothing to report", "Vérifié, rien à signaler");
@@ -120,13 +119,9 @@ impl Row {
     }
 }
 
-/// The lines over a message: the one of a series, and its own.
-pub(super) fn lines(scene: &Scene, rows: &[Row]) -> Sheet {
-    let mut sheet = Sheet::default();
+/// Puts the lines over a message: the one of a series, and its own.
+pub(super) fn lines(scene: &Scene, rows: &[Row], stack: &mut Stack) {
     for row in rows {
-        let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
-        sheet.place(&row.draw(scene.set, scene.width), Vec2::new(0.0, top));
+        stack.put(Kind::Event, &row.draw(scene.set, scene.width));
     }
-    sheet.size = vec2(scene.width, sheet.size.y);
-    sheet
 }

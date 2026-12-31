@@ -7,7 +7,7 @@ use crate::{
     menu,
     sheet::Look,
     texts::{RESUME, Text},
-    theme::icon,
+    theme::{icon, pad},
     words::Words,
 };
 use api::{
@@ -51,17 +51,17 @@ const REMOVE: Text = Text("Remove from queue", "Retirer de la file");
 /// Draws it on what is below. Says how much room it takes.
 pub fn show(ui: &Ui, view: &View, thread: &Thread, below: Rect, orders: &mut Vec<Order>) -> f32 {
     let open = view.store.open.as_ref().filter(|open| open.thread == thread.id);
-    let column = below.with_max_y(below.top() - 8.0).with_min_y(f32::NEG_INFINITY);
+    let column = below.with_max_y(below.top() - pad::APART).with_min_y(f32::NEG_INFINITY);
     let kept = open.and_then(|open| open.turns.iter().find(|turn| turn.queue_hold.is_some() && waits(turn)));
     if let Some(turn) = kept {
-        return 8.0 + held(ui, view, turn, column, orders);
+        return pad::APART + held(ui, view, turn, column, orders);
     }
     let retry = thread.retry.as_ref();
     let cut = thread.recovery.as_ref().filter(|cut| retry.is_some() || !is_on_card(view, cut));
     if retry.is_none() && cut.is_none() {
         return 0.0;
     }
-    8.0 + stopped(ui, view, thread, (retry, cut), column, orders)
+    pad::APART + stopped(ui, view, thread, (retry, cut), column, orders)
 }
 
 fn waits(turn: &Turn) -> bool {

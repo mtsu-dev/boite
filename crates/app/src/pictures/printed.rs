@@ -1,8 +1,8 @@
 //! A diagram as a picture, for the clipboard and for a file: it is drawn larger than on screen, by the processor, so that
 //! nothing of the window is in it.
 
-use super::{LARGE, named};
-use crate::{link::Link, markdown::chart, sheet::Setter, shown, store::News};
+use super::{LARGE, To, put};
+use crate::{link::Link, markdown::chart, sheet::Setter, store::News};
 use egui::{
     Color32, ColorImage, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Vec2,
     epaint::{Primitive, Vertex},
@@ -15,8 +15,8 @@ const TIMES: f32 = 2.0;
 /// The ground around it.
 const EDGE: f32 = 24.0;
 
-/// Draws it, and gives it to the clipboard or to the downloads.
-pub fn take(set: &Setter, link: &Link, source: &str, name: String, saves: bool) -> Option<()> {
+/// Draws it, and gives it there.
+pub fn take(set: &Setter, link: &Link, source: &str, name: String, to: To) -> Option<()> {
     let near = set.ctx.pixels_per_point();
     let made = chart::sized(set, source, 1.0).ok()?.size + Vec2::splat(EDGE * 2.0);
     let scale = TIMES.min(LARGE as f32 / (made.max_elem() * near));
@@ -37,12 +37,12 @@ pub fn take(set: &Setter, link: &Link, source: &str, name: String, saves: bool) 
                 print(&mut image, &mesh, &letters, near);
             }
         }
-        News::Taken(if saves { save(&image, &name).map(|()| None) } else { Ok(Some(image)) })
+        News::Taken(if to == To::Clipboard { Ok(Some(image)) } else { save(&image, &name, to).map(|()| None) })
     });
     Some(())
 }
 
-fn save(image: &ColorImage, name: &str) -> Result<(), String> {
+fn save(image: &ColorImage, name: &str, to: To) -> Result<(), String> {
     let [width, height] = image.resolution().map(|side| side as u32);
     let colours = image.pixels().iter().flat_map(Color32::to_srgba_unmultiplied).collect();
     let mut bytes = Cursor::new(Vec::new());
@@ -50,8 +50,7 @@ fn save(image: &ColorImage, name: &str) -> Result<(), String> {
         .ok_or("the picture has no size")?
         .write_to(&mut bytes, ImageFormat::Png)
         .map_err(|error| error.to_string())?;
-    let bytes = bytes.into_inner();
-    shown::put(&named(name, &bytes), &bytes).map(drop).map_err(|error| error.to_string())
+    put(name, &bytes.into_inner(), to)
 }
 
 /// Puts the triangles of a mesh over what is there, as a graphics card does.

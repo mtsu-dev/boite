@@ -11,6 +11,7 @@ the phone. Pair once to reach the machines in your [group](machines.md).
 | Web app on iPhone | Open a machine's HTTPS address in Safari, then Share, Add to Home Screen. There is no iOS package. |
 | Web app on Android | Open a machine's HTTPS address in the browser, then install Boite from the phone's Settings, General, Notifications screen, or the browser's install menu. |
 | Android app, preview | Download `boite-mobile_<version>_android.apk` from a nightly release on the phone, allow the browser to install unknown apps, open Boite. It needs an ARM64 phone on Android 7 or later, and no Chrome. |
+| Android app in Rust, on trial | Download `boite-window_<version>_android.apk` from a nightly release on the phone and open it. It installs as Boite Rust beside the app above, on an ARM64 phone with Android 13 or later. Its notifications come through Google Play services: it asks for them with your first message, or in Settings, Notifications. It is in the phone's Share list: what is shared waits in the box of the conversation you open next, and you send it. It finds no update by itself: install the file of a newer nightly over it. Remove a copy that came from elsewhere first: it has another key. |
 
 The Android app checks for new builds. When Manage machines shows Update
 available, tap Update. Open the APK your browser downloads and confirm

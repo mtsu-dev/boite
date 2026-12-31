@@ -123,6 +123,7 @@ fn a_person_says_what_becomes_of_the_work_before_a_conversation_moves() {
     window.click("Move to a project");
     window.takes("Shop");
     window.see("Move when this turn ends");
+    window.fits(&["Move after this turn", "Cancel"]);
     window.click("Cancel");
     window.gone("Move after this turn");
     window.wait();

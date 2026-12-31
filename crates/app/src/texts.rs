@@ -36,6 +36,8 @@ pub const NEW_CONVERSATION: Text = Text("New conversation", "Nouvelle conversati
 pub const BACK: Text = Text("Back", "Précédent");
 pub const RETURN: Text = Text("Back", "Retour");
 pub const FORWARD: Text = Text("Forward", "Suivant");
+/// Gives it to another app of a phone.
+pub const SEND_TO: Text = Text("Share", "Partager");
 pub const COPY: Text = Text("Copy", "Copier");
 pub const STOP: Text = Text("Stop", "Arrêter");
 pub const ANSWER: Text = Text("Answer", "Répondre");
@@ -104,6 +106,14 @@ pub const RECEIVED: Text = Text("Received from", "Reçu de");
 pub const CREW_OF: Text = Text("Subagents", "Sous-agents");
 pub const TASKS: Text = Text("Goal and todos", "Objectif et tâches");
 pub const COUNCIL: Text = Text("Council", "Conseil");
+pub const PLAIN_LINK: Text = Text(
+    "Credentials only travel over an encrypted connection or inside a private network (this computer, its local address, Tailscale or HTTPS).",
+    "Les identifiants ne passent que par une connexion chiffrée ou un réseau privé (cet ordinateur, son adresse locale, Tailscale ou HTTPS).",
+);
+pub const PRIVATE_LINK: Text = Text(
+    "This connection is not encrypted: someone on your network could read these credentials.",
+    "Cette connexion n'est pas chiffrée\u{a0}: quelqu'un sur votre réseau pourrait lire ces identifiants.",
+);
 pub const STOP_CREW: Text = Text("Stop subagents", "Arrêter les sous-agents");
 pub const STOP_CREW_HINT: Text = Text(
     "Stops the work this conversation sent and waits on. The agent itself is not stopped.",
@@ -172,8 +182,10 @@ pub const ACTIONS_OF: Text = Text("Actions of {}", "Actions de {}");
 pub const AGENTS: Text = Text("Agents", "Agents");
 pub const SHOW_ALL: Text = Text("Show all", "Tout afficher");
 pub const LINK_FROM: Text = Text("Link from another machine", "Lien d'une autre machine");
-#[cfg(any(target_os = "linux", afar))]
+#[cfg(any(target_os = "linux", target_os = "macos", afar))]
 pub const PASTE: Text = Text("Paste", "Coller");
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub const CUT: Text = Text("Cut", "Couper");
 pub const ALL_PROJECTS: Text = Text("All projects", "Tous les projets");
 pub const ALL_MACHINES: Text = Text("All machines", "Toutes les machines");
 pub const MACHINE: Text = Text("Machine", "Machine");

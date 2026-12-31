@@ -7,7 +7,7 @@ use crate::browser;
 use crate::{
     composer::Composer,
     desk::far,
-    drafts::Drafts,
+    drafts::{self, Drafts, KNOWN},
     kept::{copy::Copy, talks},
     link::Link,
     pictures,
@@ -70,14 +70,27 @@ fn reads(link: &Link, file: PathBuf, seat: Seat, home: &Path, drafts: &Drafts) {
     let left = drafts.left();
     link.later(move || async move {
         let held = left.read(&file, Some(&old)).await;
-        News::Held(file, held)
+        let known = if vault::TALKS { drafts::read_known(&file.with_file_name(KNOWN)).await } else { Vec::new() };
+        News::Held(file, held, known)
     });
 }
 
 impl Composer {
-    /// Writes down here what the core has yet to hear of.
+    /// Writes down here what the core has yet to hear of, and what it has.
     pub(super) fn hold(&mut self, ctx: &Context, now: f64, (link, is_away): (&Link, bool), file: Option<PathBuf>) {
         let Some(file) = file else { return };
+        match self.knows(now) {
+            Ok(known) => {
+                let file = file.with_file_name(KNOWN);
+                link.later(move || async move {
+                    // Without it a box is empty while that machine is away, and nothing else.
+                    let _ = known.write(&file).await;
+                    News::Inside
+                });
+            }
+            Err(Some(seconds)) => ctx.request_repaint_after_secs(seconds as f32),
+            Err(None) => {}
+        }
         match self.drafts.holds(now, is_away) {
             // One that did not go through wakes the window, which has it done again. What nobody sees waits to be woken.
             Ok(keep) => link.later(move || async move {
@@ -88,17 +101,34 @@ impl Composer {
         }
     }
 
+    /// What the core has, to be written down beside the rest where that is done, or in how many seconds that is.
+    fn knows(&mut self, now: f64) -> Result<drafts::Known, Option<f64>> {
+        if vault::TALKS { self.drafts.knows(now) } else { Err(None) }
+    }
+
     /// The same as the window goes, or lets go of a machine. A program waits for the disk.
     pub(super) fn hold_last(&mut self, link: &Link, file: Option<PathBuf>) {
         self.drafts.writes_again();
-        let (Some(file), Ok(keep)) = (file, self.drafts.holds(f64::MAX, true)) else { return };
+        let Some(file) = file else { return };
+        let (known, keep) = (self.knows(f64::MAX).ok(), self.drafts.holds(f64::MAX, true).ok());
+        if known.is_none() && keep.is_none() {
+            return;
+        }
+        let writes = async move {
+            if let Some(keep) = keep {
+                keep.write(&file).await;
+            }
+            if let Some(known) = known {
+                let _ = known.write(&file.with_file_name(KNOWN)).await;
+            }
+        };
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = link;
             let (says, is_over) = mpsc::channel();
             thread::spawn(move || {
                 if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build() {
-                    runtime.block_on(keep.write(&file));
+                    runtime.block_on(writes);
                 }
                 let _ = says.send(());
             });
@@ -107,7 +137,7 @@ impl Composer {
         }
         #[cfg(target_arch = "wasm32")]
         link.later(move || async move {
-            keep.write(&file).await;
+            writes.await;
             News::Inside
         });
     }
@@ -127,6 +157,8 @@ impl App {
         browser::keep(far::CORE, Some(core));
         if before.is_some() {
             self.begins_elsewhere();
+            // What it told leads nowhere now.
+            crate::notices::system::leaves();
             // Nothing that was in view is there.
             self.sidebar.lists(true);
         } else {
@@ -158,6 +190,7 @@ impl App {
         let is_late = is_known || self.timeline.refused.as_ref().is_some_and(|(refused, _)| *refused == open.thread);
         if self.shown == Shown::Thread(open.thread) && !is_late {
             open.shapes = pictures::sizes(ctx);
+            open.stood = true;
             // Nobody says what the other prompts are.
             open.prompts = (!self.store.connected).then(Vec::new);
             self.store.open(*open);
@@ -170,6 +203,7 @@ impl App {
         if let Some(folder) = self.front() {
             self.store.copies(ctx, &self.link, || Some(folder.clone()));
             self.store.talks(ctx, &self.link, || Some(folder.clone()));
+            self.store.ahead(ctx, &self.link, &folder);
         }
         self.hold_front(ctx);
     }

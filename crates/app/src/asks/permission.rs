@@ -3,10 +3,10 @@
 use super::{ASKED_BY, call, card, well};
 use crate::{
     app::{Order, Shown},
-    decision, diff,
+    chords, decision, diff,
     sheet::{Look, Setter, Sheet, meta},
     texts::{ALLOW_ONCE, ALWAYS_ALLOW, DENY, OPEN, Text},
-    theme::{Face, TEXT_META, Theme, icon},
+    theme::{Face, TEXT_META, Theme, icon, pad},
     words::Words,
 };
 use api::{
@@ -37,7 +37,7 @@ const REASON: usize = 3;
 /// The call an agent waits to make, and the answers to it. One of a subagent is `of` it.
 pub fn permission(set: &Setter, asked: &Permission, of: Option<&Thread>, width: f32) -> Sheet {
     let (theme, words) = (set.theme, set.words);
-    let (mut body, wide) = (Sheet::default(), width - 26.0);
+    let (mut body, wide) = (Sheet::default(), width - 2.0 * pad::IN);
     if let Some(of) = of {
         body.mark(Align2::CENTER_CENTER, pos2(8.0, 12.0), set.icon(icon::BOT, 14.0, theme.muted));
         let by = Theme::text(Face::Text, TEXT_META, theme.muted);
@@ -54,14 +54,14 @@ pub fn permission(set: &Setter, asked: &Permission, of: Option<&Thread>, width: 
         job.wrap.max_rows = if decision::is_root(asked) { usize::MAX } else { REASON };
         let top = body.size.y;
         body.text(pos2(1.0, top), set.job(job));
-        body.size.y += 8.0;
+        body.size.y += 10.0;
     }
     let top = body.size.y;
     match change(asked) {
         Some((path, lines)) => {
             body.place(&well(set, path, wide), vec2(0.0, top));
             let shown = diff::sheet(set, path, &lines[..lines.len().min(MOST)], wide, 7);
-            let top = body.size.y + 6.0;
+            let top = body.size.y + 8.0;
             body.place(&shown, vec2(0.0, top));
             if lines.len() > MOST {
                 let more = meta(set, words.more_lines(lines.len() - MOST), theme.muted);
@@ -189,7 +189,7 @@ impl Verdict {
             sign: None,
             name: words.fill(name, last),
             whole: words.fill(name, folder),
-            hint: words.say(hint).replace("{tool}", &asked.tool_name).replace("{path}", folder),
+            hint: chords::here(words.say(hint)).replace("{tool}", &asked.tool_name).replace("{path}", folder),
             look: if self == Self::Once { Look::Primary } else { Look::Outline },
             order: self.on(asked),
         }

@@ -431,8 +431,9 @@ Every button on the chat, the list, the panel and Appearance registers a tap
 19 px from its centre on either axis, and `--touch-target` is 44 px. Some controls
 keep a small look and get a larger hit box, such as the machine's name in the
 header, a panel tab's icon, which closes the tab, and the accent dots. Under a
-finger, the outline rail beside the conversation gives each prompt a 44 px row
-and scrolls, and the text starts past the rail. A switch sits in a label that
+finger, the outline rail beside the conversation is 44 px wide and says the
+prompt that the finger is over as it moves along, and the text starts past the
+rail. A switch sits in a label that
 covers its whole row, so the row is its target. The end-to-end sweep in
 `tests/e2e/mobile.test.ts` measures this with touch emulation on.
 CSS `100dvh` sets the app height in a browser tab. An installed iPhone app uses
@@ -669,6 +670,9 @@ The core generates VAPID keys on first use and keeps them in private journal
 settings. `push.status`, `push.subscribe`, `push.unsubscribe` and `push.test`
 operate only on the authenticated pairing. Subscription URLs and encryption
 keys are not placed in events or logs. The encryption library loads on demand.
+Each push is sent with a high urgency, since Android holds any other one back
+while the phone sleeps, and the push service keeps it for half a day for a phone
+that is off or without a network.
 
 Finished turns, errors, permission requests and questions trigger notifications
 through the shared core event bus. Stopped turns do not, and neither do the

@@ -6,9 +6,11 @@ use crate::{
     dialogs,
     link::Link,
     menu,
+    outside::{self, SENDS},
     sheet::Setter,
+    shown,
     store::{Message, News, page},
-    texts::{ERROR, EXPORT, MODEL, PROJECT, QUESTION, SYSTEM, Text},
+    texts::{ERROR, EXPORT, MODEL, PROJECT, QUESTION, SEND_TO, SYSTEM, Text},
     theme::icon,
     web::points,
     words::Words,
@@ -39,6 +41,8 @@ const NAME: usize = 60;
 pub enum To {
     Clipboard,
     File,
+    /// Another program, which the person chooses.
+    Others,
 }
 
 /// One that is read, from its last messages to its first.
@@ -102,6 +106,9 @@ pub fn choose(ui: &mut Ui, set: &Setter, thread: ThreadId, orders: &mut Vec<Orde
                 orders.push(Order::Export(thread, to));
             }
         }
+        if SENDS && menu::item(ui, set, icon::SHARE, set.words.say(SEND_TO)) {
+            orders.push(Order::Export(thread, To::Others));
+        }
     });
 }
 
@@ -111,6 +118,18 @@ pub fn save(link: &Link, title: &str, text: String) {
     link.later(move || async move {
         let Some(file) = file.await else { return News::Done };
         file.write(text.as_bytes()).await.map_or_else(|problem| News::Refused(problem.to_string()), |()| News::Done)
+    });
+}
+
+/// Has the system give it to another program, as a file: a text can be too long for it.
+pub fn send(link: &Link, title: &str, text: String) {
+    let name = name(title);
+    link.aside(move || match shown::put(&name, text.as_bytes()) {
+        Ok(path) => {
+            outside::sends(&path);
+            News::Done
+        }
+        Err(problem) => News::Refused(problem.to_string()),
     });
 }
 

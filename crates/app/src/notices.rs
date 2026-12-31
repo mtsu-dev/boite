@@ -29,9 +29,9 @@ use api::{
 };
 use std::{collections::HashSet, mem, sync::Arc};
 
-const NEEDS_ANSWER: Text = Text("Needs your answer", "Attend votre réponse");
-const FIVE_HOUR: Text = Text("5-hour limit: {}% left", "Limite 5 h\u{a0}: {}\u{a0}% restants");
-const WEEKLY: Text = Text("Weekly limit: {}% left", "Limite hebdo\u{a0}: {}\u{a0}% restants");
+pub const NEEDS_ANSWER: Text = Text("Needs your answer", "Attend votre réponse");
+pub const FIVE_HOUR: Text = Text("5-hour limit: {}% left", "Limite 5 h\u{a0}: {}\u{a0}% restants");
+pub const WEEKLY: Text = Text("Weekly limit: {}% left", "Limite hebdo\u{a0}: {}\u{a0}% restants");
 pub const UNABLE: Text = Text(
     "This computer cannot show notifications. Install a notification service, then turn them on again.",
     "Cet ordinateur ne peut pas afficher de notifications. Installez un service de notifications, puis réactivez-les.",
@@ -52,6 +52,11 @@ pub enum Errand {
     Close(String),
     /// How many conversations wait for the person.
     Count(usize),
+    /// All that waits for an answer on this machine, which has no name when it is that of the window.
+    Waits {
+        core: String,
+        all: Vec<String>,
+    },
     /// Only whether it can show any.
     Try,
 }
@@ -72,7 +77,7 @@ pub struct Notice {
 pub enum Heard {
     Pressed((Seat, Shown)),
     /// The same for one that another page showed, on the machine that the group calls so.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(afar)]
     PressedOn(String, Shown),
     /// Nothing on this machine shows them.
     Unable,
@@ -119,9 +124,18 @@ impl On<'_> {
 pub struct Known {
     /// Which lists were heard.
     heard: [bool; 3],
+    /// The same since the machine is there again. What it says until then can be of before.
+    read: [bool; 3],
     /// What waits for an answer, and which of these were shown.
     waiting: HashSet<String>,
     shown: HashSet<String>,
+}
+
+impl Known {
+    /// The core is new, or was away.
+    pub const fn again(&mut self) {
+        self.read = [false; 3];
+    }
 }
 
 #[derive(Default)]
@@ -149,6 +163,7 @@ impl Notices {
     /// Something that waits changed, maybe because the whole of a list was read.
     pub fn waits(&mut self, on: On, list: Option<List>) {
         let first = list.filter(|list| !mem::replace(&mut self.known.heard[*list as usize], true));
+        list.into_iter().for_each(|list| self.known.read[list as usize] = true);
         let requests = on.store.requests.iter().rev().filter_map(|asked| {
             let (list, id, kind, said) = match asked {
                 Request::Permission(asked) => {
@@ -180,6 +195,11 @@ impl Notices {
         known.waiting = waiting;
         for over in known.shown.extract_if(|id| !known.waiting.contains(id)).collect::<Vec<_>>() {
             self.send(Errand::Close(over));
+        }
+        if self.known.read == [true; 3] {
+            let mut all: Vec<_> = self.known.waiting.iter().cloned().collect();
+            all.sort_unstable();
+            self.send(Errand::Waits { core: on.machine().unwrap_or_default(), all });
         }
     }
 

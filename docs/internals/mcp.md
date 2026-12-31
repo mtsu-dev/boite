@@ -21,7 +21,8 @@ in an edit preserves it. A string replaces it and `null` deletes it. Removal
 also clears the cached manifest and drops the server's active masking scope. A
 journal marker commits a staged credential file together with its definition so
 a core restart can finish the replacement. Saving non-null credential updates
-requires an encrypted RPC connection; deleting a saved credential (`null`) is
+requires an RPC connection that is encrypted or stays in a private network
+([the rule](secrets.md#transport-and-card)); deleting a saved credential (`null`) is
 allowed over any owner link. HTTP secret headers travel over HTTPS or loopback
 and stay bound to the saved URL origin. Changing scheme, host or port discards
 the previous headers unless the save supplies replacement values.
@@ -150,7 +151,7 @@ agent cannot start a sign-in or read a token, and no RPC result carries one.
   refused. Bodies are capped at 256 KiB, requests time out after 15 seconds
   and POSTs refuse redirects.
 - The client, in this order: the one the owner gives with `start` (an ID and
-  an optional secret, refused over an unencrypted link), the definition's
+  an optional secret, refused over a plain link from outside a private network), the definition's
   `clientId`, a client the owner gave earlier for this issuer, a client
   metadata document when `CLIENT_METADATA_URL` is set and the server supports
   it, a client registered earlier for the same redirect address, then dynamic

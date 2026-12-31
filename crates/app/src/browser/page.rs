@@ -231,7 +231,7 @@ pub fn cores() -> Vec<String> {
 }
 
 /// Keeps what lets this page in from now on, at the one address it has.
-pub fn keep(_: &str, token: &str) {
+pub fn keep(_: &str, token: &str, _: bool) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(super::TOKEN, token);
     }

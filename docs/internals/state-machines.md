@@ -231,7 +231,7 @@ Invariants:
 | From | Event | Guard | To | Side effects | Writer |
 | --- | --- | --- | --- | --- | --- |
 | none | driver asks (permission, question) or agent runs `secrets.ask` | a turn runs on the thread (secrets) | pending; thread `waiting` if blocking | card part written, clients told | `packages/core/src/threads/cards.ts`, `packages/core/src/secrets/store.ts:151` `ask` |
-| pending | user answers | card still open; secret values only over an encrypted link and before expiry | settled (`saved` for secrets) | driver unparked; a secret ref exists until its turn ends | `packages/core/src/secrets/store.ts:247` `answer` |
+| pending | user answers | card still open; secret values never over a `plain` link, and only before expiry | settled (`saved` for secrets) | driver unparked; a secret ref exists until its turn ends | `packages/core/src/secrets/store.ts:247` `answer` |
 | pending | timer (secrets), last waiting connection closes, turn ends, stop, archive, removal | none | `timed_out` or `cancelled` | part rewritten with the outcome, thread back to `running` while its turn lives | `packages/core/src/secrets/store.ts:194`, `packages/core/src/secrets/store.ts:205` `#wait`, `packages/core/src/secrets/store.ts:287` `#closeCards` |
 | pending at core death | next core starts | card part still `pending` on disk | `cancelled` on the part | no waiter survives to answer | `packages/core/src/secrets/store.ts:370` startup sweep |
 

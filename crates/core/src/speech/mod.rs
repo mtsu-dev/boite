@@ -34,7 +34,7 @@ use api::{
         ReadConfig, Service, Status, StreamChunk, StreamFinish, StreamStart, Transcribe, Uninstall, Warm,
     },
 };
-use catalogue::{CATALOGUE, Runtime, entry};
+use catalogue::{CATALOGUE, can_run, entry};
 use engine::Program;
 use models::Shelf;
 use parking_lot::Mutex;
@@ -117,8 +117,7 @@ fn shelf(app: &App) -> Shelf {
 
 /// What a machine that nobody chose for uses.
 fn first_choice() -> &'static str {
-    let memory = host::machine::usable_memory().unwrap_or_default();
-    catalogue::first_choice(memory, Runtime::of(Some(Backend::Parakeet), OS, ARCH).is_some())
+    catalogue::first_choice(can_run(Some(Backend::Cohere), OS, ARCH))
 }
 
 /// Reads the choice. One that makes no sense stays there until somebody chooses again.
@@ -242,8 +241,8 @@ fn status(app: &App) -> Status {
     let (kept, shelf) = (app.speech.kept.lock().clone(), shelf(app));
     let config = &kept.file.config;
     let (backend, is_local) = (engine::backend(config), config.engine == Engine::Local);
-    // A model that came or went can leave Cohere with a language it does not write.
-    let trouble = if is_local && backend == Some(Backend::Cohere) { language::trouble(&config.language) } else { None };
+    // A model that came or went can leave the next one with a language it does not write.
+    let trouble = if is_local { language::trouble(backend, &config.language) } else { None };
     let local_ready = Program::of(&shelf, config).is_some();
     let has_one = if is_local {
         local_ready && !app.speech.installs.is_in_the_way(backend)
@@ -264,8 +263,8 @@ fn status(app: &App) -> Status {
             // A service is paid for each of them.
             _ if !is_local => 2500,
             Some(Backend::Whistle) => 1000,
-            // It takes two seconds for twelve, and leaves the machine some rest.
-            Some(Backend::Cohere) => 3000,
+            // It takes more than three seconds for twelve, and leaves the machine some rest.
+            Some(Backend::Cohere) if config.model == "cohere-transcribe" => 5000,
             _ => 1500,
         },
         models: Models {
@@ -274,7 +273,7 @@ fn status(app: &App) -> Status {
             downloading,
             downloaded_bytes: far,
             total_bytes: whole,
-            can_install_runtime: Runtime::of(entry(&config.model).and_then(|entry| entry.backend), OS, ARCH).is_some(),
+            can_install_runtime: can_run(entry(&config.model).and_then(|entry| entry.backend), OS, ARCH),
             runtime_outdated: install::is_outdated(&shelf, config),
             streaming: is_local && backend == Some(Backend::Nemotron),
         },
@@ -296,8 +295,8 @@ async fn configure(Ctx { app, .. }: Ctx, asked: ConfigureParams) -> Result<Statu
     check_model(&shelf(app), &config.model, config.model == before.config.model)?;
     if config.engine == Engine::Api {
         policy::check_sound()?;
-    } else if engine::backend(&config) == Some(Backend::Cohere) {
-        language::for_cohere(&config.language, None)?;
+    } else {
+        language::check_for(engine::backend(&config), &config.language)?;
     }
     let runs =
         |config: &Config| (config.engine, config.model.clone(), config.model_path.clone(), config.executable.clone());

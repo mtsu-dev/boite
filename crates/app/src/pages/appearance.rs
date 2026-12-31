@@ -224,6 +224,7 @@ pub fn zoom(form: &mut Form, name: &str) {
     let now = table::value(&form.view, zoom::KEY).as_u64().and_then(|now| now.try_into().ok()).unwrap_or(zoom::WHOLE);
     let keys = form.view.store.chords.label(chords::WHEEL, words.french);
     let about = keys.map_or_else(|| words.say(ZOOM_KEYS).into(), |keys| words.fill(ZOOM_WHEEL, keys));
+    let about = chords::here(&about);
     let said = words.either(format!("{now}%"), format!("{now}\u{a0}%"));
     let middle = button_wide(set, &said).max(64.0);
     let rect = form.line(name, &about, middle + 72.0);

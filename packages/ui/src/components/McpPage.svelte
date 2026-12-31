@@ -29,7 +29,8 @@
   let page = $state<HTMLDivElement>();
   const t = strings.mcp;
   let blocked = $derived(store.policy?.values.mcp === false);
-  let encrypted = $derived(catalog?.encrypted === true);
+  /** Who can read this connection. An older core only says whether it is encrypted, and takes a credential only then. */
+  let link = $derived(store.link ?? (catalog?.encrypted === true ? 'encrypted' : 'plain'));
   const icons = new Map<string, typeof Plug>([
     ['filesystem', Folder], ['github', GitBranch], ['context7', BookOpen], ['postgresql', Database],
     ['playwright', Telescope], ['fetch', Cloud], ['linear', ListChecks], ['notion', FileText], ['sentry', Bug], ['gmail', Mail],
@@ -182,7 +183,7 @@
     if (!client) throw new Error(t.missing);
     error = '';
     const sendsSecret = (map?: Record<string, string | null>) => Object.values(map ?? {}).some(value => value !== null && value !== undefined);
-    if (!encrypted && (sendsSecret(input.secretEnv) || sendsSecret(input.secretHeaders))) {
+    if (link === 'plain' && (sendsSecret(input.secretEnv) || sendsSecret(input.secretHeaders))) {
       throw new Error(t.plainLinkSecrets);
     }
     const saved = await client.call('mcp.save', input);
@@ -259,7 +260,7 @@
               <!-- A test leaves the switch as it is: it only changes with its own click. -->
               <SettingSwitch aria-label={fill(t.toggle, { name: server.name })} checked={server.enabled} disabled={busy.has(server.id) && busy.get(server.id) !== 'test'} onclick={event => { event.preventDefault(); void toggle(server); }} />
             </div>
-            <McpConnect {store} {server} />
+            <McpConnect {store} {server} {link} />
             <div class="server-actions">
               <button type="button" class="ghost" disabled={blocked || busy.has(server.id)} aria-label={fill(t.testServer, { name: server.name })} onclick={() => test(server)}>
                 {#if busy.get(server.id) === 'test'}<LoaderCircle class="mcp-spinner" size={14} />{t.testing}
@@ -293,7 +294,7 @@
       {#if edit}
         <div class="editor" bind:this={editor}>
           {#key edit}
-            <McpForm server={edit.server} preset={edit.preset} defaultName={edit.preset ? defaultPresetName(edit.preset) : undefined} {projects} os={store.core?.os ?? 'windows'} {encrypted} needs={edit.preset ? needs(edit.preset) : null} checkFolder={folderThere} pickFolder={store.pickerAvailable ? pickFolder : undefined} onsave={save} oncancel={() => edit = null} />
+            <McpForm server={edit.server} preset={edit.preset} defaultName={edit.preset ? defaultPresetName(edit.preset) : undefined} {projects} os={store.core?.os ?? 'windows'} {link} needs={edit.preset ? needs(edit.preset) : null} checkFolder={folderThere} pickFolder={store.pickerAvailable ? pickFolder : undefined} onsave={save} oncancel={() => edit = null} />
           {/key}
         </div>
       {/if}

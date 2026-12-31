@@ -580,6 +580,12 @@ Chrome reloads a discarded tab once it is shown. The browser process keeps the
 profile's cookies, local storage and the tab's session storage across that
 reload (`browser-memory.test.ts`).
 
+The end that `chrome://kill` asks for comes seconds late on a busy machine, and
+can take the page that loads again and every order given to it, which nobody
+answers any more. So can that of another tab in the same process. The Rust core
+then loads the page once more, and says so if that one ends too (`Tab::wake` in
+`crates/browser/src/nap.rs`).
+
 A tab the desktop app hosts gets the same calls through the relay: `Page` and
 `Emulation` are among the domains an agent webview takes. The desktop's own
 pages, the ones the user browses, are suspended once hidden

@@ -39,8 +39,8 @@ test('legacy keep is refused without answering the card or keeping a project key
   expect((await client.call('secrets.list', { projectId: 'p-boite' })).secrets).toEqual([]);
 });
 
-test('an unencrypted session refuses values even when bypassing the field', async ({ createClient }) => {
-  const client = await createClient({ delayMs: 0, plainLink: true, principal: 'session' });
+test('a session on plain HTTP from outside refuses values even when bypassing the field', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0, link: 'plain', principal: 'session' });
   // Only the owner opens the synthetic agent request.
   client.becomes('owner');
   const asked = client.call('secrets.ask', { ...request, requestId: 'plain-answer' });

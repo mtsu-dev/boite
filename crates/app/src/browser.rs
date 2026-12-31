@@ -6,6 +6,7 @@ pub mod installing;
 pub mod page;
 pub mod pairing;
 pub mod pasting;
+mod push;
 mod reader;
 pub mod screen;
 pub mod waking;
@@ -71,6 +72,9 @@ extern "C" {
     /// What a press on it gave, once: nothing of it when the browser refused.
     #[wasm_bindgen(js_namespace = ["window", "boite"])]
     pub fn pasted() -> Option<String>;
+    /// Has the phone move a little under the finger, where a browser can.
+    #[wasm_bindgen(js_namespace = ["window", "boite"])]
+    pub fn taps();
     /// Holds the screen, or lets it go.
     #[wasm_bindgen(js_namespace = ["window", "boite"])]
     pub fn lights(wanted: bool);

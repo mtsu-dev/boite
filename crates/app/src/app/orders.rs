@@ -97,6 +97,8 @@ pub enum Order {
     Voice(voice::Wish),
     /// Why nothing came of what the person asked, until they put it away.
     Say(Text),
+    #[cfg(target_os = "android")]
+    Told(String),
     Dismiss,
     /// Shows for a few seconds the way back from what was just done, goes that way, or lets it go.
     Offer(Offer),
@@ -193,8 +195,6 @@ pub enum Order {
     PutBack(MessageId),
     /// The same prompt once more.
     Again(TurnId),
-    /// Opens the score of the team, or closes it.
-    Score,
     Panel(panel::Wish),
     /// Shows a workflow of this conversation in the panel.
     Follow(ThreadId, RunId),
@@ -221,8 +221,8 @@ pub enum Order {
     Look(Picture, String),
     /// The same for a diagram, by its source.
     Enlarge(String),
-    /// Has a picture as it was made: in the downloads, or else in the clipboard.
-    Take(Seen, String, bool),
+    /// Has a picture as it was made.
+    Take(Seen, String, pictures::To),
     Copy(String),
     /// Goes to a file by the path that a text gives it.
     Linked(String, With),
@@ -258,6 +258,10 @@ pub enum Order {
 impl App {
     /// Does what a person asked for, unless what it is about went away.
     pub(super) fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
+        #[cfg(target_os = "android")]
+        if matches!(order, Order::Send(..)) {
+            self.wakes(ctx, true);
+        }
         match order {
             Order::Show(to) => self.head(self.holder(to), self.vacant(to)),
             Order::Reopen(thread) => self.reopen(thread),
@@ -287,6 +291,7 @@ impl App {
                 let written = self.composer.drafts.of(shown);
                 // One at work has it wait over the box.
                 if let Some(open) = open.filter(|open| open.running().is_none()) {
+                    self.timeline.sends(Some(open));
                     written.goes(prompt.id.clone(), open.messages.last().map(|last| last.head.id));
                 }
                 written.send(*prompt, now);
@@ -307,6 +312,8 @@ impl App {
             Order::Secret(wish) => self.composer.secret.grant(ctx, &self.link, wish),
             Order::Unaside => self.composer.aside.take()?.leave(&self.link),
             Order::Say(text) => self.store.problems.say(self.words.say(text)),
+            #[cfg(target_os = "android")]
+            Order::Told(why) => self.store.problems.say(why),
             Order::Dismiss => self.store.problems.put_away(),
             Order::Offer(offer) => self.offer(ctx, offer),
             Order::TakeBack => self.take_back(ctx),
@@ -318,11 +325,15 @@ impl App {
             }
             Order::People(wish) => self.contacts(ctx, wish),
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
-            Order::Attach(given) => self.composer.attach(ctx, &self.link, self.shown, given),
+            Order::Attach(given) => {
+                // The window stays where something was put.
+                self.hub.opens = None;
+                self.composer.attach(ctx, &self.link, self.shown, given);
+            }
             Order::TakeOut(number) => self.composer.take_out(ctx, number),
             Order::Waiting(wish) => self.composer.drafts.of(self.shown).grant(wish),
             Order::Find(project, query) => Composer::find(&self.link, project, query),
-            Order::ToEnd => self.timeline.go_to_end(),
+            Order::ToEnd => self.timeline.leaves_for_end(),
             Order::Reply => self.composer.reply(ctx),
             Order::Stop => self.stop()?,
             Order::Back => self.back(),
@@ -367,7 +378,10 @@ impl App {
                 self.sidebar.is_taken();
                 self.composer.mention(ctx, self.shown, &path);
             }
-            Order::Write(text) => self.composer.add(ctx, self.shown, &text),
+            Order::Write(text) => {
+                self.hub.opens = None;
+                self.composer.add(ctx, self.shown, &text);
+            }
             Order::PutAway(project) => self.put_away(project),
             Order::Desks => self.mochis(),
             Order::Browse(path) => {
@@ -415,9 +429,9 @@ impl App {
             }
             Order::Limits => self.read_limits(true),
             Order::Profile(profile) => self.profile(profile),
-            // There is one page of the machines, that of this computer.
-            Order::Setting(Page::Machines, key) if self.hub.seat != HOME => {
-                self.obey_at(ctx, HOME, Order::Setting(Page::Machines, key))?;
+            // There is one page of the machines, that of this computer, and one of what this device is told of.
+            Order::Setting(page @ (Page::Machines | Page::Notices), key) if self.hub.seat != HOME => {
+                self.obey_at(ctx, HOME, Order::Setting(page, key))?;
             }
             Order::Preview(wanted) => {
                 self.pages.previews(*wanted);
@@ -444,7 +458,6 @@ impl App {
                 back::take(&self.link, self.shown.thread()?, prompt, false);
             }
             Order::PutBack(message) => back::give(&self.link, self.shown.thread()?, message),
-            Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
             Order::Follow(thread, run) => {
                 let brought = Brought { thread, surface: Surface::Agents, at: Some(run.to_string()) };
@@ -475,7 +488,7 @@ impl App {
                 self.looked = Some(Viewer::new(self.store.open.as_ref(), picture, name));
             }
             Order::Enlarge(source) => self.looked = Some(Viewer::chart(source, self.words)),
-            Order::Take(seen, name, saves) => seen.take((ctx, self.words), &self.link, &self.store, (name, saves))?,
+            Order::Take(seen, name, to) => seen.take((ctx, self.words), &self.link, &self.store, (name, to))?,
             Order::Copy(text) => ctx.copy_text(text),
             Order::Export(thread, to) => Export::of(thread, to).read(&self.link, None),
             Order::Page(html) => self.page(html),
@@ -547,7 +560,7 @@ impl App {
     }
 
     /// The pages of a mochi show what is known of it now.
-    fn open_sheet(&mut self, what: Option<What>) {
+    pub(super) fn open_sheet(&mut self, what: Option<What>) {
         self.drop_pages();
         self.sheet = what.map(Sheet::of);
         self.ask_page();

@@ -19,7 +19,7 @@ use crate::{
     titlebar::SEARCH,
 };
 use egui::{
-    Color32, Context, FontId, Id, Rect, Response, StrokeKind, Ui, Vec2, pos2,
+    Color32, Context, FontId, Id, Rect, Response, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -167,7 +167,18 @@ pub fn over_list(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, place: Place, 
             button(ui, set, "options", pos2(right - 1.5 * BUTTON, middle), (icon::FILTER, words.say(DISPLAY)));
         sidebar.options(&options, view, orders);
     }
-    ui.painter().galley(pos2(bar.left() + AIR, middle - title.size().y / 2.0), title, theme.foreground);
+    let at = pos2(bar.left() + AIR, middle - title.size().y / 2.0);
+    says(ui, "list", Rect::from_min_size(at, title.size()), named);
+    ui.painter().galley(at, title, theme.foreground);
+}
+
+/// Has a title that is painted be one that a reader of the screen finds on a phone.
+pub fn says(ui: &Ui, what: &str, place: Rect, title: &str) {
+    if !is_on(ui.ctx()) {
+        return;
+    }
+    let said = ui.interact(place, Id::unique(("title of", what)), Sense::hover());
+    said.widget_info(|| WidgetInfo::labeled(Role::Label, true, title));
 }
 
 /// The way to the contacts, with how many of their messages nobody read.
@@ -224,7 +235,9 @@ pub fn over_settings(ui: &Ui, view: &View, orders: &mut Vec<Order>) {
         orders.push(Order::Leave);
     }
     let title = set.line(words.say(SETTINGS), Theme::text(Face::Title, 20.0, theme.foreground), f32::INFINITY);
-    ui.painter().galley(pos2(bar.left() + 56.0, middle - title.size().y / 2.0), title, theme.foreground);
+    let at = pos2(bar.left() + 56.0, middle - title.size().y / 2.0);
+    says(ui, "settings", Rect::from_min_size(at, title.size()), words.say(SETTINGS));
+    ui.painter().galley(at, title, theme.foreground);
 }
 
 /// The head of what was chosen: the way back, what it is and where, its panels and what can be done with it.
@@ -303,12 +316,14 @@ fn title(ui: &Ui, set: &Setter, (name, under): (&str, Option<&str>), (left, righ
     let size = if under.is_some() { 14.0 } else { 16.0 };
     let mut format = Theme::text(Face::Title, size, theme.foreground);
     format.line_height = Some(size * 1.2);
+    let whole = under.as_ref().map_or_else(|| name.to_string(), |under| format!("{name}, {}", under.text()));
     let mut name = LayoutJob::single_section(name.into(), format);
     // A long one takes a second line before it loses its end.
     name.wrap = TextWrapping { max_rows: 2, ..TextWrapping::wrap_at_width(right - left) };
     let name = set.job(name);
     let tall = name.size().y + under.as_ref().map_or(0.0, |under| under.size().y);
     let mut top = middle - tall / 2.0;
+    says(ui, "page", Rect::from_min_max(pos2(left, top), pos2(right, top + tall)), &whole);
     for said in [Some(name), under].into_iter().flatten() {
         let next = top + said.size().y;
         ui.painter().galley(pos2(left, top), said, theme.foreground);

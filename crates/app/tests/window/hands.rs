@@ -4,7 +4,7 @@
 use super::Core;
 use super::{STUCK, Window};
 use app::App;
-use egui::{Event, Key, Modifiers, PointerButton, Rect, accesskit::Role};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role, pos2, vec2};
 use egui_kittest::{
     Harness,
     kittest::{self, Queryable},
@@ -102,6 +102,27 @@ impl Window<'_> {
         self.until(&format!("the end of {name}"), |window| window.query_by_label(name).is_none());
     }
 
+    /// A dialog has all of its buttons in a window that is no wider than a phone, and none over another.
+    #[track_caller]
+    pub(super) fn fits(&mut self, buttons: &[&str]) {
+        let phone = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 740.0));
+        let before = self.harness.ctx.content_rect().size();
+        self.harness.set_size(phone.size());
+        self.until(&format!("room for {buttons:?}"), |window| {
+            let place = |name: &&str| {
+                let mut of = [Role::RadioButton, Role::Button].into_iter();
+                of.find_map(|role| window.query_by_role_and_label(role, name)).map(|button| button.rect())
+            };
+            let places: Vec<_> = buttons.iter().filter_map(place).collect();
+            let is_apart = |(nth, one): (usize, &Rect)| places[..nth].iter().all(|other| !other.intersects(*one));
+            places.len() == buttons.len()
+                && places.iter().all(|place| phone.contains_rect(*place))
+                && places.iter().enumerate().all(is_apart)
+        });
+        self.harness.set_size(before);
+        self.harness.step();
+    }
+
     /// Clicks the one thing of this kind with this name.
     #[track_caller]
     pub(super) fn take(&mut self, kind: Role, name: &str) {
@@ -165,6 +186,25 @@ impl Window<'_> {
         self.harness.get_by_role_and_label(Role::Button, name).hover();
         self.harness.step();
         self.harness.step();
+    }
+
+    /// Where the column at the side of a conversation has one of its prompts.
+    pub(super) fn mark(&self, prompt: usize, of: usize) -> Option<Rect> {
+        let goes = kittest::By::new().role(Role::Button).label_contains("Go to message");
+        let column = self.harness.query_all(goes).last()?.rect().shrink2(vec2(0.0, 6.0));
+        let far = column.height() * (prompt - 1) as f32 / (of - 1) as f32;
+        Some(Rect::from_center_size(pos2(column.center().x, column.top() + far), vec2(2.0, 2.0)))
+    }
+
+    /// Has the pointer there, and its button pressed or released.
+    pub(super) fn points(&mut self, pos: Pos2, pressed: Option<bool>) {
+        self.harness.event(Event::PointerMoved(pos));
+        self.harness.step();
+        if let Some(pressed) = pressed {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.harness.event(Event::PointerButton { pos, button, pressed, modifiers });
+            self.harness.step();
+        }
     }
 
     /// Asks something, and lets the agent say it again.

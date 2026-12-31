@@ -18,7 +18,7 @@ impl Window<'_> {
     }
 
     /// One finger, as a screen says it: a touch, and the pointer that follows it.
-    fn touch(&mut self, phase: TouchPhase, pos: Pos2) {
+    pub(super) fn touch(&mut self, phase: TouchPhase, pos: Pos2) {
         self.harness.event(Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos, force: None });
         let button =
             |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };

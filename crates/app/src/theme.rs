@@ -286,6 +286,18 @@ pub const RADIUS_MD: u8 = 8;
 pub const RADIUS_LG: u8 = 12;
 pub const RADIUS_BUBBLE: u8 = 18;
 
+/// The room of a card and of the box where a person writes, the same for all that stands in them.
+pub mod pad {
+    /// From the edge to what they hold.
+    pub const IN: f32 = 18.0;
+    /// The middle of the sign that begins a row.
+    pub const SIGN: f32 = IN + 8.0;
+    /// Where the words after that sign begin.
+    pub const WORDS: f32 = IN + 26.0;
+    /// Between a card and the one below it, or the box.
+    pub const APART: f32 = 10.0;
+}
+
 pub const TITLEBAR: f32 = 46.0;
 /// Under the button that closes the window, as on Windows, and its sign.
 pub const CAPTION_CLOSE: Color32 = Color32::from_rgb(196, 43, 28);

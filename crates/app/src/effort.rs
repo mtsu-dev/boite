@@ -3,7 +3,7 @@
 use crate::{
     app::{Order, View},
     chip, choices, menu, phone,
-    sheet::{Look, press},
+    sheet::{Look, press, steps},
     texts::{DEFAULT, EFFORT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
@@ -111,9 +111,8 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     let id = Id::unique("effort");
     let lever = ui.interact(track, id, Sense::click_and_drag());
     let name = levels.name(view, levels.at);
-    lever.widget_info(|| {
-        WidgetInfo::slider(true, levels.at.unwrap_or(0) as f64, format!("{}: {name}", set.words.say(EFFORT)))
-    });
+    lever.widget_info(|| WidgetInfo::slider(true, levels.at.unwrap_or(0) as f64, set.words.say(EFFORT)));
+    ui.ctx().accesskit_node_builder(id, |node| node.set_value(name));
     if lever.hovered() {
         ui.set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -178,8 +177,13 @@ fn thumb(track: Rect) -> f32 {
     if track.height() > TRACK { THUMB + 1.0 } else { THUMB }
 }
 
-/// Where the arrows take it.
+/// Where the arrows take it, or a reader of the screen.
 fn moved(ui: &Ui, lever: &Response, at: Option<usize>, last: usize) -> Option<usize> {
+    let asked = steps(ui, lever, None);
+    if asked != 0 {
+        let to = at.map_or(0, |at| at.saturating_add_signed(asked).min(last));
+        return (Some(to) != at).then_some(to);
+    }
     if !lever.has_focus() {
         return None;
     }
