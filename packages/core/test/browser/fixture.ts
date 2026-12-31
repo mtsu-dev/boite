@@ -419,9 +419,12 @@ export function createBrowserFixture() {
   };
 }
 
-/** A frame of a tab. While the core says that its page is loading, this asks again, as a viewer does. */
+/**
+ * A frame of a tab. While the core says that its page is loading, this asks again, as a viewer does.
+ * One answer takes up to 9 s when Chrome draws nothing: on a busy Mac, 15 s held two of them and gave up on a page still loading.
+ */
 export async function seen(client: CoreClient, asked: RpcParams<'browser.remoteFrame'>): Promise<RemoteBrowserFrame> {
-  for (const deadline = Date.now() + 15_000; ; ) {
+  for (const deadline = Date.now() + 60_000; ; ) {
     try {
       const frame = await client.call('browser.remoteFrame', asked);
       if ('unchanged' in frame) throw new Error(`expected a frame, got unchanged ${frame.id}`);
