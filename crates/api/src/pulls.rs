@@ -40,7 +40,7 @@ pub struct LinkedPullRequest {
 }
 
 /// What the row of a conversation shows of its pull request.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Badge {
     pub number: u64,
     pub url: String,

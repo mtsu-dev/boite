@@ -166,7 +166,12 @@ impl Store {
             }
             Change::Asked(asked) => put(&mut self.requests, asked, Request::which),
             Change::Answered(which) => self.requests.retain(|asked| asked.which() != which),
-            Change::Pull(thread, badge) => drop(self.pulls.insert(thread, badge)),
+            Change::Pull(thread, badge) => {
+                // Every row that comes on screen asks for its own, and most have none.
+                if self.pulls.insert(thread, badge.clone()).flatten() == badge {
+                    return;
+                }
+            }
         }
         self.listed();
     }
@@ -260,5 +265,23 @@ mod tests {
         store.apply(Change::Providers(vec![agent]));
         assert!(!store.whole.contains("antigravity"));
         assert!(!store.asked.contains("antigravity"));
+    }
+
+    /// Each row asks for its own as it comes on screen: a list that is scrolled would be made again at every frame.
+    #[test]
+    fn a_pull_request_that_is_as_before_does_not_make_the_list_again() {
+        let (mut store, thread) = (Store::default(), ThreadId::new());
+        let mut hears = |badge: Value| {
+            let before = store.version;
+            store.apply(Change::Pull(thread, serde_json::from_value(badge).unwrap()));
+            assert!(store.pulls.contains_key(&thread), "it is not asked again");
+            store.version != before
+        };
+        let pull = |state: &str| json!({ "number": 12, "url": "u", "state": state });
+        assert!(!hears(json!(null)), "it has none, and nobody knew of one");
+        assert!(hears(pull("OPEN")));
+        assert!(!hears(pull("OPEN")));
+        assert!(hears(pull("MERGED")));
+        assert!(hears(json!(null)));
     }
 }

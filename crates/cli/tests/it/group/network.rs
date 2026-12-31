@@ -44,6 +44,12 @@ async fn a_group_opens_the_network_of_the_home_for_as_long_as_it_lasts() {
     let group = core.call::<Create>(NameParams { name: "Home".into() }).await;
     assert!(group.cores[0].addresses.contains(&home) && answers(&home), "the others hear it first: {group:?}");
     core.call::<Leave>(Empty {}).await;
+    // The doors may still be about to close when another group starts.
+    for _ in 0..40 {
+        core.call::<Create>(NameParams { name: "Home".into() }).await;
+        assert!(answers(&home), "whoever comes now finds nobody");
+        core.call::<Leave>(Empty {}).await;
+    }
     soon("the network is closed", async || !answers(&home)).await;
     core.stop().await;
 

@@ -211,7 +211,10 @@ describe('deferred pictures on a real core', () => {
     // first screenshot and fetch it before the phone checks its placeholder.
     await client.call('threads.markRead', { threadId });
     await client.call('threads.markRead', { threadId: agentThreadId });
-    page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1280, height: 900 } });
+    // Headless Chrome has a mouse on Windows and none on Linux, where every turn then keeps its two lines of buttons and the
+    // rows stand 60 px higher: the same desktop is read on both.
+    page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1280, height: 900 },
+      args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'] });
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_MEDIA });
     await page.navigate(pairingUrlOf(core));
   }, 180_000);
