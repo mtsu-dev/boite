@@ -334,8 +334,9 @@ fn heeds(view: &WebView, tell: &(impl Fn(Event) + Clone + 'static)) {
     let ends = ProcessFailedEventHandler::create(Box::new(move |_, given| {
         let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
         if let Some(given) = given {
+            // One that does not say what ended counts as all of it.
             // SAFETY: it is there for as long as this call, and writes one number.
-            unsafe { given.ProcessFailedKind(&raw mut kind) }?;
+            let _ = unsafe { given.ProcessFailedKind(&raw mut kind) };
         }
         match kind {
             COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
