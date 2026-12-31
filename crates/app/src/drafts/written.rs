@@ -96,6 +96,13 @@ pub struct Written {
     /// When the person last wrote here.
     pub(super) wrote: Option<f64>,
     pub(super) asked: bool,
+    /// Which connection the core last said on what it has of this one.
+    pub(super) told: u64,
+    /// What the core has of it is what the window before this one heard.
+    pub(super) recalled: bool,
+    /// The core says that it has none of it, and is given it again. Nobody wrote here since: it goes with its conversation
+    /// should that one be erased.
+    pub(super) returns: bool,
     /// When something was first written here, for a draft: the list has the newest first.
     pub(super) since: i64,
     /// When what is here was begun. Nothing for an empty box.
@@ -129,7 +136,7 @@ impl Written {
     }
 
     pub fn typed(&mut self, now: f64) {
-        (self.due, self.wrote) = (Some(now + PAUSE), Some(now));
+        (self.due, self.wrote, self.returns) = (Some(now + PAUSE), Some(now), false);
         self.newer.get_or_insert(now);
         self.points.follow(&self.text);
         if self.since == 0 {
@@ -206,6 +213,7 @@ impl Written {
 
     /// The core forgot it, its pictures too: it is given all of it again.
     pub(super) fn begins_anew(&mut self) {
+        self.returns = self.is_all_heard();
         (self.base, self.due) = (None, Some(0.0));
         self.files = std::mem::take(&mut self.files).into_iter().map(File::forgotten).collect();
     }
@@ -529,7 +537,7 @@ impl Written {
             format!("{prompt}\n{since}")
         };
         self.points.before(points, &self.text);
-        self.due = Some(0.0);
+        (self.due, self.returns) = (Some(0.0), false);
         self.dates();
     }
 
@@ -578,6 +586,11 @@ impl Written {
     /// Whether the core may have something else than what is here: it never said whether it took what went before.
     pub(super) fn is_unsure(&self) -> bool {
         self.changed() || !self.unheard.is_empty()
+    }
+
+    /// Whether all that is here is what the core said.
+    pub(super) fn is_all_heard(&self) -> bool {
+        !self.is_unsure() && !self.has_bytes() && !self.has_flight() && !self.is_reading() && self.early.is_empty()
     }
 
     /// Whether the box is not what the core last said it has.
@@ -674,7 +687,8 @@ impl Written {
         let same_points = given_pins.iter().all(|id| is_in(&there, id))
             && points::values(self.points.all()) == points::values(&known);
         let is_part = now.text.contains(&*self.text);
-        let anew = self.anew(&before.queued, &now.queued);
+        // Nobody knows what waited before for a core that lost it.
+        let anew = self.base.as_ref().map(|_| self.anew(&before.queued, &now.queued)).unwrap_or_default();
         let mut queued = self.waiting(&before.queued, &now.queued);
         let (mut points, mut more) = (self.points.clone(), there.clone());
         let (mut ours, mut given) = (self.text.clone(), now.text.clone());
