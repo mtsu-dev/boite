@@ -201,7 +201,16 @@ impl Merging {
         form.note(words.say(TO_READ), form.view.set.theme.muted);
         for (one, count) in all {
             let what = plan::counted(words, u64::from(count), UNREAD);
-            let what = words.either(format!("{}: {what}", one.name), format!("{}\u{a0}: {what}", one.name));
+            // A phone has no room for both in one line.
+            let what = if form.wide() < NARROW_ROW {
+                let name = Theme::text(Face::Text, TEXT_META, form.view.set.theme.foreground);
+                let place = form.more(20.0);
+                let name = form.view.set.line(&one.name, name, place.width());
+                form.read(place.min, name, form.view.set.theme.foreground);
+                what
+            } else {
+                words.either(format!("{}: {what}", one.name), format!("{}\u{a0}: {what}", one.name))
+            };
             form.part(one.agent_id, is_free, |form| {
                 let rect = form.more(CONTROL);
                 let look = (Some(icon::ARROW_RIGHT), &*what);
@@ -297,6 +306,10 @@ impl Merging {
     }
 }
 
+/// Under this width a line has what is at its end under it, this tall.
+const NARROW_ROW: f32 = 300.0;
+const FIX: f32 = 40.0;
+
 /// Says whether it was pressed, and whether what is at its end was.
 fn row(form: &mut Form, row: &Row, is_after: bool) -> (bool, bool) {
     let (set, words, theme) = (form.view.set, form.view.set.words, form.view.set.theme);
@@ -312,9 +325,15 @@ fn row(form: &mut Form, row: &Row, is_after: bool) -> (bool, bool) {
     });
     let mut fixed = false;
     let id = form.ui.scope_id().with(("merge row", one.agent_id));
+    // A phone has no room for it beside the words.
+    let under = (fix.is_some() && form.wide() < NARROW_ROW).then(|| form.more(FIX));
+    let (mut end, level) = under.map_or((right, middle), |under| (under.right(), under.top() + FIX / 2.0 - 4.0));
     form.part(("fix", one.agent_id), true, |form| {
-        fixed = fix.is_some_and(|fix| form.end(&mut right, middle, (None, words.say(fix)), Look::Outline).clicked());
+        fixed = fix.is_some_and(|fix| form.end(&mut end, level, (None, words.say(fix)), Look::Outline).clicked());
     });
+    if under.is_none() {
+        right = end;
+    }
     let place = rect.with_max_x(right - 6.0);
     let mut left = place.left();
     let mut pressed = false;

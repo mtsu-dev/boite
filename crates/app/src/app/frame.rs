@@ -448,7 +448,9 @@ impl App {
         // It is of no use where no box was drawn, and nobody asks for it later.
         self.composer.enters = false;
         let kept = &mut self.sidebar.kept;
-        if let Some(drawer) = drawer {
+        // Under a panel that has all of the window, no finger and no reader of the screen finds it.
+        let is_under = |drawer: Rect| place.ground().is_some_and(|panel| panel.contains_rect(drawer));
+        if let Some(drawer) = drawer.filter(|(ground, _)| !is_under(*ground)) {
             self.drawer.show(ui, view, &mut kept.shells, drawer, orders);
         }
         self.regions.extend(place.ground().map(|ground| (Region::Panel, ground)));

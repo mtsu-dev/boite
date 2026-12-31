@@ -71,6 +71,7 @@ fn two_mochis_become_one_and_come_back() {
     window.see("a short map, always loaded");
     window.see("archived, not deleted: you can undo");
     window.see("2 mochis → 1");
+    window.fits(&["Merge", "Close"]);
     assert_eq!(core.names(), ["Ada", "Bea"]);
     window.fill("Name of the merged mochi", "Ops");
     window.does("Merge");

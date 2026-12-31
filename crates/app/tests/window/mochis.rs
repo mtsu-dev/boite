@@ -91,11 +91,17 @@ impl Window<'_> {
     /// Opens a page of the settings.
     #[track_caller]
     pub fn page(&mut self, name: &str) {
+        self.page_by(["Back to conversations", "Settings"], name);
+    }
+
+    /// The same by the names that the way back and the way in have in another language.
+    #[track_caller]
+    pub fn page_by(&mut self, [back, settings]: [&str; 2], name: &str) {
         // The window may have opened there.
-        let is_there = |window: &Harness<App>| window.query_by_label("Back to conversations").is_some();
-        self.until("the way in", |window| is_there(window) || window.query_by_label("Settings").is_some());
+        let is_there = |window: &Harness<App>| window.query_by_label(back).is_some();
+        self.until("the way in", |window| is_there(window) || window.query_by_label(settings).is_some());
         if !is_there(&self.harness) {
-            self.click("Settings");
+            self.click(settings);
         }
         // Its tile, where the settings open, may have the same name: the list of the pages comes first.
         let first =

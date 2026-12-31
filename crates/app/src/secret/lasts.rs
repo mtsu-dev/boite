@@ -54,21 +54,44 @@ pub const fn send(one: Lifetime) -> Text {
     }
 }
 
-/// The four of them side by side, from there, at least this wide.
-pub fn choose(ui: &Ui, set: &Setter, at: Pos2, least: f32, chosen: &mut Lifetime) {
+/// How wide one is at least.
+fn own(set: &Setter, one: Lifetime) -> f32 {
+    let text = Theme::text(Face::Medium, TEXT_META, set.theme.muted);
+    set.line(set.words.say(name(one)), text, f32::INFINITY).size().x + 24.0
+}
+
+/// How many of them are in a line of a place this wide: all, or two where they have no room.
+fn beside(set: &Setter, wide: f32) -> usize {
+    if ALL.map(|one| own(set, one)).iter().sum::<f32>() + 12.0 > wide { 2 } else { ALL.len() }
+}
+
+/// How tall they are in a place this wide.
+pub fn tall(set: &Setter, wide: f32) -> f32 {
+    let lines = ALL.len() / beside(set, wide);
+    lines as f32 * (CONTROL - 4.0) + 4.0
+}
+
+/// The four of them side by side, or two under two others, from there and as wide as this.
+pub fn choose(ui: &Ui, set: &Setter, at: Pos2, wide: f32, chosen: &mut Lifetime) {
     let theme = set.theme;
     let says = |one, ink| set.line(set.words.say(name(one)), Theme::text(Face::Medium, TEXT_META, ink), f32::INFINITY);
-    let own = |one| says(one, theme.muted).size().x + 24.0;
-    let more = (least - 12.0 - ALL.map(own).iter().sum::<f32>()).max(0.0) / ALL.len() as f32;
-    let wide = |one| own(one) + more;
-    let track = Rect::from_min_size(at, vec2(ALL.map(wide).iter().sum::<f32>() + 12.0, CONTROL));
+    let track = Rect::from_min_size(at, vec2(wide, tall(set, wide)));
     let group = ui.interact(track, ui.scope_id().with("lasts"), Sense::hover());
     group.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, ui.is_enabled(), set.words.say(LASTS)));
     ui.painter().rect(track, RADIUS_MD, theme.frame, Theme::hairline(theme.border), StrokeKind::Inside);
-    let mut left = track.left() + 3.0;
-    for one in ALL {
+    let line = beside(set, wide);
+    let all = ALL.chunks(line).enumerate().flat_map(|(nth, line)| {
+        let (mut left, top) = (track.left() + 3.0, track.top() + 3.0 + nth as f32 * (CONTROL - 4.0));
+        let gaps = 6.0 + 2.0 * (line.len() - 1) as f32;
+        let more = (wide - gaps - line.iter().map(|one| own(set, *one)).sum::<f32>()) / line.len() as f32;
+        line.iter().map(move |one| {
+            let place = Rect::from_min_size(pos2(left, top), vec2(own(set, *one) + more, CONTROL - 6.0));
+            left = place.right() + 2.0;
+            (*one, place)
+        })
+    });
+    for (one, place) in all {
         let (on, called) = (one == *chosen, set.words.say(name(one)));
-        let place = Rect::from_min_size(pos2(left, track.top() + 3.0), vec2(wide(one), CONTROL - 6.0));
         if on {
             let edge = Theme::hairline(theme.edge);
             ui.painter().rect(place, RADIUS_SM, theme.surface_3, edge, StrokeKind::Inside);
@@ -82,6 +105,5 @@ pub fn choose(ui: &Ui, set: &Setter, at: Pos2, least: f32, chosen: &mut Lifetime
         if pressed.on_hover_text(set.words.say(about(one))).clicked() {
             *chosen = one;
         }
-        left = place.right() + 2.0;
     }
 }
