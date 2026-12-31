@@ -28,7 +28,7 @@ use api::{
     activity::{ActivityChanged, ActivityKind, Suggestion},
     asides::AsideAnswered,
     composer::{Key, Queued, Record},
-    core::{CoreInfo, Principal},
+    core::Welcome,
     incidents::Incident,
     installs::InstallState,
     keybindings::Keybindings,
@@ -83,7 +83,7 @@ pub enum News {
     /// Only the conversation has to, when it is on screen.
     Said(ThreadId, Said),
     /// The core is there, and says what it is.
-    Connected(Box<CoreInfo>, Principal),
+    Connected(Box<Welcome>),
     Projects(Vec<Project>),
     Project(Project),
     /// The one a person just added.

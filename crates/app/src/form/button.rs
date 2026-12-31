@@ -3,9 +3,10 @@
 use super::{CONTROL, Form};
 use crate::{
     sheet::{Look, Setter, press},
-    texts::Text,
+    texts::{PLAIN_LINK, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme},
 };
+use api::core::Overheard;
 use egui::{
     Color32, Id, Painter, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
     epaint::RectShape, pos2, vec2,
@@ -188,6 +189,18 @@ impl Form<'_> {
         let look = if asked { Look::Outline } else { Look::Bare };
         let pressed = self.start(left, middle, (Some(sign), &does), look);
         answers(self.ui, (id, asked), &pressed)
+    }
+
+    /// The same for what is answered by a credential, which the core gives to nobody whom anyone could overhear.
+    pub fn start_secret(&mut self, left: &mut f32, middle: f32, sign: char, what: (&str, &str)) -> bool {
+        if self.view.store.link != Some(Overheard::Anywhere) {
+            return self.start_sure(left, middle, sign, what);
+        }
+        let why = self.view.set.words.say(PLAIN_LINK);
+        self.part(("secret", what.1), false, |form| {
+            form.start(left, middle, (Some(sign), what.1), Look::Bare).on_disabled_hover_text(why);
+        });
+        false
     }
 
     /// Whether the next one was pressed once: what it does can be said before the second time.

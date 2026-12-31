@@ -75,10 +75,11 @@ impl App {
                 self.catch_up(ctx);
             }
             News::Said(thread, said) => self.store.said(thread, said),
-            News::Connected(core, principal) => {
+            News::Connected(welcome) => {
                 pictures::again(ctx);
-                self.connected(*core);
-                self.store.guest = principal == Principal::Session;
+                self.connected(welcome.core);
+                self.store.guest = welcome.principal == Principal::Session;
+                self.store.link = welcome.link;
                 self.ask_again(ctx);
             }
             News::Refused(reason) => {

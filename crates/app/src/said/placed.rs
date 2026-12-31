@@ -109,6 +109,12 @@ pub(super) fn is_elsewhere(scene: &Scene, message: &Message) -> bool {
         }
 }
 
+/// Whether something stands among the words of a part.
+pub(super) fn is_within(scene: &Scene, message: &Message, index: usize) -> bool {
+    let placing = scene.shapes.placing(scene.open, message.head.turn_id);
+    placing.places.iter().any(|place| place.of == (message.head.id, index))
+}
+
 impl Placing {
     /// Finds where all that a turn made stands.
     pub(super) fn of(open: &Conversation, shapes: &Shapes, turn: TurnId) -> Self {

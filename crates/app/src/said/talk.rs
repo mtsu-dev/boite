@@ -13,10 +13,17 @@ use crate::{
     theme::{RADIUS_BUBBLE, Theme},
     words::Words,
 };
-use api::{AccountId, MessageId, ThreadId, TurnId, messages::Part, turns::Turn};
+use api::{
+    AccountId, MessageId, ThreadId, TurnId,
+    messages::{MessageState, Part},
+    turns::{Turn, TurnStatus},
+};
 use egui::{Context, CornerRadius, Id, Pos2, RawInput, Shape as Drawn};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 pub(super) const MOCHI: Reads = Reads { mochi: true, grouped: true };
 pub(super) const AGENT: Reads = Reads { mochi: false, grouped: true };
@@ -32,7 +39,7 @@ pub fn text(said: &str) -> Value {
     json!({ "type": "text", "text": said })
 }
 
-pub(super) fn call(id: &str) -> Value {
+pub fn call(id: &str) -> Value {
     json!({ "type": "tool", "toolId": id, "name": "Bash", "input": { "command": "ls" }, "output": "", "status": "done" })
 }
 
@@ -87,6 +94,15 @@ impl Talk {
         self
     }
 
+    /// Its last turn is at work, and writes its last message.
+    pub fn at_work(mut self) -> Self {
+        self.turns.last_mut().into_iter().for_each(|turn| {
+            (turn.status, turn.finished_at) = (TurnStatus::Running, None);
+        });
+        self.messages.last_mut().into_iter().for_each(|last| last.head.state = MessageState::Streaming);
+        self
+    }
+
     pub fn open(self) -> Conversation {
         Conversation::holding(self.thread, self.messages, self.turns)
     }
@@ -113,8 +129,30 @@ pub(super) fn shown(open: &Conversation, shapes: &Shapes) -> Vec<Vec<String>> {
 }
 
 /// The texts that something of a conversation puts on the screen.
-pub(super) fn painted(open: &Conversation, lay: impl Fn(&Scene) -> Sheet) -> Vec<String> {
+pub fn painted(open: &Conversation, lay: impl Fn(&Scene) -> Sheet) -> Vec<String> {
     drawn(open, AGENT, &[], lay).iter().filter_map(|shape| words(shape).map(|(_, said)| said)).collect()
+}
+
+/// The words of its last message from top to bottom, without the icons, while these lines are open.
+pub fn told(open: &Conversation, lines: &[Fold]) -> Vec<String> {
+    told_by(open, open.messages.len() - 1, lines, &mut Laid::default())
+}
+
+/// The same for any message, with what was laid out of it before.
+pub(super) fn told_by(open: &Conversation, item: usize, lines: &[Fold], laid: &mut Laid) -> Vec<String> {
+    let laid = RefCell::new(laid);
+    let shapes = drawn(open, AGENT, lines, |scene| lay(scene, item, Shape::Whole, &mut laid.borrow_mut()));
+    let is_icon = |said: &str| said.chars().all(|letter| ('\u{e000}'..='\u{f8ff}').contains(&letter));
+    let line = |shape: &Drawn| match shape {
+        Drawn::Text(text) if !is_icon(text.galley.text()) => {
+            let middle = text.pos.y + text.galley.size().y / 2.0;
+            Some(((middle.round() as i32, text.pos.x as i32), text.galley.text().to_string()))
+        }
+        _ => None,
+    };
+    let mut said: Vec<_> = shapes.iter().filter_map(line).collect();
+    said.sort();
+    said.into_iter().map(|(_, said)| said).collect()
 }
 
 /// What a conversation says in the bubble of an answer, while these lines are open.

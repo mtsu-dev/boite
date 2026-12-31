@@ -827,15 +827,15 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.routine.save', p => store.routines.save(p));
   core.router.register('agents.routine.remove', p => store.routines.remove(p));
   core.router.register('agents.routine.run', p => store.routines.run(p));
-  core.router.register('agents.trigger.save', (p, ctx) => store.triggers.save(p, ctx.connection.encrypted === true));
+  core.router.register('agents.trigger.save', (p, ctx) => store.triggers.save(p, ctx.connection.carries === true));
   core.router.register('agents.trigger.remove', p => store.triggers.remove(p));
   core.router.register('agents.trigger.test', p => store.triggers.test(p));
   // A mochi's own Mail trigger, on its cards; the sign-in itself is the owner's (access.ts).
   // A pasted client secret, as an MCP server's: never over a plain link.
-  const plain = (method: string, params: { client?: { clientSecret?: unknown } } | undefined, connection: { encrypted?: boolean }) => {
+  const plain = (method: string, params: { client?: { clientSecret?: unknown } } | undefined, connection: { carries?: boolean }) => {
     const secret = params?.client?.clientSecret;
-    if (connection.encrypted !== true && typeof secret === 'string' && secret.length > 0) {
-      throw refused(`${method}: a client secret travels only over an encrypted link`, { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    if (connection.carries !== true && typeof secret === 'string' && secret.length > 0) {
+      throw refused(`${method}: a client secret does not travel in plain outside a private network`, { field: 'connection', expected: 'loopback, a private network, Tailscale or HTTPS' });
     }
   };
   core.router.register('agents.mail.plan', p => store.mail.plan(p));
@@ -844,10 +844,10 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.mail.connect', (p, { connection }) => { plain('agents.mail.connect', p, connection); return store.mail.connect(p); });
   core.router.register('agents.mail.disconnect', p => store.mail.disconnect(p));
   core.router.register('agents.mail.models', p => store.mail.models(p));
-  core.router.register('agents.trigger.rotateSecret', (p, ctx) => store.triggers.rotateSecret(p, ctx.connection.encrypted === true));
+  core.router.register('agents.trigger.rotateSecret', (p, ctx) => store.triggers.rotateSecret(p, ctx.connection.carries === true));
   // Owner only but `notice`, which a mochi sends from its own conversation (access.ts).
-  core.router.register('agents.remote.save', (p, ctx) => store.remote.save(p, ctx.connection.encrypted === true));
-  core.router.register('agents.remote.rotateToken', (p, ctx) => store.remote.rotateToken(p, ctx.connection.encrypted === true));
+  core.router.register('agents.remote.save', (p, ctx) => store.remote.save(p, ctx.connection.carries === true));
+  core.router.register('agents.remote.rotateToken', (p, ctx) => store.remote.rotateToken(p, ctx.connection.carries === true));
   core.router.register('agents.remote.remove', p => store.remote.remove(p));
   core.router.register('agents.remote.testNotice', p => store.remote.testNotice(p));
   core.router.register('agents.remote.notice', p => store.remote.notice(p));

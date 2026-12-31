@@ -72,7 +72,7 @@ impl Place {
 }
 
 pub fn protect(tx: &mut Tx, asked: ProtectParams) -> Result<Protected> {
-    check_link(tx.app, tx.client, "secrets.protect: expected an encrypted link")?;
+    check_link(tx.app, tx.client, "secrets.protect: a value does not travel in plain outside a private network")?;
     let project = match (asked.thread_id, asked.project_id) {
         (Some(thread), _) => {
             let thread = tx.get::<Thread>(thread)?;
