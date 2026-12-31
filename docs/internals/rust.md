@@ -1821,9 +1821,10 @@ Another application shares a text, a picture or files with this one (`Main.takes
 for or to begin a new one, and what was shared goes in the box of that one. Where the list
 is beside a conversation, the card also has a button that adds it to that one. The card is
 there before the files are read, which one that is far takes its time for: they go in the
-box once all of them are. Up to 50 files are read, of 64 MB each, and 128 MB of them wait
-at most. Nothing is sent until the person sends it, and to close the card drops it. What
-waits comes back when Android ended the application meanwhile. Only an address that a
+box once all of them are. Up to 50 files are read, of 64 MB each, and 128 MB of them and a
+million letters wait at most. Nothing is sent until the person sends it, and to close the
+card drops it. What waits comes back when Android ended the application meanwhile, but for
+a text of 100,000 letters or more: the card says so. Only an address that a
 provider serves is read, never a path of the disk, with the rights that this application
 has: it can be one that the person opened here before.
 

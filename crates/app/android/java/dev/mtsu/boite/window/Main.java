@@ -345,7 +345,7 @@ public final class Main extends NativeActivity {
         }
         cut |= lost;
         rest += more;
-        text = text.isEmpty() ? said : text + "\n" + said;
+        text += text.isEmpty() || said.isEmpty() ? said : "\n" + said;
         streams.addAll(all);
         // The files that a person chooses have no number.
         if (share != 0) {
