@@ -5,7 +5,7 @@ use crate::{
     app::Order,
     facts::Mark,
     form::{Field, Form},
-    sheet::ring,
+    sheet::{ring, steps},
     texts::Text,
     theme::{Face, TEXT_META, Theme},
 };
@@ -195,10 +195,15 @@ fn slider(form: &mut Form, setting: &Setting, now: &Value) -> Option<Value> {
     let is_over = moved.drag_stopped() || moved.clicked();
     let shown = pointed.unwrap_or(now);
     let mut next = pointed.filter(|_| is_over);
+    moved.widget_info(|| WidgetInfo::labeled(Role::Slider, form.ui.is_enabled(), &setting.label));
+    let by = setting.step.unwrap_or((max - min) / 100.0);
+    let asked = steps(form.ui, &moved, Some(min..=max));
+    if asked != 0 && form.ui.is_enabled() {
+        next = next.or(Some(on_step(setting, now + asked as f64 * by)));
+    }
     if moved.has_focus() && form.ui.is_enabled() {
         let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
         form.ui.memory_mut(|memory| memory.set_focus_lock_filter(moved.id, filter));
-        let by = setting.step.unwrap_or((max - min) / 100.0);
         let ways = [(Key::ArrowRight, by), (Key::ArrowUp, by), (Key::ArrowLeft, -by), (Key::ArrowDown, -by)];
         let steps: f64 =
             form.ui.input(|input| ways.iter().filter(|(key, _)| input.key_pressed(*key)).map(|(_, by)| *by).sum());
@@ -208,10 +213,7 @@ fn slider(form: &mut Form, setting: &Setting, now: &Value) -> Option<Value> {
         ring(form.ui, line.expand(8.0), theme);
     }
     let value = next.unwrap_or(shown);
-    moved.widget_info(|| WidgetInfo {
-        value: Some(value),
-        ..WidgetInfo::labeled(Role::Slider, form.ui.is_enabled(), &setting.label)
-    });
+    form.ui.ctx().accesskit_node_builder(moved.id, |node| node.set_numeric_value(value));
     let share = if max > min { ((value - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let knob = pos2(line.left() + line.width() * share, line.center().y);
     let painter = form.ui.painter();

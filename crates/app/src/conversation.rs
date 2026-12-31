@@ -313,6 +313,9 @@ impl Timeline {
             seen = arrange(&mut place, -by, count, view.height(), |item| self.height(&shown, item));
         }
         self.place = place;
+        // At either end it goes nowhere.
+        #[cfg(any(test, target_os = "android"))]
+        crate::heard::went(ui, if place == was { 0.0 } else { moved });
         self.saw(&seen);
         if store.reading.diffs && !self.wave {
             self.unfolded(open, &seen, orders);
@@ -323,6 +326,8 @@ impl Timeline {
         self.first = seen.first().copied().unwrap_or_default();
         // It is under the last message.
         self.away = seen.last().is_none_or(|(item, top)| item + 1 < count || top + 40.0 > view.height());
+        #[cfg(any(test, target_os = "android"))]
+        crate::heard::pages(ui, view, open.before.is_some() || self.first.0 > 0 || self.first.1 < 0.0, self.away);
 
         self.crew = self.sees(&shown, &seen, view.height());
         let left = view.center().x - width / 2.0;
@@ -484,6 +489,12 @@ impl Timeline {
         }
         let taken = self.thread.map_or(0.0, |thread| self.finger.takes(ui, view, own(thread)));
         let pushed = pushed + taken;
+        #[cfg(any(test, target_os = "android"))]
+        let pushed = {
+            let up = crate::heard::moves(ui, view.height());
+            self.goal.take_if(|_| up != 0.0);
+            pushed + up
+        };
         let keyed = crate::wheel::keyed(ui.ctx());
         let mut goes = taken != 0.0;
         let moved = ui.input(|input| {
