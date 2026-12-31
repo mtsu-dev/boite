@@ -333,11 +333,15 @@ pub fn relayed(app: &'static App, from: &str, paired: Paired, note: Notification
     Ok(true)
 }
 
+/// The first of them in the words of `threads_calling`.
+const WAITING: &str = "SELECT count(*) FROM (
+    SELECT id FROM threads INDEXED BY threads_calling
+      WHERE NOT archived AND (data ->> 'unread' OR data ->> 'status' = 'waiting')
+    UNION SELECT id FROM threads WHERE NOT archived AND id IN (SELECT ?1 UNION ALL SELECT thread FROM questions))";
+
 /// How many conversations wait for the person, this one with them if there is one.
 fn badge(db: &Db, thread: Option<ThreadId>) -> Result<u32> {
-    let sql = "SELECT count(*) FROM threads WHERE NOT archived AND (id = ?1 OR data ->> 'unread'
-        OR data ->> 'status' = 'waiting' OR id IN (SELECT thread FROM questions))";
-    Ok(db.one(sql, [thread])?.unwrap_or_default())
+    Ok(db.one(WAITING, [thread])?.unwrap_or_default())
 }
 
 fn wants(wanted: &Wanted, kind: Option<Kind>, covered: &[Kind]) -> bool {
@@ -390,4 +394,31 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
     let message = format!("A notification for {id} by {service} failed: {why}");
     story::told(Level::Warn, "push", "push.failed", message, serde_json::Value::Null);
     refuse!({ "says": "push-failed", "why": why }, "The notification could not be delivered: {why}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notification_counts_those_that_wait_without_opening_the_others() {
+        let db = Db::empty();
+        let put = |table: &str, id: ThreadId, row: serde_json::Value| {
+            let sql = format!("INSERT INTO {table} (id, data) VALUES (?1, ?2)");
+            db.all(&sql, (id, row.to_string()), |_| Ok(())).unwrap();
+        };
+        let [read, unread, waits, asks, away] = [(); 5].map(|()| ThreadId::new());
+        put("threads", read, json!({ "archived": false, "unread": false, "status": "idle" }));
+        put("threads", unread, json!({ "archived": false, "unread": true, "status": "waiting" }));
+        put("threads", waits, json!({ "archived": false, "status": "waiting" }));
+        put("threads", asks, json!({ "archived": false, "status": "running" }));
+        put("threads", away, json!({ "archived": true, "unread": true, "status": "idle" }));
+        put("questions", asks, json!({ "threadId": asks }));
+        assert_eq!(badge(&db, None).unwrap(), 3);
+        assert_eq!(badge(&db, Some(read)).unwrap(), 4);
+        assert_eq!([unread, asks, away].map(|thread| badge(&db, Some(thread)).unwrap()), [3; 3]);
+        let plan = db.plan(WAITING);
+        assert!(plan.contains("INDEX threads_calling"), "{plan}");
+        assert_eq!(plan.matches("SCAN threads").count(), 1, "{plan}");
+    }
 }
