@@ -25,6 +25,8 @@ pub enum Want {
     Save,
     /// In its folder, once it is saved.
     Show,
+    /// In another program, which the person chooses.
+    Send,
     /// In the folder of its conversation.
     Keep,
     /// To hear it here, or a pause.
@@ -38,7 +40,7 @@ pub enum Want {
 impl Want {
     /// Whether the system is given the file, or its folder.
     pub const fn leaves(self) -> bool {
-        matches!(self, Self::Open | Self::Show)
+        matches!(self, Self::Open | Self::Show | Self::Send)
     }
 
     /// Where a sound begins.

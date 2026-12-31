@@ -58,11 +58,17 @@ impl App {
         match wish {
             Wish::Open(draft) => self.visit(draft),
             Wish::Cancel(draft) => self.composer.drafts.of(draft).cancel(),
-            Wish::Delete(draft) => self.composer.drafts.of(draft).delete(),
+            Wish::Delete(draft) => {
+                self.composer.drafts.of(draft).delete();
+                #[cfg(target_os = "android")]
+                crate::browser::handed(|handed| handed.loses((self.hub.seat, draft)));
+            }
             Wish::Settle(project) => {
                 from.draft().filter(|here| *here != project)?;
                 let to = self.composer.drafts.vacant(project);
                 self.composer.drafts.carry(from, to);
+                #[cfg(target_os = "android")]
+                self.brings(from, (self.hub.seat, to));
                 self.visit(to);
             }
             Wish::Hand(seat, project) => return self.hand(seat, project),
@@ -74,6 +80,8 @@ impl App {
                     Shown::Unsent(Unsent::private())
                 };
                 self.composer.drafts.carry(from, to);
+                #[cfg(target_os = "android")]
+                self.brings(from, (self.hub.seat, to));
                 self.go(to);
             }
         }
@@ -110,8 +118,20 @@ impl App {
             })?;
             self.fetch(Handed { from: (self.hub.seat, from), to: seat, left });
         }
+        #[cfg(target_os = "android")]
+        if from.is_private() {
+            crate::browser::handed(|handed| handed.loses((self.hub.seat, from)));
+        } else {
+            self.brings(from, (seat, to));
+        }
         self.head(seat, to);
         Some(())
+    }
+
+    /// What another app gave for the box of this conversation goes where what was written there went.
+    #[cfg(target_os = "android")]
+    pub(super) fn brings(&self, from: Shown, to: (Seat, Shown)) {
+        crate::browser::handed(|handed| handed.moves((self.hub.seat, from), to));
     }
 
     /// Goes where the draft in view was to go, now that a file of it may be here. Not once the person went elsewhere.

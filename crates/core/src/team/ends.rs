@@ -170,12 +170,15 @@ async fn look(app: &'static App, turn: TurnId) -> Result<()> {
     })
 }
 
+/// Those that wait for what they left running, in the words of `threads_waiting`.
+const WAITING: &str = "SELECT id FROM threads INDEXED BY threads_waiting
+    WHERE NOT archived AND data ->> '$.backgroundWait.state' = 'waiting'";
+
 /// The last core left before some parents heard: they do now.
 pub fn recover(app: &'static App) -> Result<()> {
     app.write(|tx| {
         tx.execute("UPDATE timers SET at = 0 WHERE what LIKE '{\"Result\"%'", [])?;
-        let waiting = "SELECT id FROM threads WHERE NOT archived AND data ->> '$.backgroundWait.state' = 'waiting'";
-        tx.all(waiting, [], |row| row.get(0))?.into_iter().try_for_each(|child| waits_still(tx, child))
+        tx.all(WAITING, [], |row| row.get(0))?.into_iter().try_for_each(|child| waits_still(tx, child))
     })
 }
 
@@ -370,11 +373,19 @@ pub fn not_woken(tx: &mut Tx, child: &Thread, left: Option<(String, Interruption
 
 #[cfg(test)]
 mod tests {
-    use super::{How, how};
+    use super::{How, WAITING, how};
+    use crate::store::Db;
     use api::turns::{
         Operation::{Background, Compact, Delegation},
         TurnStatus::{Done, Error, Stopped},
     };
+
+    #[test]
+    fn a_start_opens_no_conversation_to_find_those_that_wait() {
+        let db = Db::empty();
+        assert_eq!(db.plan(WAITING), "SCAN threads USING COVERING INDEX threads_waiting");
+        assert!(!db.opens(WAITING, "threads"));
+    }
 
     #[test]
     fn a_turn_ends_in_one_of_four_ways() {
