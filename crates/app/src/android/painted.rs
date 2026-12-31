@@ -185,7 +185,9 @@ impl Heard {
         for Beside { over, layer, text, all, seen } in beside {
             // The number of a line is read with it, wherever the page has each of them. A field has all its lines.
             let next = lines.iter().find(|(_, role, one)| {
-                let first = one.rect.with_min_x(one.interact_rect.left());
+                // Those of a diff stay where they are as it is scrolled across, and those of a field go with it.
+                let left = if is_field(*role) { one.rect.left() } else { one.interact_rect.left() };
+                let first = one.rect.with_min_x(left);
                 one.layer_id == layer
                     && (is_field(*role) || all.center().y < first.top() + all.height() * FIRST)
                     && apart(all, first).is_some_and(|by| (0.0..=APART).contains(&by))
@@ -590,14 +592,35 @@ mod tests {
 
     #[test]
     fn the_numbers_of_a_file_that_is_written_in_are_not_read() {
-        let mut text = "one\ntwo\nthree".to_owned();
-        let (update, _) = found(&Context::default(), |ui| {
-            let place = Rect::from_min_size(pos2(50.0, 50.0), vec2(200.0, 100.0));
-            let field = ui.put(place, egui::TextEdit::multiline(&mut text).min_size(place.size())).rect;
-            (0..3).for_each(|nth| writes(ui, [field.left() - 14.0, 50.0 + 15.0 * nth as f32], &format!("{}", nth + 1)));
-        });
-        assert!(update.nodes.iter().any(|(_, node)| is_field(node.role())));
-        assert!(update.nodes.iter().all(|(_, node)| node.role() != Role::Label), "{:?}", read(&update));
+        // Scrolled across, as where a line is long, its numbers go with it.
+        for across in [0.0, 100.0] {
+            let (ctx, mut text) = (Context::default(), "one\ntwo\nthree".to_owned());
+            let mut file = || {
+                found(&ctx, |ui| {
+                    let page = ScrollArea::both().auto_shrink(false).scroll_offset(vec2(across, 0.0)).show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(32.0);
+                            let field = egui::TextEdit::multiline(&mut text).min_size(vec2(0.0, 100.0));
+                            ui.add_sized(vec2(2000.0, 100.0), field).rect
+                        })
+                        .inner
+                    });
+                    let (field, clip) = (page.inner, page.inner_rect);
+                    for nth in 0..3 {
+                        let at = field.min + vec2(-22.0, 15.0 * nth as f32);
+                        writes(
+                            &ui.new_child(egui::UiBuilder::new().max_rect(clip)),
+                            at.into(),
+                            &format!("{}", nth + 1),
+                        );
+                    }
+                })
+            };
+            let _ = file();
+            let (update, _) = file();
+            assert!(update.nodes.iter().any(|(_, node)| is_field(node.role())));
+            assert!(update.nodes.iter().all(|(_, node)| node.role() != Role::Label), "{across}: {:?}", read(&update));
+        }
     }
 
     #[test]
