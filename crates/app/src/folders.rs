@@ -196,8 +196,8 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
 /// How long a page inside a dialog can take to bring what has the keyboard in view, in seconds.
 const BROUGHT: f64 = 0.5;
 
-/// What has the keyboard, how tall the room was, and since when.
-type Followed = (Id, f32, f64);
+/// What has the keyboard, how tall the room was, since when, and how far down in it the caret is.
+type Followed = (Id, f32, f64, Option<f32>);
 
 /// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
 /// phone takes half of it. A button that has it from the start stays where it is: the dialog opens on its title.
@@ -210,21 +210,33 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
     let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
     if is_new && TextEditState::load(ui.ctx(), focused).is_none() {
-        ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY)));
+        ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY, None::<f32>)));
     }
     if ui.is_sizing_pass() {
         return;
     }
     // A long text goes on past its box: what is written there is at the caret.
     let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect.expand(8.0)));
+    let at = caret.map(|caret| caret.top() - drawn.rect.top());
     // Past the end of the page there is nothing to go to, and each frame would go further.
     let all = ui.min_rect() + margin;
     let place = caret.unwrap_or(drawn.rect).intersect(all);
     let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
-        let since = before.map_or(time, |before| if leaves { f64::NEG_INFINITY } else { before.2 });
-        data.insert_temp(id, (focused, tall, since));
+        // Who writes goes with the caret, also in a box that is taller than the room.
+        let writes = |was: Option<f32>| at.zip(was).is_some_and(|(at, was)| (at - was).abs() > 1.0);
+        let since = match before {
+            Some(before) if !writes(before.3) => {
+                if leaves {
+                    f64::NEG_INFINITY
+                } else {
+                    before.2
+                }
+            }
+            _ => time,
+        };
+        data.insert_temp(id, (focused, tall, since, at));
         since
     });
     // A page in the dialog moves it meanwhile, and a hand goes before both.
@@ -357,6 +369,36 @@ mod tests {
             }
             assert_eq!(seen.1.contains_rect(seen.0), is_field, "{seen:?}");
         }
+    }
+
+    #[test]
+    fn who_writes_in_a_box_that_is_taller_than_the_room_sees_the_caret() {
+        let ctx = Context::default();
+        ctx.all_styles_mut(|style| style.scroll_animation = ScrollAnimation::none());
+        let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
+        for nth in 0..90 {
+            let events =
+                if nth == 60 { vec![egui::Event::Paste("one\ntwo\nthree\nfour\nfive".into())] } else { Vec::new() };
+            let (screen, time) = (Rect::from_min_size(Pos2::ZERO, vec2(640.0, 136.0)), Some(f64::from(nth) / 60.0));
+            let input = egui::RawInput { screen_rect: Some(screen), time, events, ..Default::default() };
+            let output = ctx.run_ui(input, |ui| {
+                whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                    // The box has a page of its own, which takes what egui asks for the caret.
+                    ScrollArea::vertical().max_height(110.0).min_scrolled_height(110.0).show(ui, |ui| {
+                        let field = ui.add(TextEdit::multiline(&mut text).min_size(vec2(300.0, 110.0)));
+                        if nth == 2 {
+                            field.request_focus();
+                        }
+                    });
+                    ui.allocate_space(vec2(300.0, 100.0));
+                    let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect));
+                    seen = (caret.unwrap_or(Rect::NOTHING), ui.clip_rect());
+                });
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(text.lines().count(), 5);
+        assert!(seen.1.contains_rect(seen.0), "{seen:?}");
     }
 
     #[test]
