@@ -616,7 +616,7 @@ mod tests {
                     {
                         let top = [40.0, 300.0, 700.0][at] + up;
                         let place = Rect::from_min_size(pos2(20.0, top), vec2(90.0, tall));
-                        crate::sheet::part(ui, egui::Id::unique(name), view).put(place, egui::Button::new(name));
+                        crate::sheet::part(ui, Id::unique(name), view).put(place, egui::Button::new(name));
                     }
                 });
             });
@@ -643,8 +643,10 @@ mod tests {
             return None;
         }
         let inner = node.children().iter().rev().find_map(|child| finds(update, *child, at));
-        let own = || Some(node.label()?.to_owned()).filter(|_| bounds(node).is_some_and(|place| place.contains(at)));
-        inner.or_else(own)
+        inner.or_else(|| {
+            let is_there = bounds(node).is_some_and(|place| place.contains(at));
+            is_there.then(|| node.label().map(str::to_owned)).flatten()
+        })
     }
 
     #[test]
@@ -742,7 +744,7 @@ mod tests {
             ui.scope(|ui| {
                 around = Some(ui.unique_id().accesskit_id());
                 let shown = ui.max_rect();
-                drop(crate::sheet::part(ui, egui::Id::unique("apart"), shown).button("Copy"));
+                drop(crate::sheet::part(ui, Id::unique("apart"), shown).button("Copy"));
             });
         });
         let update = output.platform_output.accesskit_update.clone().expect("nothing is said");
