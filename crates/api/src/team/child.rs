@@ -38,8 +38,22 @@ pub struct ResultRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Need {
-    Question { id: String, text: String, options: Vec<String>, allow_text: bool, multiple: bool, blocking: bool },
-    Permission { id: String, tool_name: String, description: Option<String> },
+    Question {
+        id: String,
+        text: String,
+        options: Vec<String>,
+        allow_text: bool,
+        multiple: bool,
+        blocking: bool,
+        /// Only a person answers it, such as what an agent asks of a setting.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        for_owner: bool,
+    },
+    Permission {
+        id: String,
+        tool_name: String,
+        description: Option<String>,
+    },
 }
 
 /// What an answer to a question looks like.
@@ -65,6 +79,10 @@ impl Need {
                 format!(
                     "  needs the user's approval: {tool_name}{about}; only the user can approve it, in its conversation"
                 )
+            }
+            Self::Question { text, for_owner: true, .. } => {
+                let text = json!(clip(text, 300));
+                format!("  waits for the user: {text}; only the user can answer it, in its conversation")
             }
             Self::Question { text, options, blocking, .. } => {
                 let blocked = if *blocking { " (blocked)" } else { "" };

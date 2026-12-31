@@ -1886,7 +1886,7 @@ the "Asynchronous questions" setting off, every question holds the turn.
 
 A subagent of a harness waits because a message reaches only the conversation
 it works for. A subagent of Boite waits too, whatever its driver says: its
-[cards close with its turn](delegation.md#questions-from-a-child). So does the
+[questions close with its turn](delegation.md#questions-from-a-child). So does the
 first turn of a conversation that another agent started, which hears of that turn
 alone, and a mochi's turn that answers a request through
 [Remote access](mochis.md#remote-access), whose last message is the reply.
