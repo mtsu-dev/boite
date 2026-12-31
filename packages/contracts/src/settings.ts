@@ -215,12 +215,6 @@ export interface Settings {
    */
   asyncQuestions?: boolean;
   /**
-   * Every normal turn asks the agent to work silently and answer short:
-   * no text between tool calls, result first, no preamble or recap. Claude
-   * also starts without its own progress reminder. Missing reads as on.
-   */
-  shortAnswers?: boolean;
-  /**
    * After a turn of a conversation the owner drives, the empty message box
    * shows the next message the agent itself predicts (`thread.suggestion`):
    * Claude's `promptSuggestions` option, read when a Claude process starts,

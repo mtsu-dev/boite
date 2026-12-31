@@ -19,12 +19,12 @@ use api::{
 };
 use serde_json::json;
 
-const CARD: &str = "/run boite settings request shortAnswers true --why brief";
+const CARD: &str = "/run boite settings request toolSummaries true --why brief";
 
 /// The settings card of a child that also left a question, both asked in the turn that `more` ends.
 async fn card(core: &mut Core, child: ThreadId) -> Question {
     let card = core.hear::<Asked>(|event| event.0.thread_id == child && event.0.setting.is_some()).await.0;
-    assert!(matches!(&card.setting, Some(SettingAsk::Change { key, .. }) if key == "shortAnswers"), "{card:?}");
+    assert!(matches!(&card.setting, Some(SettingAsk::Change { key, .. }) if key == "toolSummaries"), "{card:?}");
     card
 }
 
@@ -84,7 +84,7 @@ async fn a_settings_card_outlives_the_subagent_that_asked_and_wakes_nobody() {
         assert!(!core.row(child).await.archived);
         let before = heard(&core, [child, parent]).await;
         if applied {
-            core.set(json!({ "shortAnswers": true })).await
+            core.set(json!({ "toolSummaries": true })).await
         } else {
             refuse(&core, &card).await
         }
@@ -110,7 +110,7 @@ async fn a_subagent_that_has_more_to_do_hears_what_became_of_its_card() {
     let asked = card(&mut core, busy).await;
     refuse(&core, &asked).await;
     core.hear::<Finished>(|event| event.0.thread_id == busy).await;
-    let told = "> brief\n\nrefused: shortAnswers stays false";
+    let told = "> brief\n\nrefused: toolSummaries stays false";
     assert_eq!(core.said(busy).await.last().map(String::as_str), Some(told));
     // While what it left running goes on.
     let child = spawn(&core, parent, &format!("{CARD}\n/leave 60000 the build\nstarted")).await;

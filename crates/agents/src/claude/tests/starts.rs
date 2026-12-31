@@ -30,14 +30,13 @@ fn an_effort_is_an_option_or_a_word_of_the_prompt() {
 
 #[test]
 fn a_setting_of_the_person_is_a_variable_of_the_process() {
-    let quiet = Session { is_brief: true, sums_up: true, ..Session::default() };
-    let names = ["CLAUDE_CODE_SILENT_TURN_REMINDER", "CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES"];
+    let name = "CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES";
     let set = |session: &Session| {
         let env = launch(session).env;
-        names.map(|name| env.iter().rev().find(|it| it.0 == name).and_then(|it| it.1.clone()))
+        env.iter().rev().find(|it| it.0 == name).and_then(|it| it.1.clone())
     };
-    assert_eq!(set(&quiet), [Some("0".into()), Some("1".into())]);
-    assert_eq!(set(&Session::default()), [None, None], "it decides by itself");
+    assert_eq!(set(&Session { sums_up: true, ..Session::default() }).as_deref(), Some("1"));
+    assert_eq!(set(&Session::default()), None, "it decides by itself");
 }
 
 #[test]

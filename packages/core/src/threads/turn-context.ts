@@ -13,7 +13,7 @@ import { nativeSkillFiles } from '../brain.ts';
 import { takesSystemGuide } from '../drivers/index.ts';
 import { nativeMediaOf, piCatalogOf } from './selection.ts';
 import { accountCatalogIdentity } from '../providers/catalog-identity.ts';
-import { boiteInstruction, effectiveCompaction, contextRulesBlock, featureRuns } from '@boite/contracts';
+import { effectiveCompaction, contextRulesBlock, featureRuns } from '@boite/contracts';
 import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
 import { recordHandover } from './switch-notice.ts';
@@ -190,7 +190,6 @@ export class TurnContexts {
       mochi: mochiTurn(this.#core, thread),
       warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
       toolSummaries: this.#core.settings.get().toolSummaries === true,
-      shortAnswers: this.#core.settings.get().shortAnswers !== false,
       ...this.#suggestions(thread),
       autoCompactTokens: () => effectiveCompaction(this.#core.settings.get(), this.#core.journal.getThread(threadId) ?? thread).autoCompact?.tokens ?? null,
       backgroundCompaction: () => backgroundSetting(effectiveCompaction(this.#core.settings.get(), this.#core.journal.getThread(threadId) ?? thread)),
@@ -600,10 +599,6 @@ export class TurnContexts {
         const guide = inject && sessionId === null && guideEnabled && systemGuide === undefined ? this.#boiteGuide(thread, provider) : '';
         // Custom rules still apply when the guide is off.
         const rules = inject && sessionId === null && mode?.rules ? `${contextRulesBlock(mode.rules)}\n\n` : '';
-        // Every turn, not once a session: a style said once fades after a few answers.
-        // Boite's own text, so the guide switch turns it off with the rest.
-        const shortAnswers = settings.shortAnswers !== false ? boiteInstruction(edits, 'every.shortAnswers') : '';
-        const style = inject && guideEnabled && !bare && shortAnswers ? `${shortAnswers}\n\n` : '';
         // A persistent agent's identity: whole on a fresh session or once it changed, else nothing (`agents/context.ts`).
         const agent = bare || nativeCommandPrompt(body) ? '' : this.#core.workforce.contextFor(thread, sessionId, turn.id);
         // The brain's instructions: whole on a fresh session or once they changed, else nothing (`brain-context.ts`).
@@ -611,13 +606,13 @@ export class TurnContexts {
         const brain = inject && !noGuides && !mochi ? brainContextFor(this.#core, thread, sessionId, turn.id, this.#core.brain.instructions(provider.id, listedSkills)) : '';
         // The shared guide is the reusable prefix. The following rules name the
         // user's instructions, independently of their position in the prompt.
-        const prefix = guide + carried.memory + rules + brain + agent + style;
+        const prefix = guide + carried.memory + rules + brain + agent;
         // A generated child brief starts with the same role. Resume history can
         // include old briefs, so only skip the role when the current input has it.
         const role = delegationGuide.trim();
         const roleInBody = role && input.prompt.startsWith(role) && body.includes(role);
         // Boite's notice, not the user's words: it stays above the delimiter.
-        return prefix + (backgroundLoss?.text ?? '') + (prefix ? REQUEST_MARK : '') + said + deferred + body + apps + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
+        return prefix + (backgroundLoss?.text ?? '') + (prefix || backgroundLoss ? REQUEST_MARK : '') + said + deferred + body + apps + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
       };
       let prompt = livePrompt ? undefined : compose(preparedPrompt, thread.sessionId);
       let received: TurnId | undefined;
@@ -681,7 +676,6 @@ export class TurnContexts {
         readCatalogIdentity: this.#catalogIdentity(provider, account),
         warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
         toolSummaries: this.#core.settings.get().toolSummaries === true,
-        shortAnswers: this.#core.settings.get().shortAnswers !== false,
         ...(bare || operation === 'background' ? { promptSuggestions: false, suggestion: undefined } : this.#suggestions(thread)),
         autoCompactTokens: () => effectiveCompaction(this.#core.settings.get(), this.#core.journal.getThread(threadId) ?? thread).autoCompact?.tokens ?? null,
         backgroundCompaction: () => backgroundSetting(effectiveCompaction(this.#core.settings.get(), this.#core.journal.getThread(threadId) ?? thread)),

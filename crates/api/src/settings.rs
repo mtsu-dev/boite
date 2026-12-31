@@ -76,7 +76,6 @@ settings! {
 
     // Conversations.
     async_questions: bool = true;
-    short_answers: bool = true;
     prompt_suggestions: bool = true;
     tool_summaries: bool = false;
     /// Who writes the titles. Nobody: the first words of the conversation.

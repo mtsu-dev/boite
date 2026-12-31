@@ -5,7 +5,7 @@
 //! is not what it was when the agent asked. It may be one of [another machine](there) of the group.
 
 use super::{
-    apps, check, experiments, settings, storage,
+    RETIRED, apps, check, experiments, settings, storage,
     there::{self, BUILDS, Stand},
 };
 use crate::{
@@ -32,9 +32,8 @@ use std::sync::Arc;
 
 /// The settings an agent may read and ask about: the page and the card of each, and whether a person changes it only
 /// there, beside what it says of itself. No credential, no account and no browser profile: those are no agent's to read.
-const ASKABLE: [(&str, &str, &str, bool); 41] = [
+const ASKABLE: [(&str, &str, &str, bool); 40] = [
     ("asyncQuestions", "general", "conversations", false),
-    ("shortAnswers", "general", "conversations", false),
     ("toolSummaries", "general", "conversations", false),
     ("titleModel", "general", "conversations", false),
     ("conversationStorage", "general", "conversation-storage", true),
@@ -349,15 +348,14 @@ pub fn changed(tx: &mut Tx) -> Result<()> {
     })
 }
 
-/// The choice of [how long conversations stay](storage) came with this version: what waits about the settings that it took
-/// the place of asks for nothing any more.
+/// What waits about a setting that this version no longer has asks for nothing any more: one that went, or one that the
+/// choice of [how long conversations stay](storage) took the place of.
 pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
+        let is_gone = |key: &str| storage::OLDER.contains(&key) || RETIRED.contains(&key);
         let is_older = |card: &Question| {
             let about = card.setting.as_ref();
-            about.is_some_and(
-                |about| matches!(about, SettingAsk::Change { key, .. } if storage::OLDER.contains(&&**key)),
-            )
+            about.is_some_and(|about| matches!(about, SettingAsk::Change { key, .. } if is_gone(key)))
         };
         let older = asks::questions(tx, None)?.into_iter().filter(is_older);
         older.map(|card| card.id).try_for_each(|id| asks::take_back(tx, id))

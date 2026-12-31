@@ -403,7 +403,7 @@ test('a device that kept only approvals gets the permission push and not the fin
     finish('kind_done', 'done');
     finish('kind_failed', 'error');
     ask('kind_question');
-    ask('kind_setting', { async: true, setting: { kind: 'change', key: 'shortAnswers', value: false, previous: true, page: 'general', section: 'conversations', sensitive: false } });
+    ask('kind_setting', { async: true, setting: { kind: 'change', key: 'asyncQuestions', value: false, previous: true, page: 'general', section: 'conversations', sensitive: false } });
     harness.core.bus.emit('permission.requested', { id: 'kind_permission', threadId, turnId: 'kind_turn', toolName: 'ExitPlanMode', input: { plan: 'Ship it' }, description: null, createdAt: Date.now() });
     await waitFor(() => deliveries.length === 2);
     await Bun.sleep(30);

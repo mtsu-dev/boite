@@ -3,7 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   boiteInstructions: {
     heading: 'Instructions de Boite',
-    hint: 'Le texte que Boite ajoute à ce que lisent les agents, à côté de vos propres instructions. Une modification s\'applique aux conversations lancées après l\'enregistrement ; Réponses courtes et les blocs Sous-agents et Coordination atteignent aussi les conversations ouvertes à leur prochain message. Un bloc vide est retiré.',
+    hint: 'Le texte que Boite ajoute à ce que lisent les agents, à côté de vos propres instructions. Une modification s\'applique aux conversations lancées après l\'enregistrement ; les blocs Sous-agents et Coordination atteignent aussi les conversations ouvertes à leur prochain message. Un bloc vide est retiré.',
     edit: 'Modifier',
     reset: 'Rétablir',
     resetAll: 'Tout rétablir',
@@ -18,14 +18,12 @@ export const fr: Translation = {
     resetAllBodyOne: 'Le bloc modifié reprend le texte par défaut de Boite.',
     resetAllBody: 'Les {count} blocs modifiés reprennent le texte par défaut de Boite.',
     groups: {
-      every: 'Chaque message',
       agent: 'Début de conversation',
       mochi: 'Prompt des mochis',
       delegation: 'Sous-agents',
       coordination: 'Coordination',
     },
     blocks: {
-      'every.shortAnswers': 'Réponses courtes',
       'agent.intro': 'Présentation',
       'agent.where': 'Checkout',
       'agent.pr': 'Pull requests',

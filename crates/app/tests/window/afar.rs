@@ -40,16 +40,18 @@ fn a_person_changes_a_setting_of_another_machine() {
     let Some((core, other)) = pair("set", other) else { return };
     let mut window = core.window();
     window.page("General");
-    window.see("Short answers");
+    window.see("Let agents ask without stopping");
     window.press("Agent settings apply on");
     window.take(Role::CheckBox, "Attic");
     // The same page, which says whose it is.
     window.click("Agent settings apply on Attic");
     window.key(egui::Modifiers::NONE, egui::Key::Escape);
-    window.until("its settings", |window| window.query_by_role_and_label(Role::Switch, "Short answers").is_some());
-    window.flip("Short answers");
+    window.until("its settings", |window| {
+        window.query_by_role_and_label(Role::Switch, "Let agents ask without stopping").is_some()
+    });
+    window.flip("Let agents ask without stopping");
     window.wait();
-    assert!(core.settings().short_answers && !other.settings().short_answers);
+    assert!(core.settings().async_questions && !other.settings().async_questions);
     // The folders of this computer are none of its own.
     window.page("Instructions and skills");
     window.see("Agent settings apply on Attic");

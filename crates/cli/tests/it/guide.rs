@@ -6,28 +6,8 @@ use crate::{
     mochis::{born, born_beside},
     team::alone,
 };
-use api::{settings::Instruct, team, threads};
+use api::{team, threads};
 use serde_json::json;
-
-const STYLE: &str = "Work silently: write nothing before or between tool calls, the chat folds it away. At most one \
-                     line when a long job passes a milestone. Final reply: the result first, plain, concise and \
-                     self-contained.";
-
-#[tokio::test]
-async fn how_to_answer_comes_ahead_of_every_prompt() {
-    let folder = Folder::new();
-    let mut core = Core::start(&folder).await;
-    let thread = core.thread(&folder).await.id;
-    core.set(json!({ "shortAnswers": true })).await;
-    for prompt in ["One", "Two"] {
-        assert_eq!(core.answer(thread, prompt).await, format!("{STYLE}\n\nUser request:\n{prompt}"));
-    }
-    // In the words of the person, or not at all.
-    for (text, ahead) in [("Answer in rhymes.", "Answer in rhymes.\n\nUser request:\n"), ("", "")] {
-        core.ask::<Instruct>(json!({ "id": "every.shortAnswers", "text": text })).await;
-        assert_eq!(core.answer(thread, "Three").await, format!("{ahead}Three"));
-    }
-}
 
 #[tokio::test]
 async fn an_agent_is_reminded_of_the_commands_that_a_request_is_about() {

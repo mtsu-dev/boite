@@ -140,7 +140,7 @@ mod tests {
             ("experiment.discord-presence", "discordPresence"),
             ("experiment.raw-audio", "experiment.raw-audio"),
             ("experiment.pinned-quotas", "experiment.pinned-quotas"),
-            ("shortAnswers", "shortAnswers"),
+            ("asyncQuestions", "asyncQuestions"),
         ] {
             assert_eq!(current(key), now);
         }
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(told.experiments.0, ["design"], "the core does not know the wave");
         assert!(told.labels.len() <= 120, "{} names", told.labels.len());
         for (key, name) in [
-            ("shortAnswers", "Réponses courtes"),
+            ("asyncQuestions", "Laisser les agents poser des questions sans s'arrêter"),
             #[cfg(any(windows, target_os = "macos"))]
             ("experiment.design", "Canvas design"),
             ("experiment.device-stream", "Flux en direct de l'appareil"),

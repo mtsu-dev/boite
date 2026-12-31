@@ -319,8 +319,8 @@ impl Run {
             // only hears as it starts.
             wanted.edition.clone_from(&self.session.edition);
             wanted.instructions.clone_from(&self.session.instructions);
-            let Session { suggests, sums_up, is_brief, .. } = self.session;
-            (wanted.suggests, wanted.sums_up, wanted.is_brief) = (suggests, sums_up, is_brief);
+            let Session { suggests, sums_up, .. } = self.session;
+            (wanted.suggests, wanted.sums_up) = (suggests, sums_up);
         }
         self.has_marks(&env);
         let (env, key) = marks(&env);

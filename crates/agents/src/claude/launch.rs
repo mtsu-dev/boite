@@ -95,9 +95,5 @@ pub fn launch(session: &Session) -> Launch {
     if session.sums_up {
         env.push(("CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES".into(), Some("1".into())));
     }
-    if session.is_brief {
-        // In a long turn it would ask the model for a word about where it is.
-        env.push(("CLAUDE_CODE_SILENT_TURN_REMINDER".into(), Some("0".into())));
-    }
     Launch { program: session.program.clone(), args, env, ..Launch::default() }
 }

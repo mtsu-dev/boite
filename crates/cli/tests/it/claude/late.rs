@@ -280,8 +280,7 @@ async fn other_words_of_boite_leave_what_an_agent_left_running() {
     let (folder, mut core, thread) = played(Plays { first: first.leak(), ..PLAYS }).await;
     core.keep_agents().await;
     is_done(&core.turn(thread, "Build it.").await);
-    core.set(json!({ "incidents": true, "promptSuggestions": false, "toolSummaries": true, "shortAnswers": true }))
-        .await;
+    core.set(json!({ "incidents": true, "promptSuggestions": false, "toolSummaries": true })).await;
     for asked in ["How far is it?", "And now?"] {
         is_done(&core.turn(thread, asked).await);
     }

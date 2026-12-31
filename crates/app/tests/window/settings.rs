@@ -75,12 +75,12 @@ fn a_setting_is_kept_where_it_belongs() {
     window.page("General");
     window.until("the settings of the core", |window| {
         window
-            .query_by_role_and_label(Role::Switch, "Short answers")
+            .query_by_role_and_label(Role::Switch, "Let agents ask without stopping")
             .is_some_and(|switch| switch.accesskit_node().toggled() == Some(Toggled::True))
     });
-    window.flip("Short answers");
+    window.flip("Let agents ask without stopping");
     window.wait();
-    assert!(!window.is_on("Short answers") && !core.settings().short_answers);
+    assert!(!window.is_on("Let agents ask without stopping") && !core.settings().async_questions);
     // What the core does not take is said, and the field shows what it was.
     window.page("Memory and processes");
     let budget = "Memory budget for all agents";
@@ -187,7 +187,7 @@ fn a_page_explains_a_setting_and_has_its_updates_beside_its_machines() {
     let Some(core) = Core::start("tips") else { return };
     let mut window = core.window();
     window.page("General");
-    let about = "About Short answers";
+    let about = "About Let agents ask without stopping";
     window.until(about, |window| window.query_by_role_and_label(Role::Button, about).is_some());
     window.click(about);
     window.click("Machines and updates");

@@ -79,7 +79,6 @@ export const fr: Translation = {
     compactAny: 'Quelle que soit la taille',
     keys: {
       asyncQuestions: 'Laisser les agents demander sans s\'arrêter',
-      shortAnswers: 'Réponses courtes',
       toolSummaries: 'Résumés des outils (Claude)',
       titleModel: 'Modèle des titres',
       conversationStorage: 'Durée de conservation des conversations',

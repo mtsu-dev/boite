@@ -102,7 +102,6 @@ export const AGENTS_ALONE_SECTION = 'agents-alone';
  */
 export const REQUESTABLE_SETTINGS = {
   asyncQuestions: { page: 'general', section: 'conversations', sensitive: false },
-  shortAnswers: { page: 'general', section: 'conversations', sensitive: false },
   toolSummaries: { page: 'general', section: 'conversations', sensitive: false },
   titleModel: { page: 'general', section: 'conversations', sensitive: false },
   conversationStorage: { page: 'general', section: 'conversation-storage', sensitive: true },
@@ -326,7 +325,6 @@ const MISSING: Partial<Record<RequestableSetting, unknown>> = {
   agentBotCreation: 'ask',
   coordinationReach: 'project',
   contacts: false,
-  shortAnswers: true,
   toolSummaries: false,
   titleModel: null,
   autoCompact: null,

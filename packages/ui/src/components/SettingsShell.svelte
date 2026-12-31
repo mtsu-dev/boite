@@ -284,7 +284,6 @@
     ['general', 'thread-list', strings.settings.groupOtherProjects],
     ['general', 'notifications', strings.settings.notifications],
     ['general', 'agent-replies', strings.settings.asyncQuestions],
-    ['general', 'agent-replies', strings.settings.shortAnswers],
     ['general', 'agent-replies', strings.settings.toolSummaries],
     ['general', 'agent-replies', strings.settings.promptSuggestions],
     ['general', 'agent-replies', strings.settings.titleModel],

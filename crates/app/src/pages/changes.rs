@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn a_change_reads_as_the_page_of_its_setting() {
         for (key, was, is, wanted) in [
-            ("shortAnswers", json!(false), json!(true), "Short answers: Off -> On"),
+            ("asyncQuestions", json!(false), json!(true), "Let agents ask without stopping: Off -> On"),
             ("experiment.device-stream", json!(true), json!(false), "Live device stream: On -> Off"),
             ("agentCpuCapPercent", json!(75), json!(0), "CPU cap: 75% -> No cap"),
             ("threadMemoryCapMb", json!(0), json!(2048), "Memory cap per conversation: Automatic -> 2048\u{a0}MB"),
@@ -274,7 +274,7 @@ mod tests {
             ("threadDoneRetentionDays", json!(3), json!(0), "Delete done conversations after: 3 -> Never"),
             ("ofANewerBoite", json!(1), json!(2), "ofANewerBoite: 1 -> 2"),
             // Another window may have changed it since it was asked.
-            ("shortAnswers", json!(false), json!(false), "Short answers: Off"),
+            ("asyncQuestions", json!(false), json!(false), "Let agents ask without stopping: Off"),
             (
                 "autoCompact",
                 json!({ "tokens": null, "moments": ["cache-expiry"] }),

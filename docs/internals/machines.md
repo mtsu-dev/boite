@@ -374,8 +374,8 @@ offline. Copies saved per window by earlier versions are dropped.
 
 The client copies (`SYNCED_SETTINGS` in the contracts):
 
-- deleted-history retention, process guards, question mode, short answers,
-  tool summaries, automatic compaction and the cache keepalive;
+- deleted-history retention, process guards, question mode, tool summaries,
+  automatic compaction and the cache keepalive;
 - **Install updates by itself when nothing runs** (`autoInstallUpdates`), so a
   server as settings machine, which cannot update itself, still carries the
   choice to every desktop ([updates](updates.md#installing-by-itself));

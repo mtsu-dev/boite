@@ -343,8 +343,7 @@ async function main(): Promise<void> {
 
     const replies = async (relay: ReturnType<typeof startWire>, phone: CoreClient): Promise<ReplyRun[]> => {
       const thread = await direct.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'reply' });
-      // The echo driver writes back what it is sent: the answer-style line and, on a thread's first turn, the agent guide go first.
-      await direct.call('settings.set', { shortAnswers: false });
+      // The echo driver writes back what it is sent: on a thread's first turn, the agent guide goes first.
       const warm = direct.next('turn.finished', (event) => event.threadId === thread.id, 60_000);
       await direct.call('turns.start', { threadId: thread.id, prompt: 'warm up' });
       await warm;

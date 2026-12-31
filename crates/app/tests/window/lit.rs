@@ -133,7 +133,7 @@ impl Window<'_> {
     }
 }
 
-/// A conversation where this was said, at rest. The core may put a line before the first words of an answer.
+/// A conversation where this was said after a first line, at rest.
 fn said<'a>(core: &'a Core, text: &str) -> Window<'a> {
     let thread = core.conversation("Words", &format!("Here\n\n{text}"));
     core.rests(thread);
@@ -195,7 +195,7 @@ fn a_press_lights_a_word_or_a_paragraph_and_shift_goes_on() {
     // From what was asked to the answer of it.
     let asked =
         window.harness.query_all(By::new().role(Role::Label).label_contains("The second")).next().unwrap().rect();
-    let work = window.words("Work silently");
+    let work = window.words("Here");
     let begins = [
         ("on its last line", asked.left_bottom() + vec2(1.0, -8.0)),
         ("under it, between the two", pos2(asked.left() - 20.0, asked.bottom() + (work.top() - asked.bottom()) * 0.4)),

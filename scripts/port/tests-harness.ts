@@ -159,7 +159,7 @@ async function startTestCore(options: TestCoreOptions = {}): Promise<TestCore> {
 
   const defaults = isNew && options.agentDefaults !== 'boot' ? { ...OPEN_AGENT_DEFAULTS, contacts: true } : {};
   const setup = await connect(url, token);
-  await setup.call('settings.set', { asyncQuestions: false, shortAnswers: false, ...defaults, ...options.settings });
+  await setup.call('settings.set', { asyncQuestions: false, ...defaults, ...options.settings });
   if (options.boiteGuide !== true) await setup.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
   setup.close();
 

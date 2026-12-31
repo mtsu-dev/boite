@@ -64,7 +64,7 @@ test('a new install compacts before the prompt cache expires, and a saved choice
   const cacheExpiry: AutoCompact = { tokens: null, moments: ['cache-expiry'] };
   expect((await client.call('settings.get', {})).autoCompact).toEqual(cacheExpiry);
   // Settings an older core saved without this one, and a save of another setting, still read the default.
-  h.core.journal.setSetting('settings', { shortAnswers: false });
+  h.core.journal.setSetting('settings', { asyncQuestions: false });
   expect(h.core.settings.get().autoCompact).toEqual(cacheExpiry);
   expect((await client.call('settings.set', { muteAgents: false })).autoCompact).toEqual(cacheExpiry);
   // That save stores no copy of the default, so a later default still reaches this install.

@@ -286,20 +286,20 @@ test('the Limits page turns the monitoring of each account on and off', async ()
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
 }, 30_000);
 
-test('Short answers starts on and saves when flipped', async () => {
+test('Asking without stopping starts on and saves when flipped', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
   await page.waitFor(`!document.querySelector('${id('mobile-settings-detail')}') && !history.state?.boiteOverlay`);
   await page.navigate(`${uiUrl}/?fake=1&open=recent`);
   await page.waitFor(`document.querySelector('${id('nav-settings')}')`);
   await page.click(id('nav-settings')); await page.click(id('settings-tab-general'));
-  const toggle = id('setting-short-answers');
+  const toggle = id('setting-async-questions');
   await page.waitFor(`document.querySelector('${toggle}') && !document.querySelector('${toggle}').disabled`);
   expect(await page.evaluate(`document.querySelector('${toggle}').checked`)).toBe(true);
-  await capture('short-answers-desktop.png');
+  await capture('agent-replies-desktop.png');
   await page.click(toggle);
-  await page.waitFor(`globalThis.__boiteTest.workspace.active.settings?.shortAnswers === false`);
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.settings?.asyncQuestions === false`);
   await page.click(toggle);
-  await page.waitFor(`globalThis.__boiteTest.workspace.active.settings?.shortAnswers === true`);
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.settings?.asyncQuestions === true`);
   // Left by Escape: what is typed next goes to the message.
   for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await page.waitFor(`!document.querySelector('${toggle}') && document.activeElement?.matches('${id('composer-input')}')`);

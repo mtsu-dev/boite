@@ -159,7 +159,7 @@ the machine refusing this device, erases these copies.
 | Builds between machines | A machine's row | Machines with this on run commands for each other, such as builds and tests. Agents send the files of their checkout along, and each command runs in a folder of its own. Shown for a Linux machine that has the `fleet` program. Off by default. |
 
 The settings copy runs from a window connected to both machines, while it is
-open. It covers conversation options such as short answers and automatic
+open. It covers conversation options such as tool summaries and automatic
 compaction, keybindings, Install updates by itself when nothing runs and the
 brain switches. Network settings, public addresses, provider sign-ins,
 automatic agent updates and the three switches above stay on each machine.

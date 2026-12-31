@@ -171,16 +171,6 @@ pub fn is_told(db: &Db, thread: &Thread) -> Result<bool> {
     Ok(thread.context_mode.as_ref().is_none_or(|context| context.guides) && brain::guides(db)?)
 }
 
-/// How to answer, said at every prompt: a style that was said once fades after a few answers. What Boite asks in the
-/// middle of a session goes without it.
-fn style(db: &Db, thread: &Thread, turn: &Turn) -> Result<String> {
-    let is_ours = turn.execution.operation.is_some() && thread.session_id.is_some();
-    if is_ours || !settings(db)?.short_answers || !is_told(db, thread)? {
-        return Ok(String::new());
-    }
-    Ok(Words::of(db)?.several(["every.shortAnswers"], "\n\n"))
-}
-
 /// A prompt after all that Boite has to say ahead of it.
 pub fn before(tx: &mut Tx, turn: &Turn, prompt: &str) -> Result<String> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
@@ -192,6 +182,6 @@ pub fn before(tx: &mut Tx, turn: &Turn, prompt: &str) -> Result<String> {
         String::new()
     };
     let noted = memory::before_prompt(tx, thread.id)?;
-    let ahead = given + &noted + &mochis::before_prompt(tx, turn)? + &style(tx, &thread, turn)?;
+    let ahead = given + &noted + &mochis::before_prompt(tx, turn)?;
     Ok(if ahead.is_empty() { format!("{prompt}{after}") } else { format!("{ahead}User request:\n{prompt}{after}") })
 }

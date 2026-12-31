@@ -189,7 +189,7 @@ fn a_person_is_told_of_what_happens_elsewhere() {
     // But not once the window lost the keyboard.
     window.harness.input_mut().focused = false;
     window.harness.step();
-    // This agent repeats all it is told, and how to answer comes first.
+    // This agent repeats all it is told.
     window.write("/say Good evening");
     window.until("the end of the turn in front", |_| desk.told().len() > 2);
     assert_eq!(desk.told()[2..], ["In front: Good evening"]);

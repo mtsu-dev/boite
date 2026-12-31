@@ -62,17 +62,17 @@ test('the default machine is followed outside settings, and a follower names it 
   expect(workspace.active).toBe(store);
   expect(document.querySelector('[data-testid=sync-mark]')).toBeNull();
   // A setting changed there stays there, starred, whatever the default machine does next.
-  const short = store.settings?.shortAnswers ?? true;
-  query<HTMLInputElement>('[data-testid=setting-short-answers]').click();
-  await waitFor(() => remote.store.settings?.shortAnswers === !short && remote.store.settings?.syncOverrides?.includes('shortAnswers') === true);
-  expect(store.settings?.shortAnswers ?? true).toBe(short);
-  await waitFor(() => document.querySelector('[data-testid=sync-mark][data-key=shortAnswers]') !== null);
-  await store.client!.call('settings.set', { shortAnswers: short, muteAgents: false });
+  const short = store.settings?.toolSummaries ?? false;
+  query<HTMLInputElement>('[data-testid=setting-tool-summaries]').click();
+  await waitFor(() => remote.store.settings?.toolSummaries === !short && remote.store.settings?.syncOverrides?.includes('toolSummaries') === true);
+  expect(store.settings?.toolSummaries ?? false).toBe(short);
+  await waitFor(() => document.querySelector('[data-testid=sync-mark][data-key=toolSummaries]') !== null);
+  await store.client!.call('settings.set', { toolSummaries: short, muteAgents: false });
   await waitFor(() => remote.store.settings?.muteAgents === false);
-  expect(remote.store.settings?.shortAnswers).toBe(!short);
+  expect(remote.store.settings?.toolSummaries).toBe(!short);
   // The star gives it back to the default machine.
-  query<HTMLButtonElement>('[data-testid=sync-mark][data-key=shortAnswers]').click();
-  await waitFor(() => remote.store.settings?.shortAnswers === short && document.querySelector('[data-testid=sync-mark]') === null);
+  query<HTMLButtonElement>('[data-testid=sync-mark][data-key=toolSummaries]').click();
+  await waitFor(() => remote.store.settings?.toolSummaries === short && document.querySelector('[data-testid=sync-mark]') === null);
   expect(remote.store.settings?.syncOverrides).toEqual([]);
 
   // No default machine any more: nothing follows.

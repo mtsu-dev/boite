@@ -1,5 +1,4 @@
 [
-  {"id":"every.shortAnswers","name":["Short answers","Réponses courtes"]},
   {"id":"agent.intro","name":["Introduction","Présentation"]},
   {"id":"agent.where","name":["Checkout","Checkout"]},
   {"id":"agent.pr","name":["Pull requests","Pull requests"]},

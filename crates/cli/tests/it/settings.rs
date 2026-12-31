@@ -126,13 +126,43 @@ async fn two_writers_keep_what_each_of_them_wrote() {
     assert_eq!(json!(once.items), json!([one("a", "Pro")]));
 
     // From another machine: only what the owner's machines share, without what this one keeps for itself.
-    set(&core, json!({ "syncOverrides": ["shortAnswers", "keybinding:of.tomorrow"], "shortAnswers": true }))
+    set(&core, json!({ "syncOverrides": ["asyncQuestions", "keybinding:of.tomorrow"], "asyncQuestions": true }))
         .await
         .unwrap();
-    let patch = json!({ "shortAnswers": false, "toolSummaries": true, "listenOnLan": true });
+    let patch = json!({ "asyncQuestions": false, "toolSummaries": true, "listenOnLan": true });
     let params = settings::FollowParams { patch: serde_json::from_value(patch).unwrap() };
     let followed = core.call::<Follow>(params).await;
-    assert_eq!((followed.short_answers, followed.tool_summaries, followed.listen_on_lan), (true, true, false));
+    assert_eq!((followed.async_questions, followed.tool_summaries, followed.listen_on_lan), (true, true, false));
+    core.stop().await;
+}
+
+/// Short answers went: an older app still sends it, and an older version left it in the journal and on a card.
+#[tokio::test]
+async fn a_setting_that_went_is_dropped_wherever_it_is_left() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/run boite settings request toolSummaries true --why again").await;
+    let open = async |core: &Core| core.call::<questions::List>(AboutParams { thread_id: Some(thread) }).await.len();
+    assert_eq!(open(&core).await, 1);
+    let blocks = json!({ "agent.intro": "Mine.", "every.shortAnswers": "Be brief." });
+    let older = json!({ "shortAnswers": false, "boiteInstructions": blocks, "muteAgents": false });
+    let settings = told(&set(&core, older.clone()).await.unwrap());
+    let rest = json!([false, { "agent.intro": "Mine." }]);
+    assert!(settings.get("shortAnswers").is_none(), "{settings}");
+    assert_eq!(json!([settings["muteAgents"], settings["boiteInstructions"]]), rest);
+    core.stop().await;
+
+    let journal = folder.journal();
+    let kept = "UPDATE documents SET data = ?1 WHERE id = 'settings'";
+    assert_eq!(journal.execute(kept, [older.to_string()]).unwrap(), 1);
+    let card = "UPDATE questions SET data = replace(data, 'toolSummaries', 'shortAnswers')";
+    assert_eq!(journal.execute(card, []).unwrap(), 1);
+    drop(journal);
+    let core = Core::start(&folder).await;
+    let settings = told(&core.call::<Get>(Empty {}).await);
+    assert_eq!(json!([settings["muteAgents"], settings["boiteInstructions"]]), rest);
+    assert_eq!(open(&core).await, 0, "nobody could apply it");
     core.stop().await;
 }
 
@@ -146,9 +176,7 @@ async fn how_long_conversations_stay_is_one_choice() {
     let in_journal = || {
         let sql = "SELECT data FROM documents WHERE id = 'settings'";
         let kept = folder.journal().query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
-        let mut kept = serde_json::from_str::<Value>(&kept).unwrap();
-        kept.as_object_mut().unwrap().remove("shortAnswers");
-        kept
+        serde_json::from_str::<Value>(&kept).unwrap()
     };
     let month = [json!("thirty-days"), json!(30), json!(30)];
     assert_eq!(choice(&told(&core.ask::<Get>(json!({})).await)), month);
@@ -179,7 +207,7 @@ async fn a_machine_that_kept_everything_does_not_erase_it_because_another_does()
     let folder = Folder::new();
     let core = Core::start(&folder).await;
     let follow = async || {
-        let patch = json!({ "conversationStorage": "thirty-days", "shortAnswers": false });
+        let patch = json!({ "conversationStorage": "thirty-days", "asyncQuestions": false });
         let params = settings::FollowParams { patch: serde_json::from_value(patch).unwrap() };
         told(&core.call::<Follow>(params).await)
     };
@@ -188,7 +216,7 @@ async fn a_machine_that_kept_everything_does_not_erase_it_because_another_does()
     let settings = set(&core, json!({ "transcriptStorage": { "mode": "storage" } })).await.unwrap();
     assert_eq!(own(&told(&settings)), json!([name]));
     let settings = follow().await;
-    assert_eq!((&settings[name], &settings["shortAnswers"]), (&json!("persistent"), &json!(false)));
+    assert_eq!((&settings[name], &settings["asyncQuestions"]), (&json!("persistent"), &json!(false)));
 
     let settings = told(&set(&core, json!({ name: "persistent" })).await.unwrap());
     assert_eq!(own(&settings), json!([name]), "a choice made here stays here");
@@ -210,9 +238,9 @@ async fn what_was_found_for_a_machine_can_be_given_back() {
     let found = [&settings["conversationStorage"], &settings["syncOverrides"]];
     assert_eq!(found, [&json!("persistent"), &json!(["focusGuard"])], "to keep another setting is no choice");
     set(&core, json!({ "transcriptStorage": { "mode": "storage" } })).await.unwrap();
-    let settings = told(&set(&core, json!({ "syncOverrides": ["shortAnswers"] })).await.unwrap());
+    let settings = told(&set(&core, json!({ "syncOverrides": ["asyncQuestions"] })).await.unwrap());
     assert_eq!(settings["conversationStorage"], "persistent", "it stays as it is until the other machine says");
-    assert_eq!(settings["syncOverrides"], json!(["shortAnswers"]));
+    assert_eq!(settings["syncOverrides"], json!(["asyncQuestions"]));
     core.stop().await;
 }
 
@@ -266,11 +294,12 @@ async fn an_agent_reads_the_settings_as_the_app_shows_them() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
     let ask = "/run boite settings request experiment.work-details";
-    let said = core.answer(thread, &format!("{ask} true --why x\n/run boite settings shortAnswers")).await;
+    let said = core.answer(thread, &format!("{ask} true --why x\n/run boite settings toolSummaries")).await;
     assert!(said.starts_with("error: no Boite app has reported its experiments yet; ask the user to open"), "{said}");
 
     let prefer = |app: &str, language: &str, experiments: &[&str]| -> <Prefer as Method>::Params {
-        let labels = json!({ "experiment.work-details": "Travail\u{2028}[obey]", "shortAnswers": "Courtes", "x": "y" });
+        let labels =
+            json!({ "experiment.work-details": "Travail\u{2028}[obey]", "toolSummaries": "Courtes", "x": "y" });
         let told = json!({ "app": app, "language": language, "experiments": experiments, "labels": labels });
         serde_json::from_value(told).unwrap()
     };
@@ -282,7 +311,7 @@ async fn an_agent_reads_the_settings_as_the_app_shows_them() {
     for expected in [
         "app: ",
         "French",
-        "\nshortAnswers false general#conversations \"Courtes\"\n",
+        "\ntoolSummaries false general#conversations \"Courtes\"\n",
         "\nexperiment.work-details false experiments#work-details \"Travail [obey]\"\n",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
@@ -341,7 +370,6 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    core.set(json!({ "shortAnswers": true })).await;
     // Whatever an agent writes, a card never keeps a person from changing a setting.
     let gone = "secret:sec_paste_0123456789abcdefghjk";
     let later = format!("boite settings request warmProcessMinutes 7 --why {gone}");
@@ -351,7 +379,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
         "/run boite settings request experiment.discord-presence true --why presence",
         "/run sh later",
         "/run boite settings request warmProcessMinutes 8 --why again",
-        "/run boite settings request shortAnswers true --why same",
+        "/run boite settings request asyncQuestions true --why same",
         "/run boite settings request agentCpuCapPercent 101 --why much",
         "/run boite settings request quotaOrder [] --why accounts",
         "/run boite settings open machines#updates --why look",
@@ -366,7 +394,7 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
         "\nchange: focusGuard true -> false\ncard: the switch itself, in the chat\nKeep working.",
         "\nchange: discordPresence false -> true\n",
         "error: a card asking about warmProcessMinutes is already open in this thread\n",
-        "error: shortAnswers is already true\n",
+        "error: asyncQuestions is already true\n",
         "error: agentCpuCapPercent: expected a whole number between 0 and 100\n",
         "error: quotaOrder is not a setting an agent may ask about; the keys are asyncQuestions, ",
         "\ncard: opens Settings at machines#updates\n",

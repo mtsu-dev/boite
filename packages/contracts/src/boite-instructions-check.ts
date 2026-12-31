@@ -11,7 +11,6 @@ export type BoiteInstructions = Record<string, string>;
  * the full English prompt text into lightweight client bundles.
  */
 export const EDITABLE_BOITE_INSTRUCTION_IDS = [
-  'every.shortAnswers',
   'agent.intro',
   'agent.where',
   'agent.pr',
@@ -55,7 +54,7 @@ export const EDITABLE_BOITE_INSTRUCTION_IDS = [
 
 const EDITABLE_SET = new Set<string>(EDITABLE_BOITE_INSTRUCTION_IDS);
 /** Blocks a removed feature used, which saved settings may still edit: dropped, never refused. */
-const RETIRED_IDS = new Set<string>(['agent.goals']);
+const RETIRED_IDS = new Set<string>(['agent.goals', 'every.shortAnswers']);
 const EDITABLE_IDS = EDITABLE_BOITE_INSTRUCTION_IDS.join(', ');
 
 /**

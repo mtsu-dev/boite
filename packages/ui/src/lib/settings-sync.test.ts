@@ -96,11 +96,11 @@ test('a target with no brain is told so, and a login never crosses', async () =>
 test('what the target changed for itself stays: a setting, a chord and a brain switch it keeps', async () => {
   const from = await machine();
   const to = await machine();
-  await from.call('settings.set', { shortAnswers: false, muteAgents: false, focusGuard: false });
+  await from.call('settings.set', { asyncQuestions: false, muteAgents: false, focusGuard: false });
   await from.call('keybindings.set', { command: 'panel', chord: 'mod+shift+p' });
   await from.call('keybindings.set', { command: 'palette', chord: 'mod+shift+k' });
   await from.call('brain.configure', { path: 'D:/Source/brain', enabled: true, globalInstructions: true, boiteGuide: false });
-  await to.call('settings.set', { shortAnswers: true, muteAgents: true, focusGuard: true, syncOverrides: ['shortAnswers', 'keybinding:panel', 'brain:boiteGuide'] });
+  await to.call('settings.set', { asyncQuestions: true, muteAgents: true, focusGuard: true, syncOverrides: ['asyncQuestions', 'keybinding:panel', 'brain:boiteGuide'] });
   await to.call('keybindings.set', { command: 'panel', chord: 'mod+alt+p' });
   await to.call('brain.configure', { path: 'E:/Target/brain', enabled: true, globalInstructions: false, boiteGuide: true });
 
@@ -108,7 +108,7 @@ test('what the target changed for itself stays: a setting, a chord and a brain s
 
   const target = await to.call('settings.get', {});
   // Kept here; the rest follows.
-  expect(target).toMatchObject({ shortAnswers: true, muteAgents: false, focusGuard: false, syncOverrides: ['shortAnswers', 'keybinding:panel', 'brain:boiteGuide'] });
+  expect(target).toMatchObject({ asyncQuestions: true, muteAgents: false, focusGuard: false, syncOverrides: ['asyncQuestions', 'keybinding:panel', 'brain:boiteGuide'] });
   expect(report.changed).toBe(2);
   const keys = (await to.call('keybindings.get', {})).bindings;
   expect(keys.panel).toBe('mod+alt+p');
@@ -118,18 +118,18 @@ test('what the target changed for itself stays: a setting, a chord and a brain s
 
 test('a core older than the choice of conversations takes it in days, and the rest with it', async () => {
   const from = await machine(), to = await machine();
-  await from.call('settings.set', { conversationStorage: 'persistent', shortAnswers: false });
+  await from.call('settings.set', { conversationStorage: 'persistent', asyncQuestions: false });
   const sent: unknown[] = [];
   const old = (kept: string[] = []) => older(to, (method, params) => {
-    if (method === 'settings.get') return Promise.resolve({ autoCompact: DEFAULT_AUTO_COMPACT, shortAnswers: true, threadDoneRetentionDays: 3, threadDeletionRetentionDays: 30, syncOverrides: kept } as never);
+    if (method === 'settings.get') return Promise.resolve({ autoCompact: DEFAULT_AUTO_COMPACT, asyncQuestions: true, threadDoneRetentionDays: 3, threadDeletionRetentionDays: 30, syncOverrides: kept } as never);
     if (method === 'settings.follow') { sent.push((params as { patch: unknown }).patch); return Promise.resolve({} as never); }
     return null;
   });
   await syncSettings(await end(from), { client: old() });
   await syncSettings(await end(from), { client: old(['threadDoneRetentionDays']) });
   expect(sent).toEqual([
-    { shortAnswers: false, threadDoneRetentionDays: 0, threadDeletionRetentionDays: 0 },
-    { shortAnswers: false, threadDeletionRetentionDays: 0 }
+    { asyncQuestions: false, threadDoneRetentionDays: 0, threadDeletionRetentionDays: 0 },
+    { asyncQuestions: false, threadDeletionRetentionDays: 0 }
   ]);
 });
 
@@ -250,28 +250,28 @@ test('memory settings stay local across copies and later adjustments on either m
 test('a setting the home never wrote follows as its default, so one given back takes the home value', async () => {
   const from = await machine();
   const to = await machine();
-  expect((await from.call('settings.get', {})).shortAnswers).toBeUndefined();
-  await to.call('settings.set', { shortAnswers: false, autoCompact: { tokens: 200_000, moments: ['turn-end'] } });
+  expect((await from.call('settings.get', {})).asyncQuestions).toBeUndefined();
+  await to.call('settings.set', { asyncQuestions: false, autoCompact: { tokens: 200_000, moments: ['turn-end'] } });
 
   const report = await syncSettings(await end(from), await end(to));
 
   expect(report.changed).toBe(2);
   // Automatic compaction the home never saved is its default rule, and the copy carries that.
-  expect(await to.call('settings.get', {})).toMatchObject({ shortAnswers: true, autoCompact: DEFAULT_AUTO_COMPACT });
+  expect(await to.call('settings.get', {})).toMatchObject({ asyncQuestions: true, autoCompact: DEFAULT_AUTO_COMPACT });
 });
 
 test('a setting another window keeps on the target while the copy is on its way stays as that window saved it', async () => {
   const from = await machine();
   const to = await machine();
-  await from.call('settings.set', { shortAnswers: false, muteAgents: false });
+  await from.call('settings.set', { asyncQuestions: false, muteAgents: false });
   const call = to.call.bind(to) as Client['call'];
   const racing = older(to, (method, params) => method === 'settings.follow'
     // The other window's save lands between the copy's read and its write.
-    ? call('settings.set', { shortAnswers: true, syncOverrides: ['shortAnswers'] }).then(() => call('settings.follow', params as never)) as Promise<never> : null);
+    ? call('settings.set', { asyncQuestions: true, syncOverrides: ['asyncQuestions'] }).then(() => call('settings.follow', params as never)) as Promise<never> : null);
   const spy = vi.spyOn(racing, 'call');
   await syncSettings(await end(from), await end(racing));
   expect(spy.mock.calls.some(([method]) => method === 'settings.follow')).toBe(true);
-  expect(await to.call('settings.get', {})).toMatchObject({ shortAnswers: true, muteAgents: false, syncOverrides: ['shortAnswers'] });
+  expect(await to.call('settings.get', {})).toMatchObject({ asyncQuestions: true, muteAgents: false, syncOverrides: ['asyncQuestions'] });
 });
 
 test('a chord kept on the target while the settings part is copied is left alone by the keybindings part', async () => {
@@ -315,15 +315,15 @@ test('Release and Nightly sync the per-type compaction policy in both directions
   await home.call('settings.follow', { patch: chosen });
   expect(await home.call('settings.get', {})).toMatchObject(chosen);
   const follower = await machine();
-  await follower.call('settings.set', { ...chosen, shortAnswers: true });
-  await home.call('settings.follow', { patch: { shortAnswers: false } });
+  await follower.call('settings.set', { ...chosen, asyncQuestions: true });
+  await home.call('settings.follow', { patch: { asyncQuestions: false } });
 
   const report = await syncSettings(await end(home), await end(follower));
   expect(report.changed).toBe(1);
-  expect(await follower.call('settings.get', {})).toMatchObject({ ...chosen, shortAnswers: false });
+  expect(await follower.call('settings.get', {})).toMatchObject({ ...chosen, asyncQuestions: false });
 
   const behind = await release();
-  expect((await syncSettings(await end(follower), await end(behind))).settings).toMatchObject({ ...chosen, shortAnswers: false });
+  expect((await syncSettings(await end(follower), await end(behind))).settings).toMatchObject({ ...chosen, asyncQuestions: false });
   expect(await behind.call('settings.get', { stored: true })).toMatchObject(chosen);
   expect((await syncSettings(await end(follower), await end(behind))).changed).toBe(0);
 });

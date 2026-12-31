@@ -68,7 +68,6 @@ export const fr: Translation = {
         limits: 'Une alerte réglée dans Limites est atteinte'
       },
       asyncQuestions: 'Les agents continuent de travailler pendant que leur question vous attend',
-      shortAnswers: 'Les agents travaillent en silence et répondent par le résultat en quelques phrases',
       toolSummaries: 'Chaque série d\'appels d\'outils reçoit une ligne de description au lieu d\'un compte',
       promptSuggestions: 'Après une réponse, la zone de message vide montre le message suivant que l\'agent attend ; Tab l\'écrit',
       focusGuard: 'Une fenêtre ouverte par un agent reste derrière celle que vous utilisez',
@@ -341,8 +340,6 @@ export const fr: Translation = {
     keepAwakeUnavailable: 'Cette machine n\'a aucun inhibiteur de veille que Boite puisse tenir : elle peut encore se mettre en veille.',
     keepAwakeHint: 'S\'applique à la machine qui exécute les agents, même application fermée. Une conversation qui attend votre réponse ne la garde pas éveillée. L\'écran peut quand même s\'éteindre : sur un téléphone ou dans un navigateur, l\'option Garder l\'écran allumé (Dans la conversation) le garde allumé.',
     asyncQuestions: 'Laisser les agents poser des questions sans s\'arrêter',
-    shortAnswers: 'Réponses courtes',
-    shortAnswersHint: 'Demande à chaque agent, à chaque message, de travailler en silence et d\'écrire seulement à la fin ou quand il a besoin de vous : le résultat d\'abord en quelques phrases simples, sans préambule ni récapitulatif. Les faits, les chiffres et les commandes restent. Coupe aussi le rappel de progression de Claude au démarrage d\'un processus Claude.',
     toolSummaries: 'Résumés des outils (Claude)',
     promptSuggestions: 'Suggérer le message suivant',
     promptSuggestionsHint: 'Utilise la suggestion de l\'agent lui-même (Claude, Codex), sans coût supplémentaire : aucune requête à part. Seulement dans les conversations que vous menez, pas dans les sous-agents, les workflows, les conseils ni les mochis. Codex la demande après chaque tour ; une conversation Claude déjà ouverte prend le changement au prochain démarrage de son processus Claude.',

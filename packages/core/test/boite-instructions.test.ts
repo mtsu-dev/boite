@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS, UNASKED_CHOICES, defaultInstruction, type BoiteInstructionBlock } from '@boite/contracts';
+import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, UNASKED_CHOICES, defaultInstruction, type BoiteInstructionBlock } from '@boite/contracts';
 import { mochiGuide } from '../src/agent-guide.ts';
 import { coordinationGuide } from '../src/coordination-letter.ts';
 import { subagentGuide, subagentRole } from '../src/delegation/guide.ts';
@@ -31,7 +31,6 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
     return prompts.at(-1)!;
   };
   try {
-    await owner.call('settings.set', { shortAnswers: true });
     // The note under the answer is an experiment: off, its line stays out of the prompt.
     const off = await fresh();
     expect(off).not.toContain(UNASKED_CHOICES);
@@ -49,26 +48,21 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
     expect(before).toContain('boite report "<title>"');
     // Said once, right after the visuals it extends: the note under the answer is a fence like them.
     expect(before).toContain(`\n${UNASKED_CHOICES}\n`);
-    expect(before).toContain(SHORT_ANSWERS);
     expect(before).toContain('Boite coordination: `boite threads` lists the threads you can reach');
 
-    await owner.call('settings.set', { boiteInstructions: { 'agent.intro': 'You run in Boite, my way.', 'agent.visuals': '', 'every.shortAnswers': 'Answer in one line.', 'coordination.guide': 'Coordinate my way.' } });
+    await owner.call('settings.set', { boiteInstructions: { 'agent.intro': 'You run in Boite, my way.', 'agent.visuals': '', 'coordination.guide': 'Coordinate my way.' } });
     const edited = await fresh();
     expect(edited).toStartWith('You run in Boite, my way.\n`boite where`');
     expect(edited).not.toContain(INTRO);
     expect(edited).not.toContain('Visuals need no command');
     expect(edited).toContain(UNASKED_CHOICES);
-    expect(edited).not.toContain(SHORT_ANSWERS);
-    expect(edited).toContain('Answer in one line.\n\n');
     expect(edited).toContain('\nBoite coordination: Coordinate my way.');
     expect(edited).not.toContain('`boite threads` lists the threads you can reach');
-    expect(edited.indexOf('Answer in one line.')).toBeLessThan(edited.indexOf('User request:'));
 
     // Resetting one block keeps the others edited.
     await owner.call('settings.set', { boiteInstructions: { 'agent.visuals': '' } });
     const one = await fresh();
     expect(one).toStartWith(INTRO);
-    expect(one).toContain(SHORT_ANSWERS);
     expect(one).not.toContain('Visuals need no command');
 
     await owner.call('settings.set', { boiteInstructions: {} });

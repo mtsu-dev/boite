@@ -26,8 +26,8 @@ use std::{
 
 pub const TITLE: Text = Text("Boite instructions", "Instructions de Boite");
 const HINT: Text = Text(
-    "The text Boite adds to what agents read, beside your own instructions. Edits apply to conversations started after you save; Short answers and the Subagents and Coordination blocks also reach open conversations on their next message. An empty block is left out.",
-    "Le texte que Boite ajoute à ce que lisent les agents, à côté de vos propres instructions. Une modification s'applique aux conversations lancées après l'enregistrement\u{a0}; Réponses courtes et les blocs Sous-agents et Coordination atteignent aussi les conversations ouvertes à leur prochain message. Un bloc vide est retiré.",
+    "The text Boite adds to what agents read, beside your own instructions. Edits apply to conversations started after you save; the Subagents and Coordination blocks also reach open conversations on their next message. An empty block is left out.",
+    "Le texte que Boite ajoute à ce que lisent les agents, à côté de vos propres instructions. Une modification s'applique aux conversations lancées après l'enregistrement\u{a0}; les blocs Sous-agents et Coordination atteignent aussi les conversations ouvertes à leur prochain message. Un bloc vide est retiré.",
 );
 const RESET: Text = Text("Reset", "Rétablir");
 const RESET_ALL: Text = Text("Reset all", "Tout rétablir");
@@ -46,8 +46,7 @@ const KEY: &str = "boiteInstructions";
 const MOST: usize = 4000;
 
 /// They are in the order an agent reads them, each under the first word of its name.
-const GROUPS: [(&str, Text); 5] = [
-    ("every", Text("Every message", "Chaque message")),
+const GROUPS: [(&str, Text); 4] = [
     ("agent", Text("Conversation start", "Début de conversation")),
     ("mochi", Text("Mochi prompt", "Prompt des mochis")),
     ("delegation", Text("Subagents", "Sous-agents")),
@@ -141,7 +140,7 @@ pub fn show(form: &mut Form) {
             let of = |id: &str| id.split('.').next() == Some(group);
             let changed = edits.keys().filter(|id| of(id)).count();
             let mark = if changed > 0 { format!("{} · {changed}", words.say(EDITED)) } else { String::new() };
-            if group == "every" || changed > 0 {
+            if changed > 0 {
                 form.begin_open(words.say(name));
             }
             if form.group(words.say(name), &mark) {

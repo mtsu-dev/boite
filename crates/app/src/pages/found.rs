@@ -280,7 +280,7 @@ mod tests {
             assert!(Place::at(goal).is_some(), "{name} leads nowhere");
         }
         let way = |key: &str| Place::of(key).unwrap().trail(Words::of("en"));
-        assert_eq!(way("shortAnswers"), "Conversations › Agent replies");
+        assert_eq!(way("asyncQuestions"), "Conversations › Agent replies");
         assert_eq!(way("storageCleanup"), "Worktrees");
         assert_eq!(way("conversationStorage"), "Archived conversations");
         assert_eq!(way("autoInstallUpdates"), "Machines and updates › Updates");

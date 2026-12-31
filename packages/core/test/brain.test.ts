@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SHORT_ANSWERS } from '../src/agent-guide.ts';
 import { nativeSkillFiles, scanBrain } from '../src/brain.ts';
 import { BrainStore } from '../src/brain.ts';
 import { connect } from '../src/client.ts';
@@ -325,7 +324,7 @@ test('the Boite guide switch persists, and echo never receives the ask command',
   expect(await thrown(owner.call('brain.configure', { path: root, enabled: true, boiteGuide: 'yes' as never }))).toThrow('boiteGuide');
 });
 
-test('short answers ride every turn until switched off, and the first lists the built-in skills', async () => {
+test('the first turn of a session lists the built-in skills, and the next is the message alone', async () => {
   const owner = await h.connect();
   const { threadId } = await echoThread(h, owner);
   const prompts: string[] = [];
@@ -339,31 +338,18 @@ test('short answers ride every turn until switched off, and the first lists the 
     return prompts.at(-1)!;
   };
   try {
-    h.core.settings.set({ shortAnswers: true });
     file(join(root, 'AGENTS.md'), 'Shared fixture rules.');
     await owner.call('brain.configure', { path: root, enabled: true, boiteGuide: true });
     const first = await run('Hello');
     expect(first).toStartWith('You run in Boite:');
     expect(first.indexOf('boite where')).toBeLessThan(first.indexOf('Shared fixture rules.'));
-    // Said once a session, the style would fade: the warm second turn carries it as well.
-    const second = await run('Again');
-    expect(second).not.toContain('boite where');
-    for (const prompt of [first, second]) {
-      expect(prompt).toContain(SHORT_ANSWERS);
-      expect(prompt.indexOf(SHORT_ANSWERS)).toBeLessThan(prompt.indexOf('User request:'));
-    }
+    expect(await run('Again')).toBe('Again');
     expect(first).toContain('boite-prove-it: ');
     expect(first).toContain(`Files: ${join(h.dataDir, 'skills', '<name>', 'SKILL.md')}\n`);
     for (const name of ['boite-visual', 'boite-design']) {
       expect(first).toContain(`${name}: `);
       expect(readFileSync(join(h.dataDir, 'skills', name, 'SKILL.md'), 'utf8')).toContain(`name: ${name}`);
     }
-    h.core.settings.set({ shortAnswers: false });
-    expect(await run('Third')).not.toContain(SHORT_ANSWERS);
-    // Back on, the Boite guide switch still silences it with the rest of Boite's own text.
-    h.core.settings.set({ shortAnswers: true });
-    await owner.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
-    expect(await run('Fourth')).not.toContain(SHORT_ANSWERS);
   } finally { restore(); }
 });
 

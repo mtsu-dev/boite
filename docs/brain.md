@@ -105,9 +105,7 @@ Boite does not clone a repository or commit your edits.
 Separate from your brain, Boite gives every agent session a short guide to its
 own commands and panel, about 300 tokens. The Boite guide switch, on the
 connected folder's card, turns it off; it needs Share instructions
-automatically on. Short answers, in Settings, General, Agent replies, on by
-default, adds one paragraph to each turn asking for brief, plain answers;
-turning the Boite guide off removes it too.
+automatically on.
 
 A mochi gets a longer guide of its own instead, the same for every mochi: who
 it is, how it talks, its memory, its wakes and its settings. With the switch
@@ -116,9 +114,9 @@ off it keeps that guide, less the part on Boite's tools.
 ## Boite instructions
 
 Settings, Instructions and skills, Boite instructions shows every block of
-text Boite adds to what agents read, grouped by when it is sent: Every
-message, Conversation start, Mochi prompt, Subagents and Coordination. Each
-block shows the text agents get now.
+text Boite adds to what agents read, grouped by when it is sent: Conversation
+start, Mochi prompt, Subagents and Coordination. Each block shows the text
+agents get now.
 
 - Edit opens the block in a text box; Save keeps your text. The block
   then carries an Edited mark.
@@ -136,13 +134,12 @@ block shows the text agents get now.
 A block that is only sent in some cases, such as asynchronous questions,
 says when under its name. Your text replaces Boite's in those same cases.
 
-Edits apply to conversations you start after saving. Short answers and the
-Subagents and Coordination blocks also reach open conversations on their next
-message. The Conversation start and Mochi prompt blocks reach an open
-conversation when its agent starts a new session. Each block holds up to
-4,000 characters.
-The Boite guide switch still turns the Conversation start blocks and Short
-answers off as a whole.
+Edits apply to conversations you start after saving. The Subagents and
+Coordination blocks also reach open conversations on their next message. The
+Conversation start and Mochi prompt blocks reach an open conversation when its
+agent starts a new session. Each block holds up to 4,000 characters.
+The Boite guide switch still turns the Conversation start blocks off as a
+whole.
 
 ## Hooks
 

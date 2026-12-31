@@ -35,17 +35,16 @@ use std::{path::Path, time::Duration};
 pub const DOCUMENT: &str = "settings";
 
 /// What an older version had, and an older client still sends.
-const RETIRED: [&str; 5] =
-    ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars"];
+const RETIRED: [&str; 6] =
+    ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars", "shortAnswers"];
 
 /// What the machines of one owner have in common, unless one keeps its own (`syncOverrides`).
-const FOLLOWED: [&str; 12] = [
+const FOLLOWED: [&str; 11] = [
     storage::NAME,
     "focusGuard",
     "muteAgents",
     "reapOrphans",
     "asyncQuestions",
-    "shortAnswers",
     "toolSummaries",
     "autoCompact",
     "compactionByType",

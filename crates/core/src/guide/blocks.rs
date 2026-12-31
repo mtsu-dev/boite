@@ -47,7 +47,7 @@ mod tests {
         let words = Words(own.into());
         let told = words.several(["agent.intro", "agent.where", "agent.desktop"], "\n");
         assert_eq!(told, "Mine.\nRun GUI apps with `boite desktop help`.\n");
-        assert_eq!((names().count(), names().next()), (40, Some("every.shortAnswers")));
+        assert_eq!((names().count(), names().next()), (39, Some("agent.intro")));
         assert!(names().all(|name| !Words::default().get(name).is_empty()));
     }
 }

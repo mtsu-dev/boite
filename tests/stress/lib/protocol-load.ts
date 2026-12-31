@@ -44,7 +44,7 @@ export async function protocolLoad(perProvider: number, { measureMemory = false 
   const pids = new Set<number>();
   try {
     await client.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
-    await client.call('settings.set', { warmProcessMinutes: 1, asyncQuestions: false, shortAnswers: false });
+    await client.call('settings.set', { warmProcessMinutes: 1, asyncQuestions: false });
     const project = await client.call('projects.add', { path: dataDir, name: 'Protocol stress' });
     const threads: ThreadSummary[] = [];
     for (const { protocol } of providers) {

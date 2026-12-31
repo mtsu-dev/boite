@@ -111,7 +111,7 @@ export async function startTestCore(options: TestCoreOptions = {}): Promise<Test
   // A new data directory starts closed (`agentBotCreation`, `coordinationReach`); the suites written before
   // those settings drive agents across projects and machines, so the harness opens it unless a test asks for the start as shipped.
   // Contacts start off on a new data directory too (`contacts`); the contact suites predate the switch, so it is on for them the same way.
-  core.settings.set({ asyncQuestions: false, shortAnswers: false, ...(journalExisted || options.agentDefaults === 'boot' ? {} : { ...OPEN_AGENT_DEFAULTS, contacts: true }), ...options.settings });
+  core.settings.set({ asyncQuestions: false, ...(journalExisted || options.agentDefaults === 'boot' ? {} : { ...OPEN_AGENT_DEFAULTS, contacts: true }), ...options.settings });
   // An install never reads the real update sources on GitHub: a test that needs one sets its own.
   core.plugins.updateSources = {};
   // Keep scripted replies limited to test input unless testing session context.

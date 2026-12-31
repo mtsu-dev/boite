@@ -80,7 +80,6 @@ export const strings = {
     compactAny: 'At any size',
     keys: {
       asyncQuestions: 'Let agents ask without stopping',
-      shortAnswers: 'Short answers',
       toolSummaries: 'Tool summaries (Claude)',
       titleModel: 'Title model',
       conversationStorage: 'How long conversations stay',
