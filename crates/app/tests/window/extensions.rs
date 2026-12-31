@@ -1,6 +1,6 @@
 //! What people add to Boite, from repositories that these tests write: nothing here goes to the network.
 
-use super::{App, Core, Harness, Window};
+use super::{Core, Window};
 use api::{
     Empty,
     plugins::{self, Plugin},
@@ -187,11 +187,7 @@ fn a_person_sets_what_an_extension_declares() {
 
     // On a phone, in the longer language, its ways out are apart, while it asks once more too.
     let mut window = core.window_in("fr", |app| app);
-    window.click("Réglages");
-    let page = |window: &Harness<App>| {
-        window.query_all_by_role_and_label(Role::Button, "Extensions").next().map(|button| button.rect())
-    };
-    window.hit("Extensions", page);
+    window.page_by(["Retour aux conversations", "Réglages"], "Extensions");
     window.click("Réglages de GREETER");
     window.reach("Désinstaller");
     window.harness.set_size(vec2(360.0, 740.0));
