@@ -4,6 +4,7 @@
 use super::page;
 use crate::{
     heard::Heard,
+    texts::CLOSE,
     theme::{RADIUS_SM, Theme},
 };
 use accesskit_android::InjectingAdapter;
@@ -122,7 +123,9 @@ impl Plugin for Reader {
     fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
         let Some(mut update) = output.platform_output.accesskit_update.take() else { return };
         // This pass is over, and is the last one by now.
-        let heard = ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets));
+        let under = (ctx.content_rect(), page::words().say(CLOSE));
+        let heard =
+            ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, under));
         // Where the reader is is asked of both at once.
         let mut seen = held(&SEEN);
         let shows = |seen: &Option<(f32, Heard)>| seen.as_ref()?.1.shows(self.at?);

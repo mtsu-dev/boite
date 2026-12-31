@@ -21,9 +21,12 @@ impl App {
             Some(Spot { machine, on: On::Home })
         });
         #[cfg(afar)]
+        let mut led = None;
+        #[cfg(afar)]
         let last = match page::pressed() {
             Some((core, on)) => {
                 self.sidebar.enters();
+                led.clone_from(&core);
                 let known = last.and_then(|last| last.machine).filter(|known| Some(&known.core) == core.as_ref());
                 let machine = known.or_else(|| Some(Known { core: core?, ..Known::default() }));
                 Some(Spot { machine, on })
@@ -51,6 +54,11 @@ impl App {
             On::People => Shown::People,
             On::Settings(page) => Shown::Settings(page),
         };
+        // That machine may answer after another one stood in for it.
+        #[cfg(afar)]
+        if let Some(core) = led {
+            self.hub.pressed = Some((Err(core), self.shown, Instant::now()));
+        }
         match self.shown {
             Shown::Thread(thread) => self.timeline.opens(thread, None),
             // A person leaves a page for where they were before.

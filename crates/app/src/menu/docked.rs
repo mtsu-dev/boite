@@ -79,7 +79,10 @@ fn grip(ui: &mut Ui, head: Rect) {
 fn waits(ctx: &Context, id: Id, room: Rect, share: f32) {
     let under = Area::new(id.with("under")).order(Order::Middle).fixed_pos(room.min);
     under.show(ctx, |ui| {
-        ui.allocate_rect(room, Sense::click_and_drag());
+        // A finger closes it wherever it goes, and a reader of the screen by a press here.
+        if ui.allocate_rect(room, Sense::click_and_drag()).clicked() {
+            Popup::close_id(ctx, id);
+        }
         ui.painter().rect_filled(room, 0, Theme::of(ctx).scrim().gamma_multiply(share));
     });
 }

@@ -2,7 +2,7 @@
 //! does or for what an empty field is for, and goes to what is out of sight only where it is told that a page scrolls.
 
 use egui::{
-    Rangef, Rect, Ui, Vec2, WidgetRect, WidgetRects,
+    Order, Rangef, Rect, Ui, Vec2, WidgetRect, WidgetRects,
     accesskit::{self, Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
@@ -190,8 +190,9 @@ fn names(node: &mut Node) {
 }
 
 impl Heard {
-    /// Reads what egui says of the window, and says the rest.
-    pub fn of(update: &mut TreeUpdate, widgets: &WidgetRects) -> Self {
+    /// Reads what egui says of the window, and says the rest. What is under a sheet and over all of the window has no name,
+    /// and is given the one of what pressing it does.
+    pub fn of(update: &mut TreeUpdate, widgets: &WidgetRects, (all, closes): (Rect, &str)) -> Self {
         let mut heard = Self::default();
         let (mut known, mut last) = (Known::new(), HashMap::new());
         for one in widgets.layer_ids().flat_map(|layer| widgets.get_layer(layer)) {
@@ -202,9 +203,18 @@ impl Heard {
         }
         for (id, node) in &mut update.nodes {
             names(node);
+            let is_under = |one: &&WidgetRect| {
+                one.layer_id.order != Order::Background && one.sense.senses_click() && one.rect.contains_rect(all)
+            };
+            if node.role() == Role::Unknown && known.get(id).is_some_and(is_under) {
+                node.set_role(Role::Button);
+                node.set_label(closes);
+            }
             heard.holds.extend(node.children().iter().map(|child| (*child, *id)));
             match node.role() {
                 role if is_field(role) => heard.fields.push(*id),
+                // The page is what is asked to move.
+                Role::ScrollBar => node.set_hidden(),
                 Role::GenericContainer => {
                     if let Some(page) = page(*id, node, &known, &last) {
                         heard.pages.insert(*id, page);
@@ -311,6 +321,8 @@ mod tests {
     use super::*;
     use egui::{Context, Event, FullOutput, RawInput, ScrollArea, TextEdit, ViewportId, accesskit::TreeId};
 
+    const UNDER: (Rect, &str) = (Rect { min: pos2(0.0, 0.0), max: pos2(400.0, 600.0) }, "Close");
+
     struct Page {
         ctx: Context,
         text: String,
@@ -344,8 +356,9 @@ mod tests {
             });
             let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
             output.drop_without_applying_deltas();
-            let heard =
-                self.ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets));
+            let heard = self
+                .ctx
+                .viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
             (update, heard)
         }
 
@@ -475,8 +488,8 @@ mod tests {
             });
             let mut update = output.platform_output.accesskit_update.clone().expect("nothing is said");
             output.drop_without_applying_deltas();
-            let heard =
-                ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets));
+            let heard = ctx
+                .viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
             let named = |name| update.nodes.iter().find(|(_, node)| node.label() == Some(name)).expect("it is gone").0;
             (heard, [named("above"), named("here"), named("below")], up)
         };
@@ -488,6 +501,24 @@ mod tests {
         let (heard, _, up) = frame(heard.brings(below));
         assert_eq!(up, 100.0 - 700.0 - EDGE, "it begins at the top of the page");
         assert!(heard.brings(below).is_empty(), "it never fits");
+    }
+
+    #[test]
+    fn what_is_under_a_sheet_says_that_it_closes_that() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let input = RawInput { screen_rect: Some(UNDER.0), ..RawInput::default() };
+        let output = ctx.run_ui(input, |ui| {
+            ui.allocate_rect(UNDER.0, egui::Sense::click());
+            egui::Area::new(egui::Id::unique("under")).fixed_pos(UNDER.0.min).show(ui, |ui| {
+                ui.allocate_rect(UNDER.0, egui::Sense::click_and_drag());
+            });
+        });
+        let mut update = output.platform_output.accesskit_update.clone().expect("nothing is said");
+        output.drop_without_applying_deltas();
+        ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
+        let named = update.nodes.iter().filter(|(_, node)| node.label() == Some(UNDER.1));
+        assert_eq!(named.count(), 1, "the window itself closes nothing");
     }
 
     #[test]

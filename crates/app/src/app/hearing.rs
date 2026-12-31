@@ -69,6 +69,8 @@ impl App {
                 self.connected(welcome.core);
                 self.store.guest = welcome.principal == Principal::Session;
                 self.store.link = welcome.link;
+                #[cfg(target_os = "android")]
+                self.wakes(ctx, false);
                 self.ask_again(ctx);
             }
             News::Refused(reason) => {
@@ -374,6 +376,7 @@ impl App {
         self.drawer.again();
         self.store.shells.again(&self.link);
         self.looks.again();
+        self.notices.known.again();
         self.store.introduced.clear();
         self.introduce();
         if self.hub.seat == HOME {

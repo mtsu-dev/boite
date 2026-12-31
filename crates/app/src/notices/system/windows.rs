@@ -70,7 +70,7 @@ impl Shows for Service {
                 Some(())
             }
             // Only what needs `unsafe` puts a number on the taskbar: the title of the window has it.
-            Errand::Count(_) | Errand::Try => Some(()),
+            Errand::Count(_) | Errand::Waits { .. } | Errand::Try => Some(()),
         }
     }
 }

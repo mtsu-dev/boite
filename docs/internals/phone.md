@@ -670,6 +670,9 @@ The core generates VAPID keys on first use and keeps them in private journal
 settings. `push.status`, `push.subscribe`, `push.unsubscribe` and `push.test`
 operate only on the authenticated pairing. Subscription URLs and encryption
 keys are not placed in events or logs. The encryption library loads on demand.
+Each push is sent with a high urgency, since Android holds any other one back
+while the phone sleeps, and the push service keeps it for half a day for a phone
+that is off or without a network.
 
 Finished turns, errors, permission requests and questions trigger notifications
 through the shared core event bus. Stopped turns do not, and neither do the

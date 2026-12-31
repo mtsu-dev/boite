@@ -92,6 +92,8 @@ impl App {
             self.pages.voice.input.stop();
         }
         self.grant_all(ctx);
+        #[cfg(target_os = "android")]
+        self.comes_back(ctx);
         while let Ok(news) = self.link.news.try_recv() {
             self.hear(ctx, news);
         }

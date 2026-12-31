@@ -258,6 +258,10 @@ pub enum Order {
 impl App {
     /// Does what a person asked for, unless what it is about went away.
     pub(super) fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
+        #[cfg(target_os = "android")]
+        if matches!(order, Order::Send(..)) {
+            self.wakes(ctx, true);
+        }
         match order {
             Order::Show(to) => self.head(self.holder(to), self.vacant(to)),
             Order::Reopen(thread) => self.reopen(thread),
@@ -415,9 +419,9 @@ impl App {
             }
             Order::Limits => self.read_limits(true),
             Order::Profile(profile) => self.profile(profile),
-            // There is one page of the machines, that of this computer.
-            Order::Setting(Page::Machines, key) if self.hub.seat != HOME => {
-                self.obey_at(ctx, HOME, Order::Setting(Page::Machines, key))?;
+            // There is one page of the machines, that of this computer, and one of what this device is told of.
+            Order::Setting(page @ (Page::Machines | Page::Notices), key) if self.hub.seat != HOME => {
+                self.obey_at(ctx, HOME, Order::Setting(page, key))?;
             }
             Order::Preview(wanted) => {
                 self.pages.previews(*wanted);
