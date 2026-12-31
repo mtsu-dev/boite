@@ -129,22 +129,21 @@ async fn converse(
         }
         greeted = greeting.as_ref().map(|it| greet(server, it));
     }
-    let (id, Known { caller, key, token, device }, program, accepts) =
-        match greeted {
-            Some(Ok(greeted)) => greeted,
-            refused => {
-                if let Some(knock) = &knock {
-                    knock.refused().await;
-                }
-                let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
-                let why = answer.as_ref().map(|(_, error)| error.problem().message);
-                story::turned_away(&called(greeting.as_ref()), near, why.as_deref().unwrap_or("it said no hello"));
-                if let Some((id, error)) = answer {
-                    tell(&mut to, Frame::answer(&id, Err(&error))).await;
-                }
-                return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
+    let (id, Known { caller, key, token, device }, program, accepts) = match greeted {
+        Some(Ok(greeted)) => greeted,
+        refused => {
+            if let Some(knock) = &knock {
+                knock.refused().await;
             }
-        };
+            let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
+            let why = answer.as_ref().map(|(_, error)| error.problem().message);
+            story::turned_away(&called(greeting.as_ref()), near, why.as_deref().unwrap_or("it said no hello"));
+            if let Some((id, error)) = answer {
+                tell(&mut to, Frame::answer(&id, Err(&error))).await;
+            }
+            return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
+        }
+    };
     drop(knock);
     let (heard, road) = watch::channel(0);
     let road = accepts.iter().any(|name| name == PACED).then(|| Road::new(road));
