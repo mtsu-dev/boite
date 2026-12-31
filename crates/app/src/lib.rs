@@ -58,6 +58,9 @@ mod habits;
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "android/handed.rs"]
 mod handed;
+#[cfg(any(test, target_os = "android"))]
+#[path = "android/heard.rs"]
+mod heard;
 mod home;
 mod imports;
 mod incidents;

@@ -33,8 +33,8 @@ use api::{
     messages::{Artifact, File, Image, Outline, Part},
 };
 use egui::{
-    Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, Id, Key, Modal, Modifiers, Pos2, Rect, Response,
-    Role, Sense, Ui, Vec2, WidgetInfo, epaint::RectShape, pos2, vec2,
+    Color32, Context, CornerRadius, CursorIcon, Event, EventFilter, Id, Key, Modal, Modifiers, PointerButton, Pos2,
+    Rect, Response, Role, Sense, Ui, Vec2, WidgetInfo, epaint::RectShape, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -377,8 +377,10 @@ impl Viewer {
         // It takes no keyboard: its keys are heard wherever that is.
         let held = ui.interact(stage, ui.scope_id().with("stage"), Sense::click_and_drag() - Sense::FOCUSABLE);
         held.widget_info(|| WidgetInfo::labeled(Role::Image, true, name));
+        // What a reader of the screen presses is the picture, and has no place.
+        let is_pressed = held.clicked_by(PointerButton::Primary);
         let Some((_, fitted)) = fitted else {
-            return held.clicked();
+            return is_pressed;
         };
         let from = |at: Pos2| at - stage.center();
         let is_film = self.plays().is_some();
@@ -427,7 +429,7 @@ impl Viewer {
         if let Some(at) = on.filter(|_| held.double_clicked() && !is_film) {
             (self.view, self.settles) = (self.view.turned(from(at)).bounded(fitted, stage.size()), true);
         }
-        held.clicked() && on.is_none() && !menu
+        is_pressed && on.is_none() && !menu
     }
 
     /// A finger that pulls a whole picture: down or up puts it away, to a side brings the one beside it. Says whether it

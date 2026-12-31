@@ -6,7 +6,13 @@ use crate::{
     phone,
     theme::{Theme, raised},
 };
-use egui::{Area, Context, CornerRadius, Id, Margin, Order, Popup, Rect, RectAlign, ScrollArea, Sense, Ui, vec2};
+use egui::{
+    Area, Context, CornerRadius, Event, Id, Margin, Order, Popup, PopupCloseBehavior, Rect, RectAlign, ScrollArea,
+    Sense, Ui,
+    accesskit::Action,
+    containers::menu::{MenuConfig, MenuState},
+    vec2,
+};
 
 const ROUND: u8 = 16;
 /// What is over its first line, with the grip in it, and under its last.
@@ -57,6 +63,7 @@ pub fn within(menu: Popup<'_>, sides: i8, inside: impl FnOnce(&mut Ui)) -> bool 
             ui.set_width(wide);
             inside(ui);
         });
+        heeds(ui, id);
     });
     if shown.is_some() {
         waits(&ctx, id, room, share);
@@ -75,11 +82,94 @@ fn grip(ui: &mut Ui, head: Rect) {
     }
 }
 
+/// Closes it for what a reader of the screen presses in it where a finger does: egui looks at a pointer alone.
+fn heeds(ui: &Ui, id: Id) {
+    let pressed: Vec<_> = ui.input(|input| {
+        let asked = input.events.iter().filter_map(|event| match event {
+            Event::AccessKitActionRequest(asked) if asked.action == Action::Click => Some(asked.target_node),
+            _ => None,
+        });
+        asked.collect()
+    });
+    if pressed.is_empty() || MenuConfig::find(ui).close_behavior != PopupCloseBehavior::CloseOnClick {
+        return;
+    }
+    // What opened it was pressed elsewhere, and a line that leads further leaves it open.
+    let is_here = ui.ctx().viewport(|viewport| {
+        let mut lines = viewport.prev_pass.widgets.get_layer(ui.layer_id());
+        lines.any(|line| pressed.contains(&line.id.accesskit_id()))
+    });
+    if is_here && MenuState::is_deepest_open_sub_menu(ui.ctx(), id) {
+        ui.close();
+    }
+}
+
 /// The page under it takes no finger.
 fn waits(ctx: &Context, id: Id, room: Rect, share: f32) {
     let under = Area::new(id.with("under")).order(Order::Middle).fixed_pos(room.min);
     under.show(ctx, |ui| {
-        ui.allocate_rect(room, Sense::click_and_drag());
+        // A finger closes it wherever it goes, and a reader of the screen by a press here.
+        if ui.allocate_rect(room, Sense::click_and_drag()).clicked() {
+            Popup::close_id(ctx, id);
+        }
         ui.painter().rect_filled(room, 0, Theme::of(ctx).scrim().gamma_multiply(share));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{
+        RawInput,
+        accesskit::{ActionRequest, TreeId},
+    };
+
+    /// Presses a line of an open menu, or what opens it, as a reader does. Says whether the menu is open after it.
+    fn is_open_after(line: &str, behavior: PopupCloseBehavior) -> bool {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let frame = |pressed: Option<&str>| {
+            let ids = ctx.data(|data| data.get_temp::<Vec<(String, Id)>>(Id::NULL)).unwrap_or_default();
+            let asked = pressed.map(|name| ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: ids.iter().find(|(one, _)| one == name).expect("it is not there").1.accesskit_id(),
+                data: None,
+            });
+            let events = asked.into_iter().map(Event::AccessKitActionRequest).collect();
+            let mut is_open = false;
+            let output = ctx.run_ui(RawInput { events, ..RawInput::default() }, |ui| {
+                let button = ui.button("Opens");
+                let mut ids = vec![("Opens".to_owned(), button.id)];
+                let menu = Popup::menu(&button).close_behavior(behavior);
+                let id = menu.get_id();
+                menu.show(|ui| {
+                    ids.push(("Chooses".to_owned(), ui.button("Chooses").id));
+                    let further = ui.button("Leads");
+                    if further.clicked() {
+                        MenuState::mark_shown(ui.ctx(), further.id);
+                        MenuState::from_ui(ui, |state, _| state.open_item = Some(further.id));
+                    }
+                    ids.push(("Leads".to_owned(), further.id));
+                    heeds(ui, id);
+                });
+                is_open = Popup::is_id_open(ui.ctx(), id);
+                ui.data_mut(|data| data.insert_temp(Id::NULL, ids));
+            });
+            output.drop_without_applying_deltas();
+            is_open
+        };
+        frame(None);
+        frame(Some("Opens"));
+        assert!(frame(None), "what opened it closed it");
+        frame(Some(line));
+        frame(None)
+    }
+
+    #[test]
+    fn a_reader_closes_a_menu_by_what_a_finger_closes_it_with() {
+        assert!(!is_open_after("Chooses", PopupCloseBehavior::CloseOnClick));
+        assert!(is_open_after("Leads", PopupCloseBehavior::CloseOnClick), "it leads further");
+        assert!(is_open_after("Chooses", PopupCloseBehavior::CloseOnClickOutside), "it stays");
+    }
 }

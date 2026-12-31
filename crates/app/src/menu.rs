@@ -26,10 +26,13 @@ use crate::{
     pages::Page,
     phone,
     sheet::{Look, Setter, ink, press},
-    texts::{CUSTOMIZE, HIDE_BUTTON, Text},
+    texts::{BACK, CUSTOMIZE, HIDE_BUTTON, Text},
     theme::{Face, TEXT_META, Theme, icon, raised},
 };
-use egui::{Color32, Id, Key, Modifiers, Popup, Rect, Response, ScrollArea, Sense, SetOpenCommand, Ui, pos2, vec2};
+use egui::{
+    Color32, Id, Key, Modifiers, Popup, Rect, Response, Role, ScrollArea, Sense, SetOpenCommand, Ui, WidgetInfo, pos2,
+    vec2,
+};
 use std::hash::Hash;
 
 pub const PIN: Text = Text("Pin", "Épingler");
@@ -101,13 +104,21 @@ fn lists(menu: Popup<'_>, pressed: &Response, inside: impl FnOnce(&mut Ui)) {
 
 /// What a sheet is for, over its lines.
 pub fn named(ui: &mut Ui, name: &str, ink: Color32) {
-    let format = Theme::text(Face::Title, TEXT_META, ink);
+    let (said, format) = (name, Theme::text(Face::Title, TEXT_META, ink));
     let mut job = egui::text::LayoutJob::single_section(name.into(), format);
     job.wrap.max_width = ui.available_width() - 2.0 * END;
     job.halign = egui::Align::Center;
     let name = ui.painter().layout_job(job);
-    let place = ui.allocate_response(vec2(ui.available_width(), name.size().y + 12.0), Sense::hover()).rect;
-    ui.painter().galley(place.center_top(), name, ink);
+    let place = ui.allocate_response(vec2(ui.available_width(), name.size().y + 12.0), Sense::hover());
+    says(&place, said);
+    ui.painter().galley(place.rect.center_top(), name, ink);
+}
+
+/// Has what is painted here be one that a reader of the screen finds on a phone.
+pub fn says(place: &Response, said: &str) {
+    if phone::is_on(&place.ctx) {
+        place.widget_info(|| WidgetInfo::labeled(Role::Label, true, said));
+    }
 }
 
 /// Opens where the second button was pressed, or from the keyboard as the menus of a system do.
@@ -201,6 +212,7 @@ fn laid(
     let room = if is_phone { (widest - INSET - END - closes - aside).max(0.0) } else { 320.0 };
     let text = set.line(name, Theme::text(Face::Text, letters, ink), room);
     let most = if right { widest - 2.0 * END } else { room };
+    let said = about;
     let about = about.map(|about| set.line(about, Theme::text(Face::Text, TEXT_META, theme.subtle), most));
     let size = about.as_ref().map_or(egui::Vec2::ZERO, |about| about.size());
     let after = right && INSET + text.size().x + 8.0 + size.x + END + closes <= widest;
@@ -210,6 +222,9 @@ fn laid(
     let tall = if is_under { TWICE } else { LINE } + more;
     let place = ui.allocate_response(vec2((wide + END + closes + aside).max(least), tall), Sense::hover()).rect;
     let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
+    if let Some(said) = said {
+        ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(said));
+    }
     walk(ui, &pressed);
     let middle = place.top() + if is_under { 14.5 } else { LINE / 2.0 } + more / 2.0;
     let quiet = if ink == theme.foreground { theme.muted } else { ink };
@@ -231,9 +246,11 @@ fn laid(
 
 /// The name of the lines that follow.
 pub fn head(ui: &mut Ui, set: &Setter, name: &str) {
+    let said = name;
     let name = set.line(name, Theme::text(Face::Title, TEXT_META, set.theme.foreground), f32::INFINITY);
-    let place = ui.allocate_response(vec2(name.size().x + 24.0, 30.0), Sense::hover()).rect;
-    ui.painter().galley(place.left_center() + vec2(END, -name.size().y / 2.0), name, set.theme.foreground);
+    let place = ui.allocate_response(vec2(name.size().x + 24.0, 30.0), Sense::hover());
+    says(&place, said);
+    ui.painter().galley(place.rect.left_center() + vec2(END, -name.size().y / 2.0), name, set.theme.foreground);
 }
 
 /// One line. Says whether it was chosen, which closes the menu.
@@ -302,6 +319,7 @@ pub fn more(ui: &mut Ui, set: &Setter, mark: char, name: &str) -> Response {
 /// The line that leads back from the lines that another one opened, which it is called after.
 fn back(ui: &mut Ui, set: &Setter, name: &str) -> Response {
     let back = line(ui, set, Some(icon::CHEVRON_LEFT), "", None);
+    back.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}, {name}", set.words.say(BACK))));
     let format = Theme::text(Face::Title, phone::grown(ui.ctx()).1, set.theme.foreground);
     let name = set.line(name, format, back.rect.width() - INSET - END);
     let left = back.rect.left_center() + vec2(INSET, -name.size().y / 2.0);
@@ -331,14 +349,14 @@ pub fn keyed(ui: &mut Ui, set: &Setter, mark: char, name: &str, key: &str) -> bo
 /// A line that is on or off, with what it does under its name.
 pub fn choice(ui: &mut Ui, set: &Setter, on: bool, name: &str, about: Option<&str>) -> bool {
     let line = lines(ui, set, (on.then_some(icon::CHECK), None, set.theme.foreground), name, about, 0.0);
-    line.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
+    line.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
     line.clicked()
 }
 
 /// A line with its sign and a switch at its end. What it does is under the pointer.
 pub fn turned(ui: &mut Ui, set: &Setter, on: bool, (mark, name): (char, &str), about: &str) -> bool {
     let line = lines(ui, set, (Some(mark), None, set.theme.foreground), name, None, SWITCH.x);
-    line.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
+    line.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
     let place = Rect::from_center_size(line.rect.right_center() - vec2(END + SWITCH.x / 2.0, 0.0), SWITCH);
     let way = crate::motion::turn(ui.ctx(), line.id, on);
     form::track(ui.painter(), set.theme, place, way);
@@ -377,4 +395,28 @@ pub fn faint(ui: &Ui, set: &Setter, id: Id, center: egui::Pos2, (mark, size): (c
     let mark = set.icon(mark, size, ink);
     ui.painter().galley(center - mark.size() / 2.0, mark, ink);
     pressed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, RawInput};
+
+    #[test]
+    fn a_line_says_what_is_painted_in_it() {
+        let ctx = Context::default();
+        Theme::install(&ctx);
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let ctx = ui.ctx().clone();
+            let set = Setter { ctx: &ctx, theme: &Theme::of(&ctx), words: crate::words::Words::of("en") };
+            back(ui, &set, "Move");
+            choice(ui, &set, true, "Remove", Some("Its files stay"));
+        });
+        let update = output.platform_output.accesskit_update.take().expect("nothing is said");
+        output.drop_without_applying_deltas();
+        let said = |name: &str| update.nodes.iter().find(|(_, node)| node.label() == Some(name)).map(|(_, node)| node);
+        assert!(said("Back, Move").is_some());
+        assert_eq!(said("Remove").and_then(|node| node.description()), Some("Its files stay"));
+    }
 }

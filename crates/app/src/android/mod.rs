@@ -12,6 +12,7 @@ pub mod pairing;
 #[path = "../browser/pasting.rs"]
 pub mod pasting;
 pub mod push;
+pub mod reader;
 #[path = "../browser/screen.rs"]
 pub mod screen;
 pub mod sealed;

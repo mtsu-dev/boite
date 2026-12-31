@@ -1,8 +1,10 @@
 # winit 0.30.13 as it is on crates.io, but for what is marked "Boite". The root Cargo.toml puts it in the place of that
-# one, for one thing: a window hides under Wayland, where upstream's `set_visible` does nothing.
+# one, for two things: a window hides under Wayland, where upstream's `set_visible` does nothing, and TalkBack hears where
+# a finger is.
 # - src/platform_impl/linux/wayland/window/state/presence.rs, and its places in window/mod.rs, window/state.rs and
 #   event_loop/mod.rs there: the picture is taken off the surface, and to show again the window asks the compositor for
 #   its place as a new one does. After https://github.com/rust-windowing/winit/pull/4590.
+# - src/platform_impl/android/mod.rs: a finger that a reader of the screen follows goes to the views over the window.
 # - src/lib.rs: our checks are not for these sources.
 # - src/platform_impl/linux/common/xkb/keymap.rs: a pointer that the system gives is checked before it is read.
 # Its changelog, examples and tests are left out, with what only those need, which would be in our lockfile.

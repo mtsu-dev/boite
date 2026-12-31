@@ -3,7 +3,7 @@
 use super::{
     handed,
     handed::{MOST, weight},
-    keys, page, push,
+    keys, page, push, reader,
     sealed::{self, Shows},
 };
 use crate::{dialogs, files::Given, notices::system, shown, texts::Text, words::Words};
@@ -414,6 +414,32 @@ mod natives {
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_mtsu_boite_window_Main_looks(_: EnvUnowned, _: JClass, dark: jint) {
         page::is_dark(dark != 0);
+    }
+
+    /// Somebody reads the screen, from this view, or nobody does any more.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_heard<'a>(
+        mut env: EnvUnowned<'a>,
+        _: JClass<'a>,
+        view: JObject<'a>,
+    ) {
+        let hears = env.with_env(|env| -> Result<()> {
+            reader::over(env, &view);
+            Ok(())
+        });
+        hears.resolve::<LogErrorAndDefault>();
+    }
+
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_mtsu_boite_window_Main_rests(
+        _: EnvUnowned,
+        _: JClass,
+        left: jint,
+        top: jint,
+        right: jint,
+        bottom: jint,
+    ) {
+        reader::rests([left, top, right, bottom]);
     }
 
     #[unsafe(no_mangle)]
