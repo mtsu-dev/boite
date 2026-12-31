@@ -915,7 +915,7 @@ fn a_draft_that_is_gone_does_not_come_back_from_a_window_that_was_away() {
 /// The disk is slower than the core, which lost a draft and does not name it: the core is asked before it is over.
 #[test]
 fn what_a_slow_disk_had_is_asked_for_after_the_core_said_what_it_has() {
-    let [lost, named] = [(), ()].map(|()| Shown::again(None, Some(MessageId::new().to_string())));
+    let [lost, named] = [(), ()].map(|()| Shown::draft_of(Some(ProjectId::new())));
     let mut drafts = Drafts::default();
     let [lost_key, named_key] = [lost, named].map(|shown| key(shown).unwrap());
     drafts.again();
