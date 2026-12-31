@@ -1,9 +1,10 @@
-//! The prompts of a conversation at its left side, a bar each: all of them, those that were not read yet too. They open
-//! under the pointer, say what each of them was and go there.
+//! The prompts of a conversation at its left side, a bar each: all of them, those that were not read yet too. They stay
+//! where they are under the pointer, which has the one it is at say what it was, and goes there.
 
 use crate::{
+    app::late,
     motion::takes,
-    sheet::{Look, Setter, press},
+    sheet::{Setter, ring},
     store::{Conversation, Message},
     texts::Text,
     theme::{Face, RADIUS_BUBBLE, TEXT_BODY, TEXT_META, Theme},
@@ -14,8 +15,8 @@ use api::{
     turns::Operation,
 };
 use egui::{
-    Color32, CornerRadius, EventFilter, Id, Key, LayerId, Order as Layer, Pos2, Rect, StrokeKind, Ui, pos2,
-    text::TextWrapping, vec2,
+    Color32, CornerRadius, CursorIcon, EventFilter, Id, Key, LayerId, Order as Layer, PointerButton, Pos2, Rect,
+    Role::Button, Sense, StrokeKind, Ui, WidgetInfo, pos2, text::TextWrapping, vec2,
 };
 use serde_json::Value;
 
@@ -23,32 +24,27 @@ const PICTURE_SAID: Text = Text("Image sent with the prompt", "Image envoyée av
 
 /// The room it needs beside the column.
 pub const WIDE: f32 = 32.0;
-/// From one bar to the next, at rest and open, while there is room for them all.
-const CLOSED: f32 = 6.0;
-const OPEN: f32 = 14.0;
-/// What stays free over the first one and under the last.
-const EDGE: f32 = 20.0;
-/// How much of the room those that are open take when there is none to open them all.
-const OPENED: f32 = 0.4;
-/// How many of them on each side of the one that is read the keyboard goes to first.
-const NEAR: usize = 6;
-/// How fast they go where they belong, for a second.
-const QUICK: f32 = 18.0;
+/// From one bar to the next while there is room for them all, and the least there is between two that are seen apart.
+const STEP: f32 = 8.0;
+const LEAST: f32 = 5.0;
+/// What stays free over the first one and under the last, and how far past them the pointer is still on them.
+const EDGE: f32 = 60.0;
+const PAST: f32 = 6.0;
+/// How many of them the longest one takes along, and how fast it follows the pointer, for a second.
+const WAVE: f32 = 0.85;
+const QUICK: f32 = 24.0;
 
 #[derive(Default)]
 pub struct Rail {
-    /// The middle of each bar, on its way to its place, and the room they had.
-    at: Vec<f32>,
-    bars: Option<Bars>,
-    /// The bar that they are open around, and where that one is asked to be.
-    around: Option<Around>,
+    /// The bar that is the longest, on its way to the one that the pointer is at.
+    peak: Option<f32>,
+    /// The prompt that the keyboard is at.
+    keyed: Option<usize>,
     /// Each prompt with what it says, and what they were read from: the first message that is known here, the last prompt,
     /// how many there are of them, and how many the core named.
     all: Vec<(MessageId, String)>,
     of: Option<(Option<MessageId>, Option<MessageId>, usize, usize)>,
 }
-
-type Around = (usize, f32);
 
 /// Whether a person wrote it: not work that another conversation gave, nor one more round of a goal or of a loop, nor what
 /// asked for a compaction in an older Boite.
@@ -69,100 +65,38 @@ fn said(message: &Message) -> String {
     text.flat_map(str::split_whitespace).take(60).collect::<Vec<_>>().join(" ")
 }
 
-/// The bars and the room there is for them, from top to bottom.
-#[derive(Clone, Copy, PartialEq)]
+/// The places of the prompts, from the first to the last. They share the bars where these would touch.
 struct Bars {
     top: f32,
-    bottom: f32,
+    tall: f32,
     count: usize,
 }
 
-/// Those `over` one of them and `under` it are open too. The others stay close to each other, all of them in view.
-struct Open {
-    focus: usize,
-    middle: f32,
-    over: usize,
-    under: usize,
-    tight: f32,
-}
-
 impl Bars {
-    const fn new(view: Rect, count: usize) -> Self {
-        Self { top: view.min.y + EDGE, bottom: view.max.y - EDGE, count }
+    /// There are two of them at least.
+    fn new(view: Rect, count: usize) -> Self {
+        let tall = ((count - 1) as f32 * STEP).min(view.height() - EDGE * 2.0);
+        Self { top: view.center().y - tall / 2.0, tall, count }
     }
 
-    const fn room(&self) -> f32 {
-        self.bottom - self.top
+    /// How many bars there are.
+    fn bars(&self) -> usize {
+        self.count.min((self.tall / LEAST) as usize + 1)
     }
 
-    /// From one to the next at rest.
-    fn step(&self) -> f32 {
-        (self.room() / self.count as f32).min(CLOSED)
+    /// The bar of a prompt.
+    fn bar(&self, prompt: usize) -> usize {
+        ((prompt * (self.bars() - 1)) as f32 / (self.count - 1) as f32).round() as usize
     }
 
-    /// The middle of one at rest: they are around the middle of the room.
-    fn rest(&self, bar: usize) -> f32 {
-        f32::midpoint(self.top, self.bottom) + (bar as f32 + 0.5 - self.count as f32 / 2.0) * self.step()
+    /// The middle of one of so many, bars or prompts.
+    fn place(&self, one: usize, of: usize) -> f32 {
+        self.top + self.tall * one as f32 / (of - 1) as f32
     }
 
-    /// How many open on each side of one.
-    fn reach(&self) -> usize {
-        let most = self.room() / OPEN;
-        if self.count as f32 <= most { self.count } else { ((most * OPENED / 2.0) as usize).max(1) }
-    }
-
-    fn open(&self, (focus, at): Around) -> Open {
-        let last = self.count - 1;
-        let (over, under) = (focus.min(self.reach()), (last - focus).min(self.reach()));
-        let closed = last - over - under;
-        let left = self.room() - (over + under + 1) as f32 * OPEN;
-        let tight = (left / closed.max(1) as f32).clamp(0.0, CLOSED);
-        let least = self.top + (focus - over) as f32 * tight + (over as f32 + 0.5) * OPEN;
-        let most = self.bottom - (last - focus - under) as f32 * tight - (under as f32 + 0.5) * OPEN;
-        Open { focus, middle: at.min(most).max(least), over, under, tight }
-    }
-
-    /// Around which they open for a pointer that is there. They stay while it goes from one that is open to another, and
-    /// go along with it past the last of those.
-    fn follow(&self, around: Option<Around>, at: f32) -> Around {
-        let mut around = around.unwrap_or_else(|| {
-            let bar = (at - self.rest(0)) / self.step();
-            (bar.round().clamp(0.0, (self.count - 1) as f32) as usize, at)
-        });
-        let reach = self.reach();
-        for _ in 0..self.count {
-            let open = self.open(around);
-            let bar = open.bar(at).min(self.count - 1);
-            around = if bar > open.focus + open.under {
-                (bar - reach, at - reach as f32 * OPEN)
-            } else if bar < open.focus - open.over {
-                (bar + reach, at + reach as f32 * OPEN)
-            } else {
-                break;
-            };
-        }
-        around
-    }
-}
-
-impl Open {
-    fn place(&self, bar: usize) -> f32 {
-        let (away, side, way) =
-            if bar < self.focus { (self.focus - bar, self.over, -1.0) } else { (bar - self.focus, self.under, 1.0) };
-        let far = match away.checked_sub(side + 1) {
-            None => away as f32 * OPEN,
-            Some(closed) => (side as f32 + 0.5) * OPEN + (closed as f32 + 0.5) * self.tight,
-        };
-        self.middle + way * far
-    }
-
-    /// Which one is there.
-    fn bar(&self, at: f32) -> usize {
-        let far = (at - self.middle).abs();
-        let side = if at < self.middle { self.over } else { self.under };
-        let past = far - (side as f32 + 0.5) * OPEN;
-        let away = if past <= 0.0 { (far / OPEN).round() as usize } else { side + 1 + (past / self.tight) as usize };
-        if at < self.middle { self.focus.saturating_sub(away) } else { self.focus.saturating_add(away) }
+    /// The prompt that is the nearest.
+    fn at(&self, y: f32) -> usize {
+        (((y - self.top) / self.tall).clamp(0.0, 1.0) * (self.count - 1) as f32).round() as usize
     }
 }
 
@@ -193,110 +127,106 @@ impl Rail {
             self.all = all(open, &here);
         }
         let count = self.all.len();
-        let bars = Bars::new(view, count);
-        if count < 2 || bars.room() < OPEN * 4.0 {
+        if count < 2 || view.height() < EDGE * 2.0 + STEP * 4.0 {
             return None;
         }
+        let bars = Bars::new(view, count);
         let before = count - here.len();
         let goes = goal.and_then(|goal| self.all.iter().position(|(id, _)| *id == goal));
         let read = here.iter().rposition(|(item, _)| *item <= first).map(|read| before + read);
         let read = goes.or(read).unwrap_or(before.saturating_sub(1));
 
+        let ground = Rect::from_x_y_ranges(
+            view.left() + 4.0..=view.left() + WIDE,
+            bars.top - PAST..=bars.top + bars.tall + PAST,
+        );
         let id = Id::unique("rail").with(open.thread);
-        let held = ui.memory(|memory| memory.focused());
-        let focused = held.and_then(|held| (0..count).find(|bar| id.with(bar) == held));
-        if let Some(bar) = focused {
-            step(ui, id, bar, count);
+        let strip = ui.interact(ground, id, Sense::click_and_drag());
+        // Held from the press on: a button that stays still for long is no click, and asks for no frame that would make it
+        // a drag. A finger that rests asks for a menu elsewhere, and holds nothing from there on. There is none here.
+        if strip.is_pointer_button_down_on() || strip.long_touched() {
+            ui.ctx().set_dragged_id(id);
         }
-        // Those that are open stay so when one more comes.
-        self.around = self.around.filter(|(focus, _)| *focus < count);
-        let over = self.over(ui, view, bars);
-        self.around = match (over, focused) {
-            (Some(at), _) => Some(bars.follow(self.around, at)),
-            (None, Some(bar)) => Some((bar, bars.rest(bar))),
-            (None, None) => None,
-        };
-        let opened = self.around.map(|around| bars.open(around));
-        self.go(ui, bars, opened.as_ref());
-        let around = ui.ctx().animate_bool_with_time(id, opened.is_some(), takes(ui.ctx(), 0.2));
-        let at = over.or_else(|| opened.as_ref().map(|open| open.middle));
-        // The pointer goes to those that are open, the keyboard to a few of them, and with its arrows to all.
-        let hands = match opened.filter(|_| over.is_some()) {
-            Some(open) => open.focus - open.over..=open.focus + open.under,
-            None => read.saturating_sub(NEAR)..=read + NEAR,
-        };
+        // It says the one that a held button is over, until it is released there.
+        let is_on = strip.hovered() || strip.is_pointer_button_down_on() || strip.drag_stopped();
+        let pointer = ui.input(|input| input.pointer.interact_pos()).filter(|at| is_on && ground.contains(*at));
+        let pointed = pointer.map(|at| bars.at(at.y));
+        self.keyed = strip.has_focus().then(|| step(ui, id, self.keyed.unwrap_or(read), count));
+        if self.keyed.is_some() {
+            // It takes the keyboard off, and does not stop the turn.
+            late::closes(ui.ctx());
+            let moves = ui.input(|input| input.pointer.is_moving() || input.pointer.any_pressed());
+            self.keyed = pointed.filter(|_| moves).or(self.keyed);
+        }
+        let aimed = self.keyed.or(pointed);
+        let said = |prompt: usize| Some(&*self.all[prompt].1).filter(|text| !text.is_empty());
+        let said = |prompt| said(prompt).unwrap_or_else(|| set.words.say(PICTURE_SAID));
+        let named = aimed.unwrap_or(read);
+        strip.widget_info(|| {
+            WidgetInfo::labeled(Button, ui.is_enabled(), set.words.go_to_message(named + 1, said(named)))
+        });
 
-        let (mut to, mut drawn) = (None, f32::NEG_INFINITY);
-        for (bar, (message, text)) in self.all.iter().enumerate() {
-            let middle = self.at[bar];
-            let edge = |other: Option<&f32>| other.map_or(OPEN, |other| (other - middle).abs()).min(OPEN) / 2.0;
-            let (over, under) = (edge(bar.checked_sub(1).map(|bar| &self.at[bar])), edge(self.at.get(bar + 1)));
-            let near = at.map_or(0.0, |at| (-((at - middle) / (OPEN * 1.4)).powi(2) / 2.0).exp()) * around;
-            let mut hot = false;
-            if hands.contains(&bar) || focused == Some(bar) {
-                let place = Rect::from_x_y_ranges(left(view), middle - over..=middle + under);
-                let text = if text.is_empty() { set.words.say(PICTURE_SAID) } else { text };
-                let name = set.words.go_to_message(bar + 1, text);
-                let pressed = press(ui, id.with(bar), place, &name, Look::Drawn, set.theme);
-                hot = pressed.hovered() || pressed.has_focus();
-                if pressed.clicked() {
-                    to = Some(*message);
-                    pressed.surrender_focus();
-                } else if hot {
-                    preview(ui, set, pos2(place.right() + 8.0, middle), bar + 1, text);
-                }
+        let lens = ui.ctx().animate_bool_with_time(id, aimed.is_some(), takes(ui.ctx(), 0.15));
+        self.peak = follow(ui, self.peak.filter(|_| lens > 0.0), aimed.map(|aimed| bars.bar(aimed)));
+        for bar in 0..bars.bars() {
+            let far = self.peak.map_or(f32::INFINITY, |peak| (bar as f32 - peak) / WAVE);
+            let is = |prompt| bars.bar(prompt) == bar;
+            let from = pos2(view.left() + 10.0, bars.place(bar, bars.bars()));
+            line(ui, set.theme, from, (-far * far / 2.0).exp() * lens, (aimed.is_some_and(is), is(read)));
+        }
+        if let Some(aimed) = aimed {
+            let at = pos2(ground.right() + 8.0, bars.place(aimed, count));
+            if strip.has_focus() {
+                ring(
+                    ui,
+                    Rect::from_min_max(pos2(ground.left(), at.y - 5.0), pos2(ground.right(), at.y + 5.0)),
+                    set.theme,
+                );
             }
-            // Of those that share a line of the screen, one shows.
-            if hot || bar == read || middle - drawn >= 1.9 {
-                line(ui, set.theme, pos2(view.left() + 10.0, middle), (near, over + under), (hot, bar == read));
-                drawn = middle;
-            }
+            preview(ui, set, at, view.bottom(), aimed + 1, said(aimed));
         }
-        to
-    }
-
-    /// Where the pointer is when it is over them.
-    fn over(&self, ui: &Ui, view: Rect, bars: Bars) -> Option<f32> {
-        let opened = self.around.map(|around| bars.open(around));
-        let end = |bar| opened.as_ref().map_or_else(|| bars.rest(bar), |open| open.place(bar));
-        let ground = Rect::from_x_y_ranges(left(view), end(0) - CLOSED..=end(bars.count - 1) + CLOSED);
-        ui.rect_contains_pointer(ground).then(|| ui.input(|input| input.pointer.hover_pos()))?.map(|at| at.y)
-    }
-
-    /// Brings each of them nearer to its place. They are there at once when they were not on screen, or in another room.
-    fn go(&mut self, ui: &Ui, bars: Bars, opened: Option<&Open>) {
-        let was = self.bars.replace(bars).filter(|was| (was.top, was.bottom) == (bars.top, bars.bottom));
-        let known = if takes(ui.ctx(), 1.0) == 0.0 { 0 } else { was.map_or(0, |was| was.count) };
-        let part = 1.0 - (-QUICK * ui.input(|input| input.stable_dt)).exp();
-        let mut moves = false;
-        self.at.resize(bars.count, 0.0);
-        for (bar, at) in self.at.iter_mut().enumerate() {
-            let place = opened.map_or_else(|| bars.rest(bar), |open| open.place(bar));
-            let is_near = bar >= known || (place - *at).abs() < 0.2;
-            *at = if is_near { place } else { *at + (place - *at) * part };
-            moves |= !is_near;
+        if pointed.is_some() {
+            ui.set_cursor_icon(CursorIcon::PointingHand);
         }
-        if moves {
-            ui.ctx().request_repaint();
-        }
+        let to = if strip.clicked_by(PointerButton::Primary) || strip.drag_stopped_by(PointerButton::Primary) {
+            pointed
+        } else {
+            strip.clicked().then_some(named)
+        };
+        to.map(|to| {
+            strip.surrender_focus();
+            self.all[to].0
+        })
     }
 }
 
-/// The arrows go from the bar that has the keyboard to those beside it.
-fn step(ui: &Ui, id: Id, bar: usize, count: usize) {
+/// Brings the longest bar nearer to the one that is aimed at. It is there at once when none was.
+fn follow(ui: &Ui, peak: Option<f32>, aimed: Option<usize>) -> Option<f32> {
+    let (Some(from), Some(to)) = (peak, aimed.map(|aimed| aimed as f32)) else {
+        return peak.or(aimed.map(|aimed| aimed as f32));
+    };
+    if takes(ui.ctx(), 1.0) == 0.0 || (to - from).abs() < 0.02 {
+        return Some(to);
+    }
+    ui.ctx().request_repaint();
+    Some(from + (to - from) * (1.0 - (-QUICK * ui.input(|input| input.stable_dt)).exp()))
+}
+
+/// Where the keys bring the keyboard from a prompt.
+fn step(ui: &Ui, id: Id, prompt: usize, count: usize) -> usize {
     let vertical_arrows = true;
     let filter = EventFilter { vertical_arrows, ..<_>::default() };
-    ui.memory_mut(|memory| memory.set_focus_lock_filter(id.with(bar), filter));
-    let (up, down) = ui.input(|input| (input.num_presses(Key::ArrowUp), input.num_presses(Key::ArrowDown)));
-    let to = (bar + down).saturating_sub(up).min(count - 1);
-    if to != bar {
-        ui.memory_mut(|memory| memory.request_focus(id.with(to)));
-    }
-}
-
-/// How far from the side a bar is pressed.
-fn left(view: Rect) -> egui::Rangef {
-    egui::Rangef::new(view.left() + 4.0, view.left() + WIDE)
+    ui.memory_mut(|memory| memory.set_focus_lock_filter(id, filter));
+    ui.input(|input| {
+        // With one of those they go to another conversation.
+        if input.modifiers.any() {
+            return prompt;
+        }
+        let (up, down) = (input.num_presses(Key::ArrowUp), input.num_presses(Key::ArrowDown));
+        let from = if input.key_pressed(Key::Home) { 0 } else { prompt };
+        let from = if input.key_pressed(Key::End) { count } else { from };
+        (from + down).saturating_sub(up).min(count - 1)
+    })
 }
 
 /// All the prompts: those that the core named and that are not known here, then those that are.
@@ -309,20 +239,19 @@ fn all(open: &Conversation, here: &[(usize, &Message)]) -> Vec<(MessageId, Strin
     before.chain(here.iter().map(|(_, message)| (message.head.id, said(message)))).collect()
 }
 
-/// `near` goes from 0 to 1 as the pointer comes. The prompt that is read is longer. Many of them are thin.
-fn line(ui: &Ui, theme: &Theme, from: Pos2, (near, tall): (f32, f32), (hot, here): (bool, bool)) {
+/// `near` goes from 0 to 1 as the pointer comes. The prompt that is read is longer.
+fn line(ui: &Ui, theme: &Theme, from: Pos2, near: f32, (hot, here): (bool, bool)) {
     let wide = if here { 16.0 + 6.0 * near } else { 10.0 + 12.0 * near };
     let ink = match (here, hot) {
         (true, _) => theme.accent,
         (false, true) => theme.foreground,
         (false, false) => theme.muted.gamma_multiply(0.45 + 0.55 * near),
     };
-    let thick = if here || hot { 2.0 } else { (tall / 2.0).clamp(1.0, 2.0) };
-    ui.painter().rect_filled(Rect::from_min_size(from - vec2(0.0, thick / 2.0), vec2(wide, thick)), 1, ink);
+    ui.painter().rect_filled(Rect::from_min_size(from - vec2(0.0, 1.0), vec2(wide, 2.0)), 1, ink);
 }
 
-/// What the person said, in the bubble it has in the conversation.
-fn preview(ui: &Ui, set: &Setter, at: Pos2, number: usize, text: &str) {
+/// What the person said, in the bubble it has in the conversation, over what is at the `bottom`.
+fn preview(ui: &Ui, set: &Setter, at: Pos2, bottom: f32, number: usize, text: &str) {
     let theme = set.theme;
     let count = set.line(format!("{number:02}"), Theme::text(Face::Mono, TEXT_META, theme.accent_text), f32::INFINITY);
     let mut job =
@@ -330,7 +259,7 @@ fn preview(ui: &Ui, set: &Setter, at: Pos2, number: usize, text: &str) {
     job.wrap = TextWrapping { max_width: 330.0 - count.size().x, max_rows: 3, ..TextWrapping::default() };
     let text = set.job(job);
     let size = vec2(count.size().x + 10.0 + text.size().x, text.size().y) + vec2(28.0, 20.0);
-    let place = Rect::from_min_size(at - vec2(0.0, 21.0), size);
+    let place = Rect::from_min_size(pos2(at.x, (at.y - 21.0).min(bottom - size.y - 8.0)), size);
     let painter = ui.ctx().layer_painter(LayerId::new(Layer::Tooltip, Id::unique("said")));
     let corners = CornerRadius { sw: 6, ..CornerRadius::same(RADIUS_BUBBLE) };
     painter.rect(place, corners, theme.said, Theme::hairline(theme.said.blend(theme.accent_edge)), StrokeKind::Inside);
@@ -348,40 +277,21 @@ mod tests {
         Bars::new(Rect::from_min_max(pos2(0.0, 40.0), pos2(1000.0, 660.0)), count)
     }
 
-    /// However many there are, and whichever the pointer comes to: none is out of the view, they are in their order, and
-    /// that one can be pressed.
+    /// However many there are: none is out of the view, the pointer finds each at its place, and two bars never touch.
     #[test]
-    fn every_bar_is_in_view_and_can_be_pressed() {
+    fn every_prompt_has_its_place() {
         for count in COUNTS {
             let bars = bars(count);
-            for bar in 0..count {
-                let around = bars.follow(None, bars.rest(bar));
-                let open = bars.open(around);
-                let places: Vec<_> = (0..count).map(|bar| open.place(bar)).collect();
-                assert!(places.windows(2).all(|two| two[0] < two[1]), "{count} {bar}: {places:?}");
-                assert!(places[0] >= bars.top && places[count - 1] <= bars.bottom, "{count} {bar}: {places:?}");
-                let at = places[bar];
-                assert_eq!(bars.follow(Some(around), at), around, "{count} {bar}: they stay while it goes there");
-                for by in [-OPEN * 0.4, 0.0, OPEN * 0.4] {
-                    assert_eq!(open.bar(at + by), bar, "{count}");
-                }
+            for prompt in 0..count {
+                let place = bars.place(prompt, count);
+                assert!((40.0 + EDGE..=660.0 - EDGE).contains(&place), "{count} {prompt}: {place}");
+                assert_eq!(bars.at(place), prompt, "{count}");
+                let bar = bars.place(bars.bar(prompt), bars.bars());
+                assert!((bar - place).abs() <= LEAST, "{count} {prompt}: its bar is at {bar} and not at {place}");
             }
-        }
-    }
-
-    /// The pointer that goes down passes all of them, and never comes back to one it has passed.
-    #[test]
-    fn they_go_along_with_the_pointer() {
-        for count in COUNTS {
-            let bars = bars(count);
-            let (mut around, mut at, mut last) = (None, bars.rest(0), 0);
-            while at <= bars.bottom {
-                let open = bars.open(*around.insert(bars.follow(around, at)));
-                let bar = open.bar(at).min(count - 1);
-                assert!(bar >= last && open.focus + open.under >= bar, "{count}: {bar} after {last}, at {at}");
-                (last, at) = (bar, at + 0.5);
-            }
-            assert_eq!(last, count - 1);
+            let apart = bars.place(1, bars.bars()) - bars.top;
+            assert!((LEAST..=STEP).contains(&apart), "{count}: {apart}");
+            assert_eq!((bars.at(0.0), bars.at(700.0)), (0, count - 1));
         }
     }
 }
