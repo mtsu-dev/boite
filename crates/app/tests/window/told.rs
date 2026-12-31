@@ -14,6 +14,7 @@ use std::{
     fmt::Write,
     fs,
     rc::Rc,
+    sync::atomic::Ordering::Relaxed,
     thread,
     time::{Duration, Instant},
 };
@@ -163,7 +164,9 @@ impl Desk {
 fn a_person_is_told_of_what_happens_elsewhere() {
     let Some(core) = Core::paced("notices", 0) else { return };
     let before = core.conversation("Before the window", "/ask Is it old?");
+    let start = Instant::now();
     while core.does::<questions::List>(json!({})).iter().all(|asked| asked.thread_id != before) {
+        assert!(start.elapsed() < STUCK, "nothing is asked");
         thread::sleep(Duration::from_millis(2));
     }
     let front = core.conversation("In front", "Hello");
@@ -206,6 +209,33 @@ fn a_person_is_told_of_what_happens_elsewhere() {
     desk.hears(Heard::Pressed(asked.expect("the question")));
     window.click("Skip question");
     window.gone("Skip question");
+}
+
+/// A phone takes away the notifications of what waits no more, by what its machine says of all of it.
+#[test]
+fn what_was_asked_while_the_line_was_cut_still_waits() {
+    let Some(core) = Core::paced("notices-cut", 0) else { return };
+    let door = core.guarded();
+    let desk = Desk::default();
+    let mut window = core.window_of(|app| desk.put(app));
+    let waits = |from: usize| -> Vec<Vec<String>> {
+        let all = |errand: &Errand| if let Errand::Waits { all, .. } = errand { Some(all.clone()) } else { None };
+        desk.0.borrow().0.iter().skip(from).filter_map(all).collect()
+    };
+    window.until("all that waits", |_| !waits(0).is_empty());
+    door.is_deaf.store(true, Relaxed);
+    core.conversation("A question", "/ask Which one?");
+    let start = Instant::now();
+    while core.does::<questions::List>(json!({})).is_empty() {
+        assert!(start.elapsed() < STUCK, "nothing is asked");
+        thread::sleep(Duration::from_millis(2));
+    }
+    let from = desk.0.borrow().0.len();
+    door.is_deaf.store(false, Relaxed);
+    door.cuts();
+    window.until("what waits by now", |_| !waits(from).is_empty());
+    let asked = format!("request-{}", core.does::<questions::List>(json!({}))[0].id);
+    assert!(waits(from).iter().all(|all| *all == [asked.clone()]), "{:?}", waits(from));
 }
 
 #[test]

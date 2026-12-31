@@ -1,8 +1,8 @@
 //! Where the window begins on a phone, what it keeps there, and what the system tells it: that it is put away, what the
 //! bars and the keyboard take of the screen, and the step back.
 
-use super::{ORIGIN, TOKEN, java, keys, ways};
-use crate::{App, Desk, Words, kept::On, notices::system};
+use super::{ORIGIN, TOKEN, java, keys, push, sealed::Own, ways};
+use crate::{App, Desk, Words, app::Shown, desk::far::CORE, kept::On, notices::system};
 use eframe::NativeOptions;
 use egui::{
     Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, TouchPhase, Ui, UiBuilder, epaint::MarginF32,
@@ -13,7 +13,7 @@ use std::{
     ffi::{CString, c_char, c_int},
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Condvar, Mutex, OnceLock,
         atomic::{
@@ -32,6 +32,8 @@ const LEAVES: Duration = Duration::from_secs(2);
 
 static CTX: OnceLock<Context> = OnceLock::new();
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// Whether the person came back to the window since this was looked at.
+static BACK_NOW: AtomicBool = AtomicBool::new(false);
 static WENT: AtomicBool = AtomicBool::new(false);
 static TYPED: AtomicBool = AtomicBool::new(false);
 /// Whether what was chosen in the list shows.
@@ -139,14 +141,32 @@ pub fn kept(name: &str) -> Option<String> {
 
 /// Keeps it, or nothing any more.
 pub fn keep_as(name: &str, value: Option<&str>) {
-    let Ok(mut kept) = KEPT.lock() else { return };
-    let changed = match value {
-        Some(value) => kept.all.insert(name.into(), value.into()).as_deref() != Some(value),
-        None => kept.all.remove(name).is_some(),
-    };
-    if changed && let Err(error) = kept.write() {
-        say(&format!("this phone keeps nothing: {error}"));
-    }
+    turns(|all| {
+        match value {
+            Some(value) => all.insert(name.into(), value.into()),
+            None => all.remove(name),
+        };
+    });
+}
+
+/// The language that the person chose here, when it is not that of the phone.
+const SPEAKS: &str = "speaks";
+
+pub fn speaks(chosen: Option<&Words>) {
+    keep_as(SPEAKS, chosen.map(Words::code));
+}
+
+/// The language of the window, for what is said outside of a frame.
+pub fn words() -> &'static Words {
+    kept(SPEAKS).map_or_else(Words::of_system, |chosen| Words::of(&chosen))
+}
+
+/// What is kept for the notifications that have this name, and the language they are said in. Google wakes the app for one
+/// without its window, so this looks for them in the file.
+pub fn own(folder: &Path, name: &str) -> Option<(Own, &'static Words)> {
+    let all: BTreeMap<String, String> = serde_json::from_slice(&fs::read(folder.join(FILE)).ok()?).ok()?;
+    let own = push::all(&all).into_iter().find(|own| own.name == name)?;
+    Some((own, all.get(SPEAKS).map_or_else(Words::of_system, |chosen| Words::of(chosen))))
 }
 
 /// Where what a person saves is until all of it is there, and the phone has it.
@@ -167,11 +187,17 @@ fn turns(change: impl FnOnce(&mut BTreeMap<String, String>)) {
     let Ok(mut kept) = KEPT.lock() else { return };
     let had = kept.all.clone();
     change(&mut kept.all);
-    if kept.all != had
-        && let Err(error) = kept.write()
-    {
+    if kept.all == had {
+        return;
+    }
+    if let Err(error) = kept.write() {
         say(&format!("this phone keeps nothing: {error}"));
     }
+    let now = push::all(&kept.all);
+    std::mem::drop(kept);
+    // Whoever sends to what is let go of is told by Google that nobody is there.
+    let gone = push::all(&had).into_iter().filter(|own| now.iter().all(|now| now.name != own.name));
+    gone.for_each(|own| java::reaches(&own.sender, &own.name, true));
 }
 
 /// Goes to the machine of a link with what lets it in there.
@@ -216,9 +242,15 @@ pub fn granted(given: &str) {
     });
 }
 
-/// The notification that opened the window: there is none yet.
-pub const fn pressed() -> Option<(Option<String>, On)> {
-    None
+/// Where the notification that opened the window leads, and the machine it is of when that is another one.
+pub fn pressed() -> Option<(Option<String>, On)> {
+    let (core, to) = system::pressed()?;
+    let on = match to {
+        Shown::Thread(thread) => On::Thread(thread),
+        Shown::Settings(page) => On::Settings(page),
+        _ => On::Home,
+    };
+    Some((core.filter(|core| kept(CORE).as_ref() != Some(core)), on))
 }
 
 pub fn is_in(now: bool) {
@@ -261,11 +293,11 @@ pub fn cores() -> Vec<String> {
 }
 
 /// Keeps what lets this phone in at this address from now on, unless it went to another one. There is no way back to the
-/// machine before.
-pub fn keep(origin: &str, token: &str) {
+/// machine before, which `is_same` says that this one is, at another address.
+pub fn keep(origin: &str, token: &str, is_same: bool) {
     turns(|all| {
         if all.get(ORIGIN).is_some_and(|now| now == origin) {
-            ways::stays(all);
+            ways::stays(all, is_same);
             all.insert(TOKEN.into(), token.into());
         }
     });
@@ -329,7 +361,8 @@ pub fn hides() {
 
 /// Has it written down when that is due, after the frame that heard the last of the keys.
 pub fn goes(writes: impl FnOnce()) {
-    if !keys::is_heard() {
+    // A frame that began before says still that the person is there: there is another one.
+    if !AWAY.get() || !keys::is_heard() {
         return;
     }
     // Held until all of it is written: once that began, the system waits for its end.
@@ -342,8 +375,15 @@ pub fn goes(writes: impl FnOnce()) {
     }
 }
 
+/// Whether the person came back since this was asked last.
+pub fn came_back() -> bool {
+    BACK_NOW.swap(false, Relaxed)
+}
+
 pub fn returns() {
-    HIDDEN.store(false, Relaxed);
+    if HIDDEN.swap(false, Relaxed) {
+        BACK_NOW.store(true, Relaxed);
+    }
     looks();
     wakes();
 }
@@ -355,6 +395,8 @@ pub fn went() {
 
 // Whether that is for this frame: one that comes while it is drawn is for the next one.
 thread_local!(static STEP: Cell<bool> = const { Cell::new(false) });
+// Whether the window was put away before this frame.
+thread_local!(static AWAY: Cell<bool> = const { Cell::new(false) });
 
 /// Whether the person went back to the list from what was chosen in it, given whether that shows.
 pub fn back(ctx: &Context, inside: bool) -> bool {
@@ -386,6 +428,7 @@ pub fn inside(ui: &mut Ui, ground: Color32) -> Ui {
 
 /// Gives the window what winit does not.
 pub fn hears(input: &mut RawInput, own: &str) {
+    AWAY.set(is_hidden());
     let Some(ctx) = CTX.get() else { return };
     thread_local!(static SAID: Cell<bool> = const { Cell::new(false) });
     if !SAID.replace(true) {
