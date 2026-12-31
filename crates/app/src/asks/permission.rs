@@ -3,7 +3,7 @@
 use super::{ASKED_BY, call, card, well};
 use crate::{
     app::{Order, Shown},
-    decision, diff,
+    chords, decision, diff,
     sheet::{Look, Setter, Sheet, meta},
     texts::{ALLOW_ONCE, ALWAYS_ALLOW, DENY, OPEN, Text},
     theme::{Face, TEXT_META, Theme, icon},
@@ -189,7 +189,7 @@ impl Verdict {
             sign: None,
             name: words.fill(name, last),
             whole: words.fill(name, folder),
-            hint: words.say(hint).replace("{tool}", &asked.tool_name).replace("{path}", folder),
+            hint: chords::here(words.say(hint)).replace("{tool}", &asked.tool_name).replace("{path}", folder),
             look: if self == Self::Once { Look::Primary } else { Look::Outline },
             order: self.on(asked),
         }

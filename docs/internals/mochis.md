@@ -69,14 +69,22 @@ waiting or failed first, then working or queued, then the rest
 and still handles (`deskInHand`, the `handling` part of `splitDesk`), as
 classic `ThreadCard` rows with the project's name on their place line; a
 thread of another machine of the group lists once this client reaches it
-(`lib/mochi-desk.ts` `deskThreads`). Those rows sit in a `disclosure-fold`,
-folded and `inert`, the head carrying `aria-expanded` and `aria-controls`; one
-card unfolds at a time, derived and never stored: the mochi whose conversation
-the window shows (`selectedOf`), else the one whose desk holds the window's open
-thread (`holdsOpen`). Opening another mochi or another thread folds it again.
-Folded, the head's name line carries `ProjectRollup` over those threads
-(`deskRollup`: the most urgent state but Done, Needs you drawn with the rows'
-amber dot or failure disc), and the head's spoken name says it.
+(`lib/mochi-desk.ts` `deskThreads`), the ones that need the user first, then the
+ones at work. They sit in a `disclosure-fold`, folded and `inert`, under one line
+of their own (`MochiStack.svelte`): how many they are, how many need the user
+and how many are at work (`deskTells`), the edges of the cards below under it.
+Only a press on that line unfolds them; this device keeps which are unfolded
+(`lib/mochi-stacks.svelte.ts`, `boite.mochis.open`). Opening a mochi or a thread
+never does, so the list never moves under a click: a folded line lights up while
+it holds the thread on screen (`holdsOpen`). The desktop window does the same
+(`crates/app/src/sidebar/mochis/stack.rs`), and keeps them in its own state
+(`mochis_open` in `crates/app/src/kept.rs`).
+A failure needs the user until they read it, in the order as in the count. The
+click that reads it leaves its row where it is: while the mouse is over the list
+(`DrawnDesks`), and in the desktop window until nobody has used it for five
+minutes (`Ranks` in `crates/app/src/sidebar/mochis/order.rs`). Unfolding them
+puts them in order again. The line of the last thread that is over leaves once
+the mouse is off the list, so no card comes up under it.
 Those threads stay in their project cards too; `DESK_UNDER_MOCHI` is the one
 switch that removes the double listing. While the category is open and lists
 desks, each machine's `AgentDirectory` reads every desk (`readDesks`,
@@ -104,11 +112,9 @@ engine would otherwise hold the category's first visible element and move
 everything under the change. WebKit has no scroll anchoring: there the
 category's change goes into `scrollTop` by hand. A list at its top keeps its
 offset. What the user does in the category opens under the hand, as before:
-opening or folding it or "N more at rest", moving a card, and the threads of a
-card opened from the category or its menu unfolding once its conversation is
-on screen each `hold` anchoring on the category until the change and its
-transitions are laid out. A card that folds because another thread opened
-elsewhere is not held: the row clicked below stays put.
+opening or folding it, "N more at rest" or the threads of a card, and moving a
+card each `hold` anchoring on the category until the change and its transitions
+are laid out.
 
 A mochi's own conversation is listed in Activity only while it asks the user
 (`activityEvents`, `contracts/src/activity.ts`): a question, a permission or a
@@ -1740,7 +1746,7 @@ include the source, state, last dispatch outcome (`lastOutcome`, `lastOutcomeAt`
 `lastFiredAt`), and, for webhooks, the
 endpoint path and `hasSecret`. Only `agents.trigger.save` on webhook creation
 and `agents.trigger.rotateSecret` return the secret. Both require the owner
-and an encrypted connection to issue it. The 32-byte hex secret is stored
+and a connection that is encrypted or stays in a private network to issue it. The 32-byte hex secret is stored
 under the core data directory in `mochi-trigger-secrets.json`, atomically
 replaced with mode `0600`. On Windows, access relies on the data directory's
 ACLs, inherited from the user profile by default, as for group and speech
@@ -2067,8 +2073,9 @@ line stay out of SQLite, in `mochi-remote-secrets.json` under the data
 directory, replaced atomically with mode `0600`
 (`agents/remote-secrets.ts`); the core refuses to read a file with wider
 permissions. Only `agents.remote.save` on creation and
-`agents.remote.rotateToken` return the token, both over an encrypted
-connection (loopback, Tailscale or HTTPS), which setting a header needs too.
+`agents.remote.rotateToken` return the token, both over a connection
+that is encrypted (loopback, Tailscale or HTTPS) or stays in a private network,
+which setting a header needs too.
 The owner's snapshot lists every access; a mochi's own lists only its
 accesses, each notify URL cut to its origin. Removing an access, or its
 mochi, deletes the record and its log in one transaction, then the secret.

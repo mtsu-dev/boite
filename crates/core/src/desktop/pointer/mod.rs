@@ -158,7 +158,11 @@ pub async fn keep_key(
                 let why = "key: expected the server key, 1 to 4096 printable characters without spaces";
                 return Err(Error::Wrong(why.into(), json!({ "field": "key" })));
             }
-            check_link(app, Some(client), "desktop.pointerKey: a key travels only over an encrypted link")?;
+            check_link(
+                app,
+                Some(client),
+                "desktop.pointerKey: a key does not travel in plain outside a private network",
+            )?;
             disk::write_private(&file(app), &serde_json::to_vec(&Kept { key })?)?;
             true
         }

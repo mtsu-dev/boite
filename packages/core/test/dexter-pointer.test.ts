@@ -251,7 +251,7 @@ describe('settings, key and service', () => {
   test('the key goes to an owner-only file, never in status, and a bad key is refused naming `key`', () => {
     const pointer = new DexterPointer(fakeCore({ dexterPointer: true, dexterPointerUrl: 'ws://192.0.2.10:8765/ws' }), { platform: 'linux' });
     expect(() => pointer.saveKey({ key: 'has space' })).toThrow(expect.objectContaining({ code: RpcErrorCode.InvalidParams, data: { field: 'key' } }));
-    expect(() => pointer.saveKey({ key: KEY }, { encrypted: false } as never)).toThrow(expect.objectContaining({ data: expect.objectContaining({ field: 'connection' }) }));
+    expect(() => pointer.saveKey({ key: KEY }, { carries: false } as never)).toThrow(expect.objectContaining({ data: expect.objectContaining({ field: 'connection' }) }));
     expect(pointer.saveKey({ key: KEY })).toEqual({ keySaved: true });
     const file = join(dir, KEY_FILE);
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);

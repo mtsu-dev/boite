@@ -290,7 +290,7 @@ The [Rust core](rust.md) is what the builds pack, and four workflows look at it:
   pull request runs it when it changes `crates/app/android/`,
   `crates/app/src/android/`, `crates/app/build.rs`, the dependencies, `vendor/winit`
   or the icons of the phone app, and `rust.yml` has the compiler read the rest.
-  Nothing publishes what it makes.
+  The nightly calls it too, signs what it makes and goes on without it when it fails.
 - `ci.yml` tests what the builds make of it. A change of `crates/` that reaches
   the program selects the desktop jobs, which pack it and open the installed
   package, the server images, `Bundle size`, and the E2E shards and the stress
@@ -915,6 +915,30 @@ debug program of Windows, the desktop jobs the `quick` one of each platform,
 that lies in `BOITE_CORE_KEPT` instead of calling Cargo. A published package, or
 one with a version of its own, never does.
 
+### The Intel Mac
+
+`macos-15-intel` has four processors, and the four files the suite runs at once keep
+them at 99 % (median of three shards, run 52708835972, 2026-12-30). From 2026-12-27 to 30
+four tests failed there on a wait that ran out, each beside a file that drives Chromium.
+
+Three of them wait up to five seconds for a turn of an agent. Over 15 jobs that
+wrote down how long each wait took, those three came closest to that limit: 2 s at the
+median, 3.5 to 4.4 s at most. Another wait of five seconds, for the end of a turn, passed it
+once: the turn ended after 5.4 s, while starting `bun` took 1.3 s instead of 0.02 (run
+52729757871). The condition came late; the core was not stuck. `waitFor` and `client.next`
+therefore allow twice their limit on an Intel Mac, and five seconds more at most (`waitLimit` in
+`packages/core/src/client.ts`). The cap leaves most waits time to say what they waited for. A
+wait nearly as long as its test can still be cut by the test's own limit, which does not say it.
+
+A longer wait does not help where the state is never reached. The fourth test set a quota
+reset four seconds ahead, then ran a turn; when that turn was slow the reset was past and
+nothing was planned (`codex.test.ts`). What a test counts down starts after the step it
+follows.
+
+`BOITE_BROWSER_GPU=off` brought nothing measurable there: six shards with it ran at 0.85 to
+1.13 times the usual length of their tests, 99 shards without it at 0.83 to 1.18 (tenth to
+ninetieth percentile).
+
 ### The Storage Service of Windows runners
 
 Starting 11 to 12 minutes after a hosted Windows runner boots, its Storage
@@ -1260,7 +1284,7 @@ and the night was lost on `ended cancelled` (run 39226757576). The job writes th
 its `sha` output, and every later job checks out, tags and publishes that
 commit, never `github.sha`; the version step runs that commit's `nightly.ts`
 with `GITHUB_SHA` set to it. `desktop.yml`, `android-server.yml`, `mobile.yml`,
-`server.yml` and `server-verify.yml` take it as their `ref` input. The whole
+`server.yml`, `server-verify.yml`, `page.yml` and `window-apk.yml` take it as their `ref` input. The whole
 wait is bounded at two hours: 35 minutes behind the main run ahead, 35 for the
 followed run and 35 for its rerun.
 
@@ -1290,7 +1314,8 @@ A failed nightly is rerun when GitHub, not the code, failed it.
 `nightly-retry.yml` starts on `workflow_run` when a `boite (de nuit)` run
 completes as a failure. `scripts/ci/nightly-retry.ts` reads the run again and
 drops the event when a newer attempt has started since, then judges every job
-of that exact attempt that did not succeed or skip. A job no runner picked up
+of that exact attempt that did not succeed or skip, except the window on Android,
+which a nightly goes out without. A job no runner picked up
 ends `cancelled`, with "The job was not acquired by Runner of type hosted" in
 its annotations and no log (job 129797415964 of run 42806494714): that
 annotation is the one thing that makes a cancelled job infrastructure. A failed
@@ -1349,7 +1374,9 @@ since it decides which commit gets built, then computes the version on that
 commit; the desktop builds, APKs and native image builds follow on it,
 alongside one another. A scheduled run usually finds its CI long finished, so
 the wait costs nothing there; a dispatch right after a merge waits for that
-run before building. Only after all pass does `Publish release` start: it
+run before building. Only after all pass does `Publish release` start, but for
+[the window on Android](rust.md#the-window-on-android), which it waits for and does
+without when that job did not pass. It
 reserves the tag on the exact commit, promotes the tested image digests to
 `nightly`, the version and commit tags (the `server-manifest` action, which
 `server-manifest.yml` also runs for main), creates the release, moves the

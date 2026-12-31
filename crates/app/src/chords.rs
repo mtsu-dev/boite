@@ -4,7 +4,7 @@
 mod chord;
 mod table;
 
-pub use chord::{Chord, Reserved, held, own};
+pub use chord::{Chord, Reserved, held, here, own};
 pub use table::{Bound, Chords, Place, entry, meet};
 
 use crate::{texts::Text, theme::icon, words::Words};

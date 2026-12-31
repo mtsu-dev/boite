@@ -77,12 +77,22 @@ pub fn folder(path: &str, may_have: impl Fn(&Path) -> Result<()>) -> Result<Path
     let folder = plain(Path::new(path))?;
     may_have(&folder)?;
     let reason = match fs::metadata(&folder) {
-        Ok(found) if found.is_dir() => return Ok(folder),
+        Ok(found) if found.is_dir() => return Ok(if cfg!(target_os = "macos") { on_disk(&folder) } else { folder }),
         Ok(_) => "not-a-folder",
         Err(error) if error.kind() == ErrorKind::NotADirectory => "missing",
         Err(error) => reason(&error),
     };
     Err(unfit(&folder, reason, "a project path must be an existing directory".into()))
+}
+
+/// A folder as its disk spells it, for one that opens `photos` when `Photos` is there: two spellings are one project.
+/// A link keeps its own name, and not the one of what it leads to.
+pub(super) fn on_disk(folder: &Path) -> PathBuf {
+    folder.components().fold(PathBuf::new(), |above, part| {
+        let path = above.join(part);
+        let real = if path.is_symlink() { None } else { host::real(&path).ok() };
+        real.and_then(|real| real.file_name().map(|name| above.join(name))).unwrap_or(path)
+    })
 }
 
 /// What the disk says is there. It gives no clear answer while it sleeps, and then what was known stands.

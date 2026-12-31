@@ -3,8 +3,10 @@
 use super::{Form, PAD, stay};
 use crate::{
     lit::{self, Ends},
+    texts::{PLAIN_LINK, PRIVATE_LINK},
     theme::{Face, TEXT_BODY, TEXT_META, Theme},
 };
+use api::core::Overheard;
 use egui::{Color32, Pos2, Rect, Role, Sense, WidgetInfo, pos2, vec2};
 
 impl Form<'_> {
@@ -37,6 +39,17 @@ impl Form<'_> {
         let text = self.view.set.text(text, Theme::text(Face::Text, TEXT_META, ink), self.wide());
         let rect = self.more(text.size().y + 10.0);
         self.read(rect.min, text, ink);
+    }
+
+    /// Under a field that takes a credential: that none may leave from here, or who else could read it once one is
+    /// `typed`.
+    pub fn overheard(&mut self, link: Option<Overheard>, typed: bool) {
+        let (words, theme) = (self.view.set.words, self.view.set.theme);
+        match link {
+            Some(Overheard::Anywhere) => self.remark(words.say(PLAIN_LINK), theme.danger),
+            Some(Overheard::Nearby) if typed => self.remark(words.say(PRIVATE_LINK), theme.live),
+            _ => {}
+        }
     }
 
     /// Words of a place of their own, which a person can have read to them.

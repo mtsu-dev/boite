@@ -35,8 +35,8 @@ export interface Tailnet {
 
 /** 100.64.0.0/10, the range Tailscale hands its addresses from. */
 export function isTailnetAddress(address: string): boolean {
-  const parts = address.split('.').map(Number);
-  return parts.length === 4 && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127;
+  // A name may begin as such an address does: `100.64.boite.example`.
+  return /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(address);
 }
 
 /** fd7a:115c:a1e0::/48, the range Tailscale hands its IPv6 addresses from. */

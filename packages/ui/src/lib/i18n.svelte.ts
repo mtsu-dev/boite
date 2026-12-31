@@ -85,13 +85,25 @@ const LOADERS: Record<Locale, () => Promise<Translation>> = {
 let catalogues = $state.raw<Partial<Record<Locale, Translation>>>({});
 const loading = new Map<Locale, Promise<void>>();
 
+/** `isMac` of `keybindings.ts`, which reads its labels from here. */
+const MAC = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform);
+
+/** The sentences that name a chord, with the key a Mac has for it. */
+export function withCmd<T>(value: T): T {
+  if (typeof value === 'string') return value.replaceAll('Ctrl+', 'Cmd+').replace(/Ctrl, Alt(.*?) Win\b/, 'Cmd, Alt$1 Ctrl') as T;
+  if (typeof value === 'function') return ((...args: unknown[]) => withCmd(value(...args))) as T;
+  if (Array.isArray(value)) return value.map(withCmd) as T;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, withCmd(one)])) as T;
+  return value;
+}
+
 /** Fetches a language once. A failed fetch (offline, cold cache) is tried again on the next ask. */
 export function loadLocale(locale: Locale): Promise<void> {
   if (catalogues[locale]) return Promise.resolve();
   let pending = loading.get(locale);
   if (!pending) {
     pending = LOADERS[locale]()
-      .then((catalogue) => { catalogues = { ...catalogues, [locale]: catalogue }; })
+      .then((catalogue) => { catalogues = { ...catalogues, [locale]: MAC ? withCmd(catalogue) : catalogue }; })
       .finally(() => loading.delete(locale));
     loading.set(locale, pending);
   }

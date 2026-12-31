@@ -2,7 +2,7 @@
 
 use super::{LINE, SMALL, Sidebar};
 use crate::{
-    app::{Reached, View},
+    app::{Reached, Seat, View},
     card::head::Room,
     drafts,
     order::{Card, Part, Row},
@@ -12,14 +12,14 @@ use crate::{
     theme::FRAME_GAP,
     times::local,
 };
-use api::Time;
+use api::{MochiId, Time};
 use egui::Id;
 
 /// A line of a card.
 pub(super) enum Line<'a> {
     Row(&'a Row),
-    /// A subagent of the row above.
-    Member(&'a Row),
+    /// A subagent of a row above, and the mochi that both are under.
+    Member(&'a Row, Option<(Seat, MochiId)>),
     /// How many are in a part of the card, when its head has no room to say it.
     Count(Counted, usize),
     /// How many quiet ones are folded, or were.
@@ -46,7 +46,7 @@ impl Line<'_> {
     /// What it is known by in its card, whatever comes over it.
     pub fn id(&self) -> Id {
         match self {
-            Self::Row(row) | Self::Member(row) => place(row),
+            Self::Row(row) | Self::Member(row, _) => place(row),
             Self::Count(what, _) => Id::unique(("count", what)),
             Self::More(..) => Id::unique("more"),
             Self::Part(what, _) => Id::unique(("part", what)),
@@ -61,7 +61,7 @@ impl Line<'_> {
     pub fn height(&self, view: &View) -> f32 {
         match self {
             Self::Row(row) => row::height(row, view),
-            Self::Member(_) | Self::Count(..) | Self::Nothing => SMALL,
+            Self::Member(..) | Self::Count(..) | Self::Nothing => SMALL,
             Self::Away => 32.0,
             Self::Day(_) => 36.0,
             Self::Part(..) => 35.0,
@@ -138,7 +138,7 @@ impl Sidebar {
             self.crews.contains(&row.thread) && (row.crew > 0 || crew.iter().any(|row| Some(place(row)) == self.under))
         };
         let crew = self.listing.crews.get(&row.thread).filter(is_open);
-        [Line::Row(row)].into_iter().chain(crew.into_iter().flatten().map(Line::Member))
+        [Line::Row(row)].into_iter().chain(crew.into_iter().flatten().map(|one| Line::Member(one, row.desk)))
     }
 
     /// Whether all it has is at work, so that nothing in it is for the person.

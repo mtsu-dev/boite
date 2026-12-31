@@ -345,7 +345,7 @@ pub async fn uninstall(ctx: Ctx, UninstallParams { model }: UninstallParams) -> 
             let file = app.speech.kept.lock().file.clone();
             if file.config.model == id {
                 let next = shelf.all().into_iter().find(|model| model.installed).map(|model| model.id);
-                let itself = entry(&id).map(|_| id.clone());
+                let itself = entry(&id).filter(|entry| !entry.is_old).map(|_| id.clone());
                 let model = next.or(itself).unwrap_or_else(|| super::first_choice().into());
                 if model != id {
                     let config = Config { model, ..file.config.clone() };

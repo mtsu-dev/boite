@@ -1,6 +1,7 @@
 import { PROTOCOL_VERSION, RPC_PATH, RpcErrorCode } from '@boite/contracts';
 import { TextSocket, UpgradeError } from './ws-client.ts';
 import type {
+  ClientLink,
   CoreInfo,
   HelloAccepted,
   Principal,
@@ -17,6 +18,14 @@ import type {
  * what is awaited had no chance to happen, and may be right behind the timer.
  */
 export const LONGEST_PAUSE_MS = 1_000;
+
+/**
+ * How long a wait may take here: on an Intel Mac twice its limit, and five seconds more at most. A wait for an
+ * agent's turn takes two of the usual five seconds on a hosted one, and now and then more than five
+ * (docs/internals/ci.md#the-intel-mac).
+ */
+export const waitLimit = (ms: number, platform: string = process.platform, arch: string = process.arch): number =>
+  platform === 'darwin' && arch === 'x64' ? ms + Math.min(ms, 5_000) : ms;
 
 export interface ConnectOptions {
   client?: { name: string; version: string; device?: string };
@@ -44,6 +53,8 @@ export interface ConnectOptions {
 export interface CoreClient {
   readonly core: CoreInfo;
   readonly principal: Principal;
+  /** Who can read this connection; undefined from an older core. */
+  readonly link: ClientLink | undefined;
   /** The session a grant was exchanged for, absent on a token hello. */
   readonly session: { id: string; token: string } | null;
   /** The one thread an agent token opens, null for the owner and a paired device. */
@@ -181,7 +192,7 @@ export async function connect(url: string, token: string, options: ConnectOption
     protocolVersion: PROTOCOL_VERSION,
     client: options.client ?? { name: 'test', version: '2.0.0-beta.1' },
     ...(options.accepts === undefined ? {} : { accepts: options.accepts }),
-  }, Math.max(1, deadline - Date.now())).catch(error => { socket.close(); throw error; })) as { core: CoreInfo; principal: Principal; session?: { id: string; token: string }; threadId?: ThreadId; device?: string };
+  }, Math.max(1, deadline - Date.now())).catch(error => { socket.close(); throw error; })) as { core: CoreInfo; principal: Principal; link?: ClientLink; session?: { id: string; token: string }; threadId?: ThreadId; device?: string };
   if (hello.core.protocolVersion !== PROTOCOL_VERSION) {
     socket.close();
     throw new Error(`core protocol version must be ${PROTOCOL_VERSION}`);
@@ -202,6 +213,7 @@ export async function connect(url: string, token: string, options: ConnectOption
   return {
     core: hello.core,
     principal: hello.principal,
+    link: hello.link,
     session: hello.session ?? null,
     threadId: hello.threadId ?? null,
     device: hello.device ?? null,
@@ -235,7 +247,7 @@ export async function connect(url: string, token: string, options: ConnectOption
           cancel(): void { clearTimeout(timer); off(); watchers.delete(watcher); },
           fail(error: Error): void { watcher.cancel(); reject(error); },
         };
-        let left = waitMs, seen = performance.now();
+        let left = waitLimit(waitMs), seen = performance.now();
         const look = (): void => {
           const now = performance.now();
           left -= Math.min(now - seen, LONGEST_PAUSE_MS);

@@ -5,6 +5,7 @@
   import { BROWSER_TABS_PER_THREAD, BROWSER_USER_HOLD_MS, browserProfilesOf, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, REMOTE_WATCH_EVERY_MS, type AgentBrowserStatus, type AgentBrowserTab } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
+  import { keptText } from '../lib/kept-words';
   import { liveViews, machineName } from '../lib/live-view.svelte';
   import { localDefault } from '../lib/machine-names';
   import { normalizeUrl } from '../lib/browser-bridge';
@@ -243,7 +244,7 @@
     <div class="empty" data-testid="agent-browser-unavailable">
       <AppWindow size={20} strokeWidth={1.75} />
       <p class="heading">{fill(strings.agentBrowser.unavailable, { machine })}</p>
-      {#if status.reason}<p class="muted" data-testid="agent-browser-reason">{status.reason}</p>{/if}
+      {#if status.reason}<p class="muted" data-testid="agent-browser-reason">{keptText(status.reason)}</p>{/if}
     </div>
   {:else if (!live || !watched) && !drafted}
     <div class="empty" data-testid="agent-browser-none">

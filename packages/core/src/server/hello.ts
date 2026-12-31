@@ -151,6 +151,7 @@ async function greet(core: Core, connection: ServerConnection, id: number | stri
       // The agent learns which thread it is in from its own hello, so the CLI
       // needs nothing but the token to name it.
       ...(identity.threadId === null ? {} : { threadId: identity.threadId }),
+      link: connection.link,
     },
   });
   core.group.presence.deviceChanged(identity.sessionId, true);

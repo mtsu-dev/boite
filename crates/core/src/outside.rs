@@ -285,6 +285,7 @@ fn bring_in(tx: &mut Tx, mut thread: Thread, said: &[Elsewhere]) -> Result<Json<
     for exchange in said {
         turns::add_done(tx, &thread, exchange)?;
     }
+    messages::came_late(tx, thread.id)?;
     Ok(row)
 }
 

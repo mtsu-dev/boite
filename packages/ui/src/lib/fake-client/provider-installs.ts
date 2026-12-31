@@ -156,15 +156,14 @@ async function runInstall(
   provider.available = true;
   if (provider.id === MANAGED_ID) provider.login = { kind: 'acp' };
   provider.executable = provider.id === MANAGED_ID ? MANAGED_EXE : provider.executable ?? `${DATA_DIR}/agents/${provider.id}/current/${provider.id}.exe`;
-  // Same order as the core: the provider list first, so no client sees
-  // `installed` on a provider it still believes is missing.
+  // Same order as the core: the provider list first, while the install still says it runs,
+  // so no client sees `installed` on a provider it still believes is missing.
   const installed: ProviderInstallState = {
     state: 'installed',
     version: release.version,
     installedAt: ctx.now(),
     available: release.version
   };
-  provider.install = installed;
   announceProviders(ctx, [provider.id]);
   setInstall(ctx, provider, installed);
 }

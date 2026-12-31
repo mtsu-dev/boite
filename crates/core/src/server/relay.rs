@@ -15,7 +15,10 @@ use crate::{
     hub::Frame,
     tickets, web,
 };
-use api::{PROTOCOL, browser, close, core::Hello};
+use api::{
+    PROTOCOL, browser, close,
+    core::{Hello, Overheard},
+};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use http_body_util::BodyExt;
 use hyper::{
@@ -36,7 +39,7 @@ use tokio::{
 use yawc::{Frame as WebFrame, OpCode, Options, WebSocket, close::CloseCode};
 
 pub const ROUTE: &str = "/group/relay/";
-/// Says to the other machine whether somebody on the way can read what the client says.
+/// Says to the other machine who on the way can read what the client says.
 pub const LINK: &str = "x-boite-relayed-link";
 const RPC: &str = "/rpc";
 /// How long an address has to answer, and how long before the next one is tried beside it.
@@ -155,7 +158,7 @@ pub async fn converse(
     mut to: Sender,
     mut from: Receiver,
     knock: Option<Knock>,
-    is_sealed: bool,
+    overheard: Overheard,
     door: watch::Receiver<()>,
 ) {
     let ending = server.app.ending.subscribe();
@@ -176,7 +179,7 @@ pub async fn converse(
     server.app.hub.lock().passes(caller, true);
     group::presence(server.app, caller);
     let key = known.map(|known| known.key);
-    let (code, reason) = carry(server, &way, key.as_deref(), hello, (&mut to, &mut from), is_sealed, door).await;
+    let (code, reason) = carry(server, &way, key.as_deref(), hello, (&mut to, &mut from), overheard, door).await;
     end(&mut to, code, &reason).await;
     server.app.hub.lock().passes(caller, false);
     group::presence(server.app, caller);
@@ -190,10 +193,10 @@ async fn carry(
     key: Option<&str>,
     hello: Option<(Value, Value)>,
     (to, from): (&mut Sender, &mut Receiver),
-    is_sealed: bool,
+    overheard: Overheard,
     door: watch::Receiver<()>,
 ) -> (u16, String) {
-    let Ok(far) = way.open(if is_sealed { "encrypted" } else { "plain" }).await else {
+    let Ok(far) = way.open(overheard.word()).await else {
         if let Some((id, _)) = &hello {
             let away = Error::Unavailable("That machine does not answer.".into());
             tell(to, refusal(id, away)).await;

@@ -2,10 +2,13 @@ import { createHash } from 'node:crypto';
 import { totalmem } from 'node:os';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, speechDefaultModel, type SpeechCatalogueModel, type SpeechModel } from '@boite/contracts';
+import { SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, type SpeechCatalogueModel, type SpeechModel } from '@boite/contracts';
 import { invalidParams } from './errors.ts';
 import { sherpaModel, sherpaRuntime } from './speech-artifacts.ts';
 
+/** What this core downloads. Cohere Nano came with the Rust core, where it took the place of Cohere Transcribe. */
+const CATALOGUE = SPEECH_CATALOGUE.filter(model => model.id !== 'cohere-nano')
+  .map(model => model.id === 'cohere-transcribe' ? { ...model, legacy: false } : model);
 const CATALOGUE_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/';
 /** large-v3 at f16 is 3.1 GB; nothing whisper.cpp loads on a CPU is bigger. */
 export const CUSTOM_MAX_BYTES = 4 * 1024 ** 3;
@@ -29,7 +32,12 @@ export interface CustomRecord {
 }
 
 export function catalogueEntry(id: string): SpeechCatalogueModel | undefined {
-  return SPEECH_CATALOGUE.find(model => model.id === id);
+  return CATALOGUE.find(model => model.id === id);
+}
+
+/** Whether an id names a model of this core. */
+export function knowsSpeechModel(id: unknown): id is string {
+  return typeof id === 'string' && (catalogueEntry(id) !== undefined || SPEECH_CUSTOM_ID.test(id));
 }
 
 /** Memory this process may use: a container's limit when it is below the machine's. */
@@ -37,9 +45,10 @@ export function usableMemory(total = totalmem(), limit = process.constrainedMemo
   return limit > 0 && limit < total ? limit : total;
 }
 
-/** What a new configuration uses on this machine; Whistle where sherpa-onnx has no build (Windows ARM64). */
+/** The most accurate model the memory affords: Cohere takes 3.4 GiB, Parakeet 1. Whistle where sherpa-onnx has no build (Windows ARM64). */
 export function defaultSpeechModel(memory = usableMemory(), sherpa = sherpaRuntime() !== null): string {
-  return sherpa ? speechDefaultModel(memory) : 'whistle';
+  if (!sherpa) return 'whistle';
+  return memory >= 12 * 1024 ** 3 ? 'cohere-transcribe' : 'parakeet-v3';
 }
 
 export function catalogueSpec(model: SpeechCatalogueModel): DownloadSpec {
@@ -127,7 +136,7 @@ export class SpeechModels {
   }
 
   removeAll(): void {
-    for (const model of SPEECH_CATALOGUE) this.remove(model.id);
+    for (const model of CATALOGUE) this.remove(model.id);
     rmSync(this.customDir, { recursive: true, force: true });
   }
 
@@ -140,7 +149,7 @@ export class SpeechModels {
   }
 
   list(): SpeechModel[] {
-    const models: SpeechModel[] = SPEECH_CATALOGUE.map(entry => ({
+    const models: SpeechModel[] = CATALOGUE.map(entry => ({
       id: entry.id, kind: 'catalogue', name: entry.name, bytes: entry.bytes, tier: entry.tier, installed: this.installed(entry.id),
       ...(entry.backend ? { backend: entry.backend } : {}), ...(entry.streaming ? { streaming: true } : {}), ...(entry.legacy ? { legacy: true } : {}),
     }));

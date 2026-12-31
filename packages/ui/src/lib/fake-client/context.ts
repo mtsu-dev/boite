@@ -10,6 +10,7 @@ import { observeSuggestion } from './prompt-suggestions';
 import type { FakeRoster } from './group';
 import { cancelSecretCards, sentPaste, type FakeSecretCard, type FakeSecretTransit, type FakePaste } from './secrets';
 import {
+  type ClientLink,
   type ClientPreferences,
   type ExperimentId,
   type QuotaAlerts,
@@ -71,7 +72,7 @@ import {
   type Turn,
   type Usage,
 } from '@boite/contracts';
-import { effectiveExperiments, holdExperimentalSettings } from '@boite/contracts';
+import { SPEECH_DEFAULT_MODEL, effectiveExperiments, holdExperimentalSettings } from '@boite/contracts';
 import { CLOSED_AGENT_DEFAULTS, OPEN_AGENT_DEFAULTS } from '@boite/contracts';
 
 /** `?agents=closed`: the two agent settings and contacts as a new install holds them. */
@@ -97,7 +98,7 @@ import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, 
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
 import { DATA_DIR, T0, toSummary } from './shared';
-import { FAKE_SPEECH_MODEL, fakeSpeechModels } from './speech';
+import { fakeSpeechModels } from './speech';
 import { createAgentSession, threadMethods } from './threads';
 import { startTurn, stopTurn } from './turns';
 import { FakeWorkflows } from './workflows';
@@ -206,8 +207,8 @@ export interface FakeClientOptions {
   principal?: Principal;
   /** The thread an agent's token names; with none, every agent call fails closed, as on the core. */
   agentThreadId?: ThreadId;
-  /** A link nobody encrypts (plain HTTP from another machine): no secret value travels on it; `?fake=1&plainLink=1` sets it. */
-  plainLink?: boolean;
+  /** Who can read this connection: `plain` takes no secret value; `?fake=1&plainLink=1` and `&privateLink=1` set the two in plain HTTP. Null is a core too old to say, over plain HTTP. */
+  link?: ClientLink | null;
   /**
    * Methods this core answers `unknown method` to, like a machine on an older
    * Boite; `?fake=1&missing=diagnostics.summary,diagnostics.export` sets them.
@@ -423,7 +424,7 @@ export class FakeContext {
     return holdExperimentalSettings({ ...this.settings }, this.core.version);
   }
 
-  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: FAKE_SPEECH_MODEL };
+  speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: SPEECH_DEFAULT_MODEL };
   readonly speechStatus: SpeechStatus = { revision: 'fake-voice', engine: 'local', ready: true, localReady: true, groqKeySet: false, openrouterKeySet: false, groqKeyState: 'unchecked', openrouterKeyState: 'unchecked', installing: false, downloadedBytes: 0, totalBytes: 0, error: null, canInstallRuntime: true, models: fakeSpeechModels(), downloading: null, runtimeOutdated: false };
   readonly speechRequests = new Map<string, symbol>();
   /** A file with one moved chord, one taken away, and one line the core refused. */
@@ -498,7 +499,7 @@ export class FakeContext {
   readonly quotaExtras: boolean;
   /** `?quotaLimit=out|low`: every Claude account spent, or low, on its 5-hour window, for limits views. */
   readonly quotaLimit: 'out' | 'low' | null;
-  readonly plainLink: boolean;
+  readonly link: ClientLink | null;
   brainLinkPermission: boolean;
   /** The connectors as a merge reads and writes them (`fake-client/mcp.ts`), once its methods are made. */
   mcpMerge: { linked: (agentIds: readonly string[]) => string[]; gather: (agentId: string, from: readonly string[]) => void } | null = null;
@@ -514,7 +515,8 @@ export class FakeContext {
     this.quotaLimit = options.quotaLimit ?? (limit === 'out' || limit === 'low' ? limit : null);
     this.quotaExtras = options.quotaExtras ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('quotaExtras') === '1');
     this.brainLinkPermission = options.brainLinkPermission ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('brainLinkPermission') === '1');
-    this.plainLink = options.plainLink ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('plainLink') === '1');
+    const asked = (name: string) => typeof location !== 'undefined' && new URLSearchParams(location.search).get(name) === '1';
+    this.link = options.link !== undefined ? options.link : asked('plainLink') ? 'plain' : asked('privateLink') ? 'private' : 'encrypted';
     this.bus = new FakeBus(options.principal ?? 'owner', { threadId: () => this.agentThreadId, projectOf: id => this.threads.get(id)?.projectId ?? null, partType: (id, messageId, partIndex) => this.threads.get(id)?.messages.find(message => message.id === messageId)?.parts[partIndex]?.type, familyOf: id => ({ parentThreadId: this.threads.get(id)?.parentThreadId ?? null, mochi: !!this.threads.get(id)?.agentSessionId }) });
     watchSubagentParents(this);
     this.agents = new FakeAgents(revision => {

@@ -1,4 +1,4 @@
-import { RPC_CHUNK_BYTES, RPC_CHUNK_MARK, RPC_MAX_FRAME_BYTES, RpcErrorCode, StreamGate, partChannel, projectLiveMessage, projectLivePart, type HelloAccepted, type MessagePart, type StreamChannel, type RpcError, type RpcEventName, type RpcEvents, type SentFrom, type ThreadId, type TransportOptions } from '@boite/contracts';
+import { RPC_CHUNK_BYTES, RPC_CHUNK_MARK, RPC_MAX_FRAME_BYTES, RpcErrorCode, StreamGate, partChannel, projectLiveMessage, projectLivePart, type ClientLink, type HelloAccepted, type MessagePart, type StreamChannel, type RpcError, type RpcEventName, type RpcEvents, type SentFrom, type ThreadId, type TransportOptions } from '@boite/contracts';
 import type { ServerWebSocket } from 'bun';
 import type { Core } from '../core.ts';
 import { pacing } from '../pacing.ts';
@@ -157,8 +157,16 @@ export class ServerConnection implements Connection {
    */
   constructor(private readonly core: Core, readonly remote = false, private readonly congestionTimeoutMs = OUTBOUND_CONGESTION_TIMEOUT_MS) { }
 
-  /** Set at the upgrade from the peer address, the Host and the Origin (`encryptedLink` in server/peer.ts). */
-  encrypted = false;
+  /** Set at the upgrade from the peer address, the Host and the Origin (`linkOf` in server/peer.ts). */
+  link: ClientLink = 'plain';
+
+  get encrypted(): boolean {
+    return this.link === 'encrypted';
+  }
+
+  get carries(): boolean {
+    return this.link !== 'plain';
+  }
 
   attach(socket: ServerWebSocket<SocketData>): void {
     if (!this.#closed) this.#socket = socket;

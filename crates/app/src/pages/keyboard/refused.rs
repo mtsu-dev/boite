@@ -56,16 +56,16 @@ const KEYS: [(&str, Text); 9] = [
     (
         "has ",
         Text(
-            "Only Ctrl, Alt, Shift or Win can come before the last key.",
-            "Seuls Ctrl, Alt, Maj ou Win peuvent précéder la dernière touche.",
+            "Only Ctrl, Alt or Shift can come before the last key.",
+            "Seuls Ctrl, Alt ou Maj peuvent précéder la dernière touche.",
         ),
     ),
     ("is a key, and ", ON_WHEEL),
     (
         "is the wheel, ",
         Text(
-            "This command runs on keys: give it a key with Ctrl, Alt or Win, not the wheel.",
-            "Cette commande se lance au clavier\u{a0}: donnez-lui une touche avec Ctrl, Alt ou Win, pas la molette.",
+            "This command runs on keys: give it a key with Ctrl or Alt, not the wheel.",
+            "Cette commande se lance au clavier\u{a0}: donnez-lui une touche avec Ctrl ou Alt, pas la molette.",
         ),
     ),
 ];
@@ -148,7 +148,7 @@ fn explain(words: &Words, error: &str) -> Line {
     let command = Some(command.to_string());
     match rest.strip_prefix('"').and_then(|rest| rest.split_once("\" ")) {
         Some((keys, why)) => match of(&KEYS, why) {
-            Some(why) => Line { command, keys: keys.into(), why: words.say(why).into() },
+            Some(why) => Line { command, keys: keys.into(), why: chords::here(words.say(why)) },
             None => Line { command, ..raw() },
         },
         None if rest.starts_with("expected a chord") => {
@@ -186,7 +186,7 @@ mod tests {
         for (error, command, keys, why) in cases {
             let line = explain(words, error);
             assert_eq!(line.command.unwrap_or_default(), command, "{error}");
-            assert_eq!((&*line.keys, &*line.why), (keys, why), "{error}");
+            assert_eq!((&*line.keys, line.why), (keys, chords::here(why)), "{error}");
         }
     }
 }

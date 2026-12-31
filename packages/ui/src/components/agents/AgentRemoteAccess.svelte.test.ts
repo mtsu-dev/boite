@@ -3,6 +3,7 @@ import { expect, vi } from 'vitest';
 import { AgentsView } from '../../lib/agents.svelte';
 import { confirm } from '../../lib/confirm.svelte';
 import { followDesktopOf } from '../../lib/experiments';
+import { strings } from '../../lib/strings';
 import { test } from '../../test/fake-client';
 import AgentRemoteAccess from './AgentRemoteAccess.svelte';
 
@@ -161,6 +162,27 @@ test('the switch keeps the conflict of a header saved elsewhere, and Cancel show
     click('remote-cancel');
     expect(element<HTMLInputElement>('remote-name-edit').value).toBe('Renamed');
     expect(element<HTMLInputElement>('remote-notify-url').value).toBe('https://hooks.example/wake');
+  } finally {
+    await unmount(component);
+    view.close();
+    followDesktopOf(null);
+  }
+});
+
+test('over a link others can read, a new remote access rests: its token would cross it', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true, link: 'plain' });
+  followDesktopOf(store);
+  await client.call('settings.set', { remoteAccess: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const component = mount(AgentRemoteAccess, { target: document.body, props: { view, agentId: nova.id } });
+  try {
+    await vi.waitFor(() => expect(element('agent-remote')).not.toBeNull());
+    click('remote-add');
+    type('remote-name', 'Juniper');
+    expect(element<HTMLButtonElement>('remote-create').disabled).toBe(true);
+    expect(element('link-note').textContent).toContain(strings.mcp.plainLinkSecrets);
   } finally {
     await unmount(component);
     view.close();

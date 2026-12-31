@@ -4,7 +4,7 @@ import { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_MAX_BYTES, isSpeechModelId, s
 import type { Core } from './core.ts';
 import { invalidParams, refused } from './errors.ts';
 import { SpeechLocal, transcribeLocal, type SpeechTarget } from './speech-local.ts';
-import { catalogueEntry, catalogueSpec, customId, customName, defaultSpeechModel, whisperHeaderProblem, type CustomRecord } from './speech-models.ts';
+import { catalogueEntry, catalogueSpec, customId, customName, defaultSpeechModel, knowsSpeechModel, whisperHeaderProblem, type CustomRecord } from './speech-models.ts';
 import type { NativeKind } from './speech-native.ts';
 import { SpeechStreams, type SpeechJob } from './speech-streams.ts';
 import { transcribeWhistle } from './speech-whistle.ts';
@@ -74,6 +74,8 @@ export class SpeechStore {
     if (existsSync(this.#file)) {
       try {
         const saved = JSON.parse(readFileSync(this.#file, 'utf8'));
+        // The Rust core may have left a model that only it runs.
+        if (isSpeechModelId(saved.model) && !knowsSpeechModel(saved.model)) saved.model = DEFAULT_SPEECH.model;
         this.#validate(saved);
         // A speech.json from before the model choice holds Whisper Small, the one model it could have.
         this.#config = this.#publicConfig({ ...saved, model: saved.model ?? 'small-q5_1' });
@@ -121,7 +123,7 @@ export class SpeechStore {
       if (key.length > 512) throw invalidParams(`speech.${field}: a key is at most 512 characters`);
       if (/\s/.test(key)) throw invalidParams(`speech.${field}: a key has no spaces or line breaks`);
     }
-    if (p.model !== undefined && !isSpeechModelId(p.model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
+    if (p.model !== undefined && !knowsSpeechModel(p.model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
   }
   #catalogueIds(): string { return this.local.models.list().filter(model => model.kind === 'catalogue').map(model => model.id).join(', '); }
   configure(p: Omit<SpeechConfig, 'model'> & { model?: string } & Partial<Credentials>): SpeechStatus {
@@ -189,7 +191,7 @@ export class SpeechStore {
       target = customTarget(this.local.models.custom(id) ?? { id, url: p.url, name: customName(url), host: url.hostname, bytes: 0 });
     } else {
       const id = p.model ?? this.#config.model;
-      if (!isSpeechModelId(id)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
+      if (!knowsSpeechModel(id)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
       const entry = catalogueEntry(id);
       const custom = entry ? null : this.local.models.custom(id);
       // A finished download becomes the model in use: refuse it now rather than after the first recording.
@@ -207,7 +209,7 @@ export class SpeechStore {
   async uninstall(p: { model?: string } = {}): Promise<SpeechStatus> {
     if (this.#running.size || this.#removing) throw refused('speech: wait for the current operation to finish before removing the model');
     const model = p?.model;
-    if (model !== undefined && !isSpeechModelId(model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
+    if (model !== undefined && !knowsSpeechModel(model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
     this.#removing = true;
     this.#landed = null;
     try {

@@ -84,13 +84,10 @@ pub async fn end(app: &App, id: &str) -> Option<Outcome> {
     ended.wait_for(Option::is_some).await.ok()?.clone()
 }
 
-/// `None` for an agent Boite has no release of.
+/// `None` for an agent Boite has no release of, or none that this processor runs.
 pub fn state(app: &App, provider: &Provider) -> Option<InstallState> {
-    let install = offer(app, provider)?;
+    let install = offer(app, provider).filter(|install| check_processor(&provider.id, install).is_ok())?;
     let failed = |message: String| Some(InstallState::Failed { version: install.version.clone(), message });
-    if let Err(error) = check_processor(&provider.id, &install) {
-        return failed(error.problem().message);
-    }
     let attempts = app.providers.attempts.lock();
     if let Some(Attempt { state, .. }) = attempts.get(&provider.id) {
         // A failure says nothing of the release that came after it.

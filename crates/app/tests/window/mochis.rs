@@ -214,7 +214,7 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     window.until("the desk at its place", |window| (885.0..900.0).contains(&edge(window)));
     window.click("Open The kitchen");
     window.see("Painted.");
-    window.press("Olive");
+    window.press("Olive, ");
     window.click("Actions of Olive");
     window.click("Brain");
     window.fill("Add something to follow", "Buy the paint");
@@ -245,7 +245,7 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     // Its desk was put away, and does not come back with it.
     window.press("The kitchen");
     window.gone("Actions of Basil");
-    window.press("Basil");
+    window.click("Basil");
     window.see("Actions of Basil");
     window.wait();
     assert!(window.harness.query_by_label("Hide the panel").is_none());
@@ -417,7 +417,7 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     // On the desk of another it is said without half of its answers: all of them are on the card.
     let mira = core.call::<Get>(json!({})).profiles.iter().find(|mochi| mochi.own.name == "Mira").unwrap().id;
     core.call::<PutOnDesk>(json!({ "agentId": mira, "watchThreadId": thread, "watched": true }));
-    window.press("Mira");
+    window.press("Mira, ");
     window.see("Actions of Mira");
     window.see("Take Help off its desk");
     assert!(window.harness.query_all_by_label_contains("Decline").next().is_none());

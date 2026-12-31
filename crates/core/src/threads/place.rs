@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-use super::UNTITLED;
+use super::{UNTITLED, tidy};
 
 /// What was made for one conversation, whose id is known by then.
 #[derive(Clone, Serialize, Deserialize)]
@@ -122,6 +122,7 @@ impl Place {
 pub fn sweep(app: &'static App) -> Result<()> {
     let left = app.write(|tx| {
         door::sweep(tx)?;
+        tidy::watch(tx)?;
         let ids = Option::<Place>::ids(tx)?;
         ids.into_iter().map(|id| Option::<Place>::of(tx, id)).collect::<Result<Vec<_>>>()
     })?;

@@ -22,16 +22,14 @@ the full date. For a remote machine, you also see the routine's time zone
 when it differs from yours. On a phone's Mochis screen, an answer you have
 not read comes before the wake.
 
-A mochi's conversations, the ones it started, was handed or
-follows and has not finished, stay folded under its card until you click it:
-its conversation opens and its conversations show, each with its project's name,
-while you stay on it or on one of them. Opening another mochi folds them again
-in a browser and in a Release desktop app; in the desktop window of a Nightly
-they stay, so that the list does not move, until you have not used the window
-for five minutes.
-Folded, a mark beside the name says what they do, as on a folded project: the
-amber dot when one waits on you, the red disc when one failed, the turning arc
-while one works. They stay in their project's card too. A mochi at rest without conversations shows only its line; past
+The conversations a mochi started, was handed or follows and has not finished
+are stacked in one line under its card: how many, how many need you and how many
+are at work. Click the line to unfold them, each with its project's name, the
+ones that need you first. They stay unfolded until you click it again, even
+after a restart, on this device. Opening a mochi or a conversation neither
+unfolds nor folds them, so the list does not move.
+They stay in their project's card too. A mochi at rest without conversations
+shows only its line; past
 four of them, the others wait under "3 more at rest", which opens them in
 place. When a mochi finishes or starts work and its card folds away or comes
 out, the projects below the category stay where they are on screen. A circle
@@ -223,8 +221,8 @@ the event that should wake it and say what to do when it wakes.
   to urgent problems. A mochi's own updates do not wake it again.
 - Webhook gives another service a URL to POST to. Copy the secret when
   you create the trigger. Rotate secret gives you a new one and disables
-  the old one immediately. Use the local app or an encrypted connection to
-  create or rotate it. Use HTTPS when sending events over the internet.
+  the old one immediately. Use the local app, an encrypted connection or
+  your private network to create or rotate it. Use HTTPS when sending events over the internet.
   Boite's built-in Tailscale Funnel routes expose contacts and coordination
   only; to receive webhooks from the internet, configure a public URL or a
   Tailscale Funnel route to Boite's server.
@@ -303,7 +301,7 @@ outside agent a note on its own, which wakes it the same way.
 Rotate token gives a new token and stops the old one at once. The Enabled
 switch turns an access off without removing it; Remove deletes it with its
 requests and replies. Create an access, rotate its token or set its header
-from the local app or an encrypted connection.
+from the local app, over an encrypted connection or from your private network.
 
 The address must be reachable from the internet. Without a Public HTTPS
 address (Settings, Phone app), the card shows only the path: serve it

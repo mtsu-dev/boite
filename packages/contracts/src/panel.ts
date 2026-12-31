@@ -4,7 +4,7 @@ import type { CoreInfo } from './core';
 import type { DeviceHello } from './group';
 import type { ThreadId, Timestamp } from './ids';
 import type { UiRevealTarget } from './plugins';
-import type { HelloAccepted } from './wire';
+import type { ClientLink, HelloAccepted } from './wire';
 
 /**
  * What the right panel shows on request. `file` opens the file at the line;
@@ -90,6 +90,8 @@ export interface PanelRpcMethods {
       device?: string;
       /** The one thread an `agent` reaches. */
       threadId?: ThreadId;
+      /** Who can read this connection on the way. An older core does not say, and takes a key only where `secrets.list` says `encrypted`. */
+      link?: ClientLink;
     };
   };
   /**

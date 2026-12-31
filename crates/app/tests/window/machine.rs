@@ -80,9 +80,9 @@ fn a_person_picks_how_long_conversations_stay() {
     window.page("Archived conversations");
     window.part("Deleted · 1");
     window.see("Permanent deletion: ");
-    window.see("A done conversation is deleted after 30 days, can be restored for 30 more, then is erased.");
+    window.see("A done conversation is deleted after 30 days, can be restored for 30 more, then is erased. Pictures from tools go after an hour, other pictures and the details of steps after 7 days.");
     window.harness.get_by_role_and_label(Role::RadioButton, "Persistent data").click();
-    window.see("What was said is never erased by itself.");
+    window.see("What was said is never erased by itself. Pictures from tools go after an hour, other pictures and the details of steps after 7 days.");
     window.until("the choice", |_| core.settings().conversation_storage == ConversationStorage::Persistent);
     window.until("no day when it goes", |window| {
         window.query_all_by_label_contains("Permanent deletion: ").next().is_none()

@@ -326,7 +326,8 @@ that starts again knows nothing of it.
   output takes a `Mask` of its own: a value may come in two pieces.
 - The card is a row, and closes with the turn, with its hour, or when nobody
   waits for it any more.
-- A person answers from this machine or over HTTPS (`State::is_sealed`).
+- A person answers from this machine, from a private network or over HTTPS
+  (`server/sealed.rs`).
 
 ## An MCP server
 
@@ -730,8 +731,8 @@ the row is written every two seconds while an answer grows.
   an active turn, background work, scheduled jobs or unseen delegated work
   (`Codec::may_have_unseen_work`; `Protocol::Muse` always reports unseen work
   and is never reopened) stays open until it rests. The process of a private
-  conversation stays too: its session is written nowhere, so another one would
-  only have the messages. Other conversations that cannot resume replay their
+  conversation stays too: a private session is never resumed, so another one
+  would only have the messages. Other conversations that cannot resume replay their
   history when reopened, and a route change that keeps the same local source
   address is not detected.
 - A turn that ends badly says what that calls for (`Failure`, `turns/ends.rs`).
@@ -1401,6 +1402,11 @@ The window is a program of its computer (`app/src/desk/`):
   show again it asks the compositor for a place as a new window does
   (`window/state/presence.rs`). One that starts at sign-in is hidden before its
   first frame, so nobody sees it come and go.
+- A Mac has its menu bar (`menu.rs`). Its **Edit** menu is there only while a page
+  of the web has the keyboard, which copies and pastes through it alone; anywhere
+  else its keys would be taken from the window. **Quit** has its key at the same
+  time only, since such a page says nothing of Cmd+Q: it then quits at once.
+  Anywhere else Cmd+Q stays the one that is held.
 - Where the person chose no colours, it is dark or light as the desktop is. On
   Linux that is asked of the desktop's portal too, which also tells a change
   (`shade.rs`). A desktop without one gets the light colours.
@@ -1478,12 +1484,17 @@ loaded before a page is in view, and the last one that closes takes it away.
 - `tests/page.rs` opens real pages. On Linux it wants a screen (`xvfb-run`) and
   `cargo build -p boite-page --features webkit` before it, and says so when it runs none.
 
-A conversation shows what `packages/ui` shows of it (`app/src/said/`):
+A conversation shows what `packages/ui` shows of it (`app/src/said/`), but for a turn at work,
+which shows all that it does here and only its last sentence there:
 
 - `hidden.rs` says of each part whether it stays in sight, stays while the turn
   goes on, or is behind the line of its turn. `folded.rs` makes the shapes of a
   whole conversation from that, once for each change of it, so a frame lays out
   nothing that is hidden.
+- `work.rs` lays out each run of steps of a message once, until something of it changes
+  (`runs::state`), as is each sentence before the words that come (`Laid::keep`). `runs/now.rs` is what comes under the last sentence of a turn at work: its last
+  thought and what it does, the only steps laid out at each word. Each takes the place of the one
+  before it, so that the line of the turn stays where it is.
 - `opener.rs` is the line that opens the steps, "Worked for 51s". What a person
   opened is kept by the turn (`Fold::Steps`), and Find or a link to a message opens
   what it reaches for as long as it is there.
@@ -1738,17 +1749,22 @@ the phone layout is seen in a browser.
 
 ## The window on Android
 
-`crates/app` is an application for Android as well, without a page. It is on trial:
-nothing publishes it, and a phone has [the application of `apps/mobile`](android-native.md).
-Its package has another name, so both can be on one phone.
+`crates/app` is an application for Android as well, without a page. It is on trial
+beside [the application of `apps/mobile`](android-native.md), which stays the one of a
+phone. Its package has another name, so both can be on one phone. The nightly attaches
+it as `boite-window_<version>_android.apk`, signed with the key of the other Android
+applications, and goes out without it when it could not be built. Nothing tells a phone
+that there is a newer one: that of the next nightly is installed over it by hand.
 
 ```sh
 rustup target add aarch64-linux-android
 crates/app/android/build.sh boite.apk          # for a phone; `x86_64` after it for an emulator
 ```
 
-The script needs `zip`, a JDK and an SDK with its NDK, build tools and a platform of 35
+The script needs Bun, `zip`, a JDK and an SDK with its NDK, build tools and a platform of 35
 or later in `ANDROID_HOME`, and no Gradle. It asks for Android 13.
+The licences of what is in the application are in its `assets/`, and one that Boite cannot
+ship stops the build (`package/licenses.ts`).
 
 `src/android/` has under the same names what `src/browser/` has for a page, and the
 two share the rest: the page that pairs, far machines, the layout of a phone.

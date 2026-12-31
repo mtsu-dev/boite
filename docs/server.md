@@ -69,10 +69,12 @@ the old image: an older version may not read newer data. Do not update with
   `https://` address, under `environment:` of the service in `compose.yaml`.
   A value in `.env` alone does not reach the server. Never expose plain HTTP
   to the internet.
-- [Secret cards](secrets.md#from-a-phone-or-another-device) take a value only
-  over a link the server knows is encrypted. With this `compose.yaml`, it sees
-  a proxy on the host, or in another container, come from Docker's network
-  like any plain HTTP client, so there a card can be declined but not filled.
+- [Secret cards](secrets.md#from-a-phone-or-another-device) take a value over
+  HTTPS and from your private network. With this `compose.yaml`, the server sees
+  a proxy on the host, or in another container, come from Docker's network, so
+  the card warns that the way from the proxy is not encrypted. Behind such a
+  proxy it takes a value from a browser page only: the desktop app has no HTTPS
+  page to show for itself.
 
 ## Without Docker
 

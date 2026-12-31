@@ -1,6 +1,6 @@
 // Owns the public client contracts and the stable exports used by UI callers.
 import type { DeviceKey } from './device-key';
-import type { ClientName, CoreInfo, DeviceHello, Principal, RpcEventName, RpcEvents, RpcMethodName, RpcParams, RpcResult } from '@boite/contracts';
+import type { ClientLink, ClientName, CoreInfo, DeviceHello, Principal, RpcEventName, RpcEvents, RpcMethodName, RpcParams, RpcResult } from '@boite/contracts';
 import type { RpcFailure } from './rpc-error';
 
 export { RpcFailure, droppedFailure, wasDropped, wasUnanswered } from './rpc-error';
@@ -47,6 +47,8 @@ export interface Client {
   readonly state: ClientState;
   /** Who the core took this client for on the last hello; null before one. */
   readonly principal: Principal | null;
+  /** Who can read this connection, as the last hello said; null or absent before one, and from an older core. */
+  readonly link?: ClientLink | null;
   /**
    * How far the core's clock runs ahead of this device's, in milliseconds,
    * measured on the last hello; zero or absent when unknown. An elapsed time

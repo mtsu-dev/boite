@@ -7,7 +7,7 @@ use crate::{
     cut, drafts,
     motion::glide,
     naming::Naming,
-    order::{Card, Part},
+    order::{Card, Part, Row},
     people,
     phrases::Counted,
     row,
@@ -233,10 +233,8 @@ impl Sidebar {
                 self.number(ui, view, (row.seat, row.thread), place, tall);
                 return asked;
             }
-            Line::Member(row) => {
-                // Its conversation can be under a mochi too.
-                let id = row::id(row.thread);
-                let id = if card.project.is_some() { id } else { id.with("desk") };
+            Line::Member(row, desk) => {
+                let id = row::id_of(&Row { desk: *desk, ..**row });
                 view.on(row.seat, orders, |view, orders| row::member(ui, view, (row, id), place, orders));
             }
             Line::Away => machines::away(ui, view, Id::unique(("away", card.project)), place, orders),
