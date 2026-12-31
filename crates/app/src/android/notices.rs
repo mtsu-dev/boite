@@ -34,7 +34,7 @@ pub fn desk() -> Desk {
         }
         Errand::Close(id) => java::hides(&id),
         // What came while the window was closed may have an answer by now.
-        Errand::Waits { core, all } => java::settles(&core, &all.join(" ")),
+        Errand::Waits { core, all } => java::settles(&core, Some(&all.join(" "))),
         // The person is asked by a switch of its own, and what waits is counted by the phone.
         Errand::Show(_) | Errand::Count(_) | Errand::Try => {}
     })
@@ -90,6 +90,11 @@ static SEEN: Mutex<Option<ThreadId>> = Mutex::new(None);
 pub fn is_read(shows: &Shows) -> bool {
     let thread = shows.thread.as_ref().filter(|_| !shows.calls && !page::is_hidden());
     thread.is_some_and(|thread| SEEN.lock().is_ok_and(|seen| seen.is_some_and(|seen| seen.to_string() == *thread)))
+}
+
+/// The phone is of another machine than before: all that the one before told goes away.
+pub fn leaves() {
+    java::settles("", None);
 }
 
 /// Takes away what led to the conversation that the person has in front of them.

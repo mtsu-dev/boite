@@ -30,7 +30,10 @@ pub const NONE: Text = Text(
     "Ce téléphone n'a pas les services Google Play, qui apportent les notifications quand Boite est fermé.",
 );
 
-const UNANSWERED: Text = Text("The question was not answered.", "La question est restée sans réponse.");
+const UNANSWERED: Text = Text(
+    "The question was not answered. If none comes, allow notifications in the settings of the phone.",
+    "La question est restée sans réponse. Si aucune ne vient, autorisez les notifications dans les réglages du téléphone.",
+);
 const NO_KEY: Text = Text("This phone gave no key.", "Ce téléphone n'a pas donné de clé.");
 const SILENT: Text = Text("Google Play services did not answer.", "Les services Google Play n'ont pas répondu.");
 const ELSEWHERE: Text = Text("This phone went to another machine.", "Ce téléphone est passé à une autre machine.");
