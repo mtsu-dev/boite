@@ -281,7 +281,8 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
             let news: News = serde_json::from_str(&news)?;
             // What a helper asks leads to the conversation that it works for, and is said there too.
             let shown = [news.thread_id, news.note.thread_id].into_iter().flatten();
-            let looks: Vec<_> = shown.flat_map(|thread| tx.app.hub.lock().looking(thread).collect::<Vec<_>>()).collect();
+            let looks: Vec<_> =
+                shown.flat_map(|thread| tx.app.hub.lock().looking(thread).collect::<Vec<_>>()).collect();
             if let Some(until) = looks.iter().map(|(_, until)| *until).max().filter(|_| !news.urgent) {
                 next = Some(next.map_or(until, |next| next.min(until)));
                 continue;
