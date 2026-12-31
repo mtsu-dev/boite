@@ -33,7 +33,7 @@ pub(super) struct Read {
     pub quiet: Option<String>,
     /// The parts that it leaves out, by the place of their message in the turn.
     pub left: Vec<Vec<usize>>,
-    /// Its line opens its steps: it leaves some out, or did more than what it is at.
+    /// Its line opens its steps: it leaves some out, or did something else than what it is at.
     pub opens: bool,
     /// The messages that came once it was over: they are news of their own.
     pub after: Vec<usize>,
@@ -66,11 +66,14 @@ pub(super) fn read(turn: &Turn, said: &[&Message], reads: Reads) -> Read {
     };
     // Nobody opens a line on nothing.
     let any = left.iter().zip(said).any(|(left, message)| left.iter().any(|index| opens(&message.parts[*index])));
-    let is_step = |part: &&Part| (is_call(part) || matches!(part, Part::Thinking(_))) && opens(part);
-    let steps = said.iter().flat_map(|message| &message.parts).filter(is_step).take(2).count();
+    let its = || said.iter().filter(|message| message.head.role == Role::Assistant).flat_map(|message| &message.parts);
+    let is_thought = |part: &Part| matches!(part, Part::Thinking(_)) && opens(part);
+    let steps = its().filter(|part| is_call(part) || is_thought(part)).take(2).count();
+    // Words take the place of a thought alone, and no line counts it. They are heard of before their first one is there.
+    let is_covered = its().skip_while(|part| !is_thought(part)).any(|part| words(part).is_some());
     Read {
         left: if any { left } else { Vec::new() },
-        opens: any || steps > 1 && shows_work(turn, reads),
+        opens: any || (steps > 1 || is_covered) && shows_work(turn, reads),
         ..Read::default()
     }
 }
