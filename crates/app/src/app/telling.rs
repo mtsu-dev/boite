@@ -160,6 +160,12 @@ impl App {
         if key == "window.notices.on" && self.sidebar.kept.notices.on {
             self.notices.send(Errand::Try);
         }
+        // In a wide window their lines are there with the page of another machine too, and the card that says so is not.
+        #[cfg(afar)]
+        if key.starts_with("window.notices") && self.hub.seat != HOME {
+            let wanted = crate::browser::waking::wanted(&self.sidebar.kept.notices);
+            self.at(HOME, |app| app.link.try_ask::<api::push::Kinds>(wanted, |_| News::Done));
+        }
     }
 
     /// Says where the person looks, and in the title of the window how many conversations wait for them.

@@ -2,7 +2,7 @@
 
 use super::push::{self, NONE};
 use crate::{
-    app::Order,
+    app::{HOME, Order},
     ask::Ask,
     facts::Fact,
     form::Form,
@@ -28,6 +28,10 @@ const HTTPS: Text = Text(
     "This connection uses HTTP. Open Boite through HTTPS to enable offline files and notifications.",
     "Cette connexion est en HTTP. Ouvrez Boite en HTTPS pour activer les fichiers hors ligne et les notifications.",
 );
+const ELSEWHERE: Text = Text(
+    "{} notifies this device for all machines. Choose it at the top of this page to change that.",
+    "{} prévient cet appareil pour toutes les machines. Choisissez-la en haut de cette page pour changer ça.",
+);
 const ON: Text = Text("Notifications on this device", "Notifications sur cet appareil");
 const DENIED: Text = Text(
     "Notifications were not allowed. You can change this in the browser or device settings.",
@@ -37,13 +41,15 @@ const TRY: Text = Text("Send test notification", "Envoyer une notification de te
 
 pub fn card(form: &mut Form) {
     form.about(form.view.set.words.say(ABOUT));
-    let lacks = match push::lacks().as_str() {
-        "" => return learned::<Status>(form, TITLE, turns),
-        "https" => HTTPS,
-        _ => NONE,
-    };
     let (words, theme) = (form.view.set.words, form.view.set.theme);
-    form.card(words.say(TITLE), |form| form.note(words.say(lacks), theme.muted));
+    let lacks = match push::lacks().as_str() {
+        // It is the machine that this device is of which reaches it, for all of them.
+        "" if form.view.seat != HOME => words.fill(ELSEWHERE, form.view.machines.name(HOME)),
+        "" => return learned::<Status>(form, TITLE, turns),
+        "https" => words.say(HTTPS).into(),
+        _ => words.say(NONE).into(),
+    };
+    form.card(words.say(TITLE), |form| form.note(&lacks, theme.muted));
 }
 
 fn turns(form: &mut Form, now: &Subscribed) {
@@ -81,7 +87,7 @@ fn turns(form: &mut Form, now: &Subscribed) {
 }
 
 /// The kinds that the person did not turn off, each as they see it here.
-fn wanted(notices: &kept::Notices) -> Wanted {
+pub fn wanted(notices: &kept::Notices) -> Wanted {
     let kinds = |of: fn(Kind) -> bool| {
         let sends = |kind: &Kind| of(*kind) && notices.has(kind.wide());
         Kind::ALL.into_iter().filter(sends).collect()
@@ -123,7 +129,7 @@ pub fn by_itself(notices: &kept::Notices, first: bool) -> Order {
     Order::Ask(Ask::of::<Status>(Empty {}, move |answer| match answer {
         Ok(now) => {
             push::is_heard(now.subscribed);
-            if first || push::is_due() {
+            if push::is_idle() && (first || push::is_due()) {
                 News::Then(Box::new(wakes(now.public_key, wanted.clone(), None)))
             } else {
                 News::Done

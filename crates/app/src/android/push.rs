@@ -109,7 +109,12 @@ pub fn is_on() -> bool {
 /// Whether it is to be reached again: once in the life of the window, since Google may have given the phone another name,
 /// and whenever the core forgot it.
 pub fn is_due() -> bool {
-    !RUNS.load(Relaxed) && (!DONE.load(Relaxed) || !HEARD.load(Relaxed))
+    !DONE.load(Relaxed) || !HEARD.load(Relaxed)
+}
+
+/// Whether nothing has it reached at this moment.
+pub fn is_idle() -> bool {
+    !RUNS.load(Relaxed)
 }
 
 /// The machine that the person was asked for since the window opened.
@@ -119,6 +124,7 @@ static ASKED: Mutex<Option<String>> = Mutex::new(None);
 pub fn is_open() -> bool {
     let machine = Some(origin());
     page::kept(PUSH).is_none()
+        && is_idle()
         && java::carries()
         && ASKED.lock().is_ok_and(|mut asked| mem::replace(&mut *asked, machine.clone()) != machine)
 }
