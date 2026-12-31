@@ -30,6 +30,13 @@ pub const NONE: Text = Text(
     "Ce téléphone n'a pas les services Google Play, qui apportent les notifications quand Boite est fermé.",
 );
 
+const UNANSWERED: Text = Text("The question was not answered.", "La question est restée sans réponse.");
+const NO_KEY: Text = Text("This phone gave no key.", "Ce téléphone n'a pas donné de clé.");
+const SILENT: Text = Text("Google Play services did not answer.", "Les services Google Play n'ont pas répondu.");
+const ELSEWHERE: Text = Text("This phone went to another machine.", "Ce téléphone est passé à une autre machine.");
+const ENDS: Text =
+    Text("Notifications were turned off meanwhile.", "Les notifications ont été désactivées entre-temps.");
+
 /// What Java says later, to who asked last, and what for.
 struct Later<T>(Mutex<Option<(String, Sender<T>)>>);
 
@@ -61,6 +68,8 @@ static REACHED: Later<String> = Later::new();
 static DONE: AtomicBool = AtomicBool::new(false);
 /// Whether the core has where this phone is reached, as far as it said.
 static HEARD: AtomicBool = AtomicBool::new(true);
+/// Whether it is being reached, for a person who may be asked as the window returns.
+static RUNS: AtomicBool = AtomicBool::new(false);
 /// How many times the person turned it off.
 static ENDED: AtomicUsize = AtomicUsize::new(0);
 
@@ -100,7 +109,7 @@ pub fn is_on() -> bool {
 /// Whether it is to be reached again: once in the life of the window, since Google may have given the phone another name,
 /// and whenever the core forgot it.
 pub fn is_due() -> bool {
-    !DONE.load(Relaxed) || !HEARD.load(Relaxed)
+    !RUNS.load(Relaxed) && (!DONE.load(Relaxed) || !HEARD.load(Relaxed))
 }
 
 /// The machine that the person was asked for since the window opened.
@@ -119,15 +128,27 @@ pub fn tries_again() {
     ASKED.lock().iter_mut().for_each(|asked| **asked = None);
 }
 
-fn fails(why: &str) -> String {
+fn fails(why: Text) -> String {
     tries_again();
-    why.into()
+    page::words().say(why).into()
+}
+
+/// While this is there, nothing else has it reached by itself.
+struct Runs;
+
+impl Drop for Runs {
+    fn drop(&mut self) {
+        RUNS.store(false, Relaxed);
+    }
 }
 
 /// Where this phone is reached, or why it is not: `denied` when the person said no.
 pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + use<> {
     let (key, machine, ended) = (key.to_string(), origin(), ENDED.load(Relaxed));
+    RUNS.store(true, Relaxed);
+    let runs = Runs;
     async move {
+        let _runs = runs;
         let may = ALLOWED.waits("");
         java::allows();
         match may.await {
@@ -137,13 +158,13 @@ pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + u
                 page::keep_as(PUSH, Some(OFF));
                 return Err("denied".into());
             }
-            Err(_) => return Err(fails("The question was not answered")),
+            Err(_) => return Err(fails(UNANSWERED)),
         }
         let kept = read(page::kept(PUSH)).filter(|own| own.sender == key);
         let is_new = kept.is_none();
         let own = kept.or_else(|| Own::new(&key));
         let own = own.and_then(|own| Some((own.clone(), own.keys()?)));
-        let (own, keys) = own.ok_or_else(|| fails("This phone gave no key"))?;
+        let (own, keys) = own.ok_or_else(|| fails(NO_KEY))?;
         let reached = REACHED.waits(&own.name);
         java::reaches(&own.sender, &own.name, false);
         let name = select! {
@@ -151,17 +172,17 @@ pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + u
             () = tasks::sleep(ANSWERS) => None,
         };
         let left = match &name {
-            None => Some("Google Play services did not answer"),
-            _ if origin() != machine => Some("This phone went to another machine"),
-            _ if ENDED.load(Relaxed) != ended => Some("Notifications were turned off meanwhile"),
+            None => Some(SILENT),
+            _ if origin() != machine => Some(ELSEWHERE),
+            _ if ENDED.load(Relaxed) != ended => Some(ENDS),
             _ => None,
         };
-        let Some(name) = name.filter(|_| left.is_none()) else {
+        let (Some(name), None) = (name, left) else {
             // They may have given the name all the same, and nobody sends to it.
             if is_new {
                 java::reaches(&own.sender, &own.name, true);
             }
-            return Err(fails(left.unwrap_or_default()));
+            return Err(fails(left.unwrap_or(SILENT)));
         };
         DONE.store(true, Relaxed);
         page::keep_as(PUSH, serde_json::to_string(&own).ok().as_deref());

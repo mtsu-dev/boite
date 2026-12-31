@@ -270,7 +270,7 @@ impl Page {
             Self::Experiments => vec![Ask::learn::<api::desktop::PointerKey>(Default::default())],
             Self::General => vec![
                 Ask::learn::<api::telemetry::Get>(Empty {}),
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(afar)]
                 Ask::learn::<api::push::Status>(Empty {}),
             ],
             Self::Notices => vec![

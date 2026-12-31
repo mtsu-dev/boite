@@ -149,6 +149,11 @@ pub fn speaks(chosen: Option<&Words>) {
     keep_as(SPEAKS, chosen.map(Words::code));
 }
 
+/// The language of the window, for what is said outside of a frame.
+pub fn words() -> &'static Words {
+    kept(SPEAKS).map_or_else(Words::of_system, |chosen| Words::of(&chosen))
+}
+
 /// What is kept for the notifications that have this name, and the language they are said in. Google wakes the app for one
 /// without its window, so this looks for them in the file.
 pub fn own(folder: &Path, name: &str) -> Option<(Own, &'static Words)> {

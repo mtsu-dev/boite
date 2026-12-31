@@ -4,6 +4,8 @@ use super::{
     Page, accounts, archived, brain, browser, buttons, diagnostics, home, hooks, index, instructions, keyboard, limits,
     policy, reach, resources, secrets, system, table::Card, tasks, telemetry, usage, versions,
 };
+#[cfg(afar)]
+use crate::app::HOME;
 use crate::{form::Form, phone, texts::Text, updates};
 use api::{Method, update};
 
@@ -53,7 +55,8 @@ pub fn under(form: &mut Form, card: &Card) {
     #[cfg(afar)]
     match first {
         Some("window.reading.files") => crate::browser::screen::card(form),
-        Some("window.notices.on") => {
+        // It is the machine that this device is of which reaches it, for all of them.
+        Some("window.notices.on") if form.view.seat == HOME => {
             crate::browser::waking::card(form);
             #[cfg(target_arch = "wasm32")]
             crate::browser::installing::card(form);
