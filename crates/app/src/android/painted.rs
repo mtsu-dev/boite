@@ -144,12 +144,32 @@ impl Heard {
         std::iter::successors(Some(id), |id| self.holds.get(id).copied())
     }
 
+    /// Where each thing is, and what of it shows. One that says no size, as a part of a page in which all has its place
+    /// already, is as large as what is in it.
+    fn sizes(&self, known: &Known) -> HashMap<NodeId, [Rect; 2]> {
+        let is_there = |rect: Rect| rect.is_finite() && rect.is_positive();
+        let mut sizes: HashMap<_, _> = known.iter().map(|(id, one)| (*id, [one.rect, one.interact_rect])).collect();
+        for (id, one) in known.iter().filter(|(_, one)| is_there(one.rect)) {
+            let bare =
+                |id: &NodeId| known.get(id).is_some_and(|over| !is_there(over.rect) && over.layer_id == one.layer_id);
+            for over in self.over(*id).skip(1).take_while(bare) {
+                let size = sizes.entry(over).or_insert([Rect::NOTHING; 2]);
+                for (size, one) in size.iter_mut().zip([one.rect, one.interact_rect]) {
+                    let before = if is_there(*size) { *size } else { Rect::NOTHING };
+                    *size = if is_there(one) { before.union(one) } else { before };
+                }
+            }
+        }
+        sizes
+    }
+
     /// Has what is painted on a thing be in its name, and what is painted beside them be a text of its own, in its place
     /// among them. What the thing or another one there says already is left.
     pub(super) fn paints(&mut self, update: &mut TreeUpdate, around: Around, painted: &[Painted]) {
         let (nodes, known) = (&mut update.nodes, around.1);
-        let beside = self.beside(nodes, around, painted);
-        let mut places: HashMap<NodeId, Rect> = known.iter().map(|(id, one)| (*id, one.rect)).collect();
+        let sizes = self.sizes(known);
+        let beside = self.beside(nodes, around, (painted, &sizes));
+        let mut places: HashMap<NodeId, Rect> = sizes.into_iter().map(|(id, [all, _])| (id, all)).collect();
         places.extend(self.pages.iter().map(|(id, page)| (*id, page.seen)));
         let is_shown = |(_, (id, node)): &(usize, &(NodeId, Node))| {
             !node.is_hidden() && known.get(id).is_some_and(|one| one.interact_rect.is_positive())
@@ -205,7 +225,7 @@ impl Heard {
         &self,
         nodes: &mut [(NodeId, Node)],
         (window, known, behind): Around,
-        painted: &[Painted],
+        (painted, sizes): (&[Painted], &HashMap<NodeId, [Rect; 2]>),
     ) -> Vec<Beside> {
         let mut there = Vec::new();
         // A page can paint past what it says it takes: that is in the part of the window that is over the others there.
@@ -218,7 +238,7 @@ impl Heard {
             let layer = one.layer_id;
             // One that moves itself, as a conversation, is where it says, and egui knows of nothing in it.
             let itself = self.pages.get(id).filter(|page| page.turns.is_none());
-            let (all, seen) = itself.map_or((one.rect, one.interact_rect), |page| (page.seen, page.seen));
+            let [all, seen] = itself.map_or(sizes[id], |page| [page.seen; 2]);
             let is_in_it =
                 self.holds.get(id).and_then(|over| known.get(over)).is_some_and(|over| over.layer_id == layer);
             if holds(node.role()) && !is_in_it {
@@ -310,7 +330,7 @@ impl Heard {
                 continue;
             }
             // What a page shows is smaller than all that is in it, which is in there.
-            let over = under.iter().filter(|one| holds(role(one))).max_by_key(|one| deep(nodes[one.nth].0));
+            let over = under.iter().rev().filter(|one| holds(role(one))).max_by_key(|one| deep(nodes[one.nth].0));
             let over = over.map(|one| one.nth).or_else(|| match page {
                 Some(page) => nodes.iter().position(|(id, _)| *id == page),
                 None => outer.get(layer).copied(),
@@ -514,6 +534,22 @@ mod tests {
             }
         });
         assert_eq!(read(&update), ["10, 11, let 0", "11, 12, let 1", "12, 13, let 2"]);
+    }
+
+    #[test]
+    fn a_text_is_read_between_the_lines_of_a_part_that_says_no_size() {
+        let (update, _) = found(&Context::default(), |ui| {
+            writes(ui, [10.0, 10.0], "Changes");
+            writes(ui, [10.0, 80.0], "40 lines");
+            let inner = ui.new_child(egui::UiBuilder::new().id_salt("lines").max_rect(ui.max_rect()));
+            for (top, text) in [(50.0, "let one"), (110.0, "let two")] {
+                let place = Rect::from_min_size(pos2(10.0, top), vec2(200.0, 18.0));
+                let line = inner.interact(place, Id::unique(text), Sense::hover());
+                line.widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, text));
+            }
+            writes(ui, [10.0, 150.0], "The end");
+        });
+        assert_eq!(read(&update), ["Changes", "let one", "40 lines", "let two", "The end"]);
     }
 
     #[test]

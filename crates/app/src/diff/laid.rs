@@ -148,13 +148,11 @@ impl Laid {
                     None => drop(ui.painter().rect_filled(place, 0, set.theme.surface_2)),
                     Some((_, Line::Hidden(count))) => {
                         if nth == 0 {
-                            hidden(
-                                ui,
-                                set,
-                                Rect::from_min_size(place.min, vec2(self.width, tall)),
-                                count,
-                                self.numbers,
-                            );
+                            let place = Rect::from_min_size(place.min, vec2(self.width, tall));
+                            let (told, said) = hidden(ui, set, place, count, self.numbers);
+                            // It is read between the lines, which are in there.
+                            let told = texts[0].interact(told, id.with(("hidden", row)), Sense::hover());
+                            told.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
                         }
                     }
                     Some((line, Line::Code { side, old, new })) => {
@@ -339,11 +337,13 @@ fn say(ui: &Ui, id: Id, at: Pos2, galley: &Arc<Galley>, side: Option<Side>) {
     lit::lines(ui, id, at, (galley.clone(), Ends::Line), right, Color32::PLACEHOLDER);
 }
 
-fn hidden(ui: &Ui, set: &Setter, place: Rect, count: u32, numbers: f32) {
-    let said = if count == 1 { set.words.say(ONE_HIDDEN).into() } else { set.words.fill(HIDDEN, count) };
+/// Says where the text is, and what it says.
+fn hidden(ui: &Ui, set: &Setter, place: Rect, count: u32, numbers: f32) -> (Rect, String) {
+    let said: String = if count == 1 { set.words.say(ONE_HIDDEN).into() } else { set.words.fill(HIDDEN, count) };
     ui.painter().rect_filled(place, 0, set.theme.surface_2);
     let at = pos2(place.left() + numbers + SIGN, place.center().y);
-    ui.painter().text(at, Align2::LEFT_CENTER, said, FontId::proportional(TEXT_META - 1.0), set.theme.subtle);
+    let face = FontId::proportional(TEXT_META - 1.0);
+    (ui.painter().text(at, Align2::LEFT_CENTER, &said, face, set.theme.subtle), said)
 }
 
 /// How many lines a text takes in that room, cut where egui cuts it: after the last space, else after a sign, else
