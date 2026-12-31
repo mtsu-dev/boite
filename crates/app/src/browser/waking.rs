@@ -29,8 +29,8 @@ const HTTPS: Text = Text(
     "Cette connexion est en HTTP. Ouvrez Boite en HTTPS pour activer les fichiers hors ligne et les notifications.",
 );
 const ELSEWHERE: Text = Text(
-    "{} notifies this device for all machines. Choose it at the top of this page to change that.",
-    "{} prévient cet appareil pour toutes les machines. Choisissez-la en haut de cette page pour changer ça.",
+    "Notifications of this device come through {}. Choose it at the top of this page to change that.",
+    "Les notifications de cet appareil passent par {}. Choisissez-le en haut de cette page pour changer ça.",
 );
 const ON: Text = Text("Notifications on this device", "Notifications sur cet appareil");
 const DENIED: Text = Text(
@@ -43,8 +43,6 @@ pub fn card(form: &mut Form) {
     form.about(form.view.set.words.say(ABOUT));
     let (words, theme) = (form.view.set.words, form.view.set.theme);
     let lacks = match push::lacks().as_str() {
-        // It is the machine that this device is of which reaches it, for all of them.
-        "" if form.view.seat != HOME => words.fill(ELSEWHERE, form.view.machines.name(HOME)),
         "" => return learned::<Status>(form, TITLE, turns),
         "https" => words.say(HTTPS).into(),
         _ => words.say(NONE).into(),
@@ -54,6 +52,16 @@ pub fn card(form: &mut Form) {
 
 fn turns(form: &mut Form, now: &Subscribed) {
     let words = form.view.set.words;
+    // It is the machine that this device is of which reaches it, for all of them. Another one may still do so since before.
+    if form.view.seat != HOME {
+        if !now.subscribed {
+            let said = words.fill(ELSEWHERE, form.view.machines.called(HOME));
+            form.note(&said, form.view.set.theme.muted);
+        } else if form.switch(words.say(ON), "", true) {
+            form.orders.push(Order::Ask(Ask::of::<Unsubscribe>(Empty {}, again)));
+        }
+        return;
+    }
     let wanted = wanted(&kept::Notices::deserialize(value(&form.view, "window.notices")).unwrap_or_default());
     form.lock(policy::lock(&form.view, &[Rule::NetworkPush]));
     // The person can take back in the settings of the phone what they allowed here.
@@ -122,15 +130,18 @@ fn wakes(key: String, wanted: Wanted, denied: Option<&'static str>) -> Order {
     }))
 }
 
-/// Has the machine that this phone is of reach it, without a press for that. The person is asked once.
+/// Has the machine that this phone is of reach it if it may, without a press for that. The person is asked once. That
+/// machine hears of the kinds that were changed while it was away.
 #[cfg(target_os = "android")]
-pub fn by_itself(notices: &kept::Notices, first: bool) -> Order {
+pub fn by_itself(notices: &kept::Notices, may: bool, first: bool) -> Order {
     let wanted = wanted(notices);
     Order::Ask(Ask::of::<Status>(Empty {}, move |answer| match answer {
         Ok(now) => {
             push::is_heard(now.subscribed);
-            if push::is_idle() && (first || push::is_due()) {
+            if may && push::is_idle() && (first || push::is_due()) {
                 News::Then(Box::new(wakes(now.public_key, wanted.clone(), None)))
+            } else if now.subscribed && now.wanted.phone_kinds != wanted.phone_kinds {
+                News::Then(Box::new(Order::Ask(Ask::of::<Kinds>(wanted.clone(), |_| News::Done))))
             } else {
                 News::Done
             }

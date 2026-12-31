@@ -68,8 +68,8 @@ static REACHED: Later<String> = Later::new();
 static DONE: AtomicBool = AtomicBool::new(false);
 /// Whether the core has where this phone is reached, as far as it said.
 static HEARD: AtomicBool = AtomicBool::new(true);
-/// Whether it is being reached, for a person who may be asked as the window returns.
-static RUNS: AtomicBool = AtomicBool::new(false);
+/// How many have it reached at this moment, for a person who may be asked as the window returns.
+static RUNS: AtomicUsize = AtomicUsize::new(0);
 /// How many times the person turned it off.
 static ENDED: AtomicUsize = AtomicUsize::new(0);
 
@@ -114,7 +114,7 @@ pub fn is_due() -> bool {
 
 /// Whether nothing has it reached at this moment.
 pub fn is_idle() -> bool {
-    !RUNS.load(Relaxed)
+    RUNS.load(Relaxed) == 0
 }
 
 /// The machine that the person was asked for since the window opened.
@@ -144,14 +144,14 @@ struct Runs;
 
 impl Drop for Runs {
     fn drop(&mut self) {
-        RUNS.store(false, Relaxed);
+        RUNS.fetch_sub(1, Relaxed);
     }
 }
 
 /// Where this phone is reached, or why it is not: `denied` when the person said no.
 pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + use<> {
     let (key, machine, ended) = (key.to_string(), origin(), ENDED.load(Relaxed));
-    RUNS.store(true, Relaxed);
+    RUNS.fetch_add(1, Relaxed);
     let runs = Runs;
     async move {
         let _runs = runs;
