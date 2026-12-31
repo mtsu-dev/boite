@@ -431,7 +431,8 @@ mod tests {
             let (target_tree, target_node) = (TreeId::ROOT, NodeId(1));
             let asked = action.map(|action| ActionRequest { action, target_tree, target_node, data: None });
             let events = asked.into_iter().map(Event::AccessKitActionRequest).collect();
-            _ = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| _ = page.stays(ui, false));
+            let mut frame = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| _ = page.stays(ui, false));
+            frame.textures_delta.clear();
             page.goal().is_some()
         };
         assert!(asks(None));
