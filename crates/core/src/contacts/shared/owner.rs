@@ -184,7 +184,9 @@ pub fn settle(tx: &mut Tx) -> Result<()> {
 
 /// A contact is gone, and may ask everything again when it comes back.
 pub fn forget(tx: &mut Tx, contact: &str) -> Result<()> {
-    tx.execute("DELETE FROM shared_receipts WHERE actor GLOB 'peer:' || ?1 || ':*'", [contact]).map(drop)
+    // From one colon to what comes right after it: all that begins with the contact, found by the key.
+    let theirs = "DELETE FROM shared_receipts WHERE actor >= 'peer:' || ?1 || ':' AND actor < 'peer:' || ?1 || ';'";
+    tx.execute(theirs, [contact]).map(drop)
 }
 
 /// One that a contact speaks of, if it is one with that contact.

@@ -179,15 +179,17 @@ impl Tx<'_> {
     }
 
     /// Any other new row. Gives the number SQLite gave it.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn insert(&mut self, sql: &str, params: impl Params) -> Result<i64> {
         self.execute(sql, params)?;
         Ok(self.db.0.last_insert_rowid())
     }
 
     /// Any other statement. Says how many rows it touched.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn execute(&mut self, sql: &str, params: impl Params) -> Result<usize> {
         self.open()?;
-        Ok(self.db.0.prepare_cached(sql)?.execute(params)?)
+        Ok(self.db.statement(sql)?.execute(params)?)
     }
 
     fn open(&mut self) -> Result<()> {

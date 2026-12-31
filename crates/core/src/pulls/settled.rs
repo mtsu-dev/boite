@@ -96,11 +96,13 @@ fn is_warm(thread: &Thread, ended: Time, now: Time) -> bool {
     is_its_own && cache.at + Duration::from_secs(cache.ttl_seconds.into()) > now
 }
 
+/// The other open conversations of a branch.
+const OTHERS: &str = "SELECT count(*) FROM threads INDEXED BY threads_branch WHERE parent IS NULL AND NOT archived
+    AND id != ?1 AND data ->> 'branch' = ?2 AND project = ?3";
+
 /// Whether something goes on in it, or waits for a person.
 fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
     let id = thread.id;
-    let others = "SELECT count(*) FROM threads WHERE parent IS NULL AND NOT archived AND id != ?1 \
-                  AND data ->> 'branch' = ?2 AND data ->> 'projectId' = ?3";
     Ok(thread.pinned
         || thread.retry.is_some()
         || thread.wake.is_some()
@@ -114,7 +116,7 @@ fn goes_on(tx: &Tx, thread: &Thread) -> Result<bool> {
         || workflows::is_at_work(tx, id)?
         || workflows::tells(tx, id)?
         || tx.app.terminals.has_any(id)
-        || tx.one::<u32>(others, (id, &thread.branch, thread.project_id))? > Some(0))
+        || tx.one::<u32>(OTHERS, (id, &thread.branch, thread.project_id))? > Some(0))
 }
 
 /// Looks at it in a moment, if there may be something to ask.
@@ -254,5 +256,26 @@ mod tests {
             is_warm(&thread, ago(1), now)
         };
         assert_eq!([with(299, None), with(301, None), with(10, Some("another"))], [true, false, false]);
+    }
+
+    #[test]
+    fn the_others_of_a_branch_are_counted_without_opening_a_conversation() {
+        let db = Db::empty();
+        let [own, other, away, child, elsewhere] = [(); 5].map(|()| ThreadId::new());
+        for (id, project, archived, parent, branch) in [
+            (own, "here", false, None, "one"),
+            (other, "here", false, None, "one"),
+            (away, "here", true, None, "one"),
+            (child, "here", false, Some(own), "one"),
+            (elsewhere, "there", false, None, "one"),
+        ] {
+            let row = serde_json::json!({
+                "projectId": project, "archived": archived, "parentThreadId": parent, "branch": branch,
+            });
+            db.all("INSERT INTO threads (id, data) VALUES (?1, ?2)", (id, row.to_string()), |_| Ok(())).unwrap();
+        }
+        let count = |branch, project| db.one::<u32>(OTHERS, (own, branch, project)).unwrap().unwrap();
+        assert_eq!([count("one", "here"), count("two", "here"), count("one", "there")], [1, 0, 1]);
+        assert!(!db.opens(OTHERS, "threads"), "{}", db.plan(OTHERS));
     }
 }

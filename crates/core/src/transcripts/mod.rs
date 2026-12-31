@@ -205,17 +205,17 @@ fn above(kept: &[Kept]) -> HashMap<String, String> {
 /// The conversations that nobody has gone on with for so long, and their files.
 fn plan(app: &'static App, policy: &TranscriptPolicy) -> Result<Vec<Old>> {
     // Which files a conversation goes on from is known once all of them are here.
-    if policy.idle_compact_days.is_none() || !app.coming.is_empty() {
-        return Ok(vec![]);
-    }
+    let Some(days) = policy.idle_compact_days.filter(|_| app.coming.is_empty()) else { return Ok(vec![]) };
     let mut disk = on_disk(app, Whose::Ours)?;
     // Beside a Boite that may still be at work, it is what the conversations of that one go on from.
     if !app.read(|view| import::is_beside(view))? {
         disk.extend(on_disk(app, Whose::Theirs)?);
     }
-    let (open, mut own) = app.read(|view| Ok((view.rows::<Thread>("true", [])?, gone::owned(view)?)))?;
-    let is_old = |thread: &Thread| is_due(Some(thread.updated_at), policy.idle_compact_days) && is_at_rest(app, thread);
-    let old = open.into_iter().filter(is_old).filter_map(|thread| {
+    // Those that somebody went on with are not opened.
+    let idle = "INDEXED BY threads_placed WHERE updated <= ?1 ORDER BY rowid";
+    let since = Time::now() - DAY * days.0;
+    let (idle, mut own) = app.read(|view| Ok((view.rows::<Thread>(idle, [since])?, gone::owned(view)?)))?;
+    let old = idle.into_iter().filter(|thread| is_at_rest(app, thread)).filter_map(|thread| {
         let own = own.remove(&thread.id).unwrap_or_default().into_iter();
         let sessions = own.filter_map(|(folder, session)| {
             let files = disk.remove(&(folder.clone(), session.clone()))?;

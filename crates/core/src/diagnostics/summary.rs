@@ -73,7 +73,8 @@ fn summary(
     let paths: HashMap<_, _> = view.rows::<Project>("", [])?.into_iter().map(|it| (it.id, it.path)).collect();
     let named: HashSet<_> =
         records.iter().flat_map(|record| [record.line.thread_id, record.parent_thread_id]).flatten().collect();
-    let threads = "WHERE rowid IN (SELECT rowid FROM threads WHERE NOT archived AND updated >= ?1
+    let threads = "WHERE rowid IN (SELECT rowid FROM threads INDEXED BY threads_shown
+                          WHERE NOT archived AND updated >= ?1
                           UNION SELECT rowid FROM threads WHERE id IN (SELECT value FROM json_each(?2)))";
     let threads = view.rows::<Thread>(threads, (since, serde_json::to_string(&named)?))?.into_iter();
     let threads = threads.filter(|thread| family.is_none_or(|family| family.contains(&thread.id)));

@@ -2,7 +2,7 @@
 //! a mochi that comes. What is in sight of a list that was scrolled stays there too.
 
 use super::{
-    Core, Window,
+    Core, STUCK, Window,
     cards::keeps,
     clicks::{SORTED, places},
 };
@@ -11,6 +11,7 @@ use app::App;
 use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
+use std::time::Instant;
 
 const HOUR: &str = "/slow 60000\nThis takes an hour";
 /// The projects stand as the person put them, those at rest too.
@@ -319,11 +320,16 @@ fn a_conversation_that_is_put_away_elsewhere_stays_under_the_pointer() {
     window.has_still("Garden 1", at);
     window.points_away();
     window.waits_for("Garden 1", false);
-    // Another one goes at once: the person does it, with a key.
+    // Another one goes at once: the person does it, with a key. They hold it until the core said so: for the window a
+    // frame is a tenth of a second, so on a busy machine its three seconds are over before that.
     window.rests_on("Garden 2");
     window.key(Modifiers::NONE, Key::F13);
     core.archives(core.titled("Garden 2").id);
-    window.waits_for("Garden 2", false);
+    let start = Instant::now();
+    while place(&window.harness, "Garden 2").is_some() {
+        assert!(start.elapsed() < STUCK, "it stays, whatever the person does");
+        window.key(Modifiers::NONE, Key::F13);
+    }
 }
 
 #[test]

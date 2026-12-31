@@ -20,6 +20,7 @@ pub(super) const STEPS: &[&str] = &[
     include_str!("words.sql"),
     include_str!("waiting.sql"),
     include_str!("calling.sql"),
+    include_str!("walked.sql"),
 ];
 /// The version of the journal this program reads and writes.
 pub const VERSION: usize = STEPS.len();

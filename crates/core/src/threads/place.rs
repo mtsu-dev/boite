@@ -146,7 +146,8 @@ pub async fn erase(folder: PathBuf) -> Result<()> {
 
 /// Whether a conversation or a project is in a folder.
 fn is_used(db: &Db, folder: &Path) -> Result<bool> {
-    let all = "SELECT data ->> 'cwd' FROM threads UNION ALL SELECT data ->> 'path' FROM projects";
+    let all = "SELECT data ->> 'cwd' FROM threads INDEXED BY threads_folder
+               UNION ALL SELECT data ->> 'path' FROM projects";
     let all = db.all(all, [], |row| row.get::<_, String>(0))?;
     Ok(all.iter().any(|path| Path::new(path).starts_with(folder)))
 }

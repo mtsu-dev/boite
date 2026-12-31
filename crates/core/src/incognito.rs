@@ -54,13 +54,20 @@ fn is_ours(app: &App, folder: &Path) -> bool {
     folder.parent() == Some(&root(app))
 }
 
+/// The folders of the open conversations.
+const FOLDERS: &str = "SELECT id, data ->> 'cwd' FROM threads INDEXED BY threads_folder WHERE NOT archived";
+
+/// An open conversation that works in a folder, and is none of a family.
+fn holder(db: &Db, folder: &str, family: &[ThreadId]) -> Result<Option<ThreadId>> {
+    let others = db.all(FOLDERS, [], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?;
+    let is_in = |(id, cwd): &(ThreadId, String)| !family.contains(id) && Path::new(cwd).starts_with(folder);
+    Ok(others.into_iter().find(is_in).map(|(id, _)| id))
+}
+
 /// Refuses to erase one while another conversation works in its folder.
 pub fn refuse_shared(db: &Db, thread: &Thread, family: &[ThreadId]) -> Result<()> {
-    let others = "SELECT id, data ->> 'title', data ->> 'cwd' FROM threads WHERE NOT archived";
-    let others = db.all(others, [], |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?;
-    let holder =
-        others.into_iter().find(|(id, _, cwd)| !family.contains(id) && Path::new(cwd).starts_with(&thread.cwd));
-    if let Some((id, title, _)) = holder {
+    if let Some(id) = holder(db, &thread.cwd, family)? {
+        let title = db.get::<Thread>(id)?.title;
         refuse!(
             {
                 "path": thread.cwd,
@@ -125,4 +132,27 @@ pub fn erase_all(app: &App) -> Task<()> {
             log!("incognito folders: {error}");
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_works_in_a_folder_is_found_without_opening_a_conversation() {
+        let db = Db::empty();
+        let put = |archived: bool, cwd: &str| {
+            let (id, row) = (ThreadId::new(), serde_json::json!({ "archived": archived, "cwd": cwd }));
+            db.all("INSERT INTO threads (id, data) VALUES (?1, ?2)", (id, row.to_string()), |_| Ok(())).unwrap();
+            id
+        };
+        let family = [put(false, "/in/one"), put(false, "/in/one/deeper")];
+        put(false, "/in/one-more");
+        put(false, "/in");
+        put(true, "/in/one");
+        assert_eq!(holder(&db, "/in/one", &family).unwrap(), None);
+        let other = put(false, "/in/one//here/");
+        assert_eq!(holder(&db, "/in/one", &family).unwrap(), Some(other));
+        assert!(!db.opens(FOLDERS, "threads"), "{}", db.plan(FOLDERS));
+    }
 }

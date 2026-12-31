@@ -217,7 +217,7 @@ async fn until_free(app: &'static App, provider: &str) -> Result<()> {
             let left = app.write(|tx| {
                 let mut left = 0;
                 for account in tx.rows::<Account>("", [])?.iter().filter(|account| is_default(account, provider)) {
-                    let busy = "SELECT 1 FROM turns WHERE status IN ('queued', 'running')
+                    let busy = "SELECT 1 FROM turns WHERE (status = 'queued' OR status = 'running')
                                 AND data ->> '$.execution.accountId' = ?1 LIMIT 1";
                     if tx.one::<i64>(busy, [account.id])?.is_some() {
                         refuse!("{BUSY}");

@@ -11,6 +11,8 @@ mod row;
 mod steps;
 mod tx;
 mod view;
+#[cfg(debug_assertions)]
+mod walks;
 
 pub use document::Document;
 pub use row::Row;
@@ -21,7 +23,7 @@ pub use view::View;
 use crate::error::{Error, Result, log};
 use api::{Json, Time};
 use parking_lot::{Mutex, MutexGuard};
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
+use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
 use serde::de::DeserializeOwned;
 use std::{
     fs::File,
@@ -205,6 +207,9 @@ impl Db {
         // The last to close would move the log into the file, wherever that leads.
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         db.set_prepared_statement_cache_capacity(128);
+        // The plan of a statement has those of the triggers and the foreign keys that it sets off.
+        #[cfg(debug_assertions)]
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRIGGER_EQP, true)?;
         // A change of more than 64 KiB would open a file to undo it from, and some disks wait for each one.
         db.execute_batch("PRAGMA temp_store = MEMORY;")?;
         db.execute_batch(settings)?;
@@ -281,6 +286,14 @@ impl Db {
         Ok(unused()? < before)
     }
 
+    /// A statement that was prepared before, or is now. A debug build names whoever asks for one that walks a large table.
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn statement(&self, sql: &str) -> Result<CachedStatement<'_>> {
+        #[cfg(debug_assertions)]
+        self.walks_nothing_large(sql)?;
+        Ok(self.0.prepare_cached(sql)?)
+    }
+
     pub fn find<R: Row>(&self, id: R::Id) -> Result<Option<R>> {
         let text = self.one::<String>(&format!("SELECT data FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])?;
         Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
@@ -292,22 +305,26 @@ impl Db {
     }
 
     /// The rows a condition selects: `db.rows::<Turn>("WHERE thread = ?1 ORDER BY queued", [thread])`.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn rows<R: Row>(&self, filter: &str, params: impl Params) -> Result<Vec<R>> {
         self.texts::<R>(filter, params)?.iter().map(|text| Ok(serde_json::from_str(text)?)).collect()
     }
 
     /// The same rows as the JSON they are stored as.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn json<R: Row>(&self, filter: &str, params: impl Params) -> Result<Json<Vec<R>>> {
         Ok(Json::list(self.texts::<R>(filter, params)?))
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     fn texts<R: Row>(&self, filter: &str, params: impl Params) -> Result<Vec<String>> {
         self.all(&format!("SELECT data FROM {} {filter}", R::TABLE), params, |row| row.get(0))
     }
 
     /// The first column of the first row a statement gives.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn one<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<Option<T>> {
-        Ok(self.0.prepare_cached(sql)?.query_row(params, |row| row.get(0)).optional()?)
+        Ok(self.statement(sql)?.query_row(params, |row| row.get(0)).optional()?)
     }
 
     /// The moment that a date in the words of ISO 8601 names, if it does.
@@ -323,6 +340,7 @@ impl Db {
     }
 
     /// Everything a statement gives.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn all<T>(
         &self,
         sql: &str,
@@ -335,13 +353,14 @@ impl Db {
     }
 
     /// Its loop, which is the same for all that is read.
+    #[cfg_attr(debug_assertions, track_caller)]
     fn each(
         &self,
         sql: &str,
         params: impl Params,
         read: &mut dyn FnMut(&rusqlite::Row) -> rusqlite::Result<()>,
     ) -> Result<()> {
-        let mut statement = self.0.prepare_cached(sql)?;
+        let mut statement = self.statement(sql)?;
         let mut rows = statement.query(params)?;
         while let Some(row) = rows.next()? {
             read(row)?;
