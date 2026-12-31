@@ -31,18 +31,28 @@ pub struct Own {
     auth: String,
 }
 
+/// The number as a UUID (RFC 9562, version 4). Google gives an address for a name of any other shape too, and then
+/// refuses every push that is sent there as one to a phone that is gone (410).
+fn uuid(number: [u8; 16]) -> String {
+    let number = u128::from_be_bytes(number) & !(0xf << 76) & !(0x3 << 62) | 0x4 << 76 | 0x2 << 62;
+    let part = |from: u32, bits: u32| number >> from & ((1 << bits) - 1);
+    let (a, b, c, d, e) = (part(96, 32), part(80, 16), part(64, 16), part(48, 16), part(0, 48));
+    format!("{a:08x}-{b:04x}-{c:04x}-{d:04x}-{e:012x}")
+}
+
 impl Own {
     pub fn new(sender: &str) -> Option<Self> {
         let random = SystemRandom::new();
-        let (mut secret, mut auth) = ([0; 32], [0; 16]);
+        let (mut secret, mut auth, mut name) = ([0; 32], [0; 16], [0; 16]);
         random.fill(&mut auth).ok()?;
+        random.fill(&mut name).ok()?;
         // Nearly every number of that size is a key.
         let secret = (0..8).find_map(|_| {
             random.fill(&mut secret).ok()?;
             SecretKey::from_slice(&secret).ok()
         })?;
         Some(Self {
-            name: String::from_utf8_lossy(&api::random::<22>("")).into(),
+            name: uuid(name),
             sender: sender.into(),
             secret: BASE64.encode(secret.to_bytes()),
             auth: BASE64.encode(auth),
@@ -180,6 +190,16 @@ mod tests {
         *sealed.last_mut().unwrap() ^= 1;
         assert_eq!(own.opens(&sealed), None);
         assert_eq!(own.opens(&sealed[..30]), None);
+    }
+
+    #[test]
+    fn a_phone_is_named_with_the_only_shape_that_google_delivers_to() {
+        assert_eq!(uuid([0; 16]), "00000000-0000-4000-8000-000000000000");
+        assert_eq!(uuid([255; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
+        let number = 0x5b0f_6a52_7f0e_0d31_1c39_0c4b_7f1f_2a10_u128.to_be_bytes();
+        assert_eq!(uuid(number), "5b0f6a52-7f0e-4d31-9c39-0c4b7f1f2a10");
+        let named = || Own::new("").unwrap().name;
+        assert_ne!(named(), named());
     }
 
     #[test]

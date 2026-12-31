@@ -364,8 +364,10 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
         .header(AUTHORIZATION, seal::sign(&app.keys.push, &format!("https://{service}"), owner)?)
         .header(CONTENT_ENCODING, "aes128gcm")
         .header(CONTENT_TYPE, "application/octet-stream")
-        .header("ttl", "300")
-        .header("urgency", "normal")
+        // Half a day, for a phone that was off or without a network for a night.
+        .header("ttl", "43200")
+        // Android keeps any other one until the phone is taken in hand, and each of these is for a person to read.
+        .header("urgency", "high")
         // It takes the place of an older one about the same thing that still waits there.
         .header("topic", &BASE64.encode(digest(&SHA256, note.tag.as_bytes()))[..32])
         .body(sealed)?;
