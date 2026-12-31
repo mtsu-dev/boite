@@ -209,8 +209,8 @@ public final class Main extends NativeActivity {
     @Override
     public void onRequestPermissionsResult(int asked, String[] names, int[] said) {
         if (asked == NOTICES) {
-            // Somebody who left without a word may be asked again, and Android gives the same answer for them.
-            boolean refused = refusedBefore || refuses();
+            // Android gives the same answer for somebody who left without a word, and nothing else changes then.
+            boolean refused = refusedBefore != refuses();
             allowed(may() ? 1 : said.length == 0 || !refused ? -1 : 0);
         } else {
             super.onRequestPermissionsResult(asked, names, said);

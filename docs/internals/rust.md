@@ -1791,8 +1791,10 @@ of Google and no library. What is sent is sealed for this phone, which opens it 
 Google Play services the card says so, and there are none.
 
 A person is asked for the permission by that card, or with the first message that they
-send from the phone, once for each machine. While Google brings them the window shows
-none itself. The settings of the phone have two kinds: what needs an answer, and the
+send from the phone, once for each machine, and again by the next window if they left
+without an answer. A machine whose rules allow no push asks nobody: what the window shows
+itself then waits for the settings of the phone. While Google brings them the window
+shows none itself. The settings of the phone have two kinds: what needs an answer, and the
 rest. One that leads to the conversation in front goes away, and so do the requests
 that were answered elsewhere, once the phone is with the machine again: nothing takes one
 away from a phone whose window is closed. What a delegated
