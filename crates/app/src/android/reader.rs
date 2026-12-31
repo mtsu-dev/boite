@@ -75,6 +75,9 @@ pub fn over(env: &mut Env, view: &JObject) {
     *held(&WENT) = Some(None);
     let new = (!view.is_null()).then(|| InjectingAdapter::new(env, view, Reads, Asks));
     *held(&VIEW) = new;
+    // Nothing of what was there is kept for the next one.
+    *held(&SEEN) = None;
+    held(&ASKED).clear();
     page::wakes();
 }
 
@@ -124,8 +127,10 @@ impl Plugin for Reader {
         let Some(mut update) = output.platform_output.accesskit_update.take() else { return };
         // This pass is over, and is the last one by now.
         let under = (ctx.content_rect(), page::words().say(CLOSE));
-        let heard =
-            ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, under));
+        let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
+        let heard = ctx.viewport_for(ViewportId::ROOT, |viewport| {
+            Heard::of(&mut update, &viewport.prev_pass.widgets, &layers, under)
+        });
         // Where the reader is is asked of both at once.
         let mut seen = held(&SEEN);
         let shows = |seen: &Option<(f32, Heard)>| seen.as_ref()?.1.shows(self.at?);

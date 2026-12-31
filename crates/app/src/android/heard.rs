@@ -2,7 +2,7 @@
 //! does or for what an empty field is for, and goes to what is out of sight only where it is told that a page scrolls.
 
 use egui::{
-    Order, Rangef, Rect, Sense, Ui, Vec2, WidgetRect, WidgetRects,
+    LayerId, Order, Rangef, Rect, Sense, Ui, Vec2, WidgetRect, WidgetRects,
     accesskit::{self, Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
@@ -194,10 +194,45 @@ fn names(node: &mut Node) {
     }
 }
 
+/// How far in front a layer is. One that only something is painted on is in no list.
+fn place(layer: LayerId, layers: &[LayerId]) -> (Order, Option<usize>) {
+    (layer.order, layers.iter().position(|one| *one == layer))
+}
+
+/// Has each layer of the window be in the window itself, those in front last: Android takes the last one that is under a
+/// finger, and egui has a sheet or a menu in the button that opened it. Gives the layers that nobody reaches, as they are
+/// behind this one.
+fn layered(update: &mut TreeUpdate, known: &Known, layers: &[LayerId], cover: Option<LayerId>) -> HashSet<NodeId> {
+    let root = egui::accesskit_root_id().accesskit_id();
+    let layer = |id: &NodeId| known.get(id).map(|one| one.layer_id);
+    let mut apart = Vec::new();
+    for (id, node) in update.nodes.iter_mut().filter(|(id, _)| *id != root) {
+        let Some(own) = layer(id) else { continue };
+        let is_apart = |child: &NodeId| layer(child).is_some_and(|other| other != own);
+        if node.children().iter().any(is_apart) {
+            let (out, stay): (Vec<_>, Vec<_>) = node.children().iter().copied().partition(|child| is_apart(child));
+            node.set_children(stay);
+            apart.extend(out);
+        }
+    }
+    let depth = |id: &NodeId| layer(id).map(|layer| place(layer, layers));
+    let mut behind = HashSet::new();
+    if let Some((_, window)) = update.nodes.iter_mut().find(|(id, _)| *id == root) {
+        let mut all: Vec<_> = window.children().iter().copied().chain(apart).collect();
+        all.sort_by_key(depth);
+        if let Some(cover) = cover.map(|cover| place(cover, layers)) {
+            behind.extend(all.iter().copied().filter(|id| depth(id) < Some(cover)));
+        }
+        window.set_children(all);
+    }
+    update.nodes.iter_mut().filter(|(id, _)| behind.contains(id)).for_each(|(_, node)| node.set_hidden());
+    behind
+}
+
 impl Heard {
-    /// Reads what egui says of the window, and says the rest. What is under a sheet and over all of the window has no name,
-    /// and is given the one of what pressing it does.
-    pub fn of(update: &mut TreeUpdate, widgets: &WidgetRects, (all, closes): (Rect, &str)) -> Self {
+    /// Reads what egui says of the window, whose layers are these from the back, and says the rest. What is under a sheet
+    /// and over all of the window has no name, and is given the one of what pressing it does.
+    pub fn of(update: &mut TreeUpdate, widgets: &WidgetRects, layers: &[LayerId], (all, closes): (Rect, &str)) -> Self {
         let mut heard = Self::default();
         let (mut known, mut last) = (Known::new(), HashMap::new());
         let mut before: Option<&WidgetRect> = None;
@@ -211,15 +246,23 @@ impl Heard {
                 last.insert(one.parent_id.accesskit_id(), one.id.accesskit_id());
             }
         }
+        let mut cover = None;
         for (id, node) in &mut update.nodes {
-            names(node);
-            let is_under = |one: &&WidgetRect| {
+            let is_under = |one: &&&WidgetRect| {
                 one.layer_id.order != Order::Background && one.sense.senses_click() && one.rect.contains_rect(all)
             };
-            if node.role() == Role::Unknown && known.get(id).is_some_and(is_under) {
+            if node.role() == Role::Unknown
+                && let Some(one) = known.get(id).filter(is_under)
+            {
                 node.set_role(Role::Button);
                 node.set_label(closes);
+                // What is over another one has that behind it as well.
+                cover = cover.into_iter().chain([one.layer_id]).max_by_key(|cover| place(*cover, layers));
             }
+        }
+        let behind = layered(update, &known, layers, cover);
+        for (id, node) in &mut update.nodes {
+            names(node);
             heard.holds.extend(node.children().iter().map(|child| (*child, *id)));
             match node.role() {
                 role if is_field(role) => heard.fields.push(*id),
@@ -246,6 +289,9 @@ impl Heard {
             }
         }
         let Self { places, holds, pages, .. } = &mut heard;
+        places.retain(|place| {
+            !std::iter::successors(Some(&place.id), |over| holds.get(over)).any(|one| behind.contains(one))
+        });
         let mut told = HashMap::new();
         for place in &mut *places {
             let over = std::iter::successors(holds.get(&place.id), |over| holds.get(over));
@@ -346,9 +392,17 @@ impl Heard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Context, Event, FullOutput, RawInput, ScrollArea, TextEdit, ViewportId, accesskit::TreeId};
+    use egui::{
+        Area, Context, Event, FullOutput, Id, Popup, Pos2, RawInput, ScrollArea, TextEdit, UiBuilder, ViewportId,
+        accesskit::TreeId,
+    };
 
     const UNDER: (Rect, &str) = (Rect { min: pos2(0.0, 0.0), max: pos2(400.0, 600.0) }, "Close");
+
+    fn heard(ctx: &Context, update: &mut TreeUpdate) -> Heard {
+        let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
+        ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(update, &viewport.prev_pass.widgets, &layers, UNDER))
+    }
 
     struct Page {
         ctx: Context,
@@ -383,9 +437,7 @@ mod tests {
             });
             let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
             output.drop_without_applying_deltas();
-            let heard = self
-                .ctx
-                .viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
+            let heard = heard(&self.ctx, &mut update);
             (update, heard)
         }
 
@@ -478,8 +530,7 @@ mod tests {
             });
             let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
             output.drop_without_applying_deltas();
-            let heard = ctx
-                .viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
+            let heard = heard(&ctx, &mut update);
             (update, heard)
         };
         frame(Vec::new());
@@ -571,8 +622,7 @@ mod tests {
             });
             let mut update = output.platform_output.accesskit_update.clone().expect("nothing is said");
             output.drop_without_applying_deltas();
-            let heard = ctx
-                .viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
+            let heard = heard(&ctx, &mut update);
             let named = |name| update.nodes.iter().find(|(_, node)| node.label() == Some(name)).expect("it is gone").0;
             (heard, [named("above"), named("here"), named("below")], up)
         };
@@ -586,27 +636,69 @@ mod tests {
         assert!(heard.brings(below).is_empty(), "it never fits");
     }
 
+    /// What Android finds under a finger there: the last one that has it, and what is in that one before itself.
+    fn finds(update: &TreeUpdate, id: NodeId, at: Pos2) -> Option<String> {
+        let (_, node) = update.nodes.iter().find(|(one, _)| *one == id)?;
+        if node.is_hidden() {
+            return None;
+        }
+        let inner = node.children().iter().rev().find_map(|child| finds(update, *child, at));
+        let own = || Some(node.label()?.to_owned()).filter(|_| bounds(node).is_some_and(|place| place.contains(at)));
+        inner.or_else(own)
+    }
+
     #[test]
-    fn what_is_under_a_sheet_says_that_it_closes_that() {
+    fn a_sheet_is_over_what_closes_it_and_the_page_is_behind() {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let frame = || {
-            let input = RawInput { screen_rect: Some(UNDER.0), ..RawInput::default() };
-            ctx.run_ui(input, |ui| {
-                ui.allocate_rect(UNDER.0, egui::Sense::click());
-                egui::Area::new(egui::Id::unique("under")).fixed_pos(UNDER.0.min).show(ui, |ui| {
-                    ui.allocate_rect(UNDER.0, egui::Sense::click_and_drag());
+        let mut time = 0.0;
+        let mut frame = |is_open: bool| {
+            time += 0.1;
+            let input = RawInput { screen_rect: Some(UNDER.0), time: Some(time), ..RawInput::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.allocate_rect(UNDER.0, Sense::click());
+                let page = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+                ui.scope_builder(UiBuilder::new().max_rect(page), |ui| {
+                    ScrollArea::vertical().auto_shrink(false).animated(false).show(ui, |ui| {
+                        let button = ui.button("Opens");
+                        (0..40).for_each(|line| drop(ui.button(format!("line {line}"))));
+                        let popup = Popup::from_response(&button).open(is_open).at_position(pos2(0.0, 400.0));
+                        popup.show(|ui| (0..3).for_each(|one| drop(ui.button(format!("in {one}")))));
+                    });
                 });
-            })
+                if is_open {
+                    let under = Area::new(Id::unique("under")).order(Order::Middle).fixed_pos(UNDER.0.min);
+                    under.show(ui, |ui| ui.allocate_rect(UNDER.0, Sense::click_and_drag()));
+                }
+            });
+            let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
+            output.drop_without_applying_deltas();
+            let heard = heard(&ctx, &mut update);
+            (update, heard)
         };
-        // It is only measured in the first one.
-        frame().drop_without_applying_deltas();
-        let output = frame();
-        let mut update = output.platform_output.accesskit_update.clone().expect("nothing is said");
-        output.drop_without_applying_deltas();
-        ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
-        let named = update.nodes.iter().filter(|(_, node)| node.label() == Some(UNDER.1));
-        assert_eq!(named.count(), 1, "the window itself closes nothing");
+        let root = egui::accesskit_root_id().accesskit_id();
+        // A layer is only measured in its first pass.
+        let (update, _) = [false, false].map(&mut frame).into_iter().next_back().unwrap();
+        let named = |update: &TreeUpdate, name: &str| {
+            let one = update.nodes.iter().find(|(_, node)| node.label() == Some(name));
+            one.map(|(id, node)| (*id, bounds(node).unwrap()))
+        };
+        assert_eq!(named(&update, UNDER.1), None, "the window itself closes nothing");
+        let (line, at) = named(&update, "line 2").unwrap();
+        assert_eq!(finds(&update, root, at.center()).as_deref(), Some("line 2"));
+
+        let (update, heard) = [true, true, true].map(&mut frame).into_iter().next_back().unwrap();
+        assert_eq!(update.nodes.iter().filter(|(_, node)| node.label() == Some(UNDER.1)).count(), 1);
+        for name in ["in 0", "in 2"] {
+            let (id, at) = named(&update, name).unwrap();
+            assert_eq!(finds(&update, root, at.center()).as_deref(), Some(name));
+            assert_eq!(heard.at(at, 1.0), Some(id), "it has a place of its own, and not one in the page");
+            assert!(heard.brings(id).is_empty(), "the page stays where it is");
+        }
+        assert_eq!(finds(&update, root, at.center()).as_deref(), Some(UNDER.1));
+        assert_eq!(heard.shows(line), None, "it is behind");
+        let (update, heard) = frame(false);
+        assert!(named(&update, "line 2").is_some() && heard.shows(line).is_some(), "it is back");
     }
 
     #[test]
