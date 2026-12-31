@@ -227,12 +227,12 @@ fn place(layer: LayerId, layers: &[LayerId]) -> (Order, Option<usize>) {
 
 /// Has each layer of the window be in the window itself, those in front last: Android takes the last one that is under a
 /// finger, and egui has a sheet or a menu in the button that opened it. Gives the layers that nobody reaches, as they are
-/// behind what closes a sheet, or behind a question: a sheet of that one has what closes it back there.
+/// behind what closes a sheet, or behind a question.
 fn layered(
     update: &mut TreeUpdate,
     known: &Known,
     layers: &[LayerId],
-    [closes, asks]: [Option<LayerId>; 2],
+    covers: [Option<LayerId>; 2],
 ) -> HashSet<NodeId> {
     let root = egui::accesskit_root_id().accesskit_id();
     let layer = |id: &NodeId| known.get(id).map(|one| one.layer_id);
@@ -251,12 +251,8 @@ fn layered(
     if let Some((_, window)) = update.nodes.iter_mut().find(|(id, _)| *id == root) {
         let mut all: Vec<_> = window.children().iter().copied().chain(apart).collect();
         all.sort_by_key(depth);
-        let [cover, asks] = [closes, asks].map(|cover| cover.map(|cover| place(cover, layers)));
-        let is_of_asks = |id| depth(id).is_some_and(|one| one.0 == Order::Foreground && Some(one) > asks);
-        let stays = closes.filter(|_| all.iter().any(is_of_asks));
-        let cover = cover.max(asks);
-        let is_behind = |id: &NodeId| depth(id) < cover && (stays.is_none() || layer(id) != stays);
-        behind.extend(all.iter().copied().filter(is_behind));
+        let cover = covers.into_iter().flatten().map(|cover| place(cover, layers)).max();
+        behind.extend(all.iter().copied().filter(|id| depth(id) < cover));
         window.set_children(all);
     }
     update.nodes.iter_mut().filter(|(id, _)| behind.contains(id)).for_each(|(_, node)| node.set_hidden());
@@ -727,6 +723,16 @@ mod tests {
         })
     }
 
+    /// Shows it as a sheet, over what closes it (`menu::docked`).
+    fn darkens(ctx: &Context, sheet: Popup<'_>, inside: impl FnOnce(&mut Ui)) {
+        let under = Area::new(Id::unique("under")).order(Order::Foreground).fixed_pos(UNDER.0.min);
+        if sheet.is_open() {
+            let under = under.show(ctx, |ui| ui.allocate_rect(UNDER.0, Sense::click_and_drag()));
+            let sheet = sheet.show(inside).expect("it is open");
+            ctx.set_sublayer(under.response.layer_id, sheet.response.layer_id);
+        }
+    }
+
     #[test]
     fn a_sheet_is_over_what_closes_it_and_the_page_is_behind() {
         let ctx = Context::default();
@@ -743,7 +749,7 @@ mod tests {
                         let button = ui.button("Opens");
                         (0..40).for_each(|line| drop(ui.button(format!("line {line}"))));
                         let popup = Popup::from_response(&button).open(is_open).at_position(pos2(0.0, 400.0));
-                        popup.show(|ui| {
+                        darkens(&ctx, popup, |ui| {
                             ui.allocate_response(vec2(40.0, 9.0), Sense::drag());
                             let lines = ui.available_rect_before_wrap();
                             (0..3).for_each(|one| drop(ui.button(format!("in {one}"))));
@@ -760,10 +766,6 @@ mod tests {
                         });
                     });
                 });
-                if is_open {
-                    let under = Area::new(Id::unique("under")).order(Order::Middle).fixed_pos(UNDER.0.min);
-                    under.show(ui, |ui| ui.allocate_rect(UNDER.0, Sense::click_and_drag()));
-                }
             });
             let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
             output.drop_without_applying_deltas();
@@ -803,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_behind_a_question_is_found_but_what_closes_its_own_sheet() {
+    fn nothing_behind_a_question_or_the_sheet_of_one_is_found() {
         let ctx = Context::default();
         ctx.enable_accesskit();
         let mut time = 0.0;
@@ -816,12 +818,8 @@ mod tests {
                     Modal::new(Id::unique("asks")).show(ui, |ui| {
                         let button = ui.button("Yes");
                         let popup = Popup::from_response(&button).open(is_open).at_position(pos2(0.0, 500.0));
-                        popup.show(|ui| ui.button("in it"));
+                        darkens(&ctx, popup, |ui| drop(ui.button("in it")));
                     });
-                }
-                if is_open {
-                    let under = Area::new(Id::unique("under")).order(Order::Middle).fixed_pos(UNDER.0.min);
-                    under.show(ui, |ui| ui.allocate_rect(UNDER.0, Sense::click_and_drag()));
                 }
             });
             let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
@@ -845,8 +843,8 @@ mod tests {
 
         let (update, _) = last(true, true);
         assert_eq!(finds(&update, root, at).as_deref(), Some(UNDER.1));
-        for name in ["Yes", "in it"] {
-            assert_eq!(finds(&update, root, place(&update, name).1).as_deref(), Some(name));
+        for (name, found) in [("Yes", UNDER.1), ("in it", "in it")] {
+            assert_eq!(finds(&update, root, place(&update, name).1).as_deref(), Some(found));
         }
         let (update, heard) = last(false, false);
         assert!(heard.shows(line).is_some() && finds(&update, root, at).is_some(), "it is back");
