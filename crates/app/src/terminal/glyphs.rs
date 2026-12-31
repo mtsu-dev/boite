@@ -5,7 +5,7 @@ use crate::theme::{Face, Theme};
 use alacritty_terminal::term::cell::Flags;
 use egui::{
     Color32, Context, FontId, Galley, Mesh, Pos2, Rect, Vec2,
-    epaint::text::{PlacedRow, Row, UvRect},
+    epaint::text::{LayoutJob, PlacedRow, Row, UvRect},
     pos2, vec2,
 };
 use std::{
@@ -88,6 +88,8 @@ impl Glyphs {
         let mut before = std::mem::take(&mut self.rows);
         let mut galley = Galley::clone(&base);
         galley.rows.clear();
+        // The letter that it was measured by is not in it. One without a section is not drawn.
+        galley.job = Arc::new(LayoutJob { text: String::new(), ..LayoutJob::clone(&base.job) });
         for (nth, line) in lines.iter().enumerate() {
             let mut key = DefaultHasher::new();
             line.hash(&mut key);
@@ -240,5 +242,24 @@ mod tests {
         assert_eq!(of(1.0), (vec2(7.0, 17.0), 1.0));
         let (large, above) = of(1.0 / 1.5);
         assert_eq!((large * 1.5, above * 1.5), (vec2(11.0, 26.0), 2.0));
+    }
+
+    #[test]
+    fn a_screen_is_drawn_and_says_nothing_of_the_letter_it_is_measured_by() {
+        let ctx = Context::default();
+        Theme::install(&ctx);
+        let mut drawn = Vec::new();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (theme, mut glyphs) = (&Theme::of(ui.ctx()), Glyphs::default());
+            glyphs.ready(ui.ctx(), theme);
+            let (ink, ground) = (Color32::WHITE, Color32::TRANSPARENT);
+            let cell = Cell { column: 0, sign: 'a', ink, ground, flags: Flags::empty(), rule: ink };
+            let screen = glyphs.screen(ui.ctx(), theme, &[vec![cell]]).expect("it has no font");
+            drawn.push((screen.text().to_owned(), screen.num_vertices));
+            ui.painter().galley(Pos2::ZERO, screen, ink);
+        });
+        assert!(output.shapes.iter().any(|one| matches!(one.shape, egui::Shape::Text(_))), "it is not drawn");
+        output.drop_without_applying_deltas();
+        assert_eq!(drawn.last(), Some(&(String::new(), 4)));
     }
 }

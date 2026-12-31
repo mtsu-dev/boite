@@ -104,21 +104,13 @@ fn lists(menu: Popup<'_>, pressed: &Response, inside: impl FnOnce(&mut Ui)) {
 
 /// What a sheet is for, over its lines.
 pub fn named(ui: &mut Ui, name: &str, ink: Color32) {
-    let (said, format) = (name, Theme::text(Face::Title, TEXT_META, ink));
+    let format = Theme::text(Face::Title, TEXT_META, ink);
     let mut job = egui::text::LayoutJob::single_section(name.into(), format);
     job.wrap.max_width = ui.available_width() - 2.0 * END;
     job.halign = egui::Align::Center;
     let name = ui.painter().layout_job(job);
-    let place = ui.allocate_response(vec2(ui.available_width(), name.size().y + 12.0), Sense::hover());
-    says(&place, said);
-    ui.painter().galley(place.rect.center_top(), name, ink);
-}
-
-/// Has what is painted here be one that a reader of the screen finds on a phone.
-pub fn says(place: &Response, said: &str) {
-    if phone::is_on(&place.ctx) {
-        place.widget_info(|| WidgetInfo::labeled(Role::Label, true, said));
-    }
+    let place = ui.allocate_response(vec2(ui.available_width(), name.size().y + 12.0), Sense::hover()).rect;
+    ui.painter().galley(place.center_top(), name, ink);
 }
 
 /// Opens where the second button was pressed, or from the keyboard as the menus of a system do.
@@ -246,11 +238,9 @@ fn laid(
 
 /// The name of the lines that follow.
 pub fn head(ui: &mut Ui, set: &Setter, name: &str) {
-    let said = name;
     let name = set.line(name, Theme::text(Face::Title, TEXT_META, set.theme.foreground), f32::INFINITY);
-    let place = ui.allocate_response(vec2(name.size().x + 24.0, 30.0), Sense::hover());
-    says(&place, said);
-    ui.painter().galley(place.rect.left_center() + vec2(END, -name.size().y / 2.0), name, set.theme.foreground);
+    let place = ui.allocate_response(vec2(name.size().x + 24.0, 30.0), Sense::hover()).rect;
+    ui.painter().galley(place.left_center() + vec2(END, -name.size().y / 2.0), name, set.theme.foreground);
 }
 
 /// One line. Says whether it was chosen, which closes the menu.

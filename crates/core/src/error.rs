@@ -38,6 +38,8 @@ pub enum Error {
     Unavailable(String),
     /// The same, for a client that acts on it.
     Away(String, Value),
+    /// The group of this machine has not told it of that device yet. It is about to: a hello waits for that.
+    Unheard,
     /// Our fault. The log has it whole, the caller is only told that it failed.
     Internal(anyhow::Error),
 }
@@ -117,6 +119,10 @@ impl Error {
             Self::Ungrouped(proof) => {
                 let message = "This machine belongs to no group.".into();
                 return Problem { code: code::UNAVAILABLE, message, data: Some(proof.clone()) };
+            }
+            Self::Unheard => {
+                let message = "This machine has not heard of this device yet. Its group tells it within seconds.";
+                (code::UNAVAILABLE, message)
             }
             Self::Invalid(message) | Self::Wrong(message, _) => (code::INVALID_PARAMS, message.as_str()),
             Self::Unavailable(message) | Self::Away(message, _) => (code::UNAVAILABLE, message.as_str()),

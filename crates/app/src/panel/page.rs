@@ -18,9 +18,10 @@ use crate::{
     order::State,
     sheet::{Act, Setter, Sheet, Sign, meta, whole},
     theme::{Ground, Theme},
+    wheel,
 };
 use api::Time;
-use egui::{Color32, Id, Pos2, Rangef, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
+use egui::{Color32, Id, InputState, Pos2, Rangef, Rect, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -163,6 +164,13 @@ pub struct Rows<'a> {
     names: HashMap<String, usize>,
 }
 
+/// Takes all of the width, and as much as this of the height, for a page that places what is in it itself. A reader of the
+/// screen knows that a page scrolls by what is taken in it.
+pub fn takes(ui: &mut Ui, tall: f32) {
+    ui.set_min_width(ui.available_width());
+    ui.set_height(tall);
+}
+
 impl Default for Page {
     fn default() -> Self {
         let (flipped, rows) = (HashSet::new(), Vec::new());
@@ -179,6 +187,11 @@ impl Default for Page {
             wanted: None,
         }
     }
+}
+
+/// Whether a person goes elsewhere in the page: by hand, or by what reads the window to them.
+fn goes_elsewhere(input: &InputState) -> bool {
+    input.smooth_scroll_delta().y != 0.0 || input.pointer.any_pressed() || input.events.iter().any(wheel::is_reader)
 }
 
 impl Page {
@@ -230,11 +243,16 @@ impl Page {
             None => area,
         };
         area.show_viewport(ui, |ui, seen| {
-            ui.set_height(self.rows.iter().map(Item::tall).sum::<f32>() + FOOT);
+            takes(ui, self.rows.iter().map(Item::tall).sum::<f32>() + FOOT);
             self.seen = seen.y_range();
             let from = ui.min_rect().min;
             let place = |top: f32, tall| Rect::from_min_size(from + vec2(0.0, top), vec2(wide, tall));
             let head = self.settle();
+            let clip = ui.clip_rect();
+            if let Some((head, top)) = head {
+                // What is behind it is not there for a finger, nor for what reads the window.
+                ui.set_clip_rect(clip.with_min_y(clip.top().max(place(top, self.rows[head].tall()).bottom())));
+            }
             (self.held, self.scope) = (None, ui.scope_id());
             let mut top = 0.0;
             for (nth, item) in self.rows.iter_mut().enumerate() {
@@ -252,6 +270,7 @@ impl Page {
                 }
             }
             if let Some((head, top)) = head {
+                ui.set_clip_rect(clip);
                 let item = &mut self.rows[head];
                 let place = place(top, item.tall());
                 ui.painter().add(view.set.theme.cover(ui.ctx(), Ground::Page, place, 0));
@@ -286,7 +305,7 @@ impl Page {
     /// Where the rows have to be, if not where they are: at the one that was asked for, or at the one that was in view
     /// when those above it changed.
     fn stays(&mut self, ui: &Ui, changed: bool) -> Option<f32> {
-        self.goal.take_if(|_| ui.input(|input| input.smooth_scroll_delta().y != 0.0 || input.pointer.any_pressed()));
+        self.goal.take_if(|_| ui.input(goes_elsewhere));
         let (goal, first) = (self.goal.as_ref(), self.first.as_ref().filter(|_| changed && self.seen.min > 0.0));
         let is = |item: &Item| match goal {
             Some(goal) => item.name.0 == *goal,
@@ -392,5 +411,32 @@ impl Item {
     /// Its button, in the page with this name.
     fn named(&self, scope: Id) -> Id {
         scope.with(&self.name).with(whole())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{
+        Context, Event, RawInput,
+        accesskit::{Action, ActionRequest, NodeId, TreeId},
+    };
+
+    #[test]
+    fn a_reader_goes_away_from_the_row_that_the_page_was_brought_to() {
+        let mut page = Page::default();
+        page.reach("row");
+        let ctx = Context::default();
+        let mut asks = |action: Option<Action>| {
+            let (target_tree, target_node) = (TreeId::ROOT, NodeId(1));
+            let asked = action.map(|action| ActionRequest { action, target_tree, target_node, data: None });
+            let events = asked.into_iter().map(Event::AccessKitActionRequest).collect();
+            let mut frame = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| _ = page.stays(ui, false));
+            frame.textures_delta.clear();
+            page.goal().is_some()
+        };
+        assert!(asks(None));
+        assert!(asks(Some(Action::Focus)));
+        assert!(!asks(Some(Action::ScrollDown)));
     }
 }

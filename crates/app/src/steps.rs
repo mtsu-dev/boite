@@ -170,12 +170,14 @@ impl List {
             let on = Stage { ui: &inside, at: pos2(at.x, top), ..*on };
             let open = self.at == Some(index);
             let bright = open || work.live && !on.turn.waits && work.now() == Some(index);
-            if let Some(card) = self.card.as_ref().filter(|_| open) {
+            if open && self.card.is_some() {
                 let ground = Rect::from_min_size(on.at - vec2(OUT, 0.0), vec2(out.width(), ROW + more - 2.0));
                 inside.painter().rect_filled(ground, RADIUS_MD, set.theme.active);
-                card.draw(&inside, on.id().with("card"), on.at + vec2(NAME, ROW), orders);
             }
             let line = row.show(&on, index, bright);
+            if let Some(card) = self.card.as_ref().filter(|_| open) {
+                card.draw(&inside, on.id().with("card"), on.at + vec2(NAME, ROW), orders);
+            }
             if line.hovered() || line.has_focus() {
                 hovered = Some(index);
             }

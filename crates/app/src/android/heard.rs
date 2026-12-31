@@ -1,12 +1,20 @@
 //! What a reader of the screen is told of the window beyond what egui says of it. Android has no word for what a thing
 //! does or for what an empty field is for, and goes to what is out of sight only where it is told that a page scrolls.
 
+mod called;
+mod painted;
+
+use called::{is_field, names};
 use egui::{
     LayerId, Order, Rangef, Rect, Sense, Ui, Vec2, WidgetRect, WidgetRects,
-    accesskit::{self, Action, ActionData, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeUpdate},
+    accesskit::{self, Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
-use std::collections::{HashMap, HashSet};
+pub use painted::Painted;
+use std::{
+    collections::{HashMap, HashSet},
+    iter::repeat_n,
+};
 
 /// How far egui goes when it is asked to scroll, and how much of a page is left behind at each turn of it.
 const TURN: f32 = 100.0;
@@ -167,49 +175,6 @@ pub fn moves(ui: &Ui, height: f32) -> f32 {
     up
 }
 
-const fn is_field(role: Role) -> bool {
-    matches!(role, Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput)
-}
-
-/// The name of a thing, with what it does. What is written in a text is its value. The one that is held is the one that
-/// the person is on.
-fn names(node: &mut Node, is_held: bool) {
-    if is_field(node.role()) && node.value().is_some_and(|value| !value.is_empty()) {
-        // What it is called would be read in the place of what is in it.
-        return node.clear_label();
-    }
-    if node.role() == Role::Slider
-        && let Some(at) = node.value().filter(|at| !at.is_empty()).map(str::to_owned)
-    {
-        // Where it stands is said with its name, and again as the person moves it.
-        let name = node.label().unwrap_or_default();
-        let both = match name {
-            "" => at,
-            _ if name.contains(&at) => name.to_owned(),
-            _ => format!("{name}, {at}"),
-        };
-        node.set_label(both);
-        if is_held {
-            node.set_live(Live::Polite);
-        }
-    }
-    let is_text = node.role() == Role::Label;
-    let name = if is_text { node.value() } else { node.label() }.filter(|name| !name.is_empty());
-    let about = node.description().filter(|about| !name.is_some_and(|name| name.contains(about)));
-    if let Some(about) = about.map(str::to_owned) {
-        // A tip often begins with the name it is under.
-        let more =
-            |name: &str| about.strip_prefix(name).and_then(|rest| rest.strip_prefix('\n')).unwrap_or(&about).to_owned();
-        let both = name.map_or_else(|| about.clone(), |name| format!("{name}, {}", more(name)));
-        if is_text { node.set_value(both) } else { node.set_label(both) }
-    } else if name.is_none()
-        && node.value().is_none_or(str::is_empty)
-        && let Some(hint) = node.placeholder().map(str::to_owned)
-    {
-        node.set_label(hint);
-    }
-}
-
 /// How far in front a layer is. One that only something is painted on is in no list.
 fn place(layer: LayerId, layers: &[LayerId]) -> (Order, Option<usize>) {
     (layer.order, layers.iter().position(|one| *one == layer))
@@ -249,6 +214,18 @@ fn layered(
     behind
 }
 
+/// What a page is asked for this to come in view, one step of egui after the other.
+fn steps(place: Rect, seen: Rect, [across, down]: [bool; 2]) -> impl Iterator<Item = Action> {
+    let way = |is_out: bool, place: Rangef, seen: Rangef, [back, on]: [Action; 2]| {
+        let (action, far) =
+            if place.min < seen.min { (back, seen.min - place.min) } else { (on, place.max - seen.max) };
+        repeat_n(action, if is_out { ((far + EDGE) / TURN).ceil() as usize } else { 0 })
+    };
+    // egui moves what is in the page, and not where it stands, when it goes across.
+    let beside = way(across, place.x_range(), seen.x_range(), [Action::ScrollRight, Action::ScrollLeft]);
+    beside.chain(way(down, place.y_range(), seen.y_range(), [Action::ScrollUp, Action::ScrollDown]))
+}
+
 impl Heard {
     /// Reads what egui says of the window, whose layers are these from the back, with the one that asks something before
     /// anything else is done, and says the rest. What is under a sheet and over all of the window has no name, and is given
@@ -258,6 +235,7 @@ impl Heard {
         widgets: &WidgetRects,
         (layers, asks): (&[LayerId], Option<LayerId>),
         (all, closes): (Rect, &str),
+        painted: &[Painted],
     ) -> Self {
         let mut heard = Self::default();
         let (mut known, mut last) = (Known::new(), HashMap::new());
@@ -300,6 +278,10 @@ impl Heard {
                 role if is_field(role) => heard.fields.push(*id),
                 // The page is what is asked to move.
                 Role::ScrollBar => node.set_hidden(),
+                // The sign before a line of a list.
+                Role::Label if matches!(node.value(), Some("-" | "\u{2022}" | "\u{b7}")) => {
+                    node.set_hidden();
+                }
                 // What a finger pulls and nobody presses, as the grip of a sheet, says nothing to a reader.
                 Role::Unknown
                     if node.label().is_none() && node.children().is_empty() && !node.supports_action(Action::Click) =>
@@ -327,6 +309,7 @@ impl Heard {
                 heard.places.push(Place { id: *id, all: place, shows, told: place });
             }
         }
+        heard.paints(update, (all, &known, &behind), painted);
         let Self { places, holds, pages, .. } = &mut heard;
         places.retain(|place| {
             !std::iter::successors(Some(&place.id), |over| holds.get(over)).any(|one| behind.contains(one))
@@ -369,12 +352,8 @@ impl Heard {
     /// it shows: a finger may be on it, and is not to find another thing there.
     pub fn brings(&self, id: NodeId) -> Vec<ActionRequest> {
         let Some(place) = self.places.iter().find(|one| one.id == id).map(|one| one.all) else { return Vec::new() };
-        let asks = |target_node, data| ActionRequest {
-            action: Action::ScrollIntoView,
-            target_tree: TreeId::ROOT,
-            target_node,
-            data,
-        };
+        let asked = |action, target_node, data| ActionRequest { action, target_tree: TreeId::ROOT, target_node, data };
+        let asks = |target_node, data| asked(Action::ScrollIntoView, target_node, data);
         let is_out = |place: Rangef, seen: Rangef| place.max <= seen.min + HIDDEN || place.min >= seen.max - HIDDEN;
         let (mut all, mut by_egui, mut in_it) = (Vec::new(), Vec::new(), vec![id]);
         for over in std::iter::successors(self.holds.get(&id), |over| self.holds.get(over)) {
@@ -393,17 +372,23 @@ impl Heard {
                     (!is_past || one.height() <= seen.height()) && (!is_beside || one.width() <= seen.width())
                 };
                 let mut parts = below.iter().rev().filter_map(|one| self.parts.get(one));
+                let part = parts.find(|(_, all)| fits(*all)).map(|(asked, _)| *asked);
+                if let (None, false, Some((_, last))) = (part, self.parts.contains_key(&id), turns) {
+                    // egui knows nothing of what is only painted.
+                    all.extend(steps(place, *seen, [is_beside, is_past]).map(|action| asked(action, *last, None)));
+                    continue;
+                }
                 by_egui.push(id);
-                by_egui.extend(parts.find(|(_, all)| fits(*all)).map(|(asked, _)| *asked));
+                by_egui.extend(part);
             } else if is_past {
-                // As little as shows all of it, or as much as there is room for, and a little of what is beside it.
-                let (top, bottom) = (seen.top() - place.top(), seen.bottom() - place.bottom());
-                let up = if top.abs() <= bottom.abs() { top + EDGE } else { bottom - EDGE };
+                // As little as shows all of it, or its beginning where it does not fit, and a little of what is beside it.
+                let is_first = place.top() < seen.top() || place.height() + 2.0 * EDGE >= seen.height();
+                let up = if is_first { seen.top() + EDGE - place.top() } else { seen.bottom() - EDGE - place.bottom() };
                 all.push(asks(*over, Some(ActionData::NumericValue(up.into()))));
             }
         }
-        let mut asked = HashSet::new();
-        all.extend(by_egui.into_iter().filter(|one| asked.insert(*one)).map(|one| asks(one, None)));
+        let mut once = HashSet::new();
+        all.extend(by_egui.into_iter().filter(|one| once.insert(*one)).map(|one| asks(one, None)));
         all
     }
 
@@ -434,12 +419,16 @@ mod tests {
         ViewportId, accesskit::TreeId,
     };
 
-    const UNDER: (Rect, &str) = (Rect { min: pos2(0.0, 0.0), max: pos2(400.0, 600.0) }, "Close");
+    pub(super) const UNDER: (Rect, &str) = (Rect { min: pos2(0.0, 0.0), max: pos2(400.0, 600.0) }, "Close");
+
+    pub(super) fn layers(ctx: &Context) -> (Vec<LayerId>, Option<LayerId>) {
+        ctx.memory(|memory| (memory.layer_ids().collect(), memory.top_modal_layer()))
+    }
 
     fn heard(ctx: &Context, update: &mut TreeUpdate) -> Heard {
-        let (layers, asks): (Vec<_>, _) = ctx.memory(|memory| (memory.layer_ids().collect(), memory.top_modal_layer()));
+        let (layers, asks) = layers(ctx);
         ctx.viewport_for(ViewportId::ROOT, |viewport| {
-            Heard::of(update, &viewport.prev_pass.widgets, (&layers, asks), UNDER)
+            Heard::of(update, &viewport.prev_pass.widgets, (&layers, asks), UNDER, &[])
         })
     }
 
@@ -639,6 +628,28 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_places_what_is_in_it_goes_on() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let frame = || {
+            let input = RawInput { screen_rect: Some(UNDER.0), ..RawInput::default() };
+            let output = ctx.run_ui(input, |ui| {
+                ScrollArea::vertical().auto_shrink(false).show_viewport(ui, |ui, _| {
+                    crate::panel::takes(ui, 2000.0);
+                    let line = Rect::from_min_size(ui.min_rect().min, vec2(200.0, 30.0));
+                    ui.interact(line, Id::unique("line"), Sense::click());
+                });
+            });
+            let mut update = output.platform_output.accesskit_update.clone().expect("nothing is said");
+            output.drop_without_applying_deltas();
+            heard(&ctx, &mut update);
+            update.nodes.iter().any(|(_, node)| node.supports_action(Action::ScrollDown))
+        };
+        frame();
+        assert!(frame(), "a reader stops at the last line that shows");
+    }
+
+    #[test]
     fn a_page_that_moves_itself_brings_what_is_asked_of_it() {
         let ctx = Context::default();
         ctx.enable_accesskit();
@@ -650,11 +661,10 @@ mod tests {
                 ui.scope(|ui| {
                     up += moves(ui, view.height());
                     super::pages(ui, view, true, true);
-                    for (at, (name, tall)) in
-                        [("above", 40.0), ("here", 40.0), ("below", 900.0)].into_iter().enumerate()
+                    for (name, top, tall) in
+                        [("tall", -600.0, 390.0), ("above", 40.0, 40.0), ("here", 300.0, 40.0), ("below", 700.0, 900.0)]
                     {
-                        let top = [40.0, 300.0, 700.0][at] + up;
-                        let place = Rect::from_min_size(pos2(20.0, top), vec2(90.0, tall));
+                        let place = Rect::from_min_size(pos2(20.0, top + up), vec2(90.0, tall));
                         crate::sheet::part(ui, Id::unique(name), view).put(place, Button::new(name));
                     }
                 });
@@ -663,9 +673,9 @@ mod tests {
             output.drop_without_applying_deltas();
             let heard = heard(&ctx, &mut update);
             let named = |name| update.nodes.iter().find(|(_, node)| node.label() == Some(name)).expect("it is gone").0;
-            (heard, [named("above"), named("here"), named("below")], up)
+            (heard, [named("tall"), named("above"), named("here"), named("below")], up)
         };
-        let (heard, [above, here, below], _) = frame(Vec::new());
+        let (heard, [tall, above, here, below], _) = frame(Vec::new());
         assert!(heard.brings(here).is_empty(), "it is there");
         let (heard, _, up) = frame(heard.brings(above));
         assert_eq!(up, 60.0 + EDGE, "all of it shows, beside the edge");
@@ -673,6 +683,8 @@ mod tests {
         let (heard, _, up) = frame(heard.brings(below));
         assert_eq!(up, 100.0 - 700.0 + EDGE, "it begins at the top of the page");
         assert!(heard.brings(below).is_empty(), "it never fits");
+        let (_, _, up) = frame(heard.brings(tall));
+        assert_eq!(up, 100.0 + 600.0 + EDGE, "it fits with no room beside it, and begins at the top of the page");
     }
 
     /// What Android finds under a finger there: the last one that has it, and what is in that one before itself.
@@ -813,47 +825,6 @@ mod tests {
         }
         let (update, heard) = last(false, false);
         assert!(heard.shows(line).is_some() && finds(&update, root, at).is_some(), "it is back");
-    }
-
-    #[test]
-    fn a_thing_is_named_once_with_what_it_does() {
-        let named = |role, name: &str, about: &str| {
-            let mut node = Node::new(role);
-            if role == Role::Label {
-                node.set_value(name)
-            } else {
-                node.set_label(name)
-            }
-            node.set_description(about);
-            names(&mut node, false);
-            let said = if role == Role::Label { node.value() } else { node.label() };
-            said.unwrap_or_default().to_string()
-        };
-        assert_eq!(named(Role::Button, "Send", "Send"), "Send");
-        assert_eq!(named(Role::Button, "Send", "Enter does it"), "Send, Enter does it");
-        assert_eq!(named(Role::Button, "Copy the path", "the path"), "Copy the path");
-        assert_eq!(named(Role::Button, "site", "site\n/work/site"), "site, /work/site");
-        assert_eq!(named(Role::Button, "", "Send"), "Send");
-        assert_eq!(named(Role::Label, "3 h", "Since noon"), "3 h, Since noon");
-
-        let mut field = Node::new(Role::TextInput);
-        field.set_label("Name");
-        field.set_description("How others see it");
-        let mut written = field.clone();
-        names(&mut field, true);
-        assert_eq!(field.label(), Some("Name, How others see it"));
-        written.set_value("Ada");
-        names(&mut written, true);
-        assert_eq!((written.label(), written.value()), (None, Some("Ada")), "its name hides what is in it");
-
-        let mut slider = Node::new(Role::Slider);
-        slider.set_label("Turns");
-        slider.set_value("Monday: 3");
-        let mut held = slider.clone();
-        names(&mut slider, false);
-        assert_eq!((slider.label(), slider.live()), (Some("Turns, Monday: 3"), None), "it speaks by itself");
-        names(&mut held, true);
-        assert_eq!((held.label(), held.live()), (Some("Turns, Monday: 3"), Some(Live::Polite)));
     }
 
     #[test]

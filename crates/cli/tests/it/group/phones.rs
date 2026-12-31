@@ -6,14 +6,15 @@ use crate::{
     devices::{Browser, Phone, delivery, refusal},
 };
 use api::{
-    ById, Empty, Time,
+    ById, Empty, Time, code,
     core::Hello,
     devices::{List, Pair, PairParams},
     group::{Get, GetTicket, Invite, Join, JoinParams, RevokeDevice, TicketParams},
     push::{self, Kind},
 };
 use client::Client;
-use tokio::net::TcpListener;
+use std::{pin::pin, time::Duration};
+use tokio::{net::TcpListener, time::timeout};
 
 #[tokio::test]
 async fn a_device_was_last_here_when_it_left_and_never_comes_back_once_removed() {
@@ -43,6 +44,32 @@ async fn a_device_was_last_here_when_it_left_and_never_comes_back_once_removed()
     let grant = link(&core).await;
     assert_eq!(refusal(&core, &phone.offer(&grant)).await.data.unwrap()["reason"], "device-revoked");
     Client::open(&core.url, &Phone::new().offer(&grant)).await.unwrap();
+}
+
+/// It goes to every machine at once, and one of them can hear of it from the others after it came.
+#[tokio::test]
+async fn a_device_faster_than_its_group_waits_at_the_door() {
+    let folders = [Folder::new(), Folder::new()];
+    let (mut core, mut other) = (Core::start(&folders[0]).await, Core::start(&folders[1]).await);
+    let (_, elsewhere) = join(&mut core, &mut other).await;
+    let (early, gone, nobody) = (Phone::new(), Phone::new(), Phone::new());
+    let hello = |phone: &Phone| phone.proof(&elsewhere, Time::now());
+    let soon = Duration::from_millis(200);
+    let grant = link(&core).await;
+
+    let left = hello(&gone);
+    assert!(timeout(soon, Client::open(&other.url, &left)).await.is_err(), "it hangs up while it waits");
+    add(&gone, &core).await;
+    let first = hello(&early);
+    let mut there = pin!(Client::open(&other.url, &first));
+    assert!(timeout(soon, &mut there).await.is_err(), "it waits");
+    let offer = early.offer(&grant);
+    let (here, there) = tokio::join!(Client::open(&core.url, &offer), there);
+    let (_here, _there) = (here.unwrap(), there.expect("the group tells of it in time"));
+    let let_in = other.call::<List>(Empty {}).await;
+    assert_eq!(let_in.iter().filter(|session| session.group).count(), 1, "{let_in:?}");
+    // Not for ever.
+    assert_eq!(refusal(&other, &hello(&nobody)).await.code, code::UNAVAILABLE);
 }
 
 #[tokio::test]

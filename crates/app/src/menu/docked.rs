@@ -132,7 +132,8 @@ mod tests {
         accesskit::{ActionRequest, TreeId},
     };
 
-    /// Presses a line of an open menu, or what opens it, as a reader does. Says whether the menu is open after it.
+    /// Presses a line of an open sheet, what opens it or what it darkens, as a reader does. Says whether the sheet is open
+    /// after it.
     fn is_open_after(line: &str, behavior: PopupCloseBehavior) -> bool {
         let ctx = Context::default();
         ctx.enable_accesskit();
@@ -151,7 +152,7 @@ mod tests {
                 let mut ids = vec![("Opens".to_owned(), button.id)];
                 let menu = Popup::menu(&button).close_behavior(behavior);
                 let id = menu.get_id();
-                menu.show(|ui| {
+                sheet(menu, SIDES, |ui| {
                     ids.push(("Chooses".to_owned(), ui.button("Chooses").id));
                     let further = ui.button("Leads");
                     if further.clicked() {
@@ -159,7 +160,11 @@ mod tests {
                         MenuState::from_ui(ui, |state, _| state.open_item = Some(further.id));
                     }
                     ids.push(("Leads".to_owned(), further.id));
-                    heeds(ui, id);
+                });
+                let under = LayerId::new(Order::Foreground, id.with("under"));
+                ui.ctx().viewport(|viewport| {
+                    let darkened = viewport.this_pass.widgets.get_layer(under).filter(|one| one.sense.is_focusable());
+                    ids.extend(darkened.map(|one| ("Close".to_owned(), one.id)));
                 });
                 is_open = Popup::is_id_open(ui.ctx(), id);
                 ui.data_mut(|data| data.insert_temp(Id::NULL, ids));
@@ -176,6 +181,7 @@ mod tests {
 
     #[test]
     fn a_reader_closes_a_menu_by_what_a_finger_closes_it_with() {
+        assert!(!is_open_after("Close", PopupCloseBehavior::CloseOnClick));
         assert!(!is_open_after("Chooses", PopupCloseBehavior::CloseOnClick));
         assert!(is_open_after("Leads", PopupCloseBehavior::CloseOnClick), "it leads further");
         assert!(is_open_after("Chooses", PopupCloseBehavior::CloseOnClickOutside), "it stays");

@@ -94,7 +94,7 @@ pub struct Live {
     /// How many are taking this machine into a group.
     entering: AtomicUsize,
     carriers: Carriers,
-    /// Rung when a machine or a device may have been sent away.
+    /// Rung when a machine or a device may have been let in or sent away.
     changed: watch::Sender<()>,
 }
 
@@ -311,12 +311,12 @@ pub fn way(view: &View, id: &str) -> Result<Option<Vec<String>>> {
     }))
 }
 
-/// Rings when somebody may have been sent away.
+/// Rings when somebody may have been let in or sent away.
 pub fn changes(app: &App) -> watch::Receiver<()> {
     app.group.changed.subscribe()
 }
 
-/// Somebody was sent away.
+/// Somebody was let in or sent away.
 pub fn stir(app: &App) {
     app.group.changed.send_replace(());
 }

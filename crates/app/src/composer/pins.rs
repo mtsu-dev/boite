@@ -62,7 +62,7 @@ pub(super) fn show(ui: &Ui, view: &View, points: &Points, area: Rect, orders: &m
     for (nth, Card { pin, said, about, place }) in cards(view, points, area.width()).into_iter().enumerate() {
         let place = place.translate(vec2(area.left(), top));
         let (id, number) = (Id::unique("pin").with(&pin.id), format!("#{}", nth + 1));
-        let name = format!("{number} {}", pin.text);
+        let name = format!("{number} {}, {}", pin.text, points::place(pin));
         let card = if view.store.designs {
             press(ui, id, place, &name, Look::Drawn, theme)
         } else {
