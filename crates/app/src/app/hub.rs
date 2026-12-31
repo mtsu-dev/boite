@@ -144,6 +144,7 @@ impl Side {
     fn tend(&mut self, ctx: &Context, home: &Path) {
         if let Some(folder) = standing::folder(home, (self.seat, &self.has.store.core)) {
             self.has.store.copies(ctx, &self.link, || Some(folder.clone()));
+            self.has.store.ahead(ctx, &self.link, &folder);
         }
         self.has.store.shells.sweep();
         self.keep(ctx, home);

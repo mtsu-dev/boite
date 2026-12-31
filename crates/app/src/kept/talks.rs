@@ -7,12 +7,15 @@ use crate::{
 };
 use api::{
     Json, ThreadId,
-    messages::{Head, Part},
+    messages::{self, Head, Part},
     threads::{Shown, Snapshot},
 };
 use egui::Context;
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// Where they are, in the folder of their machine.
 pub const FOLDER: &str = "threads";
@@ -45,6 +48,17 @@ fn file(folder: &Path, thread: ThreadId) -> PathBuf {
 pub async fn read(folder: &Path, thread: ThreadId) -> Option<Conversation> {
     let text = vault::read(&file(folder, thread)).await.ok()??;
     serde_json::from_slice::<Snapshot>(&text).ok().map(Conversation::from)
+}
+
+pub async fn write(folder: &Path, thread: ThreadId, text: Vec<u8>) -> io::Result<()> {
+    vault::write(&file(folder, thread), text).await
+}
+
+/// Whether this one may be kept: not where a secret was asked for.
+pub fn may_stay(snapshot: &Snapshot) -> bool {
+    let is_told = |part: &Json<Part>| part.read().is_ok_and(|part| !matches!(part, Part::SecretRequest { .. }));
+    let may = |message: messages::Message| message.parts.iter().all(is_told);
+    snapshot.shown.messages.iter().all(|message| message.read().is_ok_and(may))
 }
 
 /// It is gone, or no more to be kept.
@@ -123,10 +137,11 @@ impl Store {
         let Some(folder) = folder() else { return };
         // What was kept before a secret was asked for goes too.
         let Some(snapshot) = snapshot else { return forget(&folder, of.0) };
+        self.ahead.has(snapshot.thread.id, snapshot.thread.updated_at.0);
         link.later(move || async move {
             if let Ok(text) = serde_json::to_vec(&snapshot) {
                 // Without it this one is empty while the machine is away, and nothing else.
-                let _ = vault::write(&file(&folder, snapshot.thread.id), text).await;
+                let _ = write(&folder, snapshot.thread.id, text).await;
             }
             News::Inside
         });
@@ -147,7 +162,7 @@ mod tests {
             "archived": false, "pinned": false, "createdAt": 0, "updatedAt": 0, "incognito": incognito,
         });
         let thread: api::threads::Thread = serde_json::from_value(thread).expect("a conversation");
-        let message = |text: &&str| -> api::messages::Message {
+        let message = |text: &&str| -> messages::Message {
             let turn = api::TurnId::new();
             let head = json!({
                 "id": MessageId::new(), "threadId": id, "turnId": turn, "role": "assistant", "state": "complete",

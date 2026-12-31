@@ -19,7 +19,7 @@ use crate::{
     facts::Facts,
     habits::{Control, Hidden},
     incidents::Register,
-    kept::{Reading, copy::Copied, talks::Talked},
+    kept::{Reading, ahead::Ahead, copy::Copied, talks::Talked},
     mochis::{Mochi, moves::Moves},
     order::spoken,
     panel::{Asides, Typed},
@@ -192,6 +192,7 @@ pub struct Store {
     /// What the window keeps of these lists, for when the machine is away.
     pub copied: Copied,
     pub talked: Talked,
+    pub ahead: Ahead,
     /// The conversation on screen.
     pub open: Option<Conversation>,
     /// What was spent today, once it was asked for. It stays until the core says it again.

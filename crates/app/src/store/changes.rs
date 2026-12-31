@@ -94,6 +94,7 @@ impl Store {
                 return self.away = away;
             }
             Change::Copy(copy) => self.stand(*copy),
+            Change::Ahead(came) => return self.came_ahead(came),
             Change::Projects(projects) => (self.projects, self.listed) = (projects, true),
             Change::Categories(categories) => self.categories = categories,
             Change::Project(project) => put(&mut self.projects, project, |project| project.id),

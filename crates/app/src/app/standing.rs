@@ -170,6 +170,7 @@ impl App {
         if let Some(folder) = self.front() {
             self.store.copies(ctx, &self.link, || Some(folder.clone()));
             self.store.talks(ctx, &self.link, || Some(folder.clone()));
+            self.store.ahead(ctx, &self.link, &folder);
         }
         self.hold_front(ctx);
     }
