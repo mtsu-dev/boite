@@ -128,7 +128,10 @@ impl Drafts {
     /// takes the file away, for one that was being written.
     pub fn knows_no_more(&mut self) -> Known {
         self.boxes.retain(|_, written| !written.recalled || !written.is_all_heard());
+        // One that was let in again writes after this.
         let last = std::mem::take(&mut self.known_here).last;
+        last.reads.store(false, Relaxed);
+        self.known_here.last = last.clone();
         Known { nth: last.nth.fetch_add(1, Relaxed) + 1, last, all: Vec::new() }
     }
 
@@ -154,7 +157,8 @@ impl Drafts {
         None
     }
 
-    fn is_held(&self) -> bool {
+    /// What the core says of the boxes waits for the disk.
+    pub fn is_held(&self) -> bool {
         self.recalls() && !self.known_here.is_late
     }
 
@@ -187,15 +191,18 @@ impl Drafts {
     pub fn knew(&mut self, all: Vec<Record>) -> Vec<Key> {
         self.known_here.last.reads.store(false, Relaxed);
         for record in all {
-            let Some(shown) = self.place(&record) else { continue };
             let link = self.links;
-            let written = self.of(shown);
             // It went as the window did, or the disk took too long, and the core said what it has. What somebody wrote there since is not to bring
             // back one that was sent long ago.
-            let is_over = record.key.section == Section::Drafts && is_old(&record) && !written.is_all_heard();
-            if is_over || link > 0 && written.told == link {
+            let is_over = record.key.section == Section::Drafts && is_old(&record);
+            let is_left = |written: &Written| is_over && !written.is_all_heard() || link > 0 && written.told == link;
+            // It is looked for by its name alone: where the disk has it begin would move it there.
+            let had = self.place(&Record { value: None, ..record.clone() });
+            if had.is_some_and(|had| self.boxes.get(&had).is_some_and(is_left)) {
                 continue;
             }
+            let Some(shown) = self.place(&record) else { continue };
+            let written = self.of(shown);
             written.take(record);
             written.recalled = true;
             if written.changed() {

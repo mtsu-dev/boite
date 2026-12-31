@@ -337,6 +337,14 @@ fn a_slow_disk_leaves_a_draft_where_the_core_has_it() {
     drafts.knew(vec![known]);
     let shown: Vec<_> = drafts.boxes.keys().filter_map(|shown| shown.draft()?).collect();
     assert_eq!(shown, [then]);
+    // The disk took too long.
+    let known = at(first, 5);
+    let mut drafts = slow();
+    drafts.hear(Record { key: known.key.clone(), ..at(then, 7) });
+    drafts.due(0.0);
+    drafts.due(9.0);
+    drafts.knew(vec![known]);
+    assert!(drafts.boxes.keys().all(|shown| shown.draft() == Some(Some(then))));
 }
 
 /// The core came back from a copy of a moment before: it counts up from there, and the box here has what was lost.
