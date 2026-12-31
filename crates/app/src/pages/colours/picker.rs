@@ -2,6 +2,7 @@
 
 use crate::{
     form::{Field, Form},
+    sheet::steps,
     texts::Text,
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_META, Theme, mix},
 };
@@ -59,6 +60,10 @@ fn label(form: &Form, left: f32, middle: f32, name: &str) {
 
 /// The arrows that were pressed on what has the keyboard, by one step or by ten.
 fn arrows(form: &Form, on: &Response) -> egui::Vec2 {
+    let asked = steps(form.ui, on);
+    if asked != 0 {
+        return vec2(asked as f32 * 0.05, 0.0);
+    }
     if !on.has_focus() {
         return egui::Vec2::ZERO;
     }

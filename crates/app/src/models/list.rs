@@ -279,7 +279,10 @@ impl Picker {
             };
             let pressed = pressed.on_hover_text(tip);
             ui.ctx().accesskit_node_builder(pressed.id, |node| {
-                node.set_selected(entry.on);
+                // On Windows one that is said not to be takes no press.
+                if entry.on {
+                    node.set_selected(true);
+                }
                 if let Some(thinks) = thinks {
                     // Two with a star may have only this apart.
                     node.set_description(thinks);

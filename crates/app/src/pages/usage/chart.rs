@@ -3,6 +3,7 @@
 use super::{Measure, Summary, sums};
 use crate::{
     form::Form,
+    sheet::steps,
     texts::Text,
     theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_META, Theme},
     times::local,
@@ -113,6 +114,13 @@ fn read(form: &mut Form, of: &Of, (place, plot): (Rect, &Plot)) -> Option<usize>
     let said = form.ui.interact(place, id, Sense::click());
     let kept = form.ui.data(|data| data.get_temp::<usize>(id)).map(|day| day.min(last));
     let mut day = kept.filter(|_| said.has_focus());
+    let asked = steps(form.ui, &said);
+    if asked != 0 {
+        let to = kept.unwrap_or(last).saturating_add_signed(asked).min(last);
+        form.ui.data_mut(|data| data.insert_temp(id, to));
+        day = Some(to);
+        said.request_focus();
+    }
     if said.has_focus() {
         form.ui.memory_mut(|memory| {
             memory.set_focus_lock_filter(id, EventFilter { horizontal_arrows: true, ..EventFilter::default() });

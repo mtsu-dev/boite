@@ -3,7 +3,7 @@
 use super::{HEAR, PLACE, loud, shared};
 use crate::{
     app::Order,
-    sheet::{Look, Setter, meta, press, ring},
+    sheet::{Look, Setter, meta, press, ring, steps},
     shown::{Want, Which},
     texts::PAUSE,
     theme::icon,
@@ -90,6 +90,10 @@ pub fn slide(
     let goes = said.drag_stopped() || said.clicked() || shows && said.dragged();
     let pointed = said.interact_pointer_pos().filter(|_| goes);
     let mut goal = pointed.map(|at| f64::from((at.x - line.left()) / line.width()) * lasts);
+    let asked = steps(ui, &said);
+    if asked != 0 {
+        goal = Some(second + asked as f64 * 5.0);
+    }
     if said.has_focus() {
         ring(ui, line.expand(6.0), set.theme);
         let by = ui.input(|input| {

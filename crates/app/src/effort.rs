@@ -3,7 +3,7 @@
 use crate::{
     app::{Order, View},
     chip, choices, menu, phone,
-    sheet::{Look, press},
+    sheet::{Look, press, steps},
     texts::{DEFAULT, EFFORT, Text},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
@@ -169,11 +169,7 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     }
     moved(ui, &lever, levels.at, last).or_else(|| {
         let left = lever.drag_stopped() || lever.clicked();
-        let to = left.then(|| lever.interact_pointer_pos().map(under)).flatten();
-        // What a reader of the screen presses has no place, and there is no key to go on with: it takes the next one.
-        let is_read = phone::is_on(ui.ctx()) && lever.clicked() && lever.interact_pointer_pos().is_none();
-        let next = is_read.then(|| levels.at.map_or(0, |at| (at + 1) % (last + 1)));
-        to.or(next).filter(|to| Some(*to) != levels.at)
+        left.then(|| lever.interact_pointer_pos().map(under)).flatten().filter(|to| Some(*to) != levels.at)
     })
 }
 
@@ -182,8 +178,13 @@ fn thumb(track: Rect) -> f32 {
     if track.height() > TRACK { THUMB + 1.0 } else { THUMB }
 }
 
-/// Where the arrows take it.
+/// Where the arrows take it, or a reader of the screen.
 fn moved(ui: &Ui, lever: &Response, at: Option<usize>, last: usize) -> Option<usize> {
+    let asked = steps(ui, lever);
+    if asked != 0 {
+        let to = at.map_or(0, |at| at.saturating_add_signed(asked).min(last));
+        return (Some(to) != at).then_some(to);
+    }
     if !lever.has_focus() {
         return None;
     }
