@@ -8,12 +8,13 @@ use crate::{
     markdown::{self, Tier},
     runs::{self, Fold},
     sheet::{Act, Look, Setter, Sheet},
-    store::Message,
+    store::{Conversation, Message},
     texts::Text,
     theme::{Face, TEXT_META, Theme, icon},
+    web::points,
 };
 use api::{
-    messages::Part,
+    messages::{Part, Role},
     questions::{QuestionAnswer, told},
 };
 use egui::{
@@ -24,8 +25,45 @@ use egui::{
 use std::sync::Arc;
 
 const ANSWERED: Text = Text("You answered: {}", "Vous avez répondu\u{a0}: {}");
+/// The answer to one that the agent did not wait for is a message of the person, further down.
+const ASKED: Text = Text("Asked you: {}", "Vous a demandé\u{a0}: {}");
 const FILES: Text = Text("Files given: {}", "Fichiers joints\u{a0}: {}");
 const LEFT: f32 = 33.0;
+
+/// The question that a prompt answers and what it says of it: an agent that did not wait hears both.
+pub fn answers<'a>(open: &Conversation, prompt: &'a str) -> Option<(&'a str, &'a str)> {
+    let said = prompt.strip_prefix("> ")?;
+    let parts = open.messages.iter().flat_map(|message| &message.parts);
+    let mut asked = parts.filter_map(|part| if let Part::Question { text, .. } = part { Some(text) } else { None });
+    // It may have empty lines of its own.
+    let known = asked.find(|asked| is_to(prompt, asked)).map(String::len);
+    // It may stand before all that is known here. A person who quotes something marks each line of it.
+    let before = || said.find("\n\n").filter(|end| open.before.is_some() && !said[..*end].contains("\n>"));
+    let end = known.or_else(before)?;
+    Some((&said[..end], said[end..].trim_start())).filter(|(asked, given)| !asked.is_empty() && !given.is_empty())
+}
+
+/// Whether a prompt is what the core makes of an answer to this question.
+fn is_to(prompt: &str, asked: &str) -> bool {
+    let said = prompt.strip_prefix("> ").and_then(|said| said.strip_prefix(asked));
+    said.is_some_and(|after| after.starts_with("\n\n"))
+}
+
+/// Whether the answer to a question is a message of the person. A command that waited for it had it otherwise.
+fn is_told(open: &Conversation, asked: &str) -> bool {
+    let told = open.messages.iter().rev().filter(|message| message.head.role == Role::User);
+    let mut told = told.flat_map(|message| &message.parts);
+    told.any(|part| matches!(part, Part::Text(text) if is_to(points::shown(text), asked)))
+}
+
+/// Which of the questions of a message have their answer further down: that may come after it is laid out.
+pub(super) fn told_below(open: &Conversation, message: &Message) -> Vec<bool> {
+    let late = message.parts.iter().filter_map(|part| match part {
+        Part::Question { text, answer: Some(Some(_)), r#async: Some(true), .. } => Some(is_told(open, text)),
+        _ => None,
+    });
+    late.collect()
+}
 
 /// Two inks on one line, which ends where its room does.
 fn line(set: &Setter, parts: [(&str, Color32); 2], width: f32) -> Arc<Galley> {
@@ -68,7 +106,7 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
         }
         return Some(sheet);
     }
-    let Part::Question { text, options, answer: Some(answer), .. } = part else { return None };
+    let Part::Question { text, options, answer: Some(answer), r#async, .. } = part else { return None };
     let Some(answer) = answer else {
         let said = words.fill(Verdict::Unanswered.receipt(), told::head(text));
         return Some(row(set, sign, line(set, [(&said, theme.muted), ("", theme.muted)], width - LEFT)));
@@ -78,9 +116,13 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
     let files = (!files.is_empty()).then(|| words.fill(FILES, files));
     let fold = Fold::Step((message.head.id, index));
     let open = scene.folds.contains(&fold);
-    let short = if given.is_empty() { files.clone().unwrap_or_default() } else { given.clone() };
-    let whole = words.fill(ANSWERED, &short);
-    let said = line(set, [(&words.fill(ANSWERED, ""), theme.muted), (&short, theme.foreground)], width - LEFT - 28.0);
+    let (says, short) = match (r#async, given.is_empty()) {
+        (Some(true), _) if is_told(scene.open, text) => (ASKED, told::head(text)),
+        (_, true) => (ANSWERED, files.clone().unwrap_or_default()),
+        (_, false) => (ANSWERED, given.clone()),
+    };
+    let whole = words.fill(says, &short);
+    let said = line(set, [(&words.fill(says, ""), theme.muted), (&short, theme.foreground)], width - LEFT - 28.0);
     let mut sheet = Sheet::default();
     let right = LEFT + said.size().x;
     let place = Rect::from_min_size(Pos2::ZERO, vec2(right + 28.0, runs::LINE));
@@ -127,5 +169,33 @@ fn given(answer: &QuestionAnswer, label: impl Fn(&String) -> String) -> String {
         (false, false) => format!("{picked}: {written}"),
         (true, _) => written.into(),
         (false, true) => picked,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::said::talk::{Talk, text};
+    use serde_json::json;
+
+    #[test]
+    fn what_a_person_quotes_is_theirs() {
+        let asked = json!({
+            "type": "question", "questionId": api::QuestionId::new(), "text": "Now?\n\nOr later?", "options": [], "allowText": true,
+            "multiple": false, "async": true, "answer": { "optionIds": [], "text": "Now" },
+        });
+        let to = "> Now?\n\nOr later?\n\nNow";
+        let talk = Talk::default().turn("a", None, &json!({})).says("a", "assistant", 0, &[asked]);
+        let mut open = talk.open();
+        assert_eq!(told_below(&open, &open.messages[0]), [false], "a command waited for it");
+        assert_eq!(answers(&open, to), Some(("Now?\n\nOr later?", "Now")));
+        assert_eq!(answers(&open, "> It is warm\n\nIt is not"), None);
+        // What it answers may be further up than what is known.
+        open.before = Some(open.messages[0].head.id);
+        assert_eq!(answers(&open, "> When?\n\nNow"), Some(("When?", "Now")));
+        assert_eq!(answers(&open, "> It is warm\n> It is cut\n\nIt is not"), None);
+
+        open.messages.extend(Talk::default().says("a", "user", 1, &[text(to)]).messages);
+        assert_eq!(told_below(&open, &open.messages[0]), [true]);
     }
 }

@@ -4,12 +4,13 @@
 //! command. How long it took is how many there are, how many lines it read or changed is how high they stand. Nothing else
 //! decides. A turn too long for its place has several marks in one, and keeps the shares of each kind.
 
+mod flow;
 mod mark;
 mod paint;
 
+pub use flow::{Flow, eased};
+pub use mark::{Mark, Scale, Step, marks};
 pub use paint::{Look, paint};
-
-pub use mark::{Mark, Scale, Step, marks, reach};
 
 use egui::lerp;
 use mark::Shape;
@@ -26,13 +27,19 @@ const FULL: f32 = 1000.0;
 const RING: f32 = 7.0;
 /// How much more than its share the kind drawn last may take, so that a long turn is phrases and not a flicker.
 const HOLD: f32 = 1.5;
-/// Older marks of a turn at work share a place below this pitch.
-const TIGHT: f32 = 2.6;
 
 impl Scale {
     /// From one mark to the next.
     pub const fn pitch(self) -> f32 {
         self.bar + self.gap
+    }
+
+    /// The same on a screen: a bar and what is between two are whole pixels, or no two of them would look alike.
+    pub fn on(self, pixels_per_point: f32) -> Self {
+        let pixels = |points: f32| (points * pixels_per_point).round().max(1.0);
+        let pitch = pixels(self.pitch()).max(2.0);
+        let bar = pixels(self.bar).min(pitch - 1.0);
+        Self { height: self.height, bar: bar / pixels_per_point, gap: (pitch - bar) / pixels_per_point }
     }
 }
 
@@ -76,7 +83,8 @@ struct Shares {
 }
 
 impl Shares {
-    /// One mark in the place of some. A wait always shows, and so does a failure that nothing repaired.
+    /// One mark in the place of some. A wait always shows, and so does a failure, first of all one that nothing repaired:
+    /// what repairs it then changes nothing else.
     fn merge(&mut self, marks: &[Mark]) -> Mark {
         if let Some(wait) = marks.iter().find(|mark| mark.shape.kind() == Kind::Wait) {
             return *wait;
@@ -87,24 +95,33 @@ impl Shares {
         let owed = |kind: Kind| self.due[kind as usize] + if self.last == Some(kind) { HOLD } else { 0.0 };
         let kinds = marks.iter().map(|mark| mark.shape.kind());
         let kind = kinds.max_by(|a, b| owed(*a).total_cmp(&owed(*b))).unwrap_or(Kind::Think);
-        let broken = marks.iter().find(|mark| mark.shape == Shape::Broken);
-        self.due[broken.map_or(kind, |_| Kind::Run) as usize] -= 1.0;
-        if let Some(broken) = broken {
-            return *broken;
-        }
+        self.due[kind as usize] -= 1.0;
         self.last = Some(kind);
-
+        // It takes the place of what is drawn there, and changes nothing after it.
+        let of = |shape| marks.iter().find(|mark| mark.shape == shape);
+        if let Some(failed) = of(Shape::Broken).or_else(|| of(Shape::Repaired)) {
+            return Mark { among: kind, ..*failed };
+        }
         let same: Vec<_> = marks.iter().filter(|mark| mark.shape.kind() == kind).copied().collect();
         let longest = same.iter().max_by(|a, b| a.seconds.total_cmp(&b.seconds)).unwrap_or(&marks[0]);
-        // The last mark of a step has all of its lines.
-        let steps = same.chunk_by(|a, b| a.step == b.step).filter_map(<[_]>::last);
-        let failed = same.iter().any(|mark| mark.step == longest.step && mark.shape == Shape::Repaired);
+        // The last mark of a step has all of its lines, and those of another may be between two of its own.
+        let last = |(at, mark): &(usize, &Mark)| same[at + 1..].iter().all(|later| later.step != mark.step);
+        let steps = same.iter().enumerate().filter(last);
         Mark {
-            shape: if failed { Shape::Repaired } else { longest.shape },
-            lines: steps.map(|mark| mark.lines).sum(),
+            shape: longest.shape,
+            among: kind,
+            lines: steps.map(|(_, mark)| mark.lines).sum(),
             seconds: same.iter().map(|mark| mark.seconds).sum(),
             step: longest.step,
         }
+    }
+}
+
+impl Bar {
+    /// Whether nobody can tell one from the other. How long its step took may differ.
+    fn is_like(&self, other: &Self) -> bool {
+        let seen = |bar: &Self| (bar.x, bar.width, bar.height, bar.mark.shape, bar.from, bar.to);
+        seen(self) == seen(other)
     }
 }
 
@@ -130,7 +147,7 @@ impl Mark {
 fn lay(marks: impl IntoIterator<Item = (Mark, usize, usize)>, scale: Scale) -> Vec<Bar> {
     let (mut x, mut last) = (0.0, None);
     let place = |(mark, from, to): (Mark, usize, usize)| {
-        let kind = mark.shape.kind();
+        let kind = mark.among;
         x += if last.replace(kind).is_some_and(|last| last != kind) { scale.gap } else { 0.0 };
         let bar = mark.bar(x, from, to, scale);
         x += scale.pitch() * if bar.width == RING { 2.0 } else { 1.0 };
@@ -139,30 +156,52 @@ fn lay(marks: impl IntoIterator<Item = (Mark, usize, usize)>, scale: Scale) -> V
     marks.into_iter().map(place).collect()
 }
 
-/// The marks in about so many places, as many in each. A wait has its own place, and its thread goes.
-fn share(marks: &[Mark], places: usize) -> Vec<(Mark, usize, usize)> {
-    if places >= marks.len() {
-        return marks.iter().enumerate().map(|(at, mark)| (*mark, at, at)).collect();
-    }
-    let waits = |mark: &Mark| mark.shape.kind() == Kind::Wait;
-    let work = marks.iter().filter(|mark| !waits(mark)).count();
+fn waits(mark: &Mark) -> bool {
+    mark.shape.kind() == Kind::Wait
+}
+
+/// The marks cut at each wait, which has its own.
+fn stretches(marks: &[Mark]) -> impl Iterator<Item = &[Mark]> {
+    marks.chunk_by(|a, b| if waits(a) || waits(b) { a.step == b.step } else { true })
+}
+
+/// Several marks in one place: `end` says where the part of that number stops in so many marks. A wait has its own place,
+/// and its thread goes, unless waits are too many for that.
+fn merge(marks: &[Mark], crowded: bool, end: impl Fn(usize, usize) -> usize) -> Vec<(Mark, usize, usize)> {
     let (mut shares, mut shared, mut start) = (Shares::default(), vec![], 0);
-    for run in marks.chunk_by(|a, b| if waits(a) || waits(b) { a.step == b.step } else { true }) {
-        let parts = if waits(&run[0]) { 1 } else { (run.len() * places).div_ceil(work) };
-        for part in 0..parts {
-            let (from, to) = (part * run.len() / parts, (part + 1) * run.len() / parts);
+    let runs: Vec<_> = if crowded { vec![marks] } else { stretches(marks).collect() };
+    for run in runs {
+        let (mut from, mut part) = (0, 0);
+        while from < run.len() {
+            let apart = !crowded && waits(&run[0]);
+            let to = if apart { run.len() } else { end(part, run.len()).clamp(from + 1, run.len()) };
             shared.push((shares.merge(&run[from..to]), start + from, start + to - 1));
+            (from, part) = (to, part + 1);
         }
         start += run.len();
     }
     shared
 }
 
-pub fn width(bars: &[Bar]) -> f32 {
-    bars.last().map_or(0.0, |bar| bar.x + bar.width)
+/// Each in its own place.
+fn alone(marks: &[Mark]) -> Vec<(Mark, usize, usize)> {
+    marks.iter().enumerate().map(|(at, mark)| (*mark, at, at)).collect()
 }
 
-/// A turn that is over, in the width there is.
+/// The marks in about so many places, as many in each.
+fn share(marks: &[Mark], places: usize) -> Vec<(Mark, usize, usize)> {
+    if places >= marks.len() {
+        return alone(marks);
+    }
+    let work = marks.iter().filter(|mark| !waits(mark)).count().max(1);
+    merge(marks, false, |part, run| (part + 1) * run / (run * places).div_ceil(work).max(1))
+}
+
+pub fn width(bars: &[Bar]) -> f32 {
+    bars.iter().map(|bar| bar.x + bar.width).fold(0.0, f32::max)
+}
+
+/// All of it in the width there is, and the longer the wider.
 pub fn settled(marks: &[Mark], most: f32, scale: Scale) -> Vec<Bar> {
     let mut places = marks.len();
     loop {
@@ -175,69 +214,53 @@ pub fn settled(marks: &[Mark], most: f32, scale: Scale) -> Vec<Bar> {
     }
 }
 
-/// A turn at work. The newest marks keep their pitch and the older ones tighten: a wave of any length has the same width, and
-/// nothing jumps as it grows. The last mark comes up as `grown` goes from 0 to 1.
-pub fn live(marks: &[Mark], grown: f32, most: f32, scale: Scale) -> Vec<Bar> {
-    let mut bars = lay(share(marks, marks.len()), scale);
-    let before = width(&bars[..bars.len().saturating_sub(1)]);
-    let Some(last) = bars.last_mut() else {
-        return bars;
-    };
-    last.height = (last.height * grown).max(scale.gap);
-    // It pushes the others by what it has of its own place.
-    let all = lerp(before..=last.x + last.width, grown);
-    if all <= most {
-        return bars;
-    }
-    let free = (all * 0.55).min(most * 0.62);
-    let squeezed = |age: f32, tight: f32| {
-        if age <= free { age } else { free + tight * (1.0 - ((free - age) / tight).exp()) }
-    };
-    // As tight as leaves the first mark on the left edge.
-    let (mut low, mut high) = (0.1_f32, 1e6_f32);
-    for _ in 0..40 {
-        let tight = (low * high).sqrt();
-        *(if squeezed(all, tight) > most { &mut high } else { &mut low }) = tight;
-    }
-    let place = |x: f32| most - squeezed(all - x, low);
-    let mut tightened = vec![];
-    let mut to = bars.len();
-    while to > 0 {
-        let right = bars.get(to).map_or(most + scale.gap, |next| place(next.x));
-        // Always the same 2, 4 or 8 marks together, so that what they show stays as the wave grows.
-        let (mut size, mut from) = (1, to - 1);
-        while size < 64 && from > 0 && right - place(bars[from].x) < TIGHT {
-            size *= 2;
-            from = (to - 1) / size * size;
+/// A turn in the width there is, with `size` marks or more in one, and how many there are then. It grows at its end, and what
+/// is drawn stays where it is: once it has no room left its marks go two by two into one, then four by four.
+pub fn row(marks: &[Mark], size: usize, most: f32, scale: Scale) -> (usize, Vec<Bar>) {
+    let mut size = size.max(1);
+    // They only become more: what is drawn once they are goes on as before.
+    let rings = stretches(marks).filter(|run| waits(&run[0])).count() as f32 * scale.pitch() * 3.0;
+    let crowded = rings > most / 2.0;
+    loop {
+        let places = if size == 1 { alone(marks) } else { merge(marks, crowded, |part, _| (part + 1) * size) };
+        let bars = lay(places, scale);
+        if width(&bars) <= most || bars.len() <= FEW || size >= marks.len() {
+            return (size, bars);
         }
-        let left = place(bars[from].x);
-        let bar = Shares::default().merge(&marks[from..to]).bar(left, from, to - 1, scale);
-        let height = if to == bars.len() { bars[to - 1].height } else { bar.height };
-        let width = bar.width.min((right - left) * scale.bar / scale.pitch()).max(1.0);
-        tightened.push(Bar { width, height, ..bar });
-        to = from;
+        size *= 2;
     }
-    tightened.reverse();
-    tightened
 }
 
-/// On the way from one drawing of the same marks to another: what was one comes apart, and neighbours slide into one.
-pub fn between(from: &[Bar], to: &[Bar], way: f32) -> Vec<Bar> {
+/// On the way from one drawing of a turn to another: what was one comes apart, neighbours slide into one, what is new comes
+/// up where it stands, and what is gone goes down.
+fn between(from: &[Bar], to: &[Bar], way: f32) -> Vec<Bar> {
     let meet = |a: &Bar, b: &Bar| a.from <= b.to && b.from <= a.to;
+    // What does not move is exactly where it was.
+    let goes = |a: f32, b: f32| a + (b - a) * way;
     let on_the_way = |a: &Bar, b: &Bar| Bar {
-        x: lerp(a.x..=b.x, way),
-        width: lerp(a.width..=b.width, way),
-        height: lerp(a.height..=b.height, way),
+        x: goes(a.x, b.x),
+        width: goes(a.width, b.width),
+        height: goes(a.height, b.height),
         ..if way < 0.5 { *a } else { *b }
     };
-    from.iter().flat_map(|a| to.iter().filter(|b| meet(a, b)).map(|b| on_the_way(a, b))).collect()
+    let as_high = |bar: &Bar, share: f32| Bar { height: bar.height * share, ..*bar };
+    let mut bars = vec![];
+    for a in from {
+        let met = bars.len();
+        bars.extend(to.iter().filter(|b| meet(a, b)).map(|b| on_the_way(a, b)));
+        if bars.len() == met {
+            bars.push(as_high(a, 1.0 - way));
+        }
+    }
+    bars.extend(to.iter().filter(|b| !from.iter().any(|a| meet(a, b))).map(|b| as_high(b, way)));
+    bars
 }
 
 /// A whole turn in a few marks.
-pub fn sign(marks: &[Mark]) -> Vec<Bar> {
+pub fn sign(marks: &[Mark], scale: Scale) -> Vec<Bar> {
     let work: Vec<_> = marks.iter().filter(|mark| mark.shape.kind() != Kind::Wait).copied().collect();
     let few = share(&work, FEW).into_iter().take(FEW).enumerate();
-    few.map(|(place, (mark, from, to))| mark.bar(place as f32 * SIGN.pitch(), from, to, SIGN)).collect()
+    few.map(|(place, (mark, from, to))| mark.bar(place as f32 * scale.pitch(), from, to, scale)).collect()
 }
 
 /// The step under a place of the wave.
@@ -246,12 +269,11 @@ pub fn at(bars: &[Bar], x: f32) -> Option<usize> {
     bars.iter().min_by(|a, b| off(a).total_cmp(&off(b))).map(|bar| bar.mark.step)
 }
 
-/// From where to where a step is.
-pub fn span(bars: &[Bar], step: usize) -> Option<(f32, f32)> {
-    let mut of = bars.iter().filter(|bar| bar.mark.step == step);
-    let first = of.next()?;
-    let last = of.next_back().unwrap_or(first);
-    Some((first.x, last.x + last.width))
+/// From where to where a step is, as often as something else was between.
+pub fn spans(bars: &[Bar], step: usize) -> impl Iterator<Item = (f32, f32)> {
+    let runs = bars.chunk_by(move |a, b| (a.mark.step == step) == (b.mark.step == step));
+    let runs = runs.filter(move |run| run[0].mark.step == step);
+    runs.map(|run| (run[0].x, run[run.len() - 1].x + run[run.len() - 1].width))
 }
 
 #[cfg(test)]
@@ -284,12 +306,11 @@ mod tests {
     }
 
     #[test]
-    fn a_longer_step_has_more_marks_and_a_longer_turn_is_wider() {
+    fn a_longer_step_has_more_marks() {
         assert_eq!([0.0, 2.0, 15.0, 60.0, 600.0, 7200.0].map(count), [1, 2, 5, 9, 15, 23]);
         for nth in 1..24 {
             assert_eq!([born(nth) - 0.01, born(nth) + 0.01].map(count), [nth, nth + 1]);
         }
-        assert_eq!([28.0, 450.0, 7200.0].map(|seconds| reach(seconds).round()), [130.0, 260.0, 520.0]);
     }
 
     #[test]
@@ -305,10 +326,10 @@ mod tests {
         let bars = settled(&marks(&steps), 520.0, TURN);
         use Shape::{Answered, Broken, Edit, Run, Think, Thread, Waiting};
         assert_eq!(shapes(&bars), [Think, Think, Edit, Edit, Edit, Run, Broken, Answered, Thread, Thread, Waiting]);
-        // An edit climbs to its thousand lines, and what changes leaves more room.
-        assert!(bars[2].height < bars[3].height && bars[4].height == 28.0, "{bars:?}");
+        // How high it stands is how many lines were written, from its first mark on, and what changes leaves more room.
+        assert!(bars[2..5].iter().all(|bar| bar.height == 28.0), "{bars:?}");
         assert_eq!((bars[1].x, bars[2].x), (5.0, 12.0));
-        assert_eq!((at(&bars, 13.0), span(&bars, 1)), (Some(1), Some((12.0, 25.0))));
+        assert_eq!((at(&bars, 13.0), spans(&bars, 1).collect::<Vec<_>>()), (Some(1), vec![(12.0, 25.0)]));
     }
 
     #[test]
@@ -321,25 +342,154 @@ mod tests {
         let shares = [Kind::Think, Kind::Read, Kind::Edit, Kind::Run].map(|kind| kinds(&bars, kind) * 10 / bars.len());
         assert!(shares[0] >= 3 && shares[1..].iter().all(|share| (1..=2).contains(share)), "{shares:?}");
         assert_eq!(shapes(&bars).iter().filter(|shape| **shape == Shape::Broken).count(), 1);
-        assert_eq!(sign(&marks).len(), FEW);
+        assert_eq!(sign(&marks, SIGN).len(), FEW);
+    }
+
+    /// The steps of a turn as they are known at a second of it: a build goes on beside many short steps. Now and then a
+    /// command fails until the next one goes well, and two calls wait for the person together.
+    fn known(second: f32) -> Vec<Step> {
+        let kinds = [Kind::Read, Kind::Edit, Kind::Run, Kind::Think];
+        let short = |nth: usize| {
+            let kind = if [97, 98].contains(&(nth % 200)) { Kind::Wait } else { kinds[nth % 4] };
+            let start = if nth % 200 == 98 { nth - 1 } else { nth } as f32 * 2.0;
+            step(kind, start, if kind == Kind::Wait { 4.0 } else { 2.0 }, (nth * 7 % 90) as f32)
+        };
+        let steps = [step(Kind::Run, 1.5, 3600.0, 0.0)].into_iter().chain((1..1800).map(short));
+        let mut begun: Vec<_> = steps.enumerate().filter(|(_, step)| step.start <= second).collect();
+        for (nth, step) in &mut begun {
+            let went = second - step.start;
+            if step.kind == Kind::Run && *nth % 50 == 14 && went >= 2.0 {
+                step.end = if went >= 10.0 { End::Repaired } else { End::Failed };
+            } else if went < step.seconds {
+                (step.seconds, step.end) = (went, End::Open);
+            }
+        }
+        begun.into_iter().map(|(_, step)| step).collect()
     }
 
     #[test]
-    fn a_turn_at_work_grows_without_a_jump() {
-        let marks = marks(&long());
-        let mut last = live(&marks[..150], 1.0, 520.0, TURN);
-        for (count, grown) in (151..500).flat_map(|count| [0.0, 0.25, 0.5, 0.75, 1.0].map(|grown| (count, grown))) {
-            let bars = live(&marks[..count], grown, 520.0, TURN);
-            assert!(bars[0].x.abs() < 0.5 && bars[0].from == 0, "{:?}", bars[0]);
-            assert!(bars.windows(2).all(|pair| pair[0].to + 1 == pair[1].from && pair[0].x < pair[1].x));
-            let moved = |bar: &Bar| last.iter().find(|before| before.from == bar.from).map(|before| before.x - bar.x);
-            let most = bars.iter().filter_map(moved).fold(0.0, |most: f32, moved| most.max(moved.abs()));
-            assert!(most <= 7.0 / 4.0 + 0.1, "{most} at {count}, {grown}");
-            last = bars;
+    fn a_turn_at_work_grows_at_its_end_and_what_is_drawn_stays() {
+        let (mut size, mut last, mut halved) = (1, vec![], 0);
+        for second in 1..1200 {
+            let before = size;
+            let bars;
+            (size, bars) = row(&marks(&known(second as f32)), size, 520.0, TURN);
+            assert!(width(&bars) <= 520.0, "{} at {second}", width(&bars));
+            let place = |bar: &Bar| (bar.x, bar.width, bar.height, bar.from);
+            if size == before {
+                // The last one still takes what comes, and so do two that wait.
+                let stays = last.len().saturating_sub(2);
+                assert!(bars.len() >= last.len(), "{second}");
+                assert_eq!(bars[..stays].iter().map(place).collect::<Vec<_>>(), last[..stays], "at {second}");
+            } else {
+                assert_eq!((size, bars[0].from), (before * 2, 0));
+                halved += 1;
+            }
+            last = bars.iter().map(place).collect();
         }
-        let over = settled(&marks[..499], 520.0, TURN);
-        let half = between(&last, &over, 0.5);
-        assert_eq!((half[0].from, half.last().unwrap().to), (0, 498));
-        assert_eq!(between(&last, &over, 1.0).last().map(|bar| bar.x), over.last().map(|bar| bar.x));
+        assert_eq!((halved, size), (4, 16));
+    }
+
+    #[test]
+    fn every_mark_is_as_wide_as_the_others_and_as_far_on_any_screen() {
+        for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.625] {
+            for scale in [TURN, SIGN].map(|scale| scale.on(screen)) {
+                let bars = row(&marks(&known(90.0)), 1, 520.0, scale).1;
+                let pixels = |points: f32| {
+                    let pixels = points * screen;
+                    assert!((pixels - pixels.round()).abs() < 0.01, "{pixels} on {screen}");
+                    pixels.round() as i32
+                };
+                let (bar, gap) = (pixels(scale.bar), pixels(scale.gap));
+                assert!(bars.iter().all(|one| pixels(one.width) == bar));
+                let apart = |pair: &[Bar]| pixels(pair[1].x) - pixels(pair[0].x);
+                assert!(bars.windows(2).all(|pair| [bar + gap, bar + gap * 2].contains(&apart(pair))), "{bars:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_fails_late_takes_its_place_and_moves_nothing() {
+        let done = known(900.0);
+        let mut failed = done.clone();
+        failed.iter_mut().filter(|step| step.kind == Kind::Run).step_by(7).for_each(|run| run.end = End::Repaired);
+        for size in [2, 4, 8] {
+            let [before, after] = [&done, &failed].map(|steps| row(&marks(steps), size, 5000.0, TURN).1);
+            let place = |bars: &[Bar]| bars.iter().map(|bar| (bar.x, bar.from)).collect::<Vec<_>>();
+            assert_eq!(place(&before), place(&after));
+            let is_failed = |bar: &Bar| matches!(bar.mark.shape, Shape::Broken | Shape::Repaired);
+            let others = before.iter().zip(&after).filter(|(_, after)| !is_failed(after));
+            assert!(after.iter().any(is_failed) && others.into_iter().all(|(a, b)| a == b));
+        }
+    }
+
+    #[test]
+    fn an_edit_that_goes_on_keeps_the_height_of_its_marks() {
+        let edit = |seconds: f32| Step { end: End::Open, ..step(Kind::Edit, 0.0, seconds, 40.0) };
+        let high =
+            |seconds| row(&marks(&[edit(seconds)]), 1, 520.0, TURN).1.iter().map(|bar| bar.height).collect::<Vec<_>>();
+        let (one, next) = (high(20.0), high(21.0));
+        assert_eq!(one[..], next[..one.len()]);
+    }
+
+    #[test]
+    fn a_turn_that_asked_a_hundred_times_fits() {
+        let asks = |nth: usize| step(if nth % 2 == 0 { Kind::Wait } else { Kind::Edit }, nth as f32 * 9.0, 9.0, 4.0);
+        let marks = marks(&(0..200).map(asks).collect::<Vec<_>>());
+        for most in [120.0, 520.0] {
+            let bars = row(&marks, 1, most, TURN).1;
+            assert!((most / 3.0..=most).contains(&width(&bars)), "{} of {most}", width(&bars));
+            assert!(kinds(&bars, Kind::Wait) > 2);
+        }
+    }
+
+    #[test]
+    fn a_turn_that_did_little_but_wait_fits_too() {
+        let marks = marks(&[step(Kind::Run, 0.0, 9.0, 0.0), step(Kind::Wait, 9.0, 7200.0, 0.0)]);
+        let bars = settled(&marks, 60.0, TURN);
+        assert!(width(&bars) <= 60.0, "{bars:?}");
+        assert_eq!(kinds(&bars, Kind::Wait), 1);
+    }
+
+    #[test]
+    fn a_wave_moves_nothing_but_what_changes() {
+        let (ctx, mut wave, mut time) = (egui::Context::default(), Flow::default(), 0.0);
+        let mut frames = |bars: &[Bar], count: usize| {
+            let (mut drawn, mut asks) = (vec![], false);
+            for _ in 0..count {
+                time += 1.0 / 60.0;
+                let input = egui::RawInput { time: Some(time), ..<_>::default() };
+                let output = ctx.run_ui(input, |ui| wave.go(ui.ctx(), bars.to_vec(), 0.3));
+                asks = output.viewport_output.values().any(|view| view.repaint_delay.is_zero());
+                output.drop_without_applying_deltas();
+                drawn.push(wave.bars().to_vec());
+            }
+            (drawn, asks)
+        };
+        let marks = marks(&known(90.0));
+        let of = |count: usize, size: usize| row(&marks[..count], size, 520.0, TURN).1;
+        let first = of(40, 1);
+        assert_eq!(frames(&first, 2).0[0], first, "what was there before is there at once");
+        // One more comes up where it stands, beside others that do not stir.
+        let next = of(41, 1);
+        let (drawn, asks) = frames(&next, 30);
+        assert!(!asks, "it rests");
+        assert!(drawn.iter().all(|bars| bars[..40] == first[..]));
+        let high: Vec<_> = drawn.iter().map(|bars| (bars[40].x, bars[40].height)).collect();
+        assert!(high[0].1 < 1.0 && high.windows(2).all(|pair| pair[0].0 == pair[1].0 && pair[0].1 <= pair[1].1));
+        assert_eq!(drawn[29], next);
+        // A step that goes on without another mark is no reason to draw.
+        let mut older = next.clone();
+        older[40].mark.seconds += 1.0;
+        let (drawn, asks) = frames(&older, 1);
+        assert!(drawn[0] == older && !asks);
+        // Two by two, each goes on from where it is drawn, also when it was still on its way.
+        let halves = of(41, 2);
+        let mut all = frames(&halves, 6).0;
+        all.extend(frames(&next, 30).0);
+        let end = |bars: &[Bar]| width(bars);
+        let most = all.windows(2).map(|pair| (end(&pair[0]) - end(&pair[1])).abs()).fold(0.0, f32::max);
+        assert!(most < width(&next) / 5.0, "{most}");
+        assert_eq!(all[35], next);
     }
 }

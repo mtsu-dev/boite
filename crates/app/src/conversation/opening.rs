@@ -80,7 +80,7 @@ impl Timeline {
         if let Some(since) = goes(ui.ctx(), store) {
             let view = ui.max_rect();
             let width = wide(ui, view);
-            let sheet = said::going(set, &store.going, (width, self.wave), true);
+            let sheet = said::going(set, &store.going, width, true).sheet;
             let at = pos2(view.center().x - width / 2.0, view.top() + said::TOP);
             let id = ui.scope_id().with("goes");
             return arrive((ui.ctx(), ui.layer_id()), Arrival::SAID, since, || sheet.draw(ui, id, at, orders));

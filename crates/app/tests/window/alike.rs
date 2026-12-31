@@ -137,7 +137,7 @@ fn a_subagent_asks_under_a_line_of_its_own() {
     let open = window.harness.get_by_role_and_label(Role::Button, "Open").rect();
     let fold = window.harness.get_by_role_and_label(Role::Button, "Fold the question").rect();
     let apart = fold.center().y - open.center().y;
-    assert!(open.height() == 26.0 && (apart - 39.0).abs() < 0.6, "over the question: {open:?} {fold:?}");
+    assert!(open.height() == 26.0 && (apart - 40.0).abs() < 0.6, "over the question: {open:?} {fold:?}");
 }
 
 #[test]

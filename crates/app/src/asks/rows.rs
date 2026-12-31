@@ -3,13 +3,15 @@
 use super::permission::Choice;
 use crate::{
     sheet::{Look, Setter, Sheet},
-    theme::{Face, Theme},
+    theme::{Face, Theme, pad},
 };
-use egui::{Align2, Galley, Rect, pos2, vec2};
+use egui::{Align2, Color32, Galley, Rect, pos2, vec2};
 use std::sync::Arc;
 
 const TALL: f32 = 30.0;
 const GAP: f32 = 8.0;
+/// Between what a card says and them.
+const OVER: f32 = 12.0;
 /// A longer name is cut.
 const NAME: f32 = 200.0;
 const SIGN: f32 = 14.0;
@@ -48,6 +50,15 @@ impl Rows {
     /// How much higher a card is than with one row.
     pub fn more(&self) -> f32 {
         (self.0.len() - 1) as f32 * (TALL + GAP)
+    }
+
+    /// Ends a card at the head of the box with them, under what ends at `top`: a line parts them from what is written.
+    pub fn end(self, sheet: &mut Sheet, set: &Setter, width: f32, top: f32) {
+        let middle = top + OVER + TALL / 2.0;
+        let foot = middle + TALL / 2.0 + self.more() + pad::IN;
+        self.put(sheet, width - pad::IN, middle);
+        let line = Rect::from_min_size(pos2(pad::IN, foot), vec2(width - 2.0 * pad::IN, 1.0));
+        sheet.fill(line, 0, set.theme.border, Color32::TRANSPARENT);
     }
 
     /// Puts them in the card: each row ends at `right`, and the middle of the first is there.
