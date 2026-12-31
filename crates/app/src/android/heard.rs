@@ -401,7 +401,7 @@ mod tests {
             let output = ctx.run_ui(RawInput { events, ..RawInput::default() }, |ui| {
                 ui.scope(|ui| {
                     up += moves(ui, view.height());
-                    pages(ui, view, true, true);
+                    super::pages(ui, view, true, true);
                     for (at, (name, tall)) in
                         [("above", 40.0), ("here", 40.0), ("below", 900.0)].into_iter().enumerate()
                     {
