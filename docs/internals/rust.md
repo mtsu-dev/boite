@@ -1792,7 +1792,8 @@ Google Play services the card says so, and there are none.
 
 A person is asked for the permission by that card, or with the first message that they
 send from the phone, once for each machine, and again by the next window if they left
-without an answer. A machine whose rules allow no push asks nobody: what the window shows
+without an answer. Turned off, they stay off for as long as the phone is of that machine:
+one that was paired with another in between asks again. A machine whose rules allow no push asks nobody: what the window shows
 itself then waits for the settings of the phone. While Google brings them the window
 shows none itself. The settings of the phone have two kinds: what needs an answer, and the
 rest. One that leads to the conversation in front goes away, and so do the requests
