@@ -238,10 +238,6 @@ impl Team {
         let known = before.filter(|before| before.members == members);
         Some(Self { members, looks: known.map_or_else(revision, |known| known.looks) })
     }
-
-    pub fn count(&self, state: State) -> usize {
-        self.members.iter().filter(|member| member.state == state).count()
-    }
 }
 
 /// How one stands is what its row says. What only the core tells of it comes a moment later.
