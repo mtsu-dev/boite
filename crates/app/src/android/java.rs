@@ -509,12 +509,16 @@ mod natives {
             part.get_region(env, 0, &mut came)?;
             let came: Vec<u8> = came.into_iter().map(i8::cast_unsigned).collect();
             Ok(PART.with_borrow_mut(|part| {
-                // One that goes from there to what waits counts in one of them.
-                let (all, wanted) =
-                    handed(|handed| (handed.weight() + READING.load(Relaxed), share == 0 || handed.wants(share)));
-                let has_room = wanted && part.len() + came.len() <= LARGEST && all + came.len() <= MOST;
+                // One that goes from there to what waits counts in one of them. Two can be read at once: the room is taken
+                // as it is counted.
+                let has_room = handed(|handed| {
+                    let all = handed.weight() + READING.load(Relaxed) + came.len();
+                    let wanted = share == 0 || handed.wants(share);
+                    let has_room = wanted && part.len() + came.len() <= LARGEST && all <= MOST;
+                    READING.fetch_add(if has_room { came.len() } else { 0 }, Relaxed);
+                    has_room
+                });
                 if has_room {
-                    READING.fetch_add(came.len(), Relaxed);
                     part.extend_from_slice(&came);
                 }
                 has_room.into()

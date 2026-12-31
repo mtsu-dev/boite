@@ -433,7 +433,7 @@ impl App {
     }
 
     /// Another device may have had the draft in view begin elsewhere, or the one that something was shared to.
-    fn names_shown(&mut self) {
+    pub(super) fn names_shown(&mut self) {
         let drafts = &self.composer.drafts;
         #[cfg(target_os = "android")]
         crate::browser::handed(|handed| handed.renames(self.hub.seat, |shown| drafts.named(shown)));

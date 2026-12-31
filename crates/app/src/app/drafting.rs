@@ -119,7 +119,11 @@ impl App {
             self.fetch(Handed { from: (self.hub.seat, from), to: seat, left });
         }
         #[cfg(target_os = "android")]
-        self.brings(from, (seat, to));
+        if from.is_private() {
+            crate::browser::handed(|handed| handed.loses((self.hub.seat, from)));
+        } else {
+            self.brings(from, (seat, to));
+        }
         self.head(seat, to);
         Some(())
     }

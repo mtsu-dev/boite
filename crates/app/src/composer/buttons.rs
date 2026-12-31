@@ -28,7 +28,7 @@ const WORKTREE_ON: Text =
     Text("Starts in a git worktree on its own branch", "Démarre dans un worktree git sur sa propre branche");
 
 #[cfg(target_os = "android")]
-const NOT_READ: Text = Text("Could not be read: {}", "Lecture impossible : {}");
+const NOT_READ: Text = Text("Too large, or could not be read: {}", "Trop gros, ou lecture impossible : {}");
 #[cfg(target_os = "android")]
 const ONE_LEFT_OUT: Text =
     Text("1 file was left out: 50 go with one message.", "1 fichier n'a pas été pris : un message en contient 50.");

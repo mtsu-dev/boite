@@ -67,6 +67,8 @@ public final class Main extends NativeActivity {
     private static final int NOTICES = 2;
     /** As many files as go with one message. */
     private static final int MOST = 50;
+    /** The letters of all that waits: another app can give more again and again. */
+    private static final int LONGEST = 1_000_000;
     /** The letters that the system keeps for an application it ends, which has little room for them. */
     private static final int KEEPS = 100_000;
     private static final String TEXT = "text";
@@ -319,16 +321,21 @@ public final class Main extends NativeActivity {
             Log.w("boite", "another app gave what cannot be read", wrong);
         }
         all.removeIf(file -> file == null);
-        int some = Math.min(all.size(), MOST);
-        gives(text, all.subList(0, some), all.size() - some, false);
+        gives(text, all, 0, false);
     }
 
     /** Says that it is there before it is read: the person chooses meanwhile. */
-    private void gives(String given, List<Uri> all, int more, boolean lost) {
-        String said = given.isBlank() ? "" : whole(given);
-        if (said.isEmpty() && all.isEmpty() && !lost) {
+    private void gives(String given, List<Uri> files, int more, boolean lost) {
+        if (given.isBlank() && files.isEmpty() && !lost) {
             return;
         }
+        // All that waits goes with one message.
+        boolean alone = waits() == 0;
+        boolean fits = given.length() <= LONGEST - (alone ? 0 : text.length());
+        String said = given.isBlank() || !fits ? "" : whole(given);
+        List<Uri> all = files.subList(0, Math.min(files.size(), MOST - (alone ? 0 : streams.size())));
+        more += files.size() - all.size();
+        lost |= !fits;
         int share = begins(said, all.size(), more, lost ? 1 : 0);
         if (share < 0) {
             text = "";

@@ -240,7 +240,7 @@ impl App {
         self.begin_waiting(&ctx);
         self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
         // That may have heard what the core said while the disk was being read.
-        self.shown = self.composer.drafts.named(self.shown);
+        self.names_shown();
         if !self.is_beside() {
             self.goes_on(&ctx);
         }
@@ -284,7 +284,7 @@ impl App {
     fn keep_written(&mut self, ctx: &Context) {
         self.begin_waiting(ctx);
         self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
-        self.shown = self.composer.drafts.named(self.shown);
+        self.names_shown();
         self.hold_front(ctx);
         self.hub.sides.iter_mut().for_each(|side| side.keep(ctx, &self.folder));
     }
