@@ -235,6 +235,11 @@ impl Page {
             let from = ui.min_rect().min;
             let place = |top: f32, tall| Rect::from_min_size(from + vec2(0.0, top), vec2(wide, tall));
             let head = self.settle();
+            let clip = ui.clip_rect();
+            if let Some((head, top)) = head {
+                // What is behind it is not there for a finger, nor for what reads the window.
+                ui.set_clip_rect(clip.with_min_y(clip.top().max(place(top, self.rows[head].tall()).bottom())));
+            }
             (self.held, self.scope) = (None, ui.scope_id());
             let mut top = 0.0;
             for (nth, item) in self.rows.iter_mut().enumerate() {
@@ -252,6 +257,7 @@ impl Page {
                 }
             }
             if let Some((head, top)) = head {
+                ui.set_clip_rect(clip);
                 let item = &mut self.rows[head];
                 let place = place(top, item.tall());
                 ui.painter().add(view.set.theme.cover(ui.ctx(), Ground::Page, place, 0));

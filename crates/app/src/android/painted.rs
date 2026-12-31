@@ -269,6 +269,17 @@ impl Heard {
         };
         let signs: Vec<_> = there.iter().filter(is_said).map(|one| one.nth).collect();
         signs.into_iter().for_each(|nth| nodes[nth].1.set_hidden());
+        // The last message has a name of its own while the keyboard is there, over all that is in it.
+        let names_others = |one: &&There| {
+            nodes[one.nth].1.role() == Role::Label
+                && there.iter().any(|other| {
+                    other.nth != one.nth
+                        && other.layer == one.layer
+                        && one.all.contains_rect(other.all)
+                        && one.all != other.all
+                })
+        };
+        let wide: HashSet<_> = there.iter().filter(names_others).map(|one| one.nth).collect();
         let mut beside: Vec<Beside> = Vec::new();
         for Painted { text, all, clip, layer } in painted {
             let seen = all.intersect(*clip);
@@ -315,7 +326,9 @@ impl Heard {
             }
             let role = |one: &There| nodes[one.nth].1.role();
             let things = under.iter().take_while(|one| !holds(role(one)));
-            if let Some(thing) = things.into_iter().find(|one| one.all.area() < window.area() * LARGE) {
+            if let Some(thing) =
+                things.into_iter().find(|one| !wide.contains(&one.nth) && one.all.area() < window.area() * LARGE)
+            {
                 let node = &mut nodes[thing.nth].1;
                 if !is_told(node.role()) {
                     let name = node.label().filter(|name| !name.is_empty());
