@@ -37,6 +37,10 @@ export function releaseHarness(): void {
 export function reopenCore(first: TestCore): Promise<TestCore> {
   if (harness !== first) return new Promise(() => undefined);
   return startTestCore({ dataDir: first.dataDir }).then(core => {
+    // The test may be cut while it stops this core: `closeAcpCore` then waits for that stop, and the folder goes after.
+    const stop = core.stop.bind(core);
+    let stopping: Promise<void> | undefined;
+    core.stop = () => stopping ??= stop();
     reopened.push(core);
     return core;
   });
