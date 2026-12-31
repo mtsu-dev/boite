@@ -1022,7 +1022,9 @@ it. Those are a package of their own, `crates/it`, which never depends on `core`
 on `boite-cli`: an edit in the core would then build them again too. Cargo does not
 build the program for a command that names that package alone, such as the button of
 an editor. When a source is newer than the program, such a run stops and says which
-(`it/core/built.rs`).
+(`it/core/built.rs`). One saved while cargo compiles is older than both, and only the
+next `cargo it` sees it. The program is looked for beside the build of its tests, so
+`build.build-dir` has to stay unset.
 
 A behaviour is tested through the program, on the wire, in
 `crates/cli/tests/it`: a real core on a port of its own, its host, the echo agent

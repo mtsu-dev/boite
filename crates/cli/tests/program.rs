@@ -9,4 +9,6 @@ fn main() {
     assert!(program.is_file(), "cargo did not make {}", program.display());
     fs::write(program.with_extension("built"), "Cargo found the program up to date at the date of this file.\n")
         .unwrap();
+    // Whoever runs the tests of this package alone would think that those ran.
+    println!("The tests that play the program are in `boite-it`: cargo it <filter>");
 }

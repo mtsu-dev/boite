@@ -35,13 +35,18 @@ pub fn check() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         // Whoever starts the tests without cargo, in a debugger or on another machine, brought the program they want.
-        if env::var_os("CARGO_MANIFEST_DIR").is_none() {
-            return;
-        }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
-        if let Some(wrong) = wrong(root, Path::new(env!("CARGO_BIN_EXE_boite"))) {
+        let Some(here) = env::var_os("CARGO_MANIFEST_DIR") else { return };
+        let (here, built) = (Path::new(&here), Path::new(env!("CARGO_MANIFEST_DIR")));
+        // They know their program by its whole path, and cargo builds nothing again in a folder that was copied.
+        let wrong = if here == built {
+            wrong(built.ancestors().nth(2).unwrap(), Path::new(env!("CARGO_BIN_EXE_boite")))
+                .map(|wrong| format!("{wrong}: run `cargo it <filter>`, which builds it first"))
+        } else {
+            Some(format!("These tests are those of {}: touch crates/it/build.rs", built.display()))
+        };
+        if let Some(wrong) = wrong {
             // What a test prints is kept until it ends, and this one does not.
-            let _ = writeln!(io::stderr(), "\n{wrong}: run `cargo it <filter>`, which builds it first.\n");
+            let _ = writeln!(io::stderr(), "\n{wrong}.\n");
             process::exit(101);
         }
     });
