@@ -31,8 +31,8 @@ pub struct Own {
     auth: String,
 }
 
-/// The number as a UUID (RFC 9562, version 4). Google gives an address for a name of any other shape too, and then
-/// refuses every push that is sent there as one to a phone that is gone (410).
+/// The number as a UUID (RFC 9562, version 4), as browsers name theirs. Google gives an address for a short word too, and
+/// then refuses every push that is sent there as one to a phone that is gone (410).
 fn uuid(number: [u8; 16]) -> String {
     let number = u128::from_be_bytes(number) & !(0xf << 76) & !(0x3 << 62) | 0x4 << 76 | 0x2 << 62;
     let part = |from: u32, bits: u32| number >> from & ((1 << bits) - 1);
@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_is_named_with_the_only_shape_that_google_delivers_to() {
+    fn a_phone_is_named_as_a_browser_names_itself() {
         assert_eq!(uuid([0; 16]), "00000000-0000-4000-8000-000000000000");
         assert_eq!(uuid([255; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
         let number = 0x5b0f_6a52_7f0e_0d31_1c39_0c4b_7f1f_2a10_u128.to_be_bytes();

@@ -21,6 +21,9 @@ final class Notices {
     /** What a person turns on or off for itself in the settings of the phone: what waits for them, and the rest. */
     private static final String CALLS = "calls";
     private static final String TELLS = "tells";
+    /** They are of one group, whose head unfolds it. Without one the phone makes its own, that opens the window instead. */
+    private static final String GROUP = "all";
+    private static final int HEAD = 1;
 
     private Notices() {}
 
@@ -56,7 +59,8 @@ final class Notices {
         String body = notice.optString("body");
         boolean calls = notice.optBoolean("calls");
         Notification shown = new Notification.Builder(app, calls ? CALLS : TELLS)
-                .setSmallIcon(app.getResources().getIdentifier("notice", "drawable", app.getPackageName()))
+                .setSmallIcon(icon(app))
+                .setGroup(GROUP)
                 .setContentTitle(notice.optString("title"))
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
@@ -68,6 +72,17 @@ final class Notices {
                 .addExtras(about)
                 .build();
         all.notify(tag, 0, shown);
+        Notification head = new Notification.Builder(app, TELLS)
+                .setSmallIcon(icon(app))
+                .setGroup(GROUP)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+                .build();
+        all.notify(null, HEAD, head);
+    }
+
+    private static int icon(Context app) {
+        return app.getResources().getIdentifier("notice", "drawable", app.getPackageName());
     }
 
     private static int name(Context app, String name) {
@@ -75,7 +90,7 @@ final class Notices {
     }
 
     static void hides(Context app, String tag) {
-        all(app).cancel(tag, 0);
+        hides(app, one -> tag.equals(one.getTag()));
     }
 
     /** Takes away what leads to this conversation. */
@@ -93,10 +108,20 @@ final class Notices {
     }
 
     private static void hides(Context app, Predicate<StatusBarNotification> which) {
+        boolean left = false;
         for (StatusBarNotification one : all(app).getActiveNotifications()) {
+            if (one.getId() == HEAD) {
+                continue;
+            }
             if (which.test(one)) {
                 all(app).cancel(one.getTag(), one.getId());
+            } else {
+                left = true;
             }
+        }
+        // The phone takes it away with the last one that a person opens or swipes, and not with one that goes by itself.
+        if (!left) {
+            all(app).cancel(null, HEAD);
         }
     }
 }
