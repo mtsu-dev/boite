@@ -284,8 +284,10 @@ impl Panel {
             return inside(ui);
         }
         let area = over("panel over");
-        // A press beside it does not put what is behind over it.
-        ui.ctx().move_to_top(area.layer());
+        // A press beside it does not put what is behind over it. A sheet of a phone is over both.
+        if !(phone::is_on(ui.ctx()) && egui::Popup::is_any_open(ui.ctx())) {
+            ui.ctx().move_to_top(area.layer());
+        }
         area.fixed_pos(ground.min).show(ui.ctx(), |ui| {
             ui.set_min_size(ground.size());
             inside(ui);

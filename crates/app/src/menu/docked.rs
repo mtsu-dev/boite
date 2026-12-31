@@ -78,8 +78,39 @@ fn grip(ui: &mut Ui, head: Rect) {
 /// The page under it takes no finger.
 fn waits(ctx: &Context, id: Id, room: Rect, share: f32) {
     let under = Area::new(id.with("under")).order(Order::Middle).fixed_pos(room.min);
+    // A panel that came since the last time would be over it.
+    ctx.move_to_top(under.layer());
     under.show(ctx, |ui| {
         ui.allocate_rect(room, Sense::click_and_drag());
         ui.painter().rect_filled(room, 0, Theme::of(ctx).scrim().gamma_multiply(share));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sheet_that_comes_again_is_over_a_panel_that_came_since() {
+        let ctx = Context::default();
+        let (sheet, room) = (Id::unique("sheet"), Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0)));
+        let panel = || Area::new(Id::unique("panel")).order(Order::Middle);
+        let comes = |is_sheet: bool| {
+            let input = egui::RawInput { screen_rect: Some(room), ..Default::default() };
+            let output = ctx.run_ui(input, |ui| {
+                if is_sheet {
+                    waits(ui.ctx(), sheet, room, 1.0);
+                }
+                if !is_sheet {
+                    ui.ctx().move_to_top(panel().layer());
+                }
+                panel().show(ui.ctx(), |ui| ui.label("What it shows"));
+            });
+            output.drop_without_applying_deltas();
+        };
+        [true, false, true].into_iter().for_each(comes);
+        let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
+        let at = |layer| layers.iter().position(|one| *one == layer);
+        assert!(at(Area::new(sheet.with("under")).order(Order::Middle).layer()) > at(panel().layer()));
+    }
 }
