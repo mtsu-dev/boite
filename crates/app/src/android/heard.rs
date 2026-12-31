@@ -189,7 +189,11 @@ fn names(node: &mut Node, is_held: bool) {
     {
         // Where it stands is said with its name, and again as the person moves it.
         let name = node.label().unwrap_or_default();
-        let both = if name.contains(&at) { name.to_owned() } else { format!("{name}, {at}") };
+        let both = match name {
+            "" => at,
+            _ if name.contains(&at) => name.to_owned(),
+            _ => format!("{name}, {at}"),
+        };
         node.set_label(both);
         node.clear_value();
         if is_held {
@@ -426,11 +430,9 @@ impl Heard {
                 by_egui.push(id);
                 by_egui.extend(part);
             } else if is_past {
-                let up = if place.top() < seen.top() {
-                    (seen.top() - place.top()).min(seen.bottom() - place.bottom()) + EDGE
-                } else {
-                    -(place.bottom() - seen.bottom()).min(place.top() - seen.top()) - EDGE
-                };
+                // As little as shows all of it, or as much as there is room for, and a little of what is beside it.
+                let (top, bottom) = (seen.top() - place.top(), seen.bottom() - place.bottom());
+                let up = if top.abs() <= bottom.abs() { top + EDGE } else { bottom - EDGE };
                 all.push(asks(*over, Some(ActionData::NumericValue(up.into()))));
             }
         }
@@ -707,7 +709,7 @@ mod tests {
         assert_eq!(up, 60.0 + EDGE, "all of it shows, beside the edge");
         assert!(heard.brings(above).is_empty());
         let (heard, _, up) = frame(heard.brings(below));
-        assert_eq!(up, 100.0 - 700.0 - EDGE, "it begins at the top of the page");
+        assert_eq!(up, 100.0 - 700.0 + EDGE, "it begins at the top of the page");
         assert!(heard.brings(below).is_empty(), "it never fits");
     }
 

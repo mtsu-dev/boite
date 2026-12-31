@@ -6,7 +6,7 @@ use crate::{
     menu::{self, going},
     sheet::Look,
     texts::{CANCEL_MOVE, CLOSE, OPEN_CONVERSATION, Text},
-    theme::icon,
+    theme::{icon, pad},
 };
 use api::{
     moves::{Cancel, MachineMove},
@@ -32,7 +32,7 @@ pub fn show(ui: &Ui, view: &View, thread: &Thread, rect: Rect, orders: &mut Vec<
     if thread.machine_move.is_none() {
         return 0.0;
     }
-    draw(ui, view, thread, rect.with_max_y(rect.top() - 8.0).with_min_y(f32::NEG_INFINITY), orders) + 8.0
+    draw(ui, view, thread, rect.with_max_y(rect.top() - pad::APART).with_min_y(f32::NEG_INFINITY), orders) + pad::APART
 }
 
 fn draw(ui: &Ui, view: &View, thread: &Thread, column: Rect, orders: &mut Vec<Order>) -> f32 {

@@ -1,7 +1,7 @@
 //! Where a conversation went and came from: a move, another conversation that it began or that began it, a new session
 //! of a mochi, and the times its cache was kept warm.
 
-use super::{APART, GAP, Scene, line::Line, marker::note};
+use super::{Kind, Scene, Stack, line::Line, marker::note};
 use crate::{
     app::{Order, Shown},
     markdown,
@@ -57,7 +57,7 @@ fn place(link: &ThreadLink) -> Option<String> {
 }
 
 /// A line of the core about the conversation itself, in the place of its words.
-pub(super) fn line(scene: &Scene, message: &Message) -> Option<Sheet> {
+pub(super) fn line(scene: &Scene, message: &Message) -> Option<Stack> {
     let Scene { set, store, width, .. } = *scene;
     if message.head.role != Role::System {
         return None;
@@ -98,8 +98,7 @@ pub(super) fn line(scene: &Scene, message: &Message) -> Option<Sheet> {
     if let Some(told) = told.filter(|_| open) {
         note(set, &mut sheet, &told, width);
     }
-    sheet.size.y += GAP;
-    Some(sheet)
+    Some(Stack::of(Kind::Event, sheet))
 }
 
 /// A move whose agent was told, or `comes` to be.
@@ -126,13 +125,10 @@ pub(super) fn pending(scene: &Scene) -> Option<Sheet> {
 }
 
 /// What the agent was told of a move, over the prompt that said it.
-pub(super) fn told(scene: &Scene, message: &Message, under: Sheet) -> Sheet {
-    let Some(notice) = carried::<Notice>(message, "moved") else { return under };
-    let mut sheet = moved(scene, &notice, Fold::Moved(message.head.id), false);
-    let top = sheet.size.y + GAP;
-    sheet.place(&under, vec2(0.0, top));
-    sheet.size.y = top + under.size.y;
-    sheet
+pub(super) fn told(scene: &Scene, message: &Message) -> Stack {
+    let notice = carried::<Notice>(message, "moved");
+    let line = notice.map(|notice| moved(scene, &notice, Fold::Moved(message.head.id), false));
+    line.map(|line| Stack::of(Kind::Event, line)).unwrap_or_default()
 }
 
 /// How many times in a row the cache was kept warm, on a line.
@@ -150,12 +146,12 @@ pub(super) fn warm(scene: &Scene, message: &Message, times: usize) -> Sheet {
     let mut sheet = Sheet::default();
     let left = ((width - line.right) / 2.0).max(0.0);
     line.put(&mut sheet, left, &said, None);
-    sheet.size = vec2(width, super::line::TALL + GAP);
+    sheet.size = vec2(width, super::line::TALL);
     sheet
 }
 
 /// A prompt that the agent of another conversation wrote.
-pub(super) fn given(scene: &Scene, message: &Message) -> Option<Sheet> {
+pub(super) fn given(scene: &Scene, message: &Message) -> Option<Stack> {
     let texts = message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text) } else { None });
     let link = carried::<ThreadLink>(message, "startedBy").filter(|_| message.head.role == Role::User)?;
     let words = texts.map(points::shown).collect::<Vec<_>>().join("\n");
@@ -163,7 +159,7 @@ pub(super) fn given(scene: &Scene, message: &Message) -> Option<Sheet> {
 }
 
 /// Who gave the work, and the work itself: nobody said it here, so it is no bubble.
-fn entrusted(scene: &Scene, message: &Message, link: &ThreadLink, work: &str) -> Sheet {
+fn entrusted(scene: &Scene, message: &Message, link: &ThreadLink, work: &str) -> Stack {
     let Scene { set, width, .. } = *scene;
     let theme = set.theme;
     let mut sheet = Sheet::default();
@@ -185,6 +181,6 @@ fn entrusted(scene: &Scene, message: &Message, link: &ThreadLink, work: &str) ->
     let card = Rect::from_min_size(pos2(0.0, 42.0), vec2(width, task.size.y + 24.0));
     sheet.fill(card, RADIUS_LG, theme.card, Color32::TRANSPARENT);
     sheet.place(&task, vec2(16.0, card.top() + 12.0));
-    sheet.size = vec2(width, card.bottom() + APART);
-    sheet
+    sheet.size = vec2(width, card.bottom());
+    Stack::of(Kind::Prompt, sheet)
 }

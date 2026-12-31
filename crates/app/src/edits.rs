@@ -4,7 +4,7 @@ use crate::{
     app::Order,
     diff,
     panel::{Surface, Wish},
-    runs::{CARD, Fold, GAP, Line, MIDDLE, card, under},
+    runs::{CARD, Fold, Line, MIDDLE, card, under},
     said::Scene,
     sheet::{Look, Sheet, meta},
     store::Conversation,
@@ -181,7 +181,6 @@ pub fn files(scene: &Scene, turn: TurnId, edits: &[Edit], width: f32) -> Sheet {
             under(&mut sheet, &card, CARD);
         }
     }
-    sheet.size.y += GAP;
     sheet
 }
 
