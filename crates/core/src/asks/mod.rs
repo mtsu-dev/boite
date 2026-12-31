@@ -345,7 +345,7 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     Ok(())
 }
 
-/// Whether another agent waits for what comes of this turn: that of a subagent, whose cards close with it, the first
+/// Whether another agent waits for what comes of this turn: that of a subagent, whose questions close with it, the first
 /// one of a conversation that an agent started, or one that an outside agent asked of a mochi. An answer that came later
 /// would be too late for it.
 fn is_for_another(db: &Db, thread: ThreadId) -> Result<bool> {
@@ -385,6 +385,7 @@ fn told(
         if words.eq_ignore_ascii_case("go") {
             mochis::said_go(tx, thread_id)?;
         }
+        let is_of_settings = held.asked.is_of_settings();
         let said = Said { thread_id, question: held.asked.text, words, typed };
         let turn = if wait::is_awaited(tx.app, question) { turns::running(tx, thread_id)? } else { None };
         // A command can outlive its turn, and nobody reads what it prints then.
@@ -393,7 +394,7 @@ fn told(
             pastes::send(tx, &thread, turn.id, &said.typed)?;
             pastes::lend(tx, thread_id, turn.id)?;
             tx.then(move |app| wait::give(app, question, Came::Answer(said)));
-        } else {
+        } else if !(is_of_settings && team::has_ended(tx, thread_id)?) {
             say(tx, said)?;
         }
     }
@@ -432,7 +433,17 @@ fn words(options: &[QuestionOption], answer: QuestionAnswer) -> String {
 
 /// Nobody answers in a conversation that goes away, nor what an agent asked in a turn that was taken out.
 pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let open = tx.rows::<Held<Question>>("WHERE thread = ?1", [thread])?;
+    close(tx, thread, |_| true)
+}
+
+/// A subagent ended: nobody reads what it asked. What it asked of a setting is still for a person to settle.
+pub fn close_questions(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    close(tx, thread, |asked| !asked.is_of_settings())
+}
+
+fn close(tx: &mut Tx, thread: ThreadId, is_over: impl Fn(&Question) -> bool) -> Result<()> {
+    let mut open = tx.rows::<Held<Question>>("WHERE thread = ?1", [thread])?;
+    open.retain(|held| is_over(&held.asked));
     open.iter().try_for_each(|held| settle(tx, held, None))?;
     if open.is_empty() { Ok(()) } else { threads::count_asks(tx, thread) }
 }
