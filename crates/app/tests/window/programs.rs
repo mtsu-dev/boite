@@ -103,8 +103,9 @@ fn a_person_reads_what_is_left_of_a_subscription() {
     let Some(core) = codex("limits") else { return };
     core.quiet("site", 0);
     let mut window = core.window();
-    window.press("Account limits");
-    window.press("40% left");
+    // The gauge is named after the account once the core has read it, which can come before the first click.
+    window.press("Default, Weekly: 40% left");
+    window.press("Default: 40% left");
     window.harness.run_steps(2);
     window.see("Weekly: 40% left");
     window.see("5 hours: 0% left");

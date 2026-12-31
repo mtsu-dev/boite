@@ -125,6 +125,8 @@ pub struct Page {
     pub asks: Option<Asks>,
     /// Its process died. It loads again once somebody needs it.
     pub crashed: bool,
+    /// Counts the times it did.
+    pub(crate) ends: u64,
     /// Why nothing can be done in it any more.
     pub lost: Option<String>,
 }

@@ -138,11 +138,12 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
     // Nobody watches a plugin that tidies up, and what a person paused would end with its conversation.
     let is_plugin = plugins::actor(tx).is_some();
     let name = &thread.title;
+    let afar = far::summed(tx, id)?.0;
     let (mut said, reason) = if !turns::is_free(tx, id)? {
         (json!({ "says": "work-turn", "name": name }), "a turn is still running")
     } else if thread.background_work.is_some() {
         (json!({ "says": "work-background", "name": name }), "background work is still running")
-    } else if far::summed(tx, id)?.0.is_some_and(|sum| sum.count > sum.watching || sum.asking > 0) {
+    } else if afar.as_ref().is_some_and(|sum| sum.count > sum.watching) {
         (json!({ "says": "work-afar", "name": name }), "a subagent on another machine is still running")
     } else if thread.pending_move.is_some() || moves::is_locked(thread) {
         (json!({ "says": "work-move", "name": name }), "a move is still in progress")
@@ -154,7 +155,8 @@ pub fn refuse_at_work(tx: &Tx, root: ThreadId, thread: &Thread) -> Result<()> {
         (json!({ "says": "work-aside", "name": name }), "a side question is still open")
     } else if is_plugin && tx.app.hub.lock().is_written_in(id) {
         (json!({ "says": "work-draft", "name": name }), "unsent input is still open on a device")
-    } else if counts("SELECT 1 FROM permissions WHERE thread = ?1 UNION ALL SELECT 1 FROM questions WHERE thread = ?1")?
+    } else if afar.is_some_and(|sum| sum.asking > 0)
+        || counts("SELECT 1 FROM permissions WHERE thread = ?1 UNION ALL SELECT 1 FROM questions WHERE thread = ?1")?
     {
         (json!({ "says": "work-asks", "name": name }), "a permission or question is still waiting for an answer")
     } else {

@@ -25,6 +25,7 @@ mod builds;
 mod builtins;
 mod capabilities;
 mod children;
+mod children_cards;
 mod choices;
 mod claude;
 mod codex;

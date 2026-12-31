@@ -1,6 +1,6 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, changed, is_held, paused, post, view};
+use super::{Given, Left, Parent, awaits_its_work, changed, is_child, is_held, may_wake, paused, post, view};
 use crate::{
     App, asks, background, contacts, council, drafts,
     error::{Result, log},
@@ -94,7 +94,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
             } else {
                 thread
             };
-            asks::close_all(tx, thread.id)?;
+            asks::close_questions(tx, thread.id)?;
             // Its worktree is looked at first, and the parent told what became of it.
             if Given::of(tx, thread.id)?.apart && thread.worktree_removed.is_none() {
                 let now = tx.now;
@@ -110,6 +110,20 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// Whether a turn stopped for what a person wrote to a child.
 fn gave_way(turn: &Turn) -> bool {
     turn.execution.queued_input_session.is_some() || turn.execution.queued_input_interrupted == Some(true)
+}
+
+/// Whether a child said what came of its task, with nothing left to wait for. What a person makes then of a setting that
+/// it asked for is no more work for it, nor news for its parent.
+pub fn has_ended(tx: &Tx, id: ThreadId) -> Result<bool> {
+    let child = tx.get::<Thread>(id)?;
+    let goes_on = child.retry.is_some() || child.background_wait.is_some() || may_wake(&child);
+    if goes_on || !is_child(tx, &child)? || !turns::active(tx, id)?.iter().all(turns::is_upkeep) {
+        return Ok(false);
+    }
+    Ok(match turns::last_work(tx, id)? {
+        Some(last) => !(gave_way(&last) && drafts::waits(tx, id)?),
+        None => false,
+    })
 }
 
 /// A person took back all that waited for a child. If it gave way to that, how it ended is its result after all.

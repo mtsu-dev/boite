@@ -261,6 +261,10 @@ impl App {
         }
         self.write_again(&ctx);
         self.composer.attend(&self.link, &self.store, &self.sidebar.kept, self.shown);
+        // Its pill is under what takes all of the window.
+        if self.looked.is_some() || self.large.is_some() {
+            self.composer.cover(&self.link);
+        }
         self.composer.tend(&ctx, &self.link, self.shown);
         self.after_beside(&ctx);
         self.store.typed.tend(&ctx).into_iter().for_each(|why| self.store.problems.say(why));
@@ -422,7 +426,10 @@ impl App {
                     conversation(ui, view, page, (&mut self.timeline, &mut self.composer), orders);
                 }
             }
-            Shown::Thread(_) if place.covers() => {}
+            Shown::Thread(thread) if let Some(cover) = place.covers() => {
+                let cover = cover.with_max_y(cover.bottom() - self.sidebar.kept.panel.foot(thread));
+                self.composer.covered(ui, view, cover, orders);
+            }
             Shown::Thread(_) => {
                 if view.thread().is_none_or(tabs::can) {
                     place.laid.min.y += tabs::show(ui, view, place.laid, orders);
@@ -464,7 +471,8 @@ impl App {
         }
 
         let covered = ui.memory(|memory| memory.top_modal_layer().is_some());
-        let free = !covered && !self.toasts.any && self.welcome.is_none() && self.sheet.is_none() && !place.covers();
+        let free =
+            !covered && !self.toasts.any && self.welcome.is_none() && self.sheet.is_none() && place.covers().is_none();
         if !kept.hushed {
             let corner = pos2(place.laid.right() - 16.0, self.composer.top - 8.0);
             kept.hushed = self.census.show(ui, view, (corner, free), orders);

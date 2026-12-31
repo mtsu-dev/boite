@@ -72,6 +72,11 @@ parent's message box: press Deny or Allow once right there, or Open to read
 the child's conversation first. Text you type in the parent's message box is
 a message to the parent, never an answer to the child.
 
+A question closes when its child ends. A suggested setting stays until you
+change the setting or press Refuse, and the child stays in the list until then.
+If the child has ended, your answer starts no new work: the setting changes or
+stays, and neither the child nor the parent gets a message.
+
 ## Steer a child
 
 - Ask the main agent to send the child an instruction. Claude reads it at its

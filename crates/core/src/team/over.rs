@@ -7,7 +7,7 @@
 //! One that was stopped or that failed stays, to go on. One put away comes [back] when its parent or its owner writes to
 //! it. Nothing here waits: a transaction [looks](look) at the children it touched when it commits.
 
-use super::{Given, is_at_work};
+use super::{Given, is_at_work, may_wake};
 use crate::{
     App, council, drafts,
     error::{Result, log},
@@ -39,12 +39,7 @@ fn is_due(db: &Db, id: ThreadId) -> Result<bool> {
 
 /// Whether nobody has anything more for it to do, but for what waits in its [composer](drafts::waits).
 fn is_over(db: &Db, child: &Thread) -> Result<bool> {
-    let expects = is_at_work(child)
-        || child.background_work.is_some()
-        || child.wake.is_some()
-        || child.open_questions > 0
-        || !child.pull_request_watches.is_empty();
-    if expects || !turns::is_free(db, child.id)? {
+    if is_at_work(child) || may_wake(child) || child.open_questions > 0 || !turns::is_free(db, child.id)? {
         return Ok(false);
     }
     let Given { step, council, pass, kept, .. } = Given::of(db, child.id)?;
