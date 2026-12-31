@@ -27,7 +27,7 @@ const FILE: &str = "index.json";
 /// How many are kept so, and how much of each: its last messages.
 const MOST: usize = 30;
 const MESSAGES: usize = 40;
-const BYTES: usize = 64 << 10;
+const BYTES: usize = 128 << 10;
 /// The machine gives the last message whatever its size: one that has more is not kept.
 const LARGEST: usize = 2 << 20;
 /// How many stay.
@@ -37,8 +37,10 @@ const SOON: f64 = 3.0;
 const EVERY: f64 = 300.0;
 /// How long the line is free between two of them.
 const PAUSE: f64 = 1.0;
-/// How many times one may be cut on its way: it may be too much for the line.
+/// How many times one may be cut on its way each time they are looked at: it may be too much for the line.
 const TRIES: u8 = 2;
+/// The machine does not give it, or it is not to be kept as it is.
+const REFUSED: u8 = u8::MAX;
 
 /// Where that stands for one machine.
 #[derive(Default)]
@@ -93,6 +95,11 @@ impl Ahead {
         if let Some(index) = &mut self.index {
             self.has_new |= index.insert(thread, at) != Some(at);
         }
+    }
+
+    /// The machine said again what it has: what is due since before knew less.
+    pub fn anew(&mut self) {
+        self.due = None;
     }
 
     /// Nothing of this one is kept any more.
@@ -191,6 +198,7 @@ impl Store {
         let Some((thread, at)) = self.ahead.next(self) else {
             self.ahead.step = Step::None;
             self.ahead.due = Some(now + EVERY);
+            self.ahead.failed.retain(|_, tries| *tries == REFUSED);
             let stays: BTreeSet<_> = last(self).into_iter().take(STAY).map(|thread| thread.id).collect();
             let has_new = std::mem::take(&mut self.ahead.has_new);
             // One that was deleted while this phone was away is said by nobody.
@@ -213,19 +221,21 @@ impl Store {
 
     pub fn came_ahead(&mut self, came: Came) {
         let ahead = &mut self.ahead;
-        let (thread, at, tries) = match came {
+        let (thread, at, is_cut) = match came {
             Came::Index(index) => return ahead.index = Some(index),
             Came::Opened(thread, at) => return ahead.has(thread, at),
             Came::One(thread, at, Ok(snapshot)) => return ahead.step = Step::Came(thread, at, snapshot),
             Came::Kept(thread, at, true) => {
                 ahead.has(thread, at);
-                (thread, at, 0)
+                (ahead.step, ahead.rests) = (Step::None, true);
+                return drop(ahead.failed.remove(&(thread, at)));
             }
-            Came::One(thread, at, Err(true)) => (thread, at, 1),
-            Came::One(thread, at, Err(false)) | Came::Kept(thread, at, false) => (thread, at, TRIES),
+            Came::One(thread, at, Err(is_cut)) => (thread, at, is_cut),
+            Came::Kept(thread, at, false) => (thread, at, false),
         };
         (ahead.step, ahead.rests) = (Step::None, true);
-        *ahead.failed.entry((thread, at)).or_default() += tries;
+        let tries = ahead.failed.entry((thread, at)).or_default();
+        *tries = if is_cut { *tries + 1 } else { REFUSED };
     }
 }
 

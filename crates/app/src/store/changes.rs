@@ -125,6 +125,7 @@ impl Store {
             }
             Change::Threads(threads) => {
                 (self.threads, self.heard[2], self.unlisted) = (threads.into(), true, false);
+                self.ahead.anew();
             }
             Change::Unlisted => return self.unlisted = true,
             Change::Archive(threads) => {

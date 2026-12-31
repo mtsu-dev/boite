@@ -148,7 +148,9 @@ impl Store {
     /// Writes down what is on screen, a while after its last change.
     pub fn talks(&mut self, ctx: &Context, link: &Link, folder: impl FnOnce() -> Option<PathBuf>) {
         // What is only read here says nothing new.
-        let Some(open) = self.open.as_ref().filter(|_| vault::TALKS && self.connected) else { return };
+        let Some(open) = self.open.as_ref().filter(|open| vault::TALKS && self.connected && !open.stood) else {
+            return;
+        };
         let of = (
             open.thread,
             open.messages.iter().fold(open.turns.len() as u64, |all, message| all.wrapping_add(message.revision)),
@@ -169,7 +171,10 @@ impl Store {
         self.talked = Talked { of: Some(of), due: None };
         let Some(folder) = folder() else { return };
         // What was kept before a secret was asked for goes too.
-        let Some(snapshot) = snapshot else { return forget(&folder, of.0) };
+        let Some(snapshot) = snapshot else {
+            self.ahead.lost(of.0);
+            return forget(&folder, of.0);
+        };
         link.later(move || async move {
             let (thread, at) = (snapshot.thread.id, snapshot.thread.updated_at.0);
             // Without it this one is empty while the machine is away, and nothing else.
