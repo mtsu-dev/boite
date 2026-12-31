@@ -153,13 +153,21 @@ function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, a
   return hidden;
 }
 
-/** Whether a turn at work took more than one step, for its line to lay out: a call that has a row of its own (`apart`) is laid out already. Of the thought it writes, no word is read. */
-function manySteps(messages: readonly Message[], apart: (part: ToolPart) => boolean): boolean {
-  let steps = 0;
+/**
+ * Whether the line of a turn at work has steps to lay out: several, or one thought that words came after, which no line
+ * stands for any more. A call that has a row of its own (`apart`) is laid out already. Of the thought it writes, no word is read.
+ */
+function hasSteps(messages: readonly Message[], apart: (part: ToolPart) => boolean): boolean {
+  let steps = 0, thought: Extract<MessagePart, { type: 'thinking' }> | null = null;
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const part of message.parts) {
-      if (isCall(part) ? !apart(part) : (part.type === 'thinking' && (part.finishedAt == null || thinkingShown(part, false)))) steps += 1;
+      if (part.type === 'thinking') {
+        if (part.finishedAt != null && !thinkingShown(part, false)) continue;
+        thought = part;
+        steps += 1;
+      } else if (isCall(part)) steps += apart(part) ? 0 : 1;
+      else if (thought && isWords(part) && part.text.trim() !== '' && thinkingShown(thought, false)) return true;
       if (steps > 1) return true;
     }
   }
@@ -277,7 +285,7 @@ export class TurnFolds {
     }));
     let words: string | undefined;
     const shape: Shape = {
-      reason, hidden: opens || reason !== null ? hidden : new Map(), opens: opens || showsWork(turn, mochi) && manySteps(messages, apart),
+      reason, hidden: opens || reason !== null ? hidden : new Map(), opens: opens || showsWork(turn, mochi) && hasSteps(messages, apart),
       notices: reason === null ? [] : messages.filter(message => cameAfter(turn, message)),
       words: () => live ? '' : words ??= runSummary(messages.flatMap(message => message.role === 'assistant' ? message.parts.filter(isCall) : [])),
     };

@@ -92,6 +92,17 @@ test.for<[string, MessagePart[], string[]]>([
   await vi.waitFor(() => expect(lines()).toEqual(wanted));
 });
 
+test('the one thought of a turn, once words stand after it, opens from the line of that turn', async ({ createStore }) => {
+  const { store, client } = createStore({ delayMs: 0 });
+  const thread = await draw(store, client, [thought('Where is it?')]);
+  expect([lines(), document.querySelector('[data-testid=turn-steps]')]).toEqual([['Where is it?', 'Thinking'], null]);
+  thread.messages[1]!.parts.push(text('Found it.'));
+  flushSync();
+  expect(lines()).toEqual(['Found it.']);
+  press('[data-testid=turn-steps]');
+  expect(lines()).toEqual(['Where is it?', 'Found it.']);
+});
+
 test('what a run let go is a mark on its count, and a line of its own once its steps are laid flat', async ({ createStore }) => {
   const { store, client } = createStore({ delayMs: 0 });
   await draw(store, client, [text('Looking.'), call('a'), call('b'), { type: 'compaction', trigger: 'auto', preTokens: 76_000, postTokens: 9_700 }, runs('c')]);
