@@ -163,7 +163,7 @@ mod tests {
                 });
                 let under = LayerId::new(Order::Foreground, id.with("under"));
                 ui.ctx().viewport(|viewport| {
-                    let darkened = viewport.this_pass.widgets.get_layer(under).filter(|one| one.sense.senses_click());
+                    let darkened = viewport.this_pass.widgets.get_layer(under).filter(|one| one.sense.is_focusable());
                     ids.extend(darkened.map(|one| ("Close".to_owned(), one.id)));
                 });
                 is_open = Popup::is_id_open(ui.ctx(), id);
