@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { expect } from 'bun:test';
 import type { PermissionMode, RpcEvents, Settings, WorkflowRun } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
-import { echoThread, startTestCore, waitFor } from './harness.ts';
+import { echoThread, startTestCore, startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { countLogLines, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 
@@ -209,4 +209,35 @@ export async function startThread(
 /** How many times the fake was told to switch to a given mode. */
 export function setModeCount(modeId: string): number {
   return countLogLines(fakeLog(), `set_mode ${modeId}`);
+}
+
+/** Everything the core logged on this connection, as `<level> <message>` lines. */
+export function collectLogs(client: CoreClient): string[] {
+  const lines: string[] = [];
+  client.on('core.log', (entry) => {
+    lines.push(`${entry.level} ${entry.message}`);
+  });
+  return lines;
+}
+
+/** How many times a given `<configId> <value>` pair was set on the fake. */
+export function configCount(pair: string): number {
+  return countLogLines(fakeLog(), `set_config_option ${pair}`);
+}
+
+/** One `initialize` per agent process, which is what the probe cache saves. */
+export function initializeCount(): number {
+  return countLogLines(fakeLog(), 'initialize');
+}
+
+export async function finishTurn(client: CoreClient, threadId: string, prompt: string): Promise<RpcEvents['turn.finished']> {
+  const { finished } = await startTurn(client, threadId, prompt, 20000);
+  return finished;
+}
+
+export async function runTurn(client: CoreClient, threadId: string, prompt: string): Promise<void> {
+  const { finished } = await startTurn(client, threadId, prompt, 20000);
+  const done = await finished;
+  expect(done.error).toBeNull();
+  expect(done.status).toBe('done');
 }
