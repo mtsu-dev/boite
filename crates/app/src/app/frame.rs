@@ -256,6 +256,7 @@ impl App {
     fn keep_written(&mut self, ctx: &Context) {
         self.begin_waiting(ctx);
         self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
+        self.shown = self.composer.drafts.named(self.shown);
         self.hold_front(ctx);
         self.hub.sides.iter_mut().for_each(|side| side.keep(ctx, &self.folder));
     }

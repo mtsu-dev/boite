@@ -188,7 +188,7 @@ impl Drafts {
 
     /// The core answered with this, after what was held of the same box, but for what it passed on faster.
     pub(super) fn outdates_held(&mut self, answer: &Record) {
-        let is_later = |one: &Record| one.revision > answer.revision && one.updated_at > answer.updated_at;
+        let is_later = |one: &Record| one.revision > answer.revision && one.updated_at >= answer.updated_at;
         self.known_here.heard.retain(|one| one.key != answer.key || is_later(one));
     }
 
@@ -216,15 +216,7 @@ impl Drafts {
             }
         }
         self.hears_held();
-        if !self.known_here.is_whole {
-            return Vec::new();
-        }
-        // The core was to be given what was written there, and that is erased by now.
-        let link = self.links;
-        let is_unasked =
-            |written: &&mut Written| written.told != link && written.sent.is_none() && !written.is_unsure();
-        self.boxes.values_mut().filter(is_unasked).for_each(|written| written.asked = false);
-        self.is_whole()
+        if self.known_here.is_whole { self.is_whole() } else { Vec::new() }
     }
 
     /// The core said all that it has. Gives those that it said nothing of and had before, to be asked for: it lets go of a
@@ -235,6 +227,10 @@ impl Drafts {
             return Vec::new();
         }
         let link = self.links;
+        // The core was to be given what was written there, and that may be erased by now.
+        let is_unasked =
+            |written: &&mut Written| written.told != link && written.sent.is_none() && !written.is_unsure();
+        self.boxes.values_mut().filter(is_unasked).for_each(|written| written.asked = false);
         let left = |written: &&mut Written| !written.asked && written.told != link && written.known().is_some();
         let left = self.boxes.values_mut().filter(left);
         left.filter_map(|written| {
