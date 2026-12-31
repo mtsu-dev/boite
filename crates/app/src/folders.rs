@@ -196,9 +196,9 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
 /// How long a page inside a dialog can take to bring what has the keyboard in view, in seconds.
 const BROUGHT: f64 = 0.5;
 
-/// What has the keyboard, how tall the room was, since when, how far down in it the caret is, and whether the page was asked
-/// to move just now.
-type Followed = (Id, f32, f64, Option<f32>, bool);
+/// What has the keyboard, how tall the room was, since when, how far down in it the caret is, and where it was, unless the
+/// page was asked to move just then.
+type Followed = (Id, f32, f64, Option<f32>, Option<f32>);
 
 /// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
 /// phone takes half of it. A button that has it from the start stays where it is: the dialog opens on its title.
@@ -211,7 +211,9 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
     let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
     if is_new && TextEditState::load(ui.ctx(), focused).is_none() {
-        ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY, None::<f32>, false)));
+        ui.data_mut(|data| {
+            data.insert_temp(id, (focused, tall, f64::NEG_INFINITY, None::<f32>, Some(drawn.rect.top())))
+        });
     }
     if ui.is_sizing_pass() {
         return;
@@ -225,26 +227,27 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
     // What egui says that a key or a word did to the field, which is drawn by now: many keys write, and Alt does not.
     let writes = ui.output(|output| output.events.iter().any(is_written));
-    let (since, was_asked) = ui.data(|data| {
+    let (since, stands) = ui.data(|data| {
         let last = data.get_temp::<Followed>(id);
         let before = last.filter(|before| (before.0, before.1) == (focused, tall));
         // Who writes goes with the caret, also in a box that is taller than the room, or that they had scrolled away.
         let moves = |was: Option<f32>| at.zip(was).is_some_and(|(at, was)| (at - was).abs() > 1.0);
         let stays = before.filter(|before| !writes && !moves(before.3));
         let since = stays.map_or(time, |before| if leaves { f64::NEG_INFINITY } else { before.2 });
-        (since, last.is_some_and(|last| last.4))
+        (since, last.is_none_or(|last| last.4.is_some_and(|top| (top - drawn.rect.top()).abs() < 0.1)))
     });
     // A page in the dialog moves it meanwhile, and a hand goes before both.
     let is_out = time - since < BROUGHT && !is_held && !ui.clip_rect().expand(0.5).contains_rect(place);
-    // egui moves the page after it placed what is in it: in the pass after one that asked, all is where it was, and who
-    // asks again goes twice as far, then back, and so on.
-    let asks = is_out && !was_asked;
+    // egui moves the page after it placed what is in it, step by step. Who asks before it stands again is a step behind, and
+    // goes too far, then back.
+    let asks = is_out && stands;
     if asks {
         ui.scroll_to_rect(place.expand(8.0).intersect(all), None);
     } else if is_out {
         ui.ctx().request_repaint();
     }
-    ui.data_mut(|data| data.insert_temp::<Followed>(id, (focused, tall, since, at, asks)));
+    let top = Some(drawn.rect.top()).filter(|_| !asks);
+    ui.data_mut(|data| data.insert_temp::<Followed>(id, (focused, tall, since, at, top)));
 }
 
 /// Whether a field was written in or its caret moved.
@@ -428,6 +431,40 @@ mod tests {
             assert_eq!(text, written);
             let shows = seen.0.is_positive() && seen.1.contains_rect(seen.0);
             assert_eq!(shows, written != "one", "{event:?}: {seen:?}");
+        }
+    }
+
+    #[test]
+    fn what_takes_the_keyboard_comes_in_view_at_one_go() {
+        // At 30 frames each second a step is as long as the room.
+        for rate in [30.0, 60.0] {
+            let ctx = Context::default();
+            let (mut text, mut last) = (String::new(), None::<Rect>);
+            for nth in 0..60 {
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 136.0));
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(f64::from(nth) / rate),
+                    predicted_dt: 1.0 / rate as f32,
+                    ..Default::default()
+                };
+                let output = ctx.run_ui(input, |ui| {
+                    whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                        ui.allocate_space(vec2(300.0, 300.0));
+                        let field = ui.add(TextEdit::singleline(&mut text));
+                        if nth == 2 {
+                            field.request_focus();
+                        }
+                        ui.allocate_space(vec2(300.0, 300.0));
+                        let went = last.map_or(0.0, |last| field.rect.top() - last.top());
+                        assert!(nth < 3 || went <= 0.1, "it goes back by {went} in frame {nth}");
+                        last = Some(field.rect);
+                    });
+                });
+                output.drop_without_applying_deltas();
+            }
+            let left = 100.0 - last.expect("it is drawn").bottom();
+            assert!((0.0..12.0).contains(&left), "it goes {left} too far");
         }
     }
 
