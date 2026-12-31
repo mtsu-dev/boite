@@ -54,7 +54,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
 /// The indexes that have a few rows of a large table, so that all of those can be opened.
 const SHORT: &[&str] = &["turns_active", "incidents_open"];
 
-/// The statements that were looked at in this process. SQLite answers for all connections alike.
+/// The statements that were found to walk nothing in this process. SQLite answers for all connections alike.
 static KNOWN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 impl Db {
@@ -63,10 +63,13 @@ impl Db {
         if KNOWN.lock().contains(sql) {
             return Ok(());
         }
-        let place = Location::caller();
-        let file = place.file().replace('\\', "/");
-        let is_allowed = || ALLOWED.iter().any(|(of, words, _)| file.ends_with(of) && sql.contains(words));
-        if let Some(step) = self.walk(sql)?.filter(|_| !is_allowed()) {
+        if let Some(step) = self.walk(sql)? {
+            let place = Location::caller();
+            let file = place.file().replace('\\', "/");
+            // It is not remembered, since the same words in another file are no exception.
+            if ALLOWED.iter().any(|(of, words, _)| file.ends_with(of) && sql.contains(words)) {
+                return Ok(());
+            }
             log!(Error, "walks a large table: {step}, at {place}: {sql}");
             return Err(anyhow!("{place} walks a large table ({step}): {sql}").into());
         }
