@@ -29,7 +29,7 @@ pub struct Painted {
 /// a large letter alone stands for a picture.
 fn said(text: &str) -> Option<String> {
     let text = text.replace(|one: char| ('\u{e000}'..='\u{f8ff}').contains(&one), " ");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(',').to_owned();
     let speaks =
         |one: char| one.is_alphanumeric() || matches!(one, '\u{2600}'..='\u{27bf}' | '\u{1f000}'..='\u{1ffff}');
     let is_picture = text.chars().next().is_some_and(char::is_uppercase) && text.chars().nth(1).is_none();
@@ -40,7 +40,13 @@ fn texts(shape: &Shape, found: &mut impl FnMut(&str, Rect)) {
     match shape {
         Shape::Vec(all) => all.iter().for_each(|one| texts(one, found)),
         Shape::Text(text) if text.opacity_factor > 0.0 => {
-            found(text.galley.text(), text.galley.rect.translate(text.pos.to_vec2()));
+            // Two parts of a line with room between them are not one word.
+            let job = &text.galley.job;
+            let parts = job.sections.iter().filter_map(|one| {
+                let part = job.text.get(one.byte_range.start.0..one.byte_range.end.0)?;
+                Some([if one.leading_space > 0.0 { " " } else { "" }, part].concat())
+            });
+            found(&parts.collect::<String>(), text.galley.rect.translate(text.pos.to_vec2()));
         }
         _ => {}
     }
@@ -293,7 +299,12 @@ impl Heard {
                 let node = &mut nodes[thing.nth].1;
                 if !is_told(node.role()) {
                     let name = node.label().filter(|name| !name.is_empty());
-                    let both = name.map_or_else(|| text.clone(), |name| format!("{name}, {text}"));
+                    // A line can go on after the name.
+                    let more = |name: &str| {
+                        let rest = text.strip_prefix(name).filter(|rest| !rest.starts_with(char::is_alphanumeric));
+                        rest.map_or(&**text, str::trim_start).to_owned()
+                    };
+                    let both = name.map_or_else(|| text.clone(), |name| format!("{name}, {}", more(name)));
                     node.set_label(both);
                 }
                 continue;
@@ -512,6 +523,7 @@ mod tests {
         assert!(!is_in("3", "13 unread") && !is_in("Do", "Done"));
         assert!(is_in("BP", "Boite page, 3") && !is_in("Do", "Down one"));
         assert_eq!([said("\u{b7}"), said("\u{e000}"), said("E")], [None, None, None]);
+        assert_eq!(said("1 file, ").as_deref(), Some("1 file"));
         assert_eq!(said("\u{1f44d}").as_deref(), Some("\u{1f44d}"));
     }
 

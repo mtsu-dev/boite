@@ -200,7 +200,8 @@ fn names(node: &mut Node, is_held: bool) {
     let name = if is_text { node.value() } else { node.label() }.filter(|name| !name.is_empty());
     let about = node.description().filter(|about| !name.is_some_and(|name| name.contains(about)));
     if let Some(about) = about.map(str::to_owned) {
-        // A tip often begins with the name it is under.
+        // A tip often begins with the name it is under, or ends with it.
+        let name = name.filter(|name| !about.strip_suffix(name).is_some_and(|rest| rest.ends_with(' ')));
         let more = |name: &str| {
             let rest = about.strip_prefix(name);
             rest.and_then(|rest| rest.strip_prefix('\n').or(rest.strip_prefix(". "))).unwrap_or(&about).to_owned()
@@ -322,6 +323,10 @@ impl Heard {
                 role if is_field(role) => heard.fields.push(*id),
                 // The page is what is asked to move.
                 Role::ScrollBar => node.set_hidden(),
+                // The sign before a line of a list.
+                Role::Label if matches!(node.value(), Some("-" | "\u{2022}" | "\u{b7}")) => {
+                    node.set_hidden();
+                }
                 // What a finger pulls and nobody presses, as the grip of a sheet, says nothing to a reader.
                 Role::Unknown
                     if node.label().is_none() && node.children().is_empty() && !node.supports_action(Action::Click) =>
@@ -862,6 +867,8 @@ mod tests {
         assert_eq!(named(Role::Button, "Send", "Enter does it"), "Send, Enter does it");
         assert_eq!(named(Role::Button, "Copy the path", "the path"), "Copy the path");
         assert_eq!(named(Role::Button, "site", "site\n/work/site"), "site, /work/site");
+        assert_eq!(named(Role::Button, "High", "High. It thinks longer"), "High, It thinks longer");
+        assert_eq!(named(Role::Button, "Files", "Open Files"), "Open Files");
         assert_eq!(named(Role::Button, "", "Send"), "Send");
         assert_eq!(named(Role::Label, "3 h", "Since noon"), "3 h, Since noon");
 
