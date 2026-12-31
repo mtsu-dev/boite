@@ -4,7 +4,7 @@
 use super::{Heard, Known, Page, Place, is_field};
 use egui::{
     Context, Id, LayerId, Rangef, Rect, Shape,
-    accesskit::{self, Node, NodeId, Role, TreeUpdate},
+    accesskit::{self, Action, Node, NodeId, Role, TreeUpdate},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -25,13 +25,15 @@ pub struct Painted {
     layer: LayerId,
 }
 
-/// What the text says, without the icons, which are letters of a font of ours. A dot between two others says nothing.
+/// What the text says, without the icons, which are letters of a font of ours. A dot between two others says nothing, and
+/// a large letter alone stands for a picture.
 fn said(text: &str) -> Option<String> {
     let text = text.replace(|one: char| ('\u{e000}'..='\u{f8ff}').contains(&one), " ");
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let speaks =
         |one: char| one.is_alphanumeric() || matches!(one, '\u{2600}'..='\u{27bf}' | '\u{1f000}'..='\u{1ffff}');
-    text.contains(speaks).then_some(text)
+    let is_picture = text.chars().next().is_some_and(char::is_uppercase) && text.chars().nth(1).is_none();
+    (text.contains(speaks) && !is_picture).then_some(text)
 }
 
 fn texts(shape: &Shape, found: &mut impl FnMut(&str, Rect)) {
@@ -73,12 +75,15 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 fn is_in(text: &str, all: &str) -> bool {
     // One that was cut ends in a sign of its own.
     let text = text.strip_suffix('\u{2026}').unwrap_or(text);
+    // The first letters of a name are its picture.
+    let is_picture = !text.is_empty() && text.chars().all(char::is_uppercase);
     let (text, all) = (text.to_lowercase(), all.to_lowercase());
     let ends = |rest: Option<char>| !rest.is_some_and(char::is_alphanumeric);
     let mut found = all.match_indices(&text);
     found.any(|(at, _)| ends(all[..at].chars().next_back()) && ends(all[at + text.len()..].chars().next())) || {
         let told: HashSet<_> = words(&all).collect();
-        words(&text).nth(1).is_some() && words(&text).all(|word| told.contains(word))
+        let first: String = words(&all).take(2).filter_map(|word| word.chars().next()).collect();
+        is_picture && first == text || words(&text).nth(1).is_some() && words(&text).all(|word| told.contains(word))
     }
 }
 
@@ -205,13 +210,16 @@ impl Heard {
                 continue;
             }
             let layer = one.layer_id;
+            // One that moves itself, as a conversation, is where it says, and egui knows of nothing in it.
+            let itself = self.pages.get(id).filter(|page| page.turns.is_none());
+            let (all, seen) = itself.map_or((one.rect, one.interact_rect), |page| (page.seen, page.seen));
             let is_in_it =
                 self.holds.get(id).and_then(|over| known.get(over)).is_some_and(|over| over.layer_id == layer);
             if holds(node.role()) && !is_in_it {
                 outer.entry(layer).or_insert(nth);
             }
-            if one.rect.is_finite() && one.rect.is_positive() {
-                there.push(There { nth, layer, all: one.rect, seen: one.interact_rect });
+            if all.is_finite() && all.is_positive() {
+                there.push(There { nth, layer, all, seen });
             }
         }
         // The smallest thing that something is painted on is the one it is for.
@@ -220,6 +228,21 @@ impl Heard {
             let ((one, holds), (other, held)) = (size(one), size(other));
             one.total_cmp(&other).then(holds.cmp(&held))
         });
+        // A sign on a button says no more than the button does.
+        let is_said = |one: &&There| {
+            let (_, node) = &nodes[one.nth];
+            let text = node.value().filter(|text| !text.is_empty() && !node.supports_action(Action::Click));
+            let is_under = |under: &There| {
+                let (_, under_it) = &nodes[under.nth];
+                under.layer == one.layer
+                    && under_it.role() == Role::Button
+                    && under.all.contains_rect(one.all)
+                    && text.is_some_and(|text| has(under_it, text))
+            };
+            node.role() == Role::Label && there.iter().any(is_under)
+        };
+        let signs: Vec<_> = there.iter().filter(is_said).map(|one| one.nth).collect();
+        signs.into_iter().for_each(|nth| nodes[nth].1.set_hidden());
         let mut beside: Vec<Beside> = Vec::new();
         for Painted { text, all, clip, layer } in painted {
             let seen = all.intersect(*clip);
@@ -303,7 +326,7 @@ mod tests {
         super::tests::{UNDER, layers},
         *,
     };
-    use egui::{Color32, FontId, RawInput, ScrollArea, Sense, Ui, ViewportId, accesskit::Action, pos2, vec2};
+    use egui::{Color32, FontId, RawInput, ScrollArea, Sense, Ui, ViewportId, pos2, vec2};
 
     /// What a reader finds in what this paints, in the order that it is said to be in.
     fn found(ctx: &Context, mut paints: impl FnMut(&mut Ui)) -> (TreeUpdate, Heard) {
@@ -445,6 +468,26 @@ mod tests {
     }
 
     #[test]
+    fn what_is_painted_in_a_page_that_moves_itself_is_in_it() {
+        let (update, _) = found(&Context::default(), |ui| {
+            let button = |ui: &Ui, top: f32, name: &str| {
+                let place = Rect::from_min_size(pos2(10.0, top), vec2(200.0, 30.0));
+                let pressed = ui.interact(place, Id::unique(name), Sense::click());
+                pressed.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, name));
+            };
+            let seen = Rect::from_min_size(pos2(0.0, 50.0), vec2(380.0, 200.0));
+            let page = ui.new_child(egui::UiBuilder::new().id_salt("page").max_rect(seen));
+            super::super::pages(&page, seen, true, true);
+            button(&page, 60.0, "Copy");
+            writes(&page, [230.0, 65.0], "3 h");
+            writes(&page, [10.0, 100.0], "Echo");
+            button(&page, 130.0, "Retry");
+            button(ui, 300.0, "Send");
+        });
+        assert_eq!(read(&update), ["Copy", "3 h", "Echo", "Retry", "Send"]);
+    }
+
+    #[test]
     fn the_number_of_a_line_is_read_with_it() {
         let (update, _) = found(&Context::default(), |ui| {
             for nth in 0..3 {
@@ -467,7 +510,8 @@ mod tests {
         assert!(is_in("Fix it", "fix it, 3 h") && is_in("mark done", "Mark as done") && is_in("3", "3 unread"));
         assert!(is_in("Two\u{2026}", "Two, three") && !is_in("50%", "50 tokens") && !is_in("\u{1f44d}", "Sent"));
         assert!(!is_in("3", "13 unread") && !is_in("Do", "Done"));
-        assert_eq!([said("\u{b7}"), said("\u{e000}")], [None, None]);
+        assert!(is_in("BP", "Boite page, 3") && !is_in("Do", "Down one"));
+        assert_eq!([said("\u{b7}"), said("\u{e000}"), said("E")], [None, None, None]);
         assert_eq!(said("\u{1f44d}").as_deref(), Some("\u{1f44d}"));
     }
 

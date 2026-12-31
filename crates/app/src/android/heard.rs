@@ -201,8 +201,10 @@ fn names(node: &mut Node, is_held: bool) {
     let about = node.description().filter(|about| !name.is_some_and(|name| name.contains(about)));
     if let Some(about) = about.map(str::to_owned) {
         // A tip often begins with the name it is under.
-        let more =
-            |name: &str| about.strip_prefix(name).and_then(|rest| rest.strip_prefix('\n')).unwrap_or(&about).to_owned();
+        let more = |name: &str| {
+            let rest = about.strip_prefix(name);
+            rest.and_then(|rest| rest.strip_prefix('\n').or(rest.strip_prefix(". "))).unwrap_or(&about).to_owned()
+        };
         let both = name.map_or_else(|| about.clone(), |name| format!("{name}, {}", more(name)));
         if is_text { node.set_value(both) } else { node.set_label(both) }
     } else if name.is_none()

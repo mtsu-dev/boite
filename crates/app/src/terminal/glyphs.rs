@@ -250,7 +250,7 @@ mod tests {
         Theme::install(&ctx);
         let mut drawn = Vec::new();
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let (theme, mut glyphs) = (Theme::of(ui.ctx()), Glyphs::default());
+            let (theme, mut glyphs) = (&Theme::of(ui.ctx()), Glyphs::default());
             glyphs.ready(ui.ctx(), theme);
             let (ink, ground) = (Color32::WHITE, Color32::TRANSPARENT);
             let cell = Cell { column: 0, sign: 'a', ink, ground, flags: Flags::empty(), rule: ink };
