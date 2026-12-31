@@ -31,14 +31,14 @@ use api::{
 use bytes::Bytes;
 use futures_util::{
     FutureExt, SinkExt, Stream, StreamExt,
-    stream::{SplitSink, SplitStream},
+    stream::{Peekable, SplitSink, SplitStream},
 };
 use hyper::{Request, Response, StatusCode, body::Incoming, header::ORIGIN};
 use serde_json::{Value, json, value::RawValue};
-use std::{future, net::IpAddr, ops::RangeInclusive, time::Duration};
+use std::{future, net::IpAddr, ops::RangeInclusive, pin::Pin, time::Duration};
 use tokio::{
     sync::watch,
-    time::{Instant, timeout},
+    time::{Instant, sleep_until, timeout},
 };
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
@@ -107,29 +107,44 @@ pub fn upgrade(
 async fn converse(
     server: &'static Server,
     mut to: Sender,
-    (quiet, mut from): (Quiet, impl Stream<Item = WebFrame> + Unpin),
+    (quiet, from): (Quiet, impl Stream<Item = WebFrame> + Unpin),
     knock: Option<Knock>,
     overheard: Overheard,
     mut door: watch::Receiver<()>,
 ) {
     let (near, began) = (knock.is_none(), Instant::now());
+    let (mut from, mut news) = (from.peekable(), group::changes(server.app));
     let greeting = timeout(HELLO, from.next()).await.ok().flatten();
-    let (id, Known { caller, key, token, device }, program, accepts) =
-        match greeting.as_ref().map(|it| greet(server, it)) {
-            Some(Ok(greeted)) => greeted,
-            refused => {
-                if let Some(knock) = &knock {
-                    knock.refused().await;
-                }
-                let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
-                let why = answer.as_ref().map(|(_, error)| error.problem().message);
-                story::turned_away(&called(greeting.as_ref()), near, why.as_deref().unwrap_or("it said no hello"));
-                if let Some((id, error)) = answer {
-                    tell(&mut to, Frame::answer(&id, Err(&error))).await;
-                }
-                return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
-            }
+    let mut greeted = greeting.as_ref().map(|it| greet(server, it));
+    // A device goes to every machine of its group as soon as one lets it in, and can be faster than the news of it.
+    // Turned away, it would try again a minute later. It holds the door no longer than one that says nothing.
+    while let Some(Err((_, Some((_, Error::Unheard))))) = &greeted {
+        let told = tokio::select! {
+            told = news.changed() => told.is_ok(),
+            () = sleep_until(began + HELLO) => false,
+            () = hung_up(&mut from) => false,
+            _ = door.changed() => false,
         };
+        if !told {
+            break;
+        }
+        greeted = greeting.as_ref().map(|it| greet(server, it));
+    }
+    let (id, Known { caller, key, token, device }, program, accepts) = match greeted {
+        Some(Ok(greeted)) => greeted,
+        refused => {
+            if let Some(knock) = &knock {
+                knock.refused().await;
+            }
+            let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
+            let why = answer.as_ref().map(|(_, error)| error.problem().message);
+            story::turned_away(&called(greeting.as_ref()), near, why.as_deref().unwrap_or("it said no hello"));
+            if let Some((id, error)) = answer {
+                tell(&mut to, Frame::answer(&id, Err(&error))).await;
+            }
+            return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
+        }
+    };
     drop(knock);
     let (heard, road) = watch::channel(0);
     let road = accepts.iter().any(|name| name == PACED).then(|| Road::new(road));
@@ -208,6 +223,13 @@ async fn converse(
     attachments::forget(server.app, client);
     drafts::forget(server.app, client);
     server.app.news.notify_one();
+}
+
+/// Until a client is gone. What it says meanwhile is left for whoever reads it next.
+async fn hung_up(from: &mut Peekable<impl Stream<Item = WebFrame> + Unpin>) {
+    if Pin::new(from).peek().await.is_some_and(|frame| frame.opcode() != OpCode::Close) {
+        future::pending().await
+    }
 }
 
 fn ask(server: &'static Server, caller: Caller, client: ClientId, said: &[u8]) {
