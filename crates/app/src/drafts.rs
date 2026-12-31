@@ -8,6 +8,7 @@ mod early;
 mod going;
 mod held;
 mod instead;
+mod known;
 mod queue;
 pub mod ready;
 mod room;
@@ -20,13 +21,14 @@ pub use aside::DRAFTS;
 pub use came::bring;
 pub use held::Held;
 pub use instead::Instead;
+pub use known::{KNOWN, Known, read as read_known};
 pub use room::Next;
 pub use rows::{Entry, STARTS_LATER, Wish, loose, of, row, tall};
 pub use written::{Written, failure};
 
 use crate::{app::Shown, commands, files::File, kept::Carried, link, store::Conversation};
 use api::{
-    MessageId, Problem, ProjectId, ThreadId, code,
+    MessageId, Problem, ProjectId, ThreadId, Time, code,
     composer::{Key, PutAnswer, PutParams, Queued, Record, Section},
 };
 use aside::Aside;
@@ -37,6 +39,9 @@ use std::{
     path::Path,
 };
 use written::Sent;
+
+/// How long the core knows of a draft that was sent or deleted, in milliseconds, but for a day: its clock is another one.
+const STAYS: i64 = 29 * 24 * 60 * 60 * 1000;
 
 /// A conversation that is not sent yet, besides the first one of each project. It is the same one wherever it begins,
 /// which another device may change.
@@ -105,6 +110,8 @@ pub struct Drafts {
     pub carried: Carried,
     /// What of it is kept here, for when the core is away.
     kept_here: held::Mark,
+    /// What the core has of it, kept here too.
+    known_here: known::Mark,
     /// The conversations that the core made of drafts that waited for it.
     begun: Vec<(Shown, ThreadId)>,
     /// The conversation that is made ready for what is being written.
@@ -117,6 +124,11 @@ pub struct Drafts {
 
 /// A box on its way to the core: whose it is, and which one.
 pub type Letter = (Shown, u64);
+
+/// Whether the core may have let go of it by now.
+fn is_old(record: &Record) -> bool {
+    Time::now().0 - record.updated_at.0 >= STAYS
+}
 
 /// Where the core keeps the box of what is shown.
 fn key(shown: Shown) -> Option<Key> {
@@ -256,6 +268,7 @@ impl Drafts {
     }
 
     pub fn forget(&mut self, shown: Shown) {
+        key(shown).into_iter().for_each(|key| self.drops_held(&key));
         self.boxes.remove(&shown);
         self.aside.forget(shown);
     }
@@ -316,12 +329,16 @@ impl Drafts {
     pub fn again(&mut self) {
         self.ready = Ready::default();
         self.links += 1;
+        self.known_here.is_whole = false;
+        self.known_here.heard.clear();
         for written in self.boxes.values_mut() {
             written.answers = false;
             if written.is_private() {
                 // The core had it for that connection alone.
                 written.private = true;
                 written.begins_anew();
+                // It said nothing of it yet: what it refuses is told, and stays.
+                written.returns = false;
             }
             // What was asked as it started is still to be answered, or never will be.
             written.insists();
@@ -353,6 +370,9 @@ impl Drafts {
     /// too long to answer for.
     pub fn due(&mut self, now: f64) -> (Vec<(Letter, PutParams)>, Option<f64>) {
         let mut puts = Vec::new();
+        if let Some(left) = self.waits_until(now) {
+            return (puts, Some(left));
+        }
         for (shown, written) in self.boxes.iter_mut().filter(|(_, written)| written.can_leave()) {
             if written.due.is_some_and(|due| due <= now) && written.sent.is_none() {
                 written.due = None;
@@ -433,16 +453,41 @@ impl Drafts {
         self.boxes.values().any(|written| written.asked && is_soon(written))
     }
 
+    /// The conversation of this box was erased for good. What the core never heard of stays.
+    pub fn erased(&mut self, shown: Shown) {
+        key(shown).into_iter().for_each(|key| self.drops_held(&key));
+        if self.boxes.get(&shown).is_some_and(Written::is_all_heard) {
+            self.forget(shown);
+        }
+    }
+
     /// A record as the core has it now.
     pub fn hear(&mut self, record: Record) {
+        let Some(record) = self.waits_for_disk(record) else { return };
         if let Some((from, thread)) = self.begins(&record) {
             self.begun.push((from, thread));
             self.passes_on(from, Shown::Thread(thread), &record);
         }
         if let Some(shown) = self.place(&record) {
+            let link = self.links;
             let written = self.of(shown);
-            if record.revision == 0 && written.base.as_ref().is_some_and(|base| base.revision > 0) {
-                written.begins_anew();
+            let is_first = std::mem::replace(&mut written.told, link) != link;
+            written.recalled = false;
+            let is_over = written.base.as_ref().filter(|base| base.revision > 0).and_then(|base| {
+                // It let go of that box, or lost what came last, and there may be another one since. What it says late of
+                // a box is older too, but not the first it says of it.
+                let is_later = record.revision <= base.revision && record.updated_at > base.updated_at;
+                let is_lost = record.revision < base.revision && (is_first || record.revision == 0);
+                // That of a conversation is let go of with it, which the core says as it is given the box again.
+                (is_later || is_lost).then_some(is_old(base) && record.key.section == Section::Drafts)
+            });
+            if let Some(is_over) = is_over {
+                if is_over && written.is_all_heard() {
+                    // It was sent or deleted long ago, and nobody wrote there since.
+                    *written = Written { asked: true, told: link, ..Written::default() };
+                } else {
+                    written.begins_anew();
+                }
             }
             written.take(record);
             // What came may leave a difference that nobody writes.
@@ -497,6 +542,10 @@ impl Drafts {
     pub fn kept(&mut self, (shown, number): Letter, answer: Result<PutAnswer, Problem>) -> Option<String> {
         // Another device may have had it begin elsewhere meanwhile.
         let shown = self.moved(shown).unwrap_or(shown);
+        if let Ok(answer) = &answer {
+            self.outdates_held(&answer.record);
+        }
+        let link = self.links;
         let written = self.of(shown);
         // Another one may have gone since, for this one was asked of a core that was not there yet.
         let is_last = written.sent.as_ref().is_some_and(|sent| sent.number == number);
@@ -509,6 +558,7 @@ impl Drafts {
         let (is_told, mut news) = (answer.is_ok(), None);
         match answer {
             Ok(PutAnswer { accepted, record }) => {
+                (written.told, written.recalled) = (link, false);
                 if accepted {
                     written.has(number, &record);
                 } else {
@@ -523,7 +573,7 @@ impl Drafts {
                     puts.filter(|sent| is_anew || sent.number == number)
                         .for_each(|sent| sent.input.queued.clone_from(&queued));
                 }
-                (written.refused, written.is_gone) = (None, false);
+                (written.refused, written.is_gone, written.returns) = (None, false, false);
                 written.take(record);
             }
             // All of it goes again once the core is back, also what was sent. The first one since it went may have reached
@@ -543,6 +593,12 @@ impl Drafts {
             Err(_) if !is_last => {}
             Err(Problem { message, data, .. }) => {
                 written.is_gone = data.is_some_and(|data| data["reason"] == "thread-deleted");
+                let is_alone = written.leaving.is_empty() && written.early.is_empty() && !written.is_reading();
+                if written.is_gone && written.returns && is_alone && !written.has_bytes() && !written.has_flight() {
+                    // The conversation was erased while this window was away.
+                    *written = Written { asked: true, told: link, ..Written::default() };
+                    return None;
+                }
                 written.is_lost = !written.is_gone;
                 // In the order they were sent, before what was written since.
                 let back = std::mem::take(&mut written.leaving);

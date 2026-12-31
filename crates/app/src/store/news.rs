@@ -139,8 +139,9 @@ pub enum News {
     Opened(Box<Conversation>),
     /// The same as it was when the machine last said it, until that says it again.
     Stood(Box<Conversation>),
-    /// What the window before this one had in its boxes, and the core has yet to hear of, with the file that has it.
-    Held(PathBuf, Vec<drafts::Held>),
+    /// What the window before this one had in its boxes, and the core has yet to hear of, with the file that has it. Then
+    /// what the core had of them the last time.
+    Held(PathBuf, Vec<drafts::Held>, Vec<Record>),
     /// What was said before this message, and before which there is more. Or why it did not come.
     Older(ThreadId, MessageId, Result<Older, Option<String>>),
     Turn(Box<Turn>),
@@ -303,11 +304,10 @@ pub enum Said {
     Suggested(Option<Suggestion>),
     /// The pull requests it is about.
     Pulls(Vec<LinkedPullRequest>),
-    /// Who works for it, then what each of them did.
+    /// Who works for it.
     Team(Box<Team>),
     /// The workflows it started.
     Runs(Vec<Run>),
-    Worked(Vec<Work>),
     /// Whether a person has to let it write to the others again.
     Cut(bool),
     /// Where one of its files stands on this machine.

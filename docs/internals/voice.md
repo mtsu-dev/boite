@@ -39,11 +39,13 @@ silence. Finish waits for the current chunk, sends the remaining audio and
 drains the decoder's lookahead. It does not transcribe the recording again.
 Provisional text replaces the preview and never edits the typed draft.
 
-The Cohere models, Parakeet, Whistle, Whisper and API mode use separate
-preview transcriptions. Whistle refreshes approximately every second over the
-latest four seconds. Cohere Nano, Parakeet and Whisper refresh every 1.5
-seconds over at most twelve seconds, Cohere Transcribe every 5 seconds, since
-it takes more than three for twelve on four threads, with the silence added after them; API mode every 2.5 seconds. Only one request runs at a time and silence skips batch previews.
+The Cohere models, Parakeet, TinyASR, Whistle, Whisper and API mode use
+separate preview transcriptions. Whistle refreshes approximately every second
+over the latest four seconds. Cohere Nano, TinyASR, Parakeet and Whisper refresh
+every 1.5 seconds over at most twelve seconds, Cohere Transcribe every 5
+seconds, since it takes more than three for twelve on four threads, with the
+silence added after them; API mode every 2.5 seconds. Only one request runs at a
+time and silence skips batch previews.
 Finish cancels and drains a batch preview before transcribing the full
 recording. API mode sends these additional requests while recording. A failed
 preview pauses further previews and shows the error; the recording remains
@@ -66,7 +68,7 @@ top says whether dictation works now and, when it does not, offers the one
 action that fixes it: Set up dictation downloads the local engine, Try again
 restarts a failed download, Save to repair rewrites an unreadable
 `speech.json`, Update replaces a runtime installed before whisper-server was
-part of it. New configurations use Local with Cohere Nano, and Whistle where
+part of it. New configurations use Local with Cohere Nano, and TinyASR where
 sherpa-onnx has no build (Windows ARM64); existing choices remain selected. On supported platforms a single click downloads the
 model and native runtime. The microphone beside Send links to this page
 when the engine is not ready. Explanations sit behind the (i) beside each
@@ -93,7 +95,8 @@ read local paths.
 - Local runs the selected engine on the core's machine, with no cloud fallback.
   The Cohere models, Parakeet and Nemotron share one sherpa-onnx 1.13.8 runtime
   on Windows x64, Linux x64/ARM64 and macOS x64/ARM64; the first of them
-  downloads it. Whistle downloads Needle on Windows x64/ARM64, Linux x64/ARM64 and
+  downloads it. TinyASR is part of the core's own program on every system, so
+  only its models are downloaded. Whistle downloads Needle on Windows x64/ARM64, Linux x64/ARM64 and
   macOS ARM64. Whisper downloads its pinned CPU runtime v1.9.2 on Windows x64;
   other platforms use `whisper-cli` on PATH or the executable under Advanced.
   A model path set by hand always uses Whisper. Paths refer to the core,
@@ -107,9 +110,9 @@ read local paths.
 ## Models
 
 The Model card offers four main choices, from the fewest errors to the
-smallest download: Cohere Nano, Parakeet v3, Nemotron Streaming and Whistle.
-Cohere Transcribe and Whisper Large v3 Turbo, Base and Small remain under
-Advanced once selected or installed, which opens when one is selected. Their files, saved
+smallest download: Cohere Nano, Parakeet v3, Nemotron Streaming and TinyASR.
+Cohere Transcribe, Whistle and Whisper Large v3 Turbo, Base and Small remain
+under Advanced once selected or installed, which opens when one is selected. Their files, saved
 selections and removal controls remain available; new configurations do not
 offer them as main choices.
 Each artifact is pinned by immutable revision or version, size and SHA-256:
@@ -119,18 +122,22 @@ Each artifact is pinned by immutable revision or version, size and SHA-256:
 | Cohere Transcribe 2 Nano (int8) | Encoder and decoder, each with its weights, tokens | 518 MB | 5.8 % | 0.8 GiB |
 | Parakeet TDT 0.6B v3 (int8) | Encoder, decoder, joiner, tokens | 671 MB | 8.1 % | 1.3 GiB |
 | Nemotron 3.5 Streaming (int8) | Encoder, decoder, joiner, tokens | 682 MB | not measured | |
+| TinyASR | One model for French and German, one for English, Spanish, Italian and Portuguese, tinylid, Silero VAD | 70 MB | 8.5 % | 0.2 GiB |
 | Whistle | `whistle.cact` | 17 MB | 20.2 % | |
 | Cohere Transcribe 03-2026 (int8) | Encoder and its weights, decoder, tokens | 2888 MB | 6.9 % | 3.7 GiB |
 | Whisper Large v3 Turbo (q5_0) | `ggml-large-v3-turbo-q5_0.bin` | 574 MB | not measured | |
 
 French word error rates and peak memory were measured on Linux x64 with four
-threads (2026-12-30), on FLEURS test clips: 60 for Cohere Nano and Parakeet,
-the first 30 of them for Cohere Transcribe and 20 for Whistle, so only the
-first two compare to a point. On an 11-second clip Cohere Nano took 0.55 s,
-Parakeet 0.53 s and Cohere Transcribe 2.2 s. The earlier Base and Small models weigh 60 MB and 190 MB.
+threads (2026-12-30), on FLEURS test clips: 60 for Cohere Nano, Parakeet and
+TinyASR, the first 30 of them for Cohere Transcribe and 20 for Whistle, so
+only the first three compare to a point. On an 11-second clip Cohere Nano took
+0.55 s, Parakeet 0.53 s, TinyASR 0.14 s and Cohere Transcribe 2.2 s. TinyASR
+wrote nothing for 42 of 80 single English words ("up", "left") of the Speech
+Commands test set, with the language told or detected. The earlier Base and
+Small models weigh 60 MB and 190 MB.
 
-The sherpa-onnx models run their native decoder in a separate traced
-process, limited to four CPU threads, so inference cannot block the core's RPC
+The sherpa-onnx models and TinyASR run in a separate traced process, `boite
+speech`, limited to four CPU threads, so inference cannot block the core's RPC
 event loop. It loads lazily, stays resident between dictations and stops
 after 150 seconds idle, on cancel, disconnect, model changes or core shutdown.
 One process holds one model; picking another replaces it.
@@ -163,6 +170,17 @@ Polish, 16.2 % to 8.5 % in Greek and 8.2 % to 3.7 % in Arabic (24 clips each,
 on pieces of 28 seconds. Cohere Transcribe went from 15.8 % to 6.5 % on 24 of the
 same French clips. The silence can go with a sherpa-onnx that has
 k2-fsa/sherpa-onnx#4481.
+
+[TinyASR](https://github.com/dkaraush/tinyasr) is a Rust crate without
+dependencies, under Apache-2.0, that `boite speech` runs itself
+(`crates/host/src/speech/tiny.rs`). `vendor/tinyasr` holds its sources at one
+commit: its repository carries more than a gigabyte of models, and the
+`tinyasr` of crates.io is an older one under GPL-3.0. Its models come from
+`TelegramMessenger/TinyASR` on Hugging Face. Each writes in a few languages, and
+tinylid, 4 MB, says which one is spoken unless Language is set: it was right on
+124 of 124 French and English clips. A model is read at the first recording in
+one of its languages. TinyASR cuts long recordings itself, at pauses. A
+configured language outside its six is refused as with Cohere.
 
 [Whistle](https://cactuscompute.com/blog/whistle) supports English, German,
 French, Spanish, Italian, Dutch and Polish. It is a batch engine rather than

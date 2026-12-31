@@ -1,4 +1,4 @@
-//! The core's side of `boite speech`, the process that holds a model of sherpa-onnx.
+//! The core's side of `boite speech`, the process that holds a model.
 
 use crate::{
     App,

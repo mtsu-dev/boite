@@ -3,6 +3,7 @@
 //!
 //! What Boite sets has a name below; the rest stays zero, which the library reads as its own choice.
 
+use crate::speech::Voice;
 use anyhow::{Context, Result, ensure};
 use std::{
     env::consts::{DLL_PREFIX, DLL_SUFFIX},
@@ -20,17 +21,6 @@ pub const LIBRARY: &str = "sherpa-onnx-c-api";
 
 type Handle = *const c_void;
 type Word = *const c_char;
-
-/// How a model listens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Voice {
-    /// Parakeet: a whole recording at once, in the language it finds.
-    Parakeet,
-    /// Cohere: a whole recording at once, in the language it is told.
-    Cohere,
-    /// Nemotron: as the sound arrives.
-    Nemotron,
-}
 
 #[repr(C)]
 struct Transducer {

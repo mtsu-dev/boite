@@ -63,6 +63,8 @@ impl Folder {
     /// What the window before left there goes in this one. Its files are read again.
     pub(super) fn gives_back(&self, drafts: &mut Drafts) {
         self.gives(drafts.left(), drafts);
+        // Nothing of what the core had is there, until a test gives it.
+        drafts.knew(Vec::new());
     }
 
     pub(super) fn gives(&self, left: Left, drafts: &mut Drafts) {

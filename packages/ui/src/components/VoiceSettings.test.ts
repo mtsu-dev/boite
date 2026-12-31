@@ -224,13 +224,14 @@ test('the main choices run from the most accurate to the smallest, and Whisper T
   await settle();
   const choices = [...document.querySelectorAll('[aria-label="Model"] > .model')].map(row => row.textContent);
   expect(choices).toEqual([
-    expect.stringContaining('Cohere Nano'), expect.stringContaining('Parakeet v3'), expect.stringContaining('Nemotron 3.5 Streaming'), expect.stringContaining('Whistle'),
+    expect.stringContaining('Cohere Nano'), expect.stringContaining('Parakeet v3'), expect.stringContaining('Nemotron 3.5 Streaming'), expect.stringContaining('TinyASR'),
   ]);
   expect(choices[0]).toContain('518 MB · Most accurate · 14 languages');
   expect(choices[1]).toContain('671 MB · Fast and accurate · 25 European languages');
   expect(choices[2]).toContain('682 MB · Live text');
   expect(choices[2]).not.toContain('Live transcription');
-  for (const legacy of ['cohere-transcribe', 'base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0']) expect(document.querySelector(`[data-testid="voice-model-${legacy}"]`)).toBeNull();
+  expect(choices[3]).toContain('70 MB · Small download · English, Spanish, Italian, Portuguese, French and German, detected');
+  for (const legacy of ['cohere-transcribe', 'whistle', 'base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0']) expect(document.querySelector(`[data-testid="voice-model-${legacy}"]`)).toBeNull();
   click('voice-model-download-cohere-nano');
   await settle();
   expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-nano' });

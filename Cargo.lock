@@ -818,6 +818,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytes",
+ "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "if-addrs",
@@ -829,6 +830,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "tinyasr",
  "tokio",
  "windows",
  "windows-core",
@@ -6038,6 +6040,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

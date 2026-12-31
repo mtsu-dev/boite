@@ -13,7 +13,6 @@ pub use mark::{Mark, Scale, Step, marks, reach};
 
 use egui::lerp;
 use mark::Shape;
-use std::collections::BTreeMap;
 
 /// A turn, and the few marks that stand for one.
 pub const TURN: Scale = Scale { height: 28.0, bar: 3.0, gap: 2.0 };
@@ -78,13 +77,12 @@ struct Shares {
 
 impl Shares {
     /// One mark in the place of some. A wait always shows, and so does a failure that nothing repaired.
-    fn merge(&mut self, marks: &[Mark], weight: fn(&Mark) -> f32) -> Mark {
+    fn merge(&mut self, marks: &[Mark]) -> Mark {
         if let Some(wait) = marks.iter().find(|mark| mark.shape.kind() == Kind::Wait) {
             return *wait;
         }
-        let all: f32 = marks.iter().map(weight).sum();
         for mark in marks {
-            self.due[mark.shape.kind() as usize] += weight(mark) / all;
+            self.due[mark.shape.kind() as usize] += 1.0 / marks.len() as f32;
         }
         let owed = |kind: Kind| self.due[kind as usize] + if self.last == Some(kind) { HOLD } else { 0.0 };
         let kinds = marks.iter().map(|mark| mark.shape.kind());
@@ -153,7 +151,7 @@ fn share(marks: &[Mark], places: usize) -> Vec<(Mark, usize, usize)> {
         let parts = if waits(&run[0]) { 1 } else { (run.len() * places).div_ceil(work) };
         for part in 0..parts {
             let (from, to) = (part * run.len() / parts, (part + 1) * run.len() / parts);
-            shared.push((shares.merge(&run[from..to], |_| 1.0), start + from, start + to - 1));
+            shared.push((shares.merge(&run[from..to]), start + from, start + to - 1));
         }
         start += run.len();
     }
@@ -213,7 +211,7 @@ pub fn live(marks: &[Mark], grown: f32, most: f32, scale: Scale) -> Vec<Bar> {
             from = (to - 1) / size * size;
         }
         let left = place(bars[from].x);
-        let bar = Shares::default().merge(&marks[from..to], |_| 1.0).bar(left, from, to - 1, scale);
+        let bar = Shares::default().merge(&marks[from..to]).bar(left, from, to - 1, scale);
         let height = if to == bars.len() { bars[to - 1].height } else { bar.height };
         let width = bar.width.min((right - left) * scale.bar / scale.pitch()).max(1.0);
         tightened.push(Bar { width, height, ..bar });
@@ -240,32 +238,6 @@ pub fn sign(marks: &[Mark]) -> Vec<Bar> {
     let work: Vec<_> = marks.iter().filter(|mark| mark.shape.kind() != Kind::Wait).copied().collect();
     let few = share(&work, FEW).into_iter().take(FEW).enumerate();
     few.map(|(place, (mark, from, to))| mark.bar(place as f32 * SIGN.pitch(), from, to, SIGN)).collect()
-}
-
-/// The seconds of a place on a clock, so that a turn fits in so many: a round number, or everything would slide each second.
-pub fn slice(seconds: f32, places: usize) -> f32 {
-    let round = [5.0, 10.0, 15.0, 20.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0];
-    round.into_iter().find(|slice| seconds / slice <= places as f32).unwrap_or(7200.0)
-}
-
-/// The steps of a turn on a clock that others share: a place is a slice of time, and one where nothing ran has no mark.
-pub fn clocked(steps: &[Step], slice: f32, scale: Scale) -> Vec<Bar> {
-    let mut places = BTreeMap::<usize, Vec<Mark>>::new();
-    for (index, step) in steps.iter().enumerate() {
-        let end = step.start + step.seconds;
-        for place in (step.start / slice) as usize.. {
-            let (from, to) = (step.start.max(place as f32 * slice), end.min((place + 1) as f32 * slice));
-            let written = if step.kind == Kind::Edit && step.seconds > 0.0 { (to - from) / step.seconds } else { 1.0 };
-            let mark = step.mark(index, from - step.start, to - step.start, step.lines * written);
-            places.entry(place).or_default().push(mark);
-            if to >= end || step.end == End::Open && step.kind == Kind::Wait {
-                break;
-            }
-        }
-    }
-    let mut shares = Shares::default();
-    let merged = places.into_iter().map(|(place, marks)| (place, shares.merge(&marks, |mark| mark.seconds.max(0.01))));
-    merged.map(|(place, mark)| mark.bar(place as f32 * scale.pitch(), place, place, scale)).collect()
 }
 
 /// The step under a place of the wave.
@@ -369,13 +341,5 @@ mod tests {
         let half = between(&last, &over, 0.5);
         assert_eq!((half[0].from, half.last().unwrap().to), (0, 498));
         assert_eq!(between(&last, &over, 1.0).last().map(|bar| bar.x), over.last().map(|bar| bar.x));
-    }
-
-    #[test]
-    fn on_a_clock_a_place_is_a_slice_of_time() {
-        let steps = [step(Kind::Read, 0.0, 20.0, 10.0), step(Kind::Run, 40.0, 25.0, 0.0)];
-        let places: Vec<_> = clocked(&steps, 10.0, TURN).iter().map(|bar| (bar.from, bar.mark.step)).collect();
-        assert_eq!(places, [(0, 0), (1, 0), (4, 1), (5, 1), (6, 1)]);
-        assert_eq!([90.0, 1450.0, 7200.0].map(|seconds| slice(seconds, 100)), [5.0, 15.0, 120.0]);
     }
 }

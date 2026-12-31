@@ -20,7 +20,6 @@ use crate::{
     rail::{Rail, WIDE},
     runs::Fold,
     said::{self, How, Reads, Scene, Shapes},
-    score::Score,
     sheet::{Setter, Sheet, ring},
     store::{Conversation, Store},
     strip::{Open, Stage, Strip},
@@ -34,7 +33,7 @@ use finger::Finger;
 use marks::{Marks, Spots};
 use place::{Place, arrange};
 use room::Room;
-use shown::{Shown, scored};
+use shown::Shown;
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -82,9 +81,8 @@ pub struct Timeline {
     laid: HashMap<MessageId, Laid>,
     /// What was done in each turn.
     strips: HashMap<TurnId, Strip>,
-    /// Whether each turn has its wave, and a team its score. What was done is on the lines of the answer otherwise.
+    /// Whether each turn has its wave. What was done is on the lines of the answer otherwise.
     pub wave: bool,
-    pub score: Option<Score>,
     folds: HashSet<Fold>,
     /// Another number each time one opens, or closes.
     folded: u64,
@@ -139,9 +137,9 @@ struct Laid {
     parts: said::Laid,
 }
 
-/// What a message was laid out from: itself, what its turn did, how its team is, whether it is the last one, whether its
-/// conversation has a parent, how it shows, and whether nobody read from there on.
-type Known = (u64, u64, u64, bool, bool, u64, bool);
+/// What a message was laid out from: itself, what its turn did, how its team is, whether it is the last one, how it
+/// shows, and whether nobody read from there on.
+type Known = (u64, u64, u64, bool, u64, bool);
 
 impl Timeline {
     /// Opens a turn, or folds it.
@@ -210,10 +208,9 @@ impl Timeline {
         }
     }
 
-    /// Shows a turn as its wave, and a team as its score, or no longer does.
-    pub fn try_out(&mut self, wave: bool, score: bool) {
+    /// Shows a turn as its wave, or no longer does.
+    pub fn try_out(&mut self, wave: bool) {
         self.wave = wave;
-        self.score = score.then(Score::default);
         self.strips.clear();
         self.renew();
     }
@@ -266,14 +263,13 @@ impl Timeline {
         let view = ui.max_rect();
         let width = wide(ui, view);
         if self.thread != Some(open.thread) {
-            let score = self.score.as_ref().map(|_| Score::default());
             let (atlas, wave, goal) = (self.atlas, self.wave, self.goal);
             let unread = std::mem::take(&mut self.unread);
             // What a person opened of a turn is open when they come back.
             let folds = std::mem::take(&mut self.folds).into_iter();
             let folds =
                 folds.filter(|fold| matches!(fold, Fold::Steps(_) | Fold::Quiet(_) | Fold::Series(_))).collect();
-            *self = Self { thread: Some(open.thread), atlas, wave, score, goal, unread, folds, ..Self::default() };
+            *self = Self { thread: Some(open.thread), atlas, wave, goal, unread, folds, ..Self::default() };
         }
         let ground = (width.to_bits(), ui.pixels_per_point().to_bits(), set.number(), self.atlas);
         if self.ground != ground {
@@ -298,30 +294,15 @@ impl Timeline {
             Phase::Starting | Phase::Compacting | Phase::Retrying => set.words.phase(progress.phase),
             Phase::Thinking | Phase::Tool | Phase::Waiting | Phase::Working => None,
         });
-        let parent = store.thread(open.thread).filter(|_| self.score.is_some());
-        let parent = parent.and_then(|thread| store.thread(thread.parent_thread_id?));
         // They are lent for as long as it takes to draw.
         let (folds, shapes) = (std::mem::take(&mut self.folds), std::mem::take(&mut self.shapes.1));
-        let team = open.team.as_ref().filter(|team| !team.members.is_empty());
-        let score = team.filter(|team| self.score.is_some() && scored(open, team));
-        let cards = agents::cards(open, team.filter(|_| score.is_none()));
+        let cards = agents::cards(open);
         let unread = self.unread.first.and_then(|first| shapes.first(open, first));
         let (wave, failed) = (self.wave, None);
-        let scene = Scene {
-            set,
-            store,
-            open,
-            width,
-            parent,
-            folds: &folds,
-            shapes: &shapes,
-            wave,
-            cards: &cards,
-            failed,
-            unread,
-        };
+        let scene =
+            Scene { set, store, open, width, folds: &folds, shapes: &shapes, wave, cards: &cards, failed, unread };
         let (tail, over) = said::tail(&scene, phase);
-        let shown = Shown { scene, score, phase, tail, over };
+        let shown = Shown { scene, phase, tail, over };
         let count = open.messages.len() + 1;
         lit::shifted(ui.ctx(), own(open.thread), std::mem::take(&mut self.older));
         let moved = self.moved(ui, view);
@@ -491,10 +472,7 @@ impl Timeline {
         if let Some(turn) = shown.turn(item) {
             let strip = self.strips.entry(turn.id).or_default();
             let stage = Stage { ui, set, turn: &turn, at, width: *width };
-            match self.score.as_mut().zip(turn.team).filter(|_| strip.open == Open::Folded) {
-                Some((score, team)) => score.fold(&stage, &strip.work.steps, team, orders),
-                None => strip.show(&stage, orders),
-            }
+            strip.show(&stage, orders);
             at.y += strip.tall;
         }
         if laid.is_none() {
@@ -596,13 +574,7 @@ impl Timeline {
         if let Some(turn) = shown.turn(item) {
             let strip = self.strips.entry(turn.id).or_default();
             strip.read(scene.set, &turn);
-            height += match self.score.as_mut().zip(turn.team).filter(|_| strip.open == Open::Folded) {
-                Some((score, team)) => {
-                    strip.tall = score.height(team);
-                    strip.tall
-                }
-                None => strip.height(scene.set, &turn, scene.width),
-            };
+            height += strip.height(scene.set, &turn, scene.width);
         }
         let Some(message) = scene.open.messages.get(item) else {
             return height + shown.tail.size.y + BOTTOM + self.room.tall;
@@ -617,7 +589,7 @@ impl Timeline {
         let team = if scene.cards.iter().any(|card| card.item == item) { known() } else { 0 };
         let last = item + 1 == scene.open.messages.len();
         let shows = scene.shapes.key(scene.open, item);
-        let known = (message.revision, done, team, last, scene.parent.is_some(), shows, scene.unread == Some(id));
+        let known = (message.revision, done, team, last, shows, scene.unread == Some(id));
         if laid.known != known || laid.sheet.is_none() {
             laid.lead = said::lead(scene, item);
             laid.sheet = Some(said::lay(scene, item, scene.shapes.shape(item), &mut laid.parts));
