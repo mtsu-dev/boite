@@ -141,7 +141,7 @@ pub fn told(open: &Conversation, lines: &[Fold]) -> Vec<String> {
 /// The same for any message, with what was laid out of it before.
 pub(super) fn told_by(open: &Conversation, item: usize, lines: &[Fold], laid: &mut Laid) -> Vec<String> {
     let laid = RefCell::new(laid);
-    let shapes = drawn(open, AGENT, lines, |scene| lay(scene, item, Shape::Whole, &mut laid.borrow_mut()));
+    let shapes = drawn(open, AGENT, lines, |scene| lay(scene, item, Shape::Whole, &mut laid.borrow_mut()).sheet);
     let is_icon = |said: &str| said.chars().all(|letter| ('\u{e000}'..='\u{f8ff}').contains(&letter));
     let line = |shape: &Drawn| match shape {
         Drawn::Text(text) if !is_icon(text.galley.text()) => {
@@ -160,7 +160,7 @@ pub(super) fn framed(open: &Conversation, reads: Reads, lines: &[Fold]) -> Vec<S
     let shapes = shapes(open, reads, lines);
     let mut framed = Vec::new();
     for item in (0..open.messages.len()).filter(|item| shapes.shows(*item)) {
-        let shapes = drawn(open, reads, lines, |scene| lay(scene, item, Shape::Whole, &mut Laid::default()));
+        let shapes = drawn(open, reads, lines, |scene| lay(scene, item, Shape::Whole, &mut Laid::default()).sheet);
         let corners = CornerRadius { sw: 6, ..CornerRadius::same(RADIUS_BUBBLE) };
         let bubble = |shape: &Drawn| match shape {
             Drawn::Rect(shape) if shape.corner_radius == corners => Some(shape.rect),

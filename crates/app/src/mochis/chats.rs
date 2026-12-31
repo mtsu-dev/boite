@@ -282,8 +282,22 @@ pub fn preview(text: &str) -> String {
             said.push_str(name);
             rest = after;
         } else {
-            said.extend(Some(letter).filter(|letter| !"`*_~#>|".contains(*letter)));
-            rest = &rest[letter.len_utf8()..];
+            let run = rest.len() - rest.trim_start_matches(letter).len();
+            let (marks, after) = rest.split_at(run);
+            let begins = said.trim_end_matches(' ').chars().next_back().is_none_or(|last| last == '\n');
+            let [before, next] = [said.chars().next_back(), after.chars().next()];
+            let between = |is: fn(char) -> bool| before.is_some_and(is) && next.is_some_and(is);
+            let is_mark = match letter {
+                '`' | '|' => true,
+                '#' => begins && next == Some(' '),
+                '>' => begins,
+                '~' => run > 1,
+                // As a name has it, or a product.
+                '*' | '_' => run > 1 || !between(char::is_alphanumeric) && !between(char::is_whitespace),
+                _ => false,
+            };
+            said.push_str(if is_mark { "" } else { marks });
+            rest = after;
         }
     }
     said.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -305,5 +319,7 @@ mod tests {
         let said = "## Done\n\nThe **export** is in [the file](a/b.csv), not in [x].\n```rust\nlet a = 1;\n```\n> Good";
         assert_eq!(preview(said), "Done The export is in the file, not in [x]. let a = 1; Good");
         assert_eq!(preview(&"é".repeat(900)).chars().count(), 400);
+        let said = "PR #17 moves `~/a_file.rs`, _not_ (*yet*) 2 * 3 -> __6__";
+        assert_eq!(preview(said), "PR #17 moves ~/a_file.rs, not (yet) 2 * 3 -> 6");
     }
 }

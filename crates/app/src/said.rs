@@ -1,11 +1,12 @@
 //! What is said in a conversation, laid out: a prompt in its bubble, an answer in its own, and between them what the
-//! agent did, on the lines of its runs. With [`Experiment::Wave`](crate::experiments::Experiment::Wave) the wave above
+//! agent did, on the lines of its runs. With [`Experiment::Wave`](crate::experiments::Experiment::Wave) the wave under
 //! the answer takes their place.
 
 mod apart;
 pub mod asked;
 mod checked;
 pub mod choices;
+pub mod compacts;
 mod folded;
 mod foot;
 mod going;
@@ -17,6 +18,7 @@ mod pinned;
 mod placed;
 mod sent;
 mod spent;
+mod stack;
 mod tail;
 #[cfg(test)]
 pub mod talk;
@@ -39,7 +41,7 @@ use crate::{
     times::local,
     web::points::{self, Points},
 };
-use apart::{divider, event, unread, wrong};
+use apart::{event, unread, wrong};
 use api::{
     MessageId, Time,
     hooks::Outcome,
@@ -47,9 +49,11 @@ use api::{
 };
 use egui::{Align2, Color32, CornerRadius, Galley, Pos2, Rect, Vec2, pos2, vec2};
 pub use folded::{How, Shape, Shapes};
+pub use foot::{DOT, tools};
 use foot::{end, name};
 pub use going::going;
 pub use hidden::Reads;
+pub use stack::{Column, Kind, Stack};
 use std::{
     collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -60,24 +64,16 @@ pub use tail::tail;
 use work::Work;
 
 const EDIT: Text = Text("Edit and send again from here", "Modifier et renvoyer depuis ici");
-const COMPACTED: Text =
-    Text("Older messages summarized to make room", "Anciens messages résumés pour faire de la place");
 /// Over the first message.
-pub const TOP: f32 = 20.0;
-/// Under a prompt, where its tools are, and under an answer, where its own are: those of the last one end the page.
-const AFTER_PROMPT: f32 = 21.0;
-/// How much further they go for a finger, each way.
-const FINGER: f32 = 12.0;
-/// Between two parts of an answer, and around the card of a team.
-const GAP: f32 = 12.0;
-const APART: f32 = 24.0;
-/// What a thing that the agent made keeps free over it and under it, besides.
-const AROUND: f32 = 10.0;
-/// The line of the model over an answer.
+pub const TOP: f32 = 24.0;
+/// How far under a bubble, or over it, the middle of the line is that shows under the pointer, and how high a line is that
+/// a finger reaches for.
+const NEAR: f32 = 14.0;
+const FINGER: f32 = 44.0;
+/// How high the line is that says who speaks, with what is under it.
 const NAME: f32 = 28.0;
-/// How far an answer stands in, and its words in their bubble.
-const IN: f32 = 4.0;
-const PAD: Vec2 = vec2(17.0, 13.0);
+/// Around the words of a bubble.
+const PAD: Vec2 = vec2(18.0, 14.0);
 
 /// What a message is laid out from, besides itself.
 #[derive(Clone, Copy)]
@@ -89,7 +85,7 @@ pub struct Scene<'a> {
     pub folds: &'a HashSet<Fold>,
     /// What of it shows, and what a line stands for.
     pub shapes: &'a Shapes,
-    /// What each turn did stands over its answer, and not in it.
+    /// What each turn did stands under its answer, and not in it.
     pub wave: bool,
     /// The cards of those it gave work to.
     pub cards: &'a [agents::Stands<'a>],
@@ -132,17 +128,12 @@ impl Laid {
     }
 }
 
-/// What stands over a message: the room at the top of the page, a new day, and the team its agent put to work.
-pub fn lead(scene: &Scene, item: usize) -> Sheet {
-    let Scene { set, shapes, .. } = *scene;
-    let messages = &scene.open.messages;
-    let mut sheet = Sheet::default();
-    sheet.size.y = if item == 0 { TOP } else { 0.0 };
-    let Some(message) = messages.get(item) else {
-        return sheet;
-    };
+/// What stands over a message: a new day, and the team its agent put to work.
+pub fn lead(scene: &Scene, item: usize) -> Stack {
+    let Scene { set, open, shapes, width, .. } = *scene;
+    let mut stack = Stack::default();
     let day = |at: Time| local(at).date_naive();
-    let at = shapes.time(scene.open, item);
+    let at = shapes.time(open, item);
     let begins = match shapes.before(item) {
         Some(before) => day(before) < day(at),
         None => day(Time::now()) != day(at),
@@ -150,71 +141,64 @@ pub fn lead(scene: &Scene, item: usize) -> Sheet {
     if begins && shapes.shows(item) {
         let name = Theme::text(Face::Title, TEXT_META, set.theme.foreground);
         let name = set.line(set.words.day(at), name, f32::INFINITY);
-        let middle = pos2(scene.width / 2.0, sheet.size.y + 21.0);
-        let chip = Rect::from_center_size(middle, vec2(name.size().x + 26.0, 18.0));
-        for (left, right) in [(0.0, chip.left() - GAP), (chip.right() + GAP, scene.width)] {
-            let rule = Rect::from_min_max(pos2(left, middle.y), pos2(right, middle.y + 1.0));
+        let chip = Rect::from_center_size(pos2(width / 2.0, 11.0), vec2(name.size().x + 28.0, 22.0));
+        let mut sheet = Sheet::default();
+        for (left, right) in [(0.0, chip.left() - 14.0), (chip.right() + 14.0, width)] {
+            let rule = Rect::from_min_max(pos2(left, chip.center().y), pos2(right, chip.center().y + 1.0));
             sheet.fill(rule, 0, set.theme.border, Color32::TRANSPARENT);
         }
-        sheet.fill(chip, 9, set.theme.surface_2, set.theme.border);
-        sheet.mark(Align2::CENTER_CENTER, middle, name);
-        sheet.size.y = chip.bottom() + APART;
+        sheet.fill(chip, 11, set.theme.surface_2, set.theme.border);
+        sheet.mark(Align2::CENTER_CENTER, chip.center(), name);
+        stack.put(Kind::Event, &sheet);
     }
-    if scene.unread == Some(message.head.id) {
-        sheet.place(&unread(set, scene.width), vec2(0.0, sheet.size.y));
-        sheet.size.y += GAP;
+    if scene.unread == Some(open.messages[item].head.id) {
+        stack.put(Kind::Event, &unread(set, width));
     }
-    agents::put(scene, item, &mut sheet, (GAP, APART));
-    sheet
+    agents::put(scene, item, &mut stack);
+    stack
 }
 
-/// A message, under its lead and under the wave of its turn: what stands over it, then itself unless a line stands for it.
-pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Sheet {
+/// A message, under its lead: what stands over it, then itself unless a line stands for it.
+pub fn lay(scene: &Scene, item: usize, shape: Shape, laid: &mut Laid) -> Stack {
     let message = &scene.open.messages[item];
-    let mut sheet = Sheet::default();
+    let mut stack = Stack::default();
     laid.over = 0.0;
-    if shape == Shape::Gone {
-        return sheet;
+    match shape {
+        Shape::Gone => return stack,
+        Shape::Warm(times) => return Stack::of(Kind::Event, went::warm(scene, message, times)),
+        Shape::Summed => return compacts::ended(scene, message),
+        Shape::Whole | Shape::Failed(_) | Shape::Quiet { .. } => {}
     }
-    if let Shape::Warm(times) = shape {
-        return went::warm(scene, message, times);
-    }
-    if let Some(change) = marker::switched(scene, message) {
-        laid.over = change.size.y;
-        sheet = change;
-    }
+    stack.under(&marker::switched(scene, message).map(|change| Stack::of(Kind::Event, change)).unwrap_or_default());
     if let Shape::Quiet { open } = shape {
-        let top = sheet.size.y;
-        sheet.place(&checked::lines(scene, scene.shapes.rows(item)), vec2(0.0, top));
-        sheet.size.y += GAP;
+        checked::lines(scene, scene.shapes.rows(item), &mut stack);
         if !open {
-            return sheet;
+            return stack;
         }
     }
     let failed = if let Shape::Failed(first) = shape { Some(first) } else { None };
     let whole = whole(&Scene { failed, ..*scene }, message, laid);
-    if sheet.size.y == 0.0 {
-        return whole;
-    }
-    let top = sheet.size.y;
-    sheet.place(&whole, vec2(0.0, top));
-    sheet.size.y = top + whole.size.y;
-    sheet
+    laid.over = stack.under(&whole);
+    stack
 }
 
-fn whole(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
+fn whole(scene: &Scene, message: &Message, laid: &mut Laid) -> Stack {
     let given = went::given(scene, message);
     let line = given.or_else(|| went::line(scene, message)).or_else(|| marker::wake(scene, message));
-    let mut sheet = match (line, message.head.role) {
+    let mut stack = match (line, message.head.role) {
         (Some(line), _) => line,
-        (None, Role::User) => went::told(scene, message, asked(scene, message)),
+        (None, Role::User) => {
+            let mut stack = went::told(scene, message);
+            stack.put(Kind::Prompt, &asked(scene, message));
+            stack
+        }
         (None, Role::Assistant | Role::System) => return answered(scene, message, laid),
     };
     // A turn that did something and said nothing has its line there.
     if let Some(foot) = foot::under(scene, message).filter(foot::Foot::opens) {
-        foot.put(&mut sheet);
+        foot.put(&mut stack);
     }
-    sheet
+    stack
 }
 
 /// How wide the words of a prompt are at most.
@@ -247,7 +231,7 @@ fn bubble(theme: &Theme, within: &Sheet, width: f32) -> (Sheet, Rect) {
 
 /// What the person said, in a bubble on their side, with what they sent under their words.
 fn asked(scene: &Scene, message: &Message) -> Sheet {
-    let Scene { set, open, width, wave, .. } = *scene;
+    let Scene { set, open, width, .. } = *scene;
     let theme = set.theme;
     let texts: Vec<_> =
         message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text) } else { None }).collect();
@@ -255,13 +239,27 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     let room = room(set, width);
     let named = texts.first().map(|text| points::read(&text.more)).unwrap_or_default();
     let named = pinned::read(scene, message, named).with(sent::pictures(message).count());
-    let galley = reads(set, &words, &named, room);
+    let (question, said) = asked::answers(open, &words).map_or((None, &*words), |(asked, said)| (Some(asked), said));
+    let galley = reads(set, said, &named, room);
     let pins: Vec<_> = named.pins().collect();
     let mut within = Sheet::default();
-    if !words.is_empty() {
+    if !said.is_empty() {
         within.size = extent(&galley, room);
         within.text(Pos2::ZERO, galley.clone());
         sent::links(scene, message, &galley, &mut within);
+    }
+    if let Some(question) = question {
+        // It was asked further up: one line of it says which one this answers.
+        let line = set.line(question, Theme::text(Face::Text, TEXT_META, theme.muted), room);
+        let size = line.size();
+        let mut under = Sheet::default();
+        under.text(Pos2::ZERO, line.clone());
+        if line.elided {
+            under.told(Rect::from_min_size(Pos2::ZERO, size), question, true);
+        }
+        under.place(&within, vec2(0.0, size.y + 6.0));
+        under.size = vec2(size.x.max(within.size.x), size.y + 6.0 + within.size.y);
+        within = under;
     }
     let below = [sent::files(scene, message, room), pinned::chips(scene, &pins, room), sent::row(scene, message, room)];
     for part in below.iter().filter(|part| part.size.y > 0.0) {
@@ -273,8 +271,8 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     let (mut sheet, bubble) = bubble(theme, &within, width);
 
     let mut tools = Sheet::default();
-    let finger = if phone::is_on(set.ctx) { FINGER } else { 0.0 };
-    let middle = bubble.bottom() + 14.0 + finger;
+    let finger = phone::is_on(set.ctx);
+    let middle = bubble.bottom() + if finger { FINGER / 2.0 } else { NEAR };
     let time = meta(set, set.words.moment(message.head.created_at), theme.muted);
     let left = width - time.size().x - 6.0;
     tools.mark(Align2::LEFT_CENTER, pos2(left, middle), time);
@@ -285,10 +283,9 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     for (nth, (mark, name, order)) in [edit, copy].into_iter().skip(usize::from(running)).enumerate() {
         tools.tool(set, pos2(left - 21.0 - nth as f32 * step(set), middle), mark, name, Act::Does(order));
     }
-    // Where no name comes under it, its room stays. Its tools may reach further.
-    let size = vec2(width, bubble.bottom() + AFTER_PROMPT + 3.0 * finger + if wave { NAME } else { 0.0 });
-    beside(set, &mut sheet, size, tools);
-    sheet.size = size;
+    beside(set, &mut sheet, vec2(width, middle + NEAR), tools);
+    // They have the room under the bubble. A finger points at nothing: they always show there, and need more of it.
+    sheet.size = vec2(width, bubble.bottom() + if finger { 16.0 } else { 0.0 });
     sheet
 }
 
@@ -298,7 +295,7 @@ fn beside(set: &Setter, sheet: &mut Sheet, size: Vec2, tools: Sheet) {
 }
 
 /// From one tool of a message to the next.
-fn step(set: &Setter) -> f32 {
+pub fn step(set: &Setter) -> f32 {
     if phone::is_on(set.ctx) { 44.0 } else { 32.0 }
 }
 
@@ -312,39 +309,48 @@ fn prose(column: f32) -> f32 {
 }
 
 /// What the agent said, and what it did in between.
-fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
-    let Scene { width, wave, shapes, .. } = *scene;
+fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Stack {
+    let Scene { wave, shapes, .. } = *scene;
     let pieces = runs::pieces(&message.parts, shapes.left(message.head.id), scene.store.reading.grouped);
     let said = spoken(scene, message, &pieces, laid);
     let after = said.iter().rposition(Option::is_some).map_or(0, |last| last + 1);
     let work = Work::of(scene, message, &pieces[after..]);
-    let (mut sheet, mut gap) = (Sheet::default(), 0.0);
+    let mut stack = Stack::default();
+    let did = |stack: &mut Stack, step: Rc<Sheet>| {
+        stack.add(Kind::Step, step.size.y, |all, top| all.beside(step, vec2(0.0, top)));
+    };
     for (piece, said) in pieces.iter().zip(said) {
-        let (part, is_said) = match (piece, said) {
-            (_, Some(said)) => (said, true),
-            (Piece::Run(run), None) if !wave => (work.run(scene, message, run, laid), false),
-            _ => continue,
-        };
-        if part.size.y > 0.0 {
-            let at = vec2(IN, sheet.size.y + if sheet.size.y > 0.0 { GAP } else { 0.0 });
-            if is_said {
-                sheet.part(part, at)
-            } else {
-                sheet.beside(part, at)
-            }
-            gap = if is_said { GAP } else { runs::GAP };
+        match (piece, said) {
+            (_, Some(said)) => stack.add(kind(message, piece), said.size.y, |all, top| all.part(said, vec2(0.0, top))),
+            (Piece::Run(run), None) if !wave => did(&mut stack, work.run(scene, message, run, laid)),
+            _ => {}
         }
     }
-    if let Some(now) = work.now(scene, message, width - IN).filter(|now| !wave && now.size.y > 0.0) {
-        let top = sheet.size.y + gap;
-        sheet.beside(Rc::new(now), vec2(IN, top));
+    if let Some(now) = work.now(scene, message, scene.width).filter(|_| !wave) {
+        did(&mut stack, Rc::new(now));
     }
     for under in placed::others(scene, message).into_iter().chain(choices::note(scene, message)) {
-        let top = if sheet.size.y > 0.0 { sheet.size.y + GAP } else { 0.0 };
-        sheet.place(&under, vec2(IN, top));
+        stack.put(Kind::Answer, &under);
     }
-    end(scene, message, &mut sheet);
-    signed(scene, message, sheet)
+    end(scene, message, &mut stack);
+    signed(scene, message, stack)
+}
+
+/// What a part of an answer is, for the room around it.
+fn kind(message: &Message, piece: &Piece) -> Kind {
+    let Piece::Part(index) = *piece else { return Kind::Step };
+    match &message.parts[index] {
+        Part::Text(text) if message.head.role == Role::System && mail::is(&text.text) => Kind::Prompt,
+        Part::Compaction { .. } => Kind::Event,
+        Part::Error { .. } => Kind::Card,
+        Part::Notice { .. }
+        | Part::Hook { .. }
+        | Part::WindowConsent(_)
+        | Part::Council { .. }
+        | Part::Question { .. }
+        | Part::SecretRequest { .. } => Kind::Step,
+        _ => Kind::Answer,
+    }
 }
 
 /// What a message says, by the place of each among its pieces.
@@ -378,22 +384,24 @@ fn spoken(scene: &Scene, message: &Message, pieces: &[Piece], laid: &mut Laid) -
 }
 
 /// Puts who speaks over a message, when that is told there.
-fn signed(scene: &Scene, message: &Message, sheet: Sheet) -> Sheet {
+fn signed(scene: &Scene, message: &Message, mut stack: Stack) -> Stack {
     let under = scene.shapes.under(message.head.turn_id);
-    let named = !scene.wave && under.is_some_and(|under| under.named == Some(message.head.id));
-    if !named || sheet.size.y == 0.0 {
-        return sheet;
+    let named = under.is_some_and(|under| under.named == Some(message.head.id));
+    if !named || stack.is_empty() {
+        return stack;
     }
-    let mut whole = Sheet::default();
-    whole.place(&sheet, vec2(0.0, NAME));
     let name = name(scene, message);
     // A mochi signs what it says. Which model answers is only of interest to who looks, but a finger points at nothing.
     if phone::is_on(scene.set.ctx) || scene.store.mochis.iter().any(|mochi| mochi.thread == Some(scene.open.thread)) {
-        whole.place(&name, Vec2::ZERO);
-    } else {
-        whole.aside(Rect::from_min_size(Pos2::ZERO, whole.size), name);
+        return stack.headed(&name, NAME);
     }
-    whole
+    // In the room over it.
+    let place = Rect::from_min_max(pos2(0.0, -NAME), pos2(scene.width, stack.sheet.size.y));
+    let mut over = Sheet::default();
+    over.place(&name, place.min.to_vec2());
+    stack.within(|sheet| sheet.aside(place, over));
+    stack.named();
+    stack
 }
 
 /// Whether the agent did more after a message, as far as it shows. What it did after a person wrote again is for them: the
@@ -411,7 +419,7 @@ fn goes_on(scene: &Scene, message: &Message) -> bool {
 /// One thing that was said. `bare` words have no bubble: they are not the answer.
 fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut Laid) -> Option<Sheet> {
     let Scene { set, open, wave, .. } = *scene;
-    let (from, width) = ((message.head.id, index), scene.width - IN);
+    let (from, width) = ((message.head.id, index), scene.width);
     Some(match &message.parts[index] {
         Part::Text(text) if message.head.role == Role::System && mail::is(&text.text) => {
             mail::cards(set, scene.store, open.thread, &text.text, width)
@@ -420,15 +428,7 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         part @ Part::Tool(_) => words::plan(scene, message, index, plan::of(part)?, laid),
         Part::Artifact(_) if wave && tiles::shows(open, from) => return None,
         part @ (Part::Image(_) | Part::File(_) | Part::Artifact(_)) => placed::made(scene, from, part)?,
-        Part::Compaction { pre_tokens, post_tokens, .. } => {
-            let [pre, post] = [pre_tokens, post_tokens].map(|count| count.map(|count| set.words.short(count)));
-            let said = match (pre, post) {
-                (Some(pre), Some(post)) => set.words.fill(FROM_TO, pre).replace("{to}", &post),
-                (Some(pre), None) => set.words.fill(FROM, pre),
-                _ => set.words.say(COMPACTED).into(),
-            };
-            divider(set, &said, width)
-        }
+        Part::Compaction { pre_tokens, post_tokens, .. } => compacts::made(set, [*pre_tokens, *post_tokens], width),
         Part::Notice { detail, .. } => event(set, detail, width),
         Part::Hook { outcome, message: why, .. } => {
             let said = set.words.fill(if *outcome == Outcome::Blocked { BLOCKED } else { STOPPED }, why);
@@ -447,12 +447,4 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
 
 const BLOCKED: Text = Text("A hook blocked this message: {}", "Un hook a bloqué ce message : {}");
 const STOPPED: Text = Text("A hook stopped the turn: {}", "Un hook a arrêté le tour : {}");
-const FROM_TO: Text = Text(
-    "Older messages summarized to make room, {} to {to} tokens",
-    "Anciens messages résumés pour faire de la place, de {} à {to} jetons",
-);
-const FROM: Text = Text(
-    "Older messages summarized to make room, from {} tokens",
-    "Anciens messages résumés pour faire de la place, depuis {} jetons",
-);
 const COUNCIL: Text = Text("Started a council about {}", "A réuni un conseil sur {}");
