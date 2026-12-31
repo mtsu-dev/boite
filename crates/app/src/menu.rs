@@ -22,6 +22,7 @@ use crate::{
     app::{Order, View},
     form,
     habits::Control,
+    over,
     pages::Page,
     phone,
     sheet::{Look, Setter, ink, press},
@@ -117,6 +118,9 @@ pub fn beside(ui: &Ui, row: &Response, inside: impl FnOnce(&mut Ui)) {
     let asked = row.has_focus() && ui.input_mut(|input| input.consume_key(Modifiers::SHIFT, Key::F10));
     // Apart from the card the same button may open.
     let id = Popup::default_response_id(row).with("beside");
+    if row.long_touched() {
+        over::taps();
+    }
     let menu = Popup::context_menu(row).id(id);
     let menu = if asked { menu.open_memory(SetOpenCommand::Bool(true)) } else { menu };
     // Opened by the keyboard it has no place of its own. It stays where it opened: the list goes on moving under it,

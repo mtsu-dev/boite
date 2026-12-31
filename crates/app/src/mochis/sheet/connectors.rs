@@ -52,6 +52,14 @@ pub struct Uses {
     clients: HashMap<String, (String, String)>,
 }
 
+#[cfg(target_os = "android")]
+impl Uses {
+    /// Whether something would be lost with the page.
+    pub fn is_written(&self) -> bool {
+        self.clients.values().any(|(name, secret)| !name.is_empty() || !secret.is_empty())
+    }
+}
+
 pub fn show(form: &mut Form, here: &Here, uses: &mut Uses) {
     let (words, theme) = (form.view.set.words, form.view.set.theme);
     let head = form.head(words.say(CONNECTORS));

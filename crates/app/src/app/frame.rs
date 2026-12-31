@@ -105,12 +105,30 @@ impl App {
         self.follow_group(ctx);
         self.stand_in(ctx);
         self.follow_press();
+        #[cfg(target_os = "android")]
+        self.is_handed();
         self.look(ctx);
         self.share(ctx);
         // Nothing is drawn then, and that is where the rest of it is written down. A phone draws once more for it.
         #[cfg(target_arch = "wasm32")]
         if crate::browser::page::is_hidden() {
             self.gives(ctx);
+        }
+    }
+
+    /// Shows the conversations, for the person to open the one that gets what another app gave.
+    #[cfg(target_os = "android")]
+    fn is_handed(&mut self) {
+        if crate::browser::handed(|handed| handed.arrives()) {
+            if matches!(self.shown, Shown::Settings(_)) {
+                self.leave_pages();
+            }
+            (self.search, self.looked) = (None, None);
+            // On a phone the page of a mochi is over the list.
+            if self.sidebar.listed_alone().is_some() && self.sheet.as_ref().is_some_and(|sheet| !sheet.holds()) {
+                self.open_sheet(None);
+            }
+            self.sidebar.goes(phone::Place::Conversations);
         }
     }
 
@@ -199,8 +217,11 @@ impl App {
         #[cfg(afar)]
         crate::browser::pasting::tend(ui, &set);
         dropping::show(&set);
-        let has_box = matches!(self.shown, Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) | Shown::Thread(_));
-        dropping::take(&ctx, has_box, &mut orders);
+        dropping::take(&ctx, self.shown.has_box(), &mut orders);
+        #[cfg(target_os = "android")]
+        if orders.iter().any(leads_to_box) {
+            crate::browser::handed(|handed| handed.opens());
+        }
         bar::over(ui, &set, self.desk.frame, native, &mut orders);
         self.whip.show(ui, &set, &mut orders);
         self.store.whip = self.store.whip.map(|_| self.whip.is_held());
@@ -214,10 +235,12 @@ impl App {
             self.obey(&ctx, order);
             ctx.request_repaint();
         }
+        #[cfg(target_os = "android")]
+        crate::browser::handed(|handed| handed.leads((self.hub.seat, self.shown)));
         self.begin_waiting(&ctx);
         self.composer.keep(&ctx, (&self.link, self.store.connected), self.shown);
         // That may have heard what the core said while the disk was being read.
-        self.shown = self.composer.drafts.named(self.shown);
+        self.names_shown();
         if !self.is_beside() {
             self.goes_on(&ctx);
         }
@@ -261,7 +284,7 @@ impl App {
     fn keep_written(&mut self, ctx: &Context) {
         self.begin_waiting(ctx);
         self.composer.keep(ctx, (&self.link, self.store.connected), Shown::Nothing);
-        self.shown = self.composer.drafts.named(self.shown);
+        self.names_shown();
         self.hold_front(ctx);
         self.hub.sides.iter_mut().for_each(|side| side.keep(ctx, &self.folder));
     }
@@ -488,12 +511,11 @@ impl App {
     /// Whether a phone says already, on the box or in its list, that the machine in front is offline.
     fn is_told_away(&self, view: &View) -> bool {
         let Some(listed) = self.sidebar.listed_alone() else { return false };
-        let has_box = matches!(view.shown, Shown::Nothing | Shown::Draft(_) | Shown::Unsent(_) | Shown::Thread(_));
         let is_free = self.sheet.is_none() && self.sidebar.kept.panel.over(view.shown).is_none();
         let is_told = if listed {
             view.machines.is_several() && self.sidebar.place() == Some(phone::Place::Conversations)
         } else {
-            has_box && is_free
+            view.shown.has_box() && is_free
         };
         is_told && view.machines.reached(view.machines.front) == Reached::Offline
     }
@@ -534,6 +556,16 @@ fn leads(order: &Order) -> bool {
         Order::Show(_) | Order::Read(..) | Order::Draft(crate::drafts::Wish::Open(_)) => true,
         Order::On(_, order) => leads(order),
         _ => false,
+    }
+}
+
+/// Whether this goes to a conversation, one that begins too.
+#[cfg(target_os = "android")]
+fn leads_to_box(order: &Order) -> bool {
+    match order {
+        Order::Show(shown) => shown.has_box(),
+        Order::On(_, order) => leads_to_box(order),
+        order => leads(order),
     }
 }
 

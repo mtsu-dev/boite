@@ -19,10 +19,11 @@ use held::HEAVIEST;
 
 use crate::{
     app::Order,
+    outside::SENDS,
     pictures::{Picture, shapes},
     said::Scene,
     sheet::{Act, Look, Setter, Sheet, meta},
-    texts::{DOWNLOAD, GONE_FILE, GONE_PICTURE, OPEN, OPEN_IT, RETRY, SHOW_IN_FOLDER, Text, UNSEEN},
+    texts::{DOWNLOAD, GONE_FILE, GONE_PICTURE, OPEN, OPEN_IT, RETRY, SEND_TO, SHOW_IN_FOLDER, Text, UNSEEN},
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
     voice,
 };
@@ -261,13 +262,20 @@ fn tools(set: &Setter, sheet: &mut Sheet, of: Which, held: Option<&Held>, at: Po
         sheet.spin(at);
         return at.x - 14.0;
     }
-    if let Some(Held::There(_)) = held {
+    let at = if let Some(Held::There(_)) = held {
         sheet.tool(set, at, icon::CHECK, say(SAVED), Act::Tells);
         let at = at - vec2(32.0, 0.0);
         sheet.tool(set, at, icon::FOLDER_OPEN, say(SHOW_IN_FOLDER), Act::Does(Order::File(of, Want::Show)));
+        at
+    } else {
+        sheet.tool(set, at, icon::TAKE, say(DOWNLOAD), Act::Does(Order::File(of, Want::Save)));
+        at
+    };
+    if !SENDS {
         return at.x - 14.0;
     }
-    sheet.tool(set, at, icon::TAKE, say(DOWNLOAD), Act::Does(Order::File(of, Want::Save)));
+    let at = at - vec2(32.0, 0.0);
+    sheet.tool(set, at, icon::SHARE, say(SEND_TO), Act::Does(Order::File(of, Want::Send)));
     at.x - 14.0
 }
 

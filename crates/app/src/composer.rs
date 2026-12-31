@@ -247,8 +247,12 @@ impl Composer {
         // What is written answers this, or goes to the agent as a message.
         let asked = thread.and_then(|thread| self.asked(store, thread));
         if let Some(tall) = stopped::show(ui, view, area, orders) {
+            #[cfg(target_os = "android")]
+            crate::browser::handed(|handed| handed.misses((view.seat, shown)));
             return self.takes(ui, area.bottom() - tall, area.bottom());
         }
+        #[cfg(target_os = "android")]
+        buttons::handed(ui, view, orders);
         given(ui, orders);
         if let Some(project) = shown.draft().flatten() {
             let default = store.project(project).is_some_and(|project| project.worktree_default == Some(true));

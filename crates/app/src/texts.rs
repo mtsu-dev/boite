@@ -36,6 +36,8 @@ pub const NEW_CONVERSATION: Text = Text("New conversation", "Nouvelle conversati
 pub const BACK: Text = Text("Back", "Précédent");
 pub const RETURN: Text = Text("Back", "Retour");
 pub const FORWARD: Text = Text("Forward", "Suivant");
+/// Gives it to another app of a phone.
+pub const SEND_TO: Text = Text("Share", "Partager");
 pub const COPY: Text = Text("Copy", "Copier");
 pub const STOP: Text = Text("Stop", "Arrêter");
 pub const ANSWER: Text = Text("Answer", "Répondre");

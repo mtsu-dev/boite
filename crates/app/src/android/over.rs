@@ -1,6 +1,6 @@
 //! What a phone puts over the box of a message: nothing, since its keyboard writes in the box itself (`keys.rs`).
 
-pub use crate::browser::{is_touched, page::back, says, typed as is_typed};
+pub use crate::browser::{is_touched, java::taps, page::back, says, typed as is_typed};
 use crate::{
     app::{Seat, Shown},
     browser::{self, page},
