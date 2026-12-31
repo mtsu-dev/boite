@@ -23,7 +23,7 @@ mod view;
 
 pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use chosen::{Chosen, choose_for, profile};
-pub use ends::{ended, not_woken, recover, settle, unfollowed, unwatched, wakes_by, work_ended};
+pub use ends::{ended, has_ended, not_woken, recover, settle, unfollowed, unwatched, wakes_by, work_ended};
 pub use guide::{guide, is_wanted, reminder};
 pub use models::{known, known_deep, levels};
 pub use over::{back, keep, look, sweep};
@@ -256,6 +256,11 @@ fn is_at_work(child: &Thread) -> bool {
 
 fn is_running(child: &Thread) -> bool {
     matches!(child.status, ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting)
+}
+
+/// Whether something that a child left behind may still start a turn of it, whatever its last one said.
+fn may_wake(child: &Thread) -> bool {
+    child.background_work.is_some() || child.wake.is_some() || !child.pull_request_watches.is_empty()
 }
 
 /// Whether its last answer is a checkpoint: what it left running wakes it once that is over.

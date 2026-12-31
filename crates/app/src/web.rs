@@ -172,7 +172,7 @@ struct Stand {
 }
 
 type Stands = Vec<Stand>;
-/// What we draw over the pages of a layer without hiding them: they end there.
+/// What we draw on a layer over the pages without hiding them: they end there.
 type Spared = Vec<(LayerId, Rect)>;
 type Known = Arc<HashMap<String, Seen>>;
 
@@ -195,7 +195,7 @@ pub fn stand(ui: &Ui, page: &str, what: Opening, whole: Rect) {
     ui.data_mut(|data| data.get_temp_mut_or_default::<Stands>(stands()).push(stand));
 }
 
-/// Keeps the pages of this layer out of there, in this frame.
+/// Keeps the pages of this layer and of those below out of there, in this frame.
 pub fn spare(ui: &Ui, place: Rect) {
     ui.data_mut(|data| data.get_temp_mut_or_default::<Spared>(spared()).push((ui.layer_id(), place)));
 }

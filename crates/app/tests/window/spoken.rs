@@ -8,7 +8,7 @@ use super::{
     voice::{Listener, hears, speech},
 };
 use api::{accounts, composer, gateway, projects, providers, threads};
-use egui::{Key, Modifiers, RawInput, ViewportId, accesskit::Role};
+use egui::{Key, Modifiers, RawInput, ViewportId, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use std::{
@@ -31,6 +31,13 @@ impl Window<'_> {
     fn dictate(&mut self) {
         self.click("Dictate");
         self.see("Live preview");
+    }
+
+    /// The panel takes all of the page, and the box with it.
+    fn covers(&mut self) {
+        self.click("Maximize the panel");
+        self.until("no box", |window| window.query_by_role(Role::MultilineTextInput).is_none());
+        self.harness.run_steps(3);
     }
 }
 
@@ -81,6 +88,74 @@ fn a_minimized_window_records_nobody_and_a_name_is_still_written() {
     window.harness.step();
     window.key(Modifiers::NONE, Key::Enter);
     window.see("The red bikes");
+    assert_eq!(window.text(), "What I said");
+}
+
+#[test]
+fn it_goes_on_over_a_panel_that_covers_the_box() {
+    if !hears("spoken::it_goes_on_over_a_panel_that_covers_the_box", Some(speech(20))) {
+        return;
+    }
+    let Some(core) = Core::start("maximized") else { return };
+    core.conversation("The bikes", "Hello");
+    let listener = Listener::ready(&core);
+    listener.says("What I said");
+    let mut window = core.window();
+    window.ready();
+    window.click("Panel");
+    window.see("Open a panel");
+    window.dictate();
+    let goes_on = |window: &Window| window.harness.query_by_label("Finish dictation").is_some();
+    for size in [vec2(1280.0, 800.0), vec2(800.0, 700.0)] {
+        window.harness.set_size(size);
+        window.covers();
+        assert!(goes_on(&window), "{size} covered");
+        window.click("Restore the panel");
+        window.see("Live preview");
+        assert!(goes_on(&window), "{size} restored");
+    }
+    // It ends where the person is, and the words are in the box.
+    window.covers();
+    window.click("Finish dictation");
+    window.gone("Discard recording");
+    window.click("Restore the panel");
+    window.see("Dictate");
+    assert_eq!(window.text(), "What I said");
+    // Nobody is recorded who does not see it.
+    window.dictate();
+    window.covers();
+    window.hide();
+    window.gone("Discard recording");
+    window.click("Restore the panel");
+    window.see("Dictate");
+    assert_eq!(window.text(), "What I said What I said");
+    // Why it failed is said where the person is.
+    listener.says("");
+    window.click("Dictate");
+    window.see("Finish dictation");
+    window.covers();
+    window.click("Finish dictation");
+    window.see("No speech was detected");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.gone("No speech was detected");
+}
+
+#[test]
+fn a_diagram_over_all_of_the_window_ends_it() {
+    if !hears("spoken::a_diagram_over_all_of_the_window_ends_it", Some(speech(20))) {
+        return;
+    }
+    let Some(core) = Core::start("enlarged") else { return };
+    core.conversation("The map", "```mermaid\nflowchart LR\n  a[Map] --> b[Show]\n```\n\nIt is drawn");
+    Listener::ready(&core).says("What I said");
+    let mut window = core.window();
+    window.click("The map");
+    window.see("Retry this answer");
+    window.dictate();
+    window.click("Enlarge");
+    window.gone("Discard recording");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.see("Dictate");
     assert_eq!(window.text(), "What I said");
 }
 

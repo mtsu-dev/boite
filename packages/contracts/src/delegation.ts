@@ -166,10 +166,11 @@ export interface DelegatedAgent {
 /**
  * A card a delegated child waits on. A question's free text or one of its
  * option labels, sent by the parent with `delegation.send`, answers it; a
- * permission request only the user can decide, in the child's conversation.
+ * permission request, or a question with `forOwner` such as a settings card,
+ * only the user can decide, in the child's conversation.
  */
 export type DelegationInput =
-  | { kind: 'question'; id: RequestId; text: string; options: string[]; allowText: boolean; multiple: boolean; blocking: boolean }
+  | { kind: 'question'; id: RequestId; text: string; options: string[]; allowText: boolean; multiple: boolean; blocking: boolean; forOwner?: true }
   | { kind: 'permission'; id: RequestId; toolName: string; description: string | null };
 /**
  * A delegated child's worktree. `pending`: not made yet, it is made from the

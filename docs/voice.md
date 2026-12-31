@@ -65,6 +65,10 @@ move, so that an arrow never starts a download.
 
 - Escape or the bin (Discard recording) throws the recording away.
 - A recording lasts two minutes at most.
+- When the panel is maximized over the message box, the small menu stays in its
+  corner and the recording goes on. The check there (Finish dictation) ends it,
+  and the text waits in the box. If transcription fails there, the menu says
+  why.
 - Switching conversations, leaving the page or hiding the app stops the
   microphone.
 - If transcription fails, Retry transcription tries again with the same

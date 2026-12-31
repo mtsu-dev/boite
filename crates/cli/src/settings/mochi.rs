@@ -211,7 +211,9 @@ pub async fn create(boite: Boite) -> Result<Said> {
          mochi on its card. To create mochis without a card, ask with: boite settings request agentBotCreation free \
          --why \"<reason>\""
             .into(),
-        "Keep working. The outcome arrives as a message (approved, declined); without one, nothing was created.".into(),
+        "Keep working. The outcome arrives as a message (approved, declined); without one, nothing was created. A \
+         subagent that has ended gets none: if it goes on later, it checks for itself."
+            .into(),
     ];
     Said::new(lines, &answer)
 }

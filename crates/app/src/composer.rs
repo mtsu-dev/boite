@@ -372,6 +372,12 @@ impl Composer {
         voice.into_iter().for_each(|voice| voice.show(ui, view, (rect, self.top), orders));
     }
 
+    /// What still shows of it where something covers it: a person sees that they are heard.
+    pub fn covered(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
+        let voice = self.voice.as_mut().filter(|voice| voice.is_of(view.shown));
+        voice.into_iter().for_each(|voice| voice.over(ui, view, cover, orders));
+    }
+
     /// Has the box keep the keyboard of a phone in the frame that sends. Whatever looks at the box after a click elsewhere
     /// takes it, and a second pass of that frame does so again with nothing left to send: this is said last.
     pub fn stays(&self, ctx: &Context) {
