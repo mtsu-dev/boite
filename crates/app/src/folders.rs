@@ -271,7 +271,10 @@ pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::accesskit::{Action, ActionRequest, TreeId};
+    use egui::{
+        accesskit::{Action, ActionRequest, TreeId},
+        style::ScrollAnimation,
+    };
 
     #[test]
     fn a_dialog_taller_than_the_window_is_whole_in_it_and_scrolls() {
@@ -358,6 +361,7 @@ mod tests {
     fn a_reader_goes_away_from_what_took_the_keyboard_unless_the_room_changes() {
         for changes in [false, true] {
             let ctx = Context::default();
+            ctx.all_styles_mut(|style| style.scroll_animation = ScrollAnimation::none());
             let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
             let mut field = None;
             for nth in 0..60 {
