@@ -1794,7 +1794,8 @@ A person is asked for the permission by that card, or with the first message tha
 send from the phone, once for each machine. While Google brings them the window shows
 none itself. The settings of the phone have two kinds: what needs an answer, and the
 rest. One that leads to the conversation in front goes away, and so do the requests
-that were answered elsewhere, once the phone is with the machine again. What a delegated
+that were answered elsewhere, once the phone is with the machine again: nothing takes one
+away from a phone whose window is closed. What a delegated
 agent asks leads to the conversation it works for. Texts are in the language chosen in
 Boite, and the names of the two kinds in that of the phone.
 

@@ -137,7 +137,7 @@ pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + u
                 page::keep_as(PUSH, Some(OFF));
                 return Err("denied".into());
             }
-            Err(_) => return Err("The question was not answered".into()),
+            Err(_) => return Err(fails("The question was not answered")),
         }
         let kept = read(page::kept(PUSH)).filter(|own| own.sender == key);
         let is_new = kept.is_none();

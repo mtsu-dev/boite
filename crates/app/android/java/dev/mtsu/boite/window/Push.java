@@ -1,5 +1,6 @@
 package dev.mtsu.boite.window;
 
+import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -40,6 +41,9 @@ public final class Push extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context app, Intent given) {
+        if (isOrderedBroadcast()) {
+            setResultCode(Activity.RESULT_OK);
+        }
         String name = given.getStringExtra("subtype");
         byte[] sealed = given.getByteArrayExtra("rawData");
         if (name == null || sealed == null || !name.startsWith(PAGE)) {

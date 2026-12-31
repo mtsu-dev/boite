@@ -40,9 +40,29 @@ pub fn desk() -> Desk {
     })
 }
 
-/// Hears from now on of what is pressed.
+/// Hears from now on of what is pressed, beginning with what was since the window looked.
 pub fn begin(hears: Hears) {
-    let _ = HEARS.set(hears);
+    let first = FIRST.lock().ok().and_then(|mut first| {
+        let _ = HEARS.set(hears);
+        first.take()
+    });
+    if let Some((core, to)) = first {
+        goes(core, to);
+    }
+}
+
+/// Leads there once somebody hears of it.
+fn goes(core: Option<String>, to: Shown) {
+    let Ok(mut first) = FIRST.lock() else { return };
+    let Some(hears) = HEARS.get() else {
+        *first = Some((core, to));
+        return;
+    };
+    drop(first);
+    hears(match core {
+        Some(core) => Heard::PressedOn(core, to),
+        None => Heard::Pressed((HOME, to)),
+    });
 }
 
 /// Hears that the one with this name was pressed, on this conversation if there is one.
@@ -57,15 +77,7 @@ pub fn leads(thread: Option<String>, core: Option<String>, tag: Option<String>) 
         None if tag.as_deref() == Some("test") => Shown::Settings(Page::Notices),
         None => Shown::Settings(Page::Limits),
     };
-    match (HEARS.get(), core) {
-        (Some(hears), Some(core)) => hears(Heard::PressedOn(core, to)),
-        (Some(hears), None) => hears(Heard::Pressed((HOME, to))),
-        (None, core) => {
-            if let Ok(mut first) = FIRST.lock() {
-                *first = Some((core, to));
-            }
-        }
-    }
+    goes(core, to);
 }
 
 pub fn pressed() -> Option<(Option<String>, Shown)> {

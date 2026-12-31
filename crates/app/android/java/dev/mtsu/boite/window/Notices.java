@@ -32,7 +32,7 @@ final class Notices {
     }
 
     /** Shows one that {@code Shows} of {@code src/android/sealed.rs} wrote, in the place of an older one of its name. */
-    static void shows(Context app, String written) {
+    static synchronized void shows(Context app, String written) {
         JSONObject notice;
         try {
             notice = new JSONObject(written);
@@ -72,7 +72,8 @@ final class Notices {
                 .addExtras(about)
                 .build();
         all.notify(tag, 0, shown);
-        Notification head = new Notification.Builder(app, TELLS)
+        // Of the same kind, or the phone would drop it when the person turned the other one off.
+        Notification head = new Notification.Builder(app, calls ? CALLS : TELLS)
                 .setSmallIcon(icon(app))
                 .setGroup(GROUP)
                 .setGroupSummary(true)
@@ -107,7 +108,8 @@ final class Notices {
         });
     }
 
-    private static void hides(Context app, Predicate<StatusBarNotification> which) {
+    /** Not while one comes: it would go with the head that is taken away. */
+    private static synchronized void hides(Context app, Predicate<StatusBarNotification> which) {
         boolean left = false;
         for (StatusBarNotification one : all(app).getActiveNotifications()) {
             if (one.getId() == HEAD) {
