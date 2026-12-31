@@ -431,8 +431,8 @@ impl Heard {
                 by_egui.extend(part);
             } else if is_past {
                 // As little as shows all of it, or as much as there is room for, and a little of what is beside it.
-                let (top, bottom) = (seen.top() - place.top(), seen.bottom() - place.bottom());
-                let up = if top.abs() <= bottom.abs() { top + EDGE } else { bottom - EDGE };
+                let (top, bottom) = (seen.top() + EDGE - place.top(), seen.bottom() - EDGE - place.bottom());
+                let up = if top.abs() <= bottom.abs() { top } else { bottom };
                 all.push(asks(*over, Some(ActionData::NumericValue(up.into()))));
             }
         }
