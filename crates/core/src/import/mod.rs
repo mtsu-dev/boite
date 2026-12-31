@@ -54,7 +54,7 @@ use crate::{
     projects, speech, turns,
 };
 use api::{AccountId, ProjectId, ThreadId, Time, threads::Thread, turns::Turn};
-use marks::{DONE, READS, in_parts, is_due, is_here, mark, moved};
+use marks::{DONE, READS, in_parts, is_due, is_here, mark, moved, settle};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -121,10 +121,14 @@ pub struct Old {
     /// How much was written since the log was last emptied.
     logged: Cell<usize>,
     said: Cell<usize>,
+    /// Nobody waits for what it brings in now: every change is a small one, and others go first.
+    is_aside: Cell<bool>,
     /// The last place of a conversation that came in [further](Old::further) than it was there.
     moved: Cell<i64>,
     /// How much could not be read.
     unread: Cell<usize>,
+    /// How much of that is noted.
+    noted: Cell<usize>,
     /// The projects that were taken off the list, and when.
     gone: HashMap<ProjectId, Time>,
     passes: HashSet<ThreadId>,
@@ -185,7 +189,7 @@ impl Old {
 
     fn of(app: &'static App, folder: &Path, mode: Mode, db: Connection) -> Self {
         let (accounts, projects, since, left, gone, passes) = Default::default();
-        let (logged, said, moved, unread, starting) = Default::default();
+        let (logged, said, is_aside, moved, unread, noted, starting) = Default::default();
         let file = if mode == Mode::Next { fs::File::open(folder.join(JOURNAL)).ok() } else { None };
         let folder = folder.into();
         Self {
@@ -200,8 +204,10 @@ impl Old {
             left,
             logged,
             said,
+            is_aside,
             moved,
             unread,
+            noted,
             gone,
             passes,
             starting,
@@ -343,8 +349,8 @@ impl Old {
         let beside = self.what_is_beside(&thread)?;
         // What an import that was cut left, or what came in before.
         self.app.write(|tx| remove_all(tx, id))?;
-        thread.last_user_message_at = self.all_said(id, None)?;
         let turns = self.turns(&thread)?;
+        thread.last_user_message_at = self.all_said(id, None, &turns)?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;
             came_late(tx, id)?;
@@ -366,7 +372,11 @@ pub fn open(app: &'static App, import: Option<Import>) -> Result<Option<Old>> {
         if !left.is_empty()
             && let Err(error) = Old::again(app)
         {
-            log!("import: {} conversations go on without what was said before: {error:?}", left.len());
+            let settled = app.write(|tx| settle(tx, left.iter().copied().collect()))?;
+            if left.len() > settled.len() {
+                let count = left.len() - settled.len();
+                log!("import: {count} conversations go on without what was said before: {error:?}");
+            }
             left.clear();
         }
         app.coming.expect(left.into_iter().collect(), HashSet::new(), [asleep, apart]);

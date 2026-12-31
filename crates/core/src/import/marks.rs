@@ -24,6 +24,9 @@ pub const WORDS: Time = Time(2);
 /// Whether a mark is one of these three, in a statement: what was kept beside the conversation is not here.
 pub const IN_PARTS: &str = "data IN ('0', '1', '2')";
 
+/// The document that says how many things of the conversations that came in could not be read there.
+const UNREAD: &str = "imported:unread";
+
 /// The document that says up to when something came in.
 pub fn mark(what: impl Display) -> String {
     format!("imported:{what}")
@@ -41,6 +44,29 @@ pub fn is_new(tx: &mut Tx, what: impl Display) -> Result<bool> {
 
 pub fn came(db: &Db, what: impl Display) -> Result<Option<Time>> {
     db.document(&mark(what))
+}
+
+/// How much could not be read there since the first start, in what came in.
+pub fn unread(db: &Db) -> Result<usize> {
+    db.document(UNREAD)
+}
+
+pub fn lacks(tx: &mut Tx, more: usize) -> Result<()> {
+    let count = unread(tx)? + more;
+    tx.put_document(UNREAD, &count)
+}
+
+/// These have their words, and go on for good without what was kept beside them. Gives those that do.
+pub fn settle(tx: &mut Tx, ids: Vec<ThreadId>) -> Result<Vec<ThreadId>> {
+    let mut settled = vec![];
+    for id in ids {
+        if came(tx, id)? == Some(WORDS) {
+            let now = tx.now;
+            tx.put_document(&mark(id), &now)?;
+            settled.push(id);
+        }
+    }
+    Ok(settled)
 }
 
 /// Whether the machine is here, for a person who works here since.

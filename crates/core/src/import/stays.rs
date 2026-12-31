@@ -1,6 +1,6 @@
 //! What stays in the old journal. Nothing does without a line in the log that says why.
 
-use super::{Old, disk::is_full, rows};
+use super::{Old, disk::is_full, marks, rows};
 use crate::{
     error::{Result, log},
     store::Tx,
@@ -50,5 +50,12 @@ impl Old {
         log!("import: {what} stays there: {head}{}", if head.len() < said.len() { tail } else { "" });
         self.unread.set(self.unread.get() + 1);
         Ok(())
+    }
+
+    /// Notes how much could not be read since the last time, with a conversation that came in or at the end of all.
+    pub(super) fn lacks_some(&self, tx: &mut Tx) -> Result<()> {
+        let unread = self.unread.get();
+        let more = unread - self.noted.replace(unread);
+        if more > 0 { marks::lacks(tx, more) } else { Ok(()) }
     }
 }

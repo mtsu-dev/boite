@@ -37,12 +37,24 @@ pub fn remove_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// Takes out the first messages of a conversation, as many as a change can that others wait for. Says whether there
 /// were any.
 pub fn remove_some(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    remove_first(tx, thread, i64::MAX)
+}
+
+/// The same for what an import that was cut left, which is all before what was said here.
+pub fn remove_former(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    remove_first(tx, thread, 0)
+}
+
+fn remove_first(tx: &mut Tx, thread: ThreadId, before: i64) -> Result<bool> {
     let sql =
         "SELECT seq, (SELECT coalesce(sum(length(body)), 0) FROM parts WHERE message = messages.seq) FROM messages
-               WHERE thread = ?1 ORDER BY seq LIMIT ?2";
-    let first = tx.all(sql, (thread, MESSAGES), |row| Ok((row.get(0)?, row.get(1)?)))?;
+               WHERE thread = ?1 AND seq < ?2 ORDER BY seq LIMIT ?3";
+    let first = tx.all(sql, (thread, before, MESSAGES), |row| Ok((row.get(0)?, row.get(1)?)))?;
     let Some(last) = last_of(&first) else { return Ok(false) };
-    remove_through(tx, thread, last).map(|()| true)
+    let held = "message IN (SELECT seq FROM messages WHERE thread = ?1 AND seq <= ?2)";
+    let files = attachments::all_held(tx, held, (thread, last))?;
+    tx.execute("DELETE FROM messages WHERE thread = ?1 AND seq <= ?2", (thread, last))?;
+    attachments::let_go(tx, files).map(|()| true)
 }
 
 /// The last of these messages that goes with the first, each with what it weighs.
@@ -54,18 +66,6 @@ fn last_of(messages: &[(i64, i64)]) -> Option<i64> {
         fits
     };
     messages.iter().take_while(fits).last().map(|(seq, _)| *seq)
-}
-
-/// The same for what an import that was cut left, which is all before what was said here.
-pub fn remove_former(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    remove_through(tx, thread, -1)
-}
-
-fn remove_through(tx: &mut Tx, thread: ThreadId, last: i64) -> Result<()> {
-    let held = "message IN (SELECT seq FROM messages WHERE thread = ?1 AND seq <= ?2)";
-    let files = attachments::all_held(tx, held, (thread, last))?;
-    tx.execute("DELETE FROM messages WHERE thread = ?1 AND seq <= ?2", (thread, last))?;
-    attachments::let_go(tx, files)
 }
 
 /// Says again in another conversation all that was said in one up to `seq`, that message included.

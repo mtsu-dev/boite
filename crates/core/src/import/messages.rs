@@ -5,17 +5,20 @@ use crate::{
     attachments::{self, Stored},
     error::{Error, Result},
     messages::{self, Place},
+    store::Tx,
 };
 use anyhow::anyhow;
 use api::{
-    MessageId, ThreadId, Time,
+    MessageId, ThreadId, Time, TurnId,
     artifacts::HEAVIEST,
     merge,
     messages::{Artifact, Attachment, File, Head, Image, Kind, Part, Role},
+    turns::Turn,
 };
 use rusqlite::Row;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     slice,
@@ -39,6 +42,9 @@ const LAST: &str = "SELECT max(coalesce((SELECT max(seq) FROM messages WHERE seq
 /// One change writes this many messages at most, or bytes: every other change waits for it.
 const MESSAGES: usize = 200;
 const BYTES: usize = 4 << 20;
+/// The same where nobody waits for what it writes: this many parts, or bytes.
+const PARTS_ASIDE: usize = 64;
+const BYTES_ASIDE: usize = 256 << 10;
 /// How a file is named that was sent in pieces.
 const UPLOAD: &str = "upload:";
 /// Which fields of a part are in a table of their own there.
@@ -60,16 +66,18 @@ pub enum Kept {
 }
 
 impl Old {
-    /// Writes all that was said in a conversation, or behind it what was `since`, and says when its person last spoke.
-    pub(super) fn all_said(&self, id: ThreadId, since: Option<Time>) -> Result<Option<Time>> {
+    /// Writes all that was said in a conversation, or behind it what was `since`, and says when its person last spoke. Of
+    /// its `turns` that ended long ago comes what our journal would still have of them.
+    pub(super) fn all_said(&self, id: ThreadId, since: Option<Time>, turns: &[Turn]) -> Result<Option<Time>> {
+        let old = turns.iter().filter(|turn| messages::is_old(turn)).map(|turn| turn.id).collect::<HashSet<_>>();
         let places =
             self.db.prepare_cached(rows::PLACES)?.query_map((id, since), |row| row.get(0))?.collect::<Vec<_>>();
         let further =
             self.further(&places.iter().filter_map(|place| place.as_ref().ok().copied()).collect::<Vec<_>>())?;
-        let (mut step, mut bytes, mut last) = (vec![], 0, None);
+        let (mut step, mut parts, mut bytes, mut last) = (vec![], 0, 0, None);
         for place in places {
             let said = place.map_err(Error::from).and_then(|place: i64| {
-                self.db.prepare_cached(rows::MESSAGE)?.query_row([place], |row| Ok(self.message(row)))?
+                self.db.prepare_cached(rows::MESSAGE)?.query_row([place], |row| Ok(self.message(row, &old)))?
             });
             let said = match said {
                 Ok(said) if since.is_some() => {
@@ -88,10 +96,12 @@ impl Old {
                 last = Some(said.head.created_at);
             }
             bytes += said.parts.iter().map(Kept::len).sum::<usize>();
+            parts += said.parts.len();
             step.push(said);
-            if step.len() == MESSAGES || bytes > BYTES {
+            let is_much = self.is_aside.get() && (parts >= PARTS_ASIDE || bytes > BYTES_ASIDE);
+            if is_much || step.len() == MESSAGES || bytes > BYTES {
                 self.write(id, &step, bytes)?;
-                (step, bytes) = (vec![], 0);
+                (step, parts, bytes) = (vec![], 0, 0);
                 self.give_way()?;
             }
         }
@@ -123,7 +133,7 @@ impl Old {
         Ok(free - first)
     }
 
-    fn message(&self, row: &Row) -> Result<Said> {
+    fn message(&self, row: &Row, old: &HashSet<TurnId>) -> Result<Said> {
         let head = api::json::read::<Head>(row.get_ref(2)?.as_str()?)?;
         let mut parts = api::json::read::<Vec<Box<RawValue>>>(row.get_ref(1)?.as_str()?)?;
         if row.get(3)? {
@@ -138,17 +148,24 @@ impl Old {
                 }
             }
         }
-        let parts = parts.into_iter().enumerate().map(|(index, part)| self.part(&head, index, part.get()));
+        let is_old = old.contains(&head.turn_id);
+        let parts = parts.into_iter().enumerate().map(|(index, part)| self.part(&head, index, part.get(), is_old));
         Ok(Said { place: row.get(0)?, parts: parts.collect::<Result<_>>()?, head })
     }
 
-    /// A part as our journal has it. What this build has no field for stays in it.
-    fn part(&self, head: &Head, index: usize, part: &str) -> Result<Kept> {
+    /// A part as our journal has it, or would still have it when its turn `is_old`. What this build has no field for
+    /// stays in it.
+    fn part(&self, head: &Head, index: usize, part: &str, is_old: bool) -> Result<Kept> {
         let mut whole = self.unpacked(head.id, index, part)?;
         let mut part = serde_json::from_str::<Part>(&whole).unwrap_or(Part::Unknown);
         // The index of the words knows a text by the start of its JSON.
         if matches!(part, Part::Text(_)) && !whole.starts_with(r#"{"type":"text""#) {
             whole = serde_json::to_string(&part)?;
+        }
+        // Before its file is kept, which nobody would show.
+        if is_old && let Some(left) = messages::left_of_file(&part)? {
+            let (copy, body) = messages::pack(&left, head.role, serde_json::to_string(&left)?)?;
+            return Ok(Kept::Packed(copy, body));
         }
         if self.settled(&mut part)? {
             return Ok(Kept::File(part.into()));
@@ -157,7 +174,10 @@ impl Old {
             agents::describe(call);
             whole = merge(&whole, &json!({ "deed": call.deed, "lines": call.lines.unwrap_or_default() }).to_string());
         }
-        let (copy, body) = messages::pack(&part, head.role, whole)?;
+        let packed = messages::pack(&part, head.role, whole)?;
+        // One that this build does not know stays as it is.
+        let fades = is_old && !matches!(part, Part::Unknown);
+        let (copy, body) = if fades { messages::left_of(packed)? } else { packed };
         Ok(Kept::Packed(copy, body))
     }
 
@@ -231,8 +251,24 @@ impl Old {
         only(&only(&self.folder.join("attachments").join("large").join(id))?)
     }
 
+    /// One of many changes that bring in a conversation.
+    pub(super) fn step<T>(&self, change: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
+        if !self.is_aside.get() {
+            return self.app.write(change);
+        }
+        self.app.write_aside(change).unwrap_or_else(|| Err(Error::Unavailable("Boite ended.".into())))
+    }
+
+    /// The same change for as long as it says that there is more to do.
+    pub(super) fn steps(&self, mut change: impl FnMut(&mut Tx) -> Result<bool>) -> Result<()> {
+        while self.step(&mut change)? {
+            self.give_way()?;
+        }
+        Ok(())
+    }
+
     fn write(&self, id: ThreadId, step: &[Said], bytes: usize) -> Result<()> {
-        self.app.write(|tx| {
+        let change = |tx: &mut Tx| {
             if self.goes_on() && !is_known(tx, id)? {
                 return Ok(());
             }
@@ -252,7 +288,8 @@ impl Old {
                 }
             }
             Ok(())
-        })?;
+        };
+        self.step(change)?;
         self.said.set(self.said.get() + step.len());
         self.logged.set(self.logged.get() + bytes);
         if self.logged.get() > LOG {
