@@ -430,9 +430,9 @@ impl Heard {
                 by_egui.push(id);
                 by_egui.extend(part);
             } else if is_past {
-                // As little as shows all of it, or as much as there is room for, and a little of what is beside it.
-                let (top, bottom) = (seen.top() + EDGE - place.top(), seen.bottom() - EDGE - place.bottom());
-                let up = if top.abs() <= bottom.abs() { top } else { bottom };
+                // As little as shows all of it, or its beginning where it does not fit, and a little of what is beside it.
+                let is_first = place.top() < seen.top() || place.height() + 2.0 * EDGE >= seen.height();
+                let up = if is_first { seen.top() + EDGE - place.top() } else { seen.bottom() - EDGE - place.bottom() };
                 all.push(asks(*over, Some(ActionData::NumericValue(up.into()))));
             }
         }
@@ -688,11 +688,10 @@ mod tests {
                 ui.scope(|ui| {
                     up += moves(ui, view.height());
                     super::pages(ui, view, true, true);
-                    for (at, (name, tall)) in
-                        [("above", 40.0), ("here", 40.0), ("below", 900.0)].into_iter().enumerate()
+                    for (name, top, tall) in
+                        [("tall", -600.0, 390.0), ("above", 40.0, 40.0), ("here", 300.0, 40.0), ("below", 700.0, 900.0)]
                     {
-                        let top = [40.0, 300.0, 700.0][at] + up;
-                        let place = Rect::from_min_size(pos2(20.0, top), vec2(90.0, tall));
+                        let place = Rect::from_min_size(pos2(20.0, top + up), vec2(90.0, tall));
                         crate::sheet::part(ui, Id::unique(name), view).put(place, Button::new(name));
                     }
                 });
@@ -701,9 +700,9 @@ mod tests {
             output.drop_without_applying_deltas();
             let heard = heard(&ctx, &mut update);
             let named = |name| update.nodes.iter().find(|(_, node)| node.label() == Some(name)).expect("it is gone").0;
-            (heard, [named("above"), named("here"), named("below")], up)
+            (heard, [named("tall"), named("above"), named("here"), named("below")], up)
         };
-        let (heard, [above, here, below], _) = frame(Vec::new());
+        let (heard, [tall, above, here, below], _) = frame(Vec::new());
         assert!(heard.brings(here).is_empty(), "it is there");
         let (heard, _, up) = frame(heard.brings(above));
         assert_eq!(up, 60.0 + EDGE, "all of it shows, beside the edge");
@@ -711,6 +710,8 @@ mod tests {
         let (heard, _, up) = frame(heard.brings(below));
         assert_eq!(up, 100.0 - 700.0 + EDGE, "it begins at the top of the page");
         assert!(heard.brings(below).is_empty(), "it never fits");
+        let (_, _, up) = frame(heard.brings(tall));
+        assert_eq!(up, 100.0 + 600.0 + EDGE, "it fits with no room beside it, and begins at the top of the page");
     }
 
     /// What Android finds under a finger there: the last one that has it, and what is in that one before itself.
