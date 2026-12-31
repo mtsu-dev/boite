@@ -33,7 +33,7 @@ pub fn desk() -> Desk {
         Errand::Close(id) => close(&id),
         Errand::Count(waits) => count(u32::try_from(waits).unwrap_or(u32::MAX)),
         // What asks the person for it is a button of its own.
-        Errand::Try => {}
+        Errand::Waits { .. } | Errand::Try => {}
     })
 }
 

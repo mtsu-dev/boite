@@ -225,5 +225,13 @@ async fn a_phone_with_its_own_switches_hears_a_mochi_and_a_card() {
     core.turn(thread, "/run boite ask Green? --wait --timeout 0").await;
     let asked = browser.open(&delivery(&service, 201).await.1);
     assert_eq!((asked.body.as_str(), asked.kind), ("Green?", Some(Kind::Questions)));
+
+    // What a helper asks leads to the conversation it works for.
+    let browser = Browser::new();
+    let subscription = Subscription { wanted: subscription.wanted, ..browser.subscription() };
+    phone.call::<push::Subscribe>(&subscription).await.unwrap();
+    core.turn(thread, "/run boite delegate spawn \"/ask Black?\" --title Helper").await;
+    let asked = browser.open(&delivery(&service, 201).await.1);
+    assert_eq!((asked.title.as_str(), asked.body.as_str(), asked.thread_id), ("Helper", "Black?", Some(thread)));
     core.stop().await;
 }

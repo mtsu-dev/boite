@@ -74,6 +74,9 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
 # What `src/android/java.rs` speaks to its activity with. The way to it is the one that eframe opened, of this version.
 jni = "0.22"
+# With `ring`: reads what a push service brings, in `src/android/sealed.rs` alone. `ring` keeps no key for the next one.
+p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
+ring.workspace = true
 
 # What a program has of its computer.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
@@ -149,6 +152,8 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
+# As on Android, whose way to read a notification is tried on a computer.
+p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
 # Keeps the core from writing for a while, in the tests of the window alone.
 rusqlite.workspace = true
 

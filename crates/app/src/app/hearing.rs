@@ -80,6 +80,8 @@ impl App {
                 self.connected(welcome.core);
                 self.store.guest = welcome.principal == Principal::Session;
                 self.store.link = welcome.link;
+                #[cfg(target_os = "android")]
+                self.wakes(ctx, false);
                 self.ask_again(ctx);
             }
             News::Refused(reason) => {
@@ -144,7 +146,15 @@ impl App {
                 self.store.facts.settle(mark, taken);
                 self.hear(ctx, *news);
             }
-            News::Learned(fact) => self.learned(fact),
+            News::Learned(fact) => {
+                // A rule may have come or gone, and with it who tells this phone.
+                #[cfg(target_os = "android")]
+                if self.hub.seat == HOME && fact.read::<api::policy::Get>().is_some() {
+                    self.learned(fact);
+                    return self.wakes(ctx, false);
+                }
+                self.learned(fact);
+            }
             News::Limits(heard) => {
                 if matches!(heard, Heard::All(..)) {
                     logo::again(ctx);
@@ -398,6 +408,7 @@ impl App {
         self.drawer.again();
         self.store.shells.again(&self.link);
         self.looks.again();
+        self.notices.known.again();
         self.store.introduced.clear();
         self.introduce();
         if self.hub.seat == HOME {

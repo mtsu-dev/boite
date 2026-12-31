@@ -1781,6 +1781,29 @@ Java in `android/java/` is what the system gives to nobody else:
   copy to give it. `src/android/keys.rs` keeps the two alike and `change.rs` says what
   changed as the events of an input method. Each text that is given has a number:
   what the keyboard did to an older one is left.
+- `Push` hears what Google Play services brings, whether the window is there or not, and
+  `Notices` shows it.
+
+Notifications come as they do to a page: the core sends them to a push service and
+knows no difference (`src/browser/waking.rs` is the card of both). A browser has a way
+to that service, and the application goes the same way by itself: it gives Google Play
+services the public key of the core and gets an address back, with no account, no key
+of Google and no library. What is sent is sealed for this phone, which opens it in
+`src/android/sealed.rs`. The phone keeps one key for each machine that it is of
+(`push.rs`), and Google is told to take no more for the one that is let go of. Without
+Google Play services the card says so, and there are none.
+
+A person is asked for the permission by that card, or with the first message that they
+send from the phone, once for each machine, and again by the next window if they left
+without an answer. Turned off, they stay off for as long as the phone is of that machine:
+one that was paired with another in between asks again. A machine whose rules allow no push asks nobody: what the window shows
+itself then waits for the settings of the phone. While Google brings them the window
+shows none itself. The settings of the phone have two kinds: what needs an answer, and the
+rest. One that leads to the conversation in front goes away, and so do the requests
+that were answered elsewhere, once the phone is with the machine again: nothing takes one
+away from a phone whose window is closed. What a delegated
+agent asks leads to the conversation it works for. Texts are in the language chosen in
+Boite, and the names of the two kinds in that of the phone.
 
 A screen that can show 90 or 120 pictures a second is asked to while a finger moves what is
 in the window, and for at least three seconds after it for what goes on by itself (`Main.moves`). The
@@ -1802,13 +1825,14 @@ name leads to. The key of the phone goes there in clear at each connection, also
 whoever has the same address on another network: `https` is the way for a phone that
 leaves the house. A machine that no longer answers is tried again with `Reconnect`,
 which also takes another link: its address may have changed. What let the phone in to
-the machine before stays aside until the one of the link lets it in (`ways.rs`).
+the machine before stays aside until the one of the link lets it in (`ways.rs`). One
+that turns out to be the same machine goes on with its notifications.
 
 What a page has and this does not yet: the camera that reads a code (the link is
-pasted), notifications, a reader of the screen, films, the copy of a picture,
+pasted), a reader of the screen, films, the copy of a picture,
 dictation other than that of the keyboard. Nor does a letter held with `Ctrl`
-reach the terminal. The tests of `change.rs` and `ways.rs` run on a computer. The
-rest is seen on an emulator.
+reach the terminal. The tests of `change.rs`, `sealed.rs` and `ways.rs` run on a
+computer. The rest is seen on an emulator.
 
 ## Phones and tablets
 

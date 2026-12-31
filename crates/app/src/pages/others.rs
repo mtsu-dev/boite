@@ -53,9 +53,9 @@ pub fn under(form: &mut Form, card: &Card) {
     #[cfg(afar)]
     match first {
         Some("window.reading.files") => crate::browser::screen::card(form),
-        #[cfg(target_arch = "wasm32")]
         Some("window.notices.on") => {
             crate::browser::waking::card(form);
+            #[cfg(target_arch = "wasm32")]
             crate::browser::installing::card(form);
         }
         _ => {}

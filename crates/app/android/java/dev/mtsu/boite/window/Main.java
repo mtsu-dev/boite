@@ -1,5 +1,6 @@
 package dev.mtsu.boite.window;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.app.NativeActivity;
@@ -10,6 +11,7 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Insets;
@@ -56,6 +58,7 @@ public final class Main extends NativeActivity {
     }
 
     private static final int FILES = 1;
+    private static final int NOTICES = 2;
     /** More than an agent is ever sent. */
     private static final int LARGEST = 64 << 20;
     /** How long a window without a picture is waited for, in milliseconds. */
@@ -74,6 +77,8 @@ public final class Main extends NativeActivity {
     private final Runnable rests = () -> paces(0);
     /** The bars follow the keyboard while it moves. */
     private boolean moves;
+    /** Whether the person had said no to notifications as they were asked again. */
+    private boolean refusedBefore;
     /** Whether the first picture of the window is there. */
     private volatile boolean drawn;
 
@@ -105,8 +110,21 @@ public final class Main extends NativeActivity {
 
     private static native void files(String[] names, byte[][] all);
 
+    /** Whether the person lets this app show notifications, or less than nothing when they were not asked to the end. */
+    private static native void allowed(int is);
+
+    /** What Google calls this phone for the one with this name, or nothing. */
+    private static native void reached(String name, String given);
+
+    /** The notification with this name was pressed, on this conversation if there is one, and on this machine. */
+    private static native void leads(String thread, String core, String tag);
+
     @Override
     protected void onCreate(Bundle kept) {
+        // The window begins in what follows, on the conversation that was pressed.
+        if (kept == null) {
+            leads(getIntent());
+        }
         super.onCreate(kept);
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setNavigationBarContrastEnforced(false);
@@ -185,6 +203,31 @@ public final class Main extends NativeActivity {
     public void onConfigurationChanged(Configuration now) {
         super.onConfigurationChanged(now);
         looks(now);
+    }
+
+    /** Hears of a notification that was pressed. The list of the last applications gives an old one again. */
+    private static void leads(Intent given) {
+        boolean old = (given.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (!old && given.hasExtra(Notices.THREAD)) {
+            leads(given.getStringExtra(Notices.THREAD), given.getStringExtra(Notices.CORE), given.getIdentifier());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent given) {
+        super.onNewIntent(given);
+        leads(given);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int asked, String[] names, int[] said) {
+        if (asked == NOTICES) {
+            // Android gives the same answer for somebody who left without a word, and nothing else changes then.
+            boolean refused = refusedBefore != refuses();
+            allowed(may() ? 1 : said.length == 0 || !refused ? -1 : 0);
+        } else {
+            super.onRequestPermissionsResult(asked, names, said);
+        }
     }
 
     @Override
@@ -331,6 +374,55 @@ public final class Main extends NativeActivity {
         }
         CharSequence text = clip.getItemAt(0).coerceToText(this);
         return text == null ? "" : text.toString();
+    }
+
+    /** Whether the phone has what brings notifications to an app that is closed. */
+    boolean carries() {
+        return Push.carries(this);
+    }
+
+    boolean may() {
+        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Whether the person said no once, and may still be asked. */
+    private boolean refuses() {
+        return shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS);
+    }
+
+    void allows() {
+        runOnUiThread(() -> {
+            if (may()) {
+                allowed(1);
+            } else {
+                refusedBefore = refuses();
+                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, NOTICES);
+            }
+        });
+    }
+
+    void reaches(String sender, String name, int gone) {
+        runOnUiThread(() -> Push.reaches(getApplicationContext(), sender, name, gone == 1, given -> {
+            if (gone == 0) {
+                reached(name, given);
+            }
+        }));
+    }
+
+    void shows(String notice) {
+        Notices.shows(this, notice);
+    }
+
+    void hides(String tag) {
+        Notices.hides(this, tag);
+    }
+
+    void seen(String thread) {
+        Notices.seen(this, thread);
+    }
+
+    void settles(String core, String waiting) {
+        Notices.settles(this, core, waiting == null ? null : List.of(waiting.split(" ")));
     }
 
     void chooses(String kind, int several) {
