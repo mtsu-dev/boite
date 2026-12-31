@@ -9,10 +9,16 @@ use egui::{
     Color32, CornerRadius, CursorIcon, Galley, Id, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
     UiBuilder, Vec2, WidgetInfo, accesskit::Action,
 };
+use std::ops::RangeInclusive;
 
-/// How many steps a reader of the screen takes a slider up by, or down. One that is pressed has no place for it.
-pub fn steps(ui: &Ui, slider: &Response) -> isize {
+/// How many steps a reader of the screen takes a slider up by, or down. One that is pressed has no place for it. It says how
+/// far along it is where it is told from where to where that goes. Comes after its `widget_info`, which has it pressed.
+pub fn steps(ui: &Ui, slider: &Response, goes: Option<RangeInclusive<f64>>) -> isize {
     ui.ctx().accesskit_node_builder(slider.id, |node| {
+        if let Some(goes) = goes {
+            node.set_min_numeric_value(*goes.start());
+            node.set_max_numeric_value(*goes.end());
+        }
         node.add_action(Action::Increment);
         node.add_action(Action::Decrement);
         node.remove_action(Action::Click);
@@ -175,11 +181,12 @@ mod tests {
                 let place = Rect::from_min_size(pos2(0.0, 0.0), Vec2::splat(40.0));
                 let slider = ui.interact(place, id, Sense::click_and_drag());
                 slider.widget_info(|| WidgetInfo::slider(true, 1.0, "Level"));
-                by = steps(ui, &slider);
+                by = steps(ui, &slider, Some(0.0..=4.0));
             });
             let update = output.platform_output.accesskit_update.take().expect("nothing is said");
             output.drop_without_applying_deltas();
             let (_, node) = update.nodes.into_iter().find(|(one, _)| *one == id.accesskit_id()).unwrap();
+            assert_eq!((node.min_numeric_value(), node.max_numeric_value()), (Some(0.0), Some(4.0)));
             (by, [Action::Increment, Action::Decrement, Action::Click].map(|action| node.supports_action(action)))
         };
         assert_eq!(frame(&[]), (0, [true, true, false]), "a press has no place in it");

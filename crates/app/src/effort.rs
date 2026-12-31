@@ -114,6 +114,7 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     lever.widget_info(|| {
         WidgetInfo::slider(true, levels.at.unwrap_or(0) as f64, format!("{}: {name}", set.words.say(EFFORT)))
     });
+    ui.ctx().accesskit_node_builder(id, |node| node.set_value(name));
     if lever.hovered() {
         ui.set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -180,7 +181,7 @@ fn thumb(track: Rect) -> f32 {
 
 /// Where the arrows take it, or a reader of the screen.
 fn moved(ui: &Ui, lever: &Response, at: Option<usize>, last: usize) -> Option<usize> {
-    let asked = steps(ui, lever);
+    let asked = steps(ui, lever, None);
     if asked != 0 {
         let to = at.map_or(0, |at| at.saturating_add_signed(asked).min(last));
         return (Some(to) != at).then_some(to);

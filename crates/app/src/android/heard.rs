@@ -3,7 +3,7 @@
 
 use egui::{
     LayerId, Order, Rangef, Rect, Sense, Ui, Vec2, WidgetRect, WidgetRects,
-    accesskit::{self, Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
+    accesskit::{self, Action, ActionData, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
 use std::collections::{HashMap, HashSet};
@@ -176,6 +176,15 @@ fn names(node: &mut Node) {
     if is_field(node.role()) && node.value().is_some_and(|value| !value.is_empty()) {
         // What it is called would be read in the place of what is in it.
         return node.clear_label();
+    }
+    if node.role() == Role::Slider
+        && let Some(at) = node.value().filter(|at| !at.is_empty()).map(str::to_owned)
+    {
+        // Where it stands is said with its name, and again as it is moved.
+        let name = node.label().unwrap_or_default();
+        let both = if name.contains(&at) { name.to_owned() } else { format!("{name}, {at}") };
+        node.set_label(both);
+        node.set_live(Live::Polite);
     }
     let is_text = node.role() == Role::Label;
     let name = if is_text { node.value() } else { node.label() }.filter(|name| !name.is_empty());
@@ -832,6 +841,12 @@ mod tests {
         written.set_value("Ada");
         names(&mut written);
         assert_eq!((written.label(), written.value()), (None, Some("Ada")), "its name hides what is in it");
+
+        let mut slider = Node::new(Role::Slider);
+        slider.set_label("Turns");
+        slider.set_value("Monday: 3");
+        names(&mut slider);
+        assert_eq!((slider.label(), slider.live()), (Some("Turns, Monday: 3"), Some(Live::Polite)));
     }
 
     #[test]

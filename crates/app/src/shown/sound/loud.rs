@@ -125,7 +125,7 @@ pub fn show(ui: &Ui, set: &Setter, id: Id, (end, wide): (Pos2, f32), ink: Color3
             volume.put(now);
             chosen = (said.drag_stopped() || said.clicked()).then_some(now);
         }
-        let asked = steps(ui, &said);
+        let asked = steps(ui, &said, Some(0.0..=f64::from(MOST)));
         if asked != 0 {
             let level = (isize::from(level) + 5 * asked).clamp(0, isize::from(MOST)) as u8;
             chosen = Some(Loud { level, muted: false });

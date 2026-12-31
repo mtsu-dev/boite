@@ -114,9 +114,10 @@ fn read(form: &mut Form, of: &Of, (place, plot): (Rect, &Plot)) -> Option<usize>
     let said = form.ui.interact(place, id, Sense::click());
     let kept = form.ui.data(|data| data.get_temp::<usize>(id)).map(|day| day.min(last));
     let mut day = kept.filter(|_| said.has_focus());
-    let asked = steps(form.ui, &said);
+    said.widget_info(|| WidgetInfo::labeled(Role::Slider, true, &of.label));
+    let asked = steps(form.ui, &said, None);
     if asked != 0 {
-        let to = kept.unwrap_or(last).saturating_add_signed(asked).min(last);
+        let to = day.unwrap_or(last).saturating_add_signed(asked).min(last);
         form.ui.data_mut(|data| data.insert_temp(id, to));
         day = Some(to);
         said.request_focus();
@@ -145,7 +146,6 @@ fn read(form: &mut Form, of: &Of, (place, plot): (Rect, &Plot)) -> Option<usize>
     let lines: Vec<_> =
         [format!("{} {}", words.say(TOTAL), all.said(words, measure))].into_iter().chain(lines).collect();
     let value = format!("{}: {}", words.date(local(*at)), lines.join(", "));
-    said.widget_info(|| WidgetInfo::labeled(Role::Slider, true, &of.label));
     form.ui.ctx().accesskit_node_builder(id, |node| node.set_value(&*value));
     let pointed = said.hover_pos().filter(|at| at.x >= plot.inside.left());
     pointed.map(|at| (((at.x - plot.inside.left()) / plot.band) as usize).min(last)).or(day)

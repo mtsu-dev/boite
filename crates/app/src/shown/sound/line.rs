@@ -90,7 +90,9 @@ pub fn slide(
     let goes = said.drag_stopped() || said.clicked() || shows && said.dragged();
     let pointed = said.interact_pointer_pos().filter(|_| goes);
     let mut goal = pointed.map(|at| f64::from((at.x - line.left()) / line.width()) * lasts);
-    let asked = steps(ui, &said);
+    // How far along it is changes as it plays, which nobody is told each second.
+    ui.ctx().accesskit_node_builder(id, |node| node.set_description(clock(second)));
+    let asked = steps(ui, &said, None);
     if asked != 0 {
         goal = Some(second + asked as f64 * 5.0);
     }

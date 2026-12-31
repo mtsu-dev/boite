@@ -195,8 +195,9 @@ fn slider(form: &mut Form, setting: &Setting, now: &Value) -> Option<Value> {
     let is_over = moved.drag_stopped() || moved.clicked();
     let shown = pointed.unwrap_or(now);
     let mut next = pointed.filter(|_| is_over);
+    moved.widget_info(|| WidgetInfo::labeled(Role::Slider, form.ui.is_enabled(), &setting.label));
     let by = setting.step.unwrap_or((max - min) / 100.0);
-    let asked = steps(form.ui, &moved);
+    let asked = steps(form.ui, &moved, Some(min..=max));
     if asked != 0 && form.ui.is_enabled() {
         next = next.or(Some(on_step(setting, now + asked as f64 * by)));
     }
@@ -212,10 +213,7 @@ fn slider(form: &mut Form, setting: &Setting, now: &Value) -> Option<Value> {
         ring(form.ui, line.expand(8.0), theme);
     }
     let value = next.unwrap_or(shown);
-    moved.widget_info(|| WidgetInfo {
-        value: Some(value),
-        ..WidgetInfo::labeled(Role::Slider, form.ui.is_enabled(), &setting.label)
-    });
+    form.ui.ctx().accesskit_node_builder(moved.id, |node| node.set_numeric_value(value));
     let share = if max > min { ((value - min) / (max - min)).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let knob = pos2(line.left() + line.width() * share, line.center().y);
     let painter = form.ui.painter();
