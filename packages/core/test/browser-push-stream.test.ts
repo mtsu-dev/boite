@@ -166,6 +166,29 @@ test('a picture smaller than the page asked for is refused, unless the page scro
   } finally { stream.close(); }
 });
 
+test('a still has the width that is asked for: a smaller picture is refused after it, and no other still follows', async () => {
+  const chromium = fakeCdp(), taken: Picture[] = [];
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 600, quality: 70 }, run => run());
+  stream.attach(picture => { taken.push(picture); picture.ack(); });
+  const draw = (width: number, height: number) => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 0]);
+    chromium.draw({ data: jpeg.toString('base64'), metadata: { deviceWidth: 1920, deviceHeight: 1080 } });
+    return taken.at(-1)!.surface!.width === 1920;
+  };
+  try {
+    await stream.start();
+    stream.resize(900);
+    await Bun.sleep(150);
+    // On its way when the viewer grew: shown, and drawn again unless something else does it first.
+    expect(draw(600, 338)).toBe(true);
+    await until(() => chromium.of('Page.captureScreenshot').length === 2);
+    await settle();
+    expect(draw(600, 337)).toBe(false);
+    await Bun.sleep(400);
+    expect(chromium.of('Page.captureScreenshot')).toHaveLength(2);
+  } finally { stream.close(); }
+});
+
 test('a whole picture has twice the pixels of the page where a card draws it', () => {
   const at = (width: number, height: number, scale: number) => screencastSurface(
     { metadata: { deviceWidth: 780, deviceHeight: 1200 } },

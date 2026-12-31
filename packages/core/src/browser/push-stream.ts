@@ -248,7 +248,7 @@ export class PushStream {
   async still(): Promise<void> {
     const session = this.#session;
     if (this.closed || !session) return;
-    const { maxWidth, quality } = this.#options;
+    const { maxWidth, quality } = this.#options, redraw = this.#redraw;
     const shot = await this.capture(() => this.cdp.send<{ data?: string }>('Page.captureScreenshot', { format: 'jpeg', quality }, session, 10_000)).catch(() => null);
     if (typeof shot?.data !== 'string') return;
     let jpeg: Uint8Array = Buffer.from(shot.data, 'base64');
@@ -259,6 +259,9 @@ export class PushStream {
       if (this.closed) return;
       if (shrunk) jpeg = Buffer.from(shrunk, 'base64');
     }
+    // What it was to be drawn again for is on it, but not what came since.
+    clearTimeout(redraw);
+    if (maxWidth === this.#options.maxWidth) this.#least = maxWidth;
     this.#push({ surface, jpeg, ack: () => {} });
   }
 
