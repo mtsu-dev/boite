@@ -9,7 +9,10 @@ use std::{
     mem,
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        atomic::{
+            AtomicBool, AtomicUsize,
+            Ordering::{Relaxed, SeqCst},
+        },
     },
     time::Duration,
 };
@@ -196,12 +199,18 @@ pub fn wake(key: &str) -> impl Future<Output = Result<Subscription, String>> + u
         };
         DONE.store(true, Relaxed);
         page::keep_as(PUSH, serde_json::to_string(&own).ok().as_deref());
+        // Turned off in that very instant, it stays off whichever of the two was written last.
+        if ENDED.load(SeqCst) != ended {
+            page::keep_as(PUSH, Some(OFF));
+            java::reaches(&own.sender, &own.name, true);
+            return Err(fails(ENDS));
+        }
         Ok(Subscription { endpoint: format!("{SERVICE}{name}"), keys, wanted: Wanted::default() })
     }
 }
 
 pub fn sleep() {
-    ENDED.fetch_add(1, Relaxed);
+    ENDED.fetch_add(1, SeqCst);
     page::keep_as(PUSH, Some(OFF));
 }
 

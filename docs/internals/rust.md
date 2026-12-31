@@ -1792,7 +1792,8 @@ Google Play services the card says so, and there are none.
 
 A person is asked for the permission by that card, or with the first message that they
 send from the phone, once for each machine, and again by the next window if they left
-without an answer. A machine whose rules allow no push asks nobody: what the window shows
+without an answer. Turned off, they stay off for as long as the phone is of that machine:
+one that was paired with another in between asks again. A machine whose rules allow no push asks nobody: what the window shows
 itself then waits for the settings of the phone. While Google brings them the window
 shows none itself. The settings of the phone have two kinds: what needs an answer, and the
 rest. One that leads to the conversation in front goes away, and so do the requests
@@ -1813,11 +1814,18 @@ brings in view. A text that is painted and is no widget is found where the page 
 (`phone::says`, `menu::says`), which many do not do yet. Whether a line is folded is not said
 either.
 
+A screen that can show 90 or 120 pictures a second is asked to while a finger moves what is
+in the window, and for at least three seconds after it for what goes on by itself (`Main.moves`). The
+rest of the time Android chooses, as it does all the time in its battery saver.
+
 What the phone keeps, its keys among it, is in the folder of the application, which no
 other one reads (`page.rs`), and goes to no backup and to no other phone
 (`android/res/xml/stays.xml`). The list, the conversations and what was written and not
 sent are kept by machine: a phone that is paired with another one gives that one nothing
-of them, and has them again with the first.
+of them, and has them again with the first. The conversations are those that were opened,
+and the last messages of the thirty that changed last, opened or not, so that they can be
+read where there is no network (`kept/ahead.rs`): one at a time, when the application
+opens and every five minutes while it is in front.
 
 A link of `http` is taken for a machine on a network of one's own alone, whatever its
 name leads to. The key of the phone goes there in clear at each connection, also to

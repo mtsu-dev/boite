@@ -72,6 +72,11 @@ pub fn drawn() {
     ask(|env, activity| env.call_method(activity, jni_str!("drawn"), jni_sig!("()V"), &[]).map(drop));
 }
 
+/// Has the window be drawn as often as the screen can for a while.
+pub fn moves() {
+    ask(|env, activity| env.call_method(activity, jni_str!("moves"), jni_sig!("()V"), &[]).map(drop));
+}
+
 /// Whether what the bars are drawn over is light.
 pub fn bars(light: bool) {
     let given = [JValue::Int(light.into())];

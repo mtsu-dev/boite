@@ -18,6 +18,8 @@ pub(super) struct Shown<'a> {
     /// What the agent is at when it does nothing yet.
     pub phase: Option<&'static str>,
     pub tail: Sheet,
+    /// How far down it what the person just sent begins.
+    pub over: f32,
 }
 
 impl<'a> Shown<'a> {
