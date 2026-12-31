@@ -6,7 +6,7 @@ use egui::{
     accesskit::{self, Action, ActionData, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate},
     pos2, vec2,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How far egui goes when it is asked to scroll, and how much of a page is left behind at each turn of it.
 const TURN: f32 = 100.0;
@@ -230,7 +230,10 @@ impl Heard {
                 }
                 _ => {}
             }
-            if let Some(place) = bounds(node) {
+            // A reader never stands on a piece of a text, which has the place of the text itself.
+            if node.role() != Role::TextRun
+                && let Some(place) = bounds(node)
+            {
                 let shows = known.get(id).map_or(place, |one| place.intersect(one.interact_rect));
                 heard.places.push(Place { id: *id, all: place, shows, told: place });
             }
@@ -273,7 +276,8 @@ impl Heard {
     /// What brings this one in view, as a reader goes on to what is just out of sight. It is left as it is once something of
     /// it shows: a finger may be on it, and is not to find another thing there.
     pub fn brings(&self, id: NodeId) -> Vec<ActionRequest> {
-        let Some(place) = self.places.iter().find(|one| one.id == id).map(|one| one.all) else { return Vec::new() };
+        let all_of = |id| self.places.iter().find(|one| one.id == id).map(|one| one.all);
+        let Some(place) = all_of(id) else { return Vec::new() };
         let asks = |target_node, data| ActionRequest {
             action: Action::ScrollIntoView,
             target_tree: TreeId::ROOT,
@@ -281,12 +285,24 @@ impl Heard {
             data,
         };
         let is_out = |place: Rangef, seen: Rangef| place.max <= seen.min + HIDDEN || place.min >= seen.max - HIDDEN;
-        let (mut all, mut by_egui) = (Vec::new(), false);
+        let (mut all, mut by_egui, mut in_it) = (Vec::new(), Vec::new(), vec![id]);
         for over in std::iter::successors(self.holds.get(&id), |over| self.holds.get(over)) {
+            let below = in_it.clone();
+            in_it.push(*over);
             let Some(Page { seen, goes: [across, down], turns }) = self.pages.get(over) else { continue };
             let is_past = *down && is_out(place.y_range(), seen.y_range());
+            let is_beside = *across && is_out(place.x_range(), seen.x_range());
             if turns.is_some() {
-                by_egui |= is_past || *across && is_out(place.x_range(), seen.x_range());
+                if !is_past && !is_beside {
+                    continue;
+                }
+                // A page takes what is asked of a thing in it, also one that has all of it in view, and this one would not
+                // hear of it. It hears of the most around that thing that it can show at once.
+                let fits = |one: Rect| {
+                    (!is_past || one.height() <= seen.height()) && (!is_beside || one.width() <= seen.width())
+                };
+                by_egui.push(id);
+                by_egui.extend(below.into_iter().rev().find(|one| all_of(*one).is_some_and(fits)));
             } else if is_past {
                 let up = if place.top() < seen.top() {
                     (seen.top() - place.top()).min(seen.bottom() - place.bottom()) + EDGE
@@ -296,7 +312,8 @@ impl Heard {
                 all.push(asks(*over, Some(ActionData::NumericValue(up.into()))));
             }
         }
-        all.extend(by_egui.then(|| asks(id, None)));
+        let mut asked = HashSet::new();
+        all.extend(by_egui.into_iter().filter(|one| asked.insert(*one)).map(|one| asks(one, None)));
         all
     }
 
@@ -419,6 +436,51 @@ mod tests {
         assert_eq!(pages(&update, ACROSS), [(line, true, true)]);
         page.asks(&heard, Action::ScrollLeft, line);
         assert!(page.across < far, "it went on to {}", page.across);
+    }
+
+    #[test]
+    fn a_thing_in_a_page_that_is_in_another_comes_into_view() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut time = 0.0;
+        let mut frame = |asked: Vec<ActionRequest>| {
+            time += 0.1;
+            let events = asked.into_iter().map(Event::AccessKitActionRequest).collect();
+            let input = RawInput { screen_rect: Some(UNDER.0), time: Some(time), events, ..RawInput::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                ScrollArea::vertical().auto_shrink(false).animated(false).show(ui, |ui| {
+                    (0..60).for_each(|line| drop(ui.button(format!("line {line}"))));
+                    ScrollArea::horizontal().id_salt("across").animated(false).show(ui, |ui| {
+                        ui.horizontal(|ui| (0..30).for_each(|one| drop(ui.button(format!("across {one}")))));
+                    });
+                    let list = ScrollArea::vertical().id_salt("list").max_height(90.0).animated(false);
+                    list.show(ui, |ui| (0..30).for_each(|one| drop(ui.button(format!("in {one}")))));
+                    // One that has all of it in view.
+                    ScrollArea::vertical().id_salt("few").show(ui, |ui| drop(ui.button("few 0")));
+                    ui.label("a text");
+                    (60..90).for_each(|line| drop(ui.button(format!("line {line}"))));
+                });
+            });
+            let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
+            output.drop_without_applying_deltas();
+            let heard = ctx
+                .viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
+            (update, heard)
+        };
+        frame(Vec::new());
+        for name in ["across 0", "across 20", "line 1", "in 0", "in 20", "line 80", "few 0", "line 1"] {
+            let (update, heard) = frame(Vec::new());
+            let runs = update.nodes.iter().filter(|(_, node)| node.role() == Role::TextRun);
+            let runs: Vec<_> = runs.map(|(id, _)| *id).collect();
+            assert!(!runs.is_empty() && heard.places.iter().all(|one| !runs.contains(&one.id)));
+            let (id, _) = update.nodes.iter().find(|(_, node)| node.label() == Some(name)).expect(name);
+            // A list that was out of sight goes on once it is there, as the reader asks again.
+            frame(heard.brings(*id));
+            let (_, heard) = frame(Vec::new());
+            frame(heard.brings(*id));
+            let (_, heard) = frame(Vec::new());
+            assert!(heard.shows(*id).is_some(), "{name} stays out of sight");
+        }
     }
 
     #[test]
