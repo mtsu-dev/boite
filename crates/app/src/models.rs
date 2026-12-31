@@ -300,6 +300,9 @@ impl Picker {
             ui.painter().galley(place.center() - said.size() / 2.0, said, ink);
             right = place.left() - 8.0;
         }
+        for (what, at, said) in [("switch", inside.min, &title), ("what a switch keeps", below, &body)] {
+            phone::says(ui, what, Rect::from_min_size(at, said.size()), said.text());
+        }
         ui.painter().galley(inside.min, title, theme.foreground);
         ui.painter().galley(below, body, theme.subtle);
     }

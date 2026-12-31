@@ -1809,7 +1809,9 @@ empty field is for. winit has the system give that view where a finger passes
 (`vendor/winit/Cargo.toml`). The window rings what the reader is at, since Android draws that
 ring only where it draws the window itself: `Main` says where, and `heard.rs` which thing it is,
 for the ring to follow it. A reader goes on to what is just out of sight, which the window then
-brings in view. Whether a line is folded is not said yet.
+brings in view. A text that is painted and is no widget is found where the page has it said
+(`phone::says`, `menu::says`), which many do not do yet. Whether a line is folded is not said
+either.
 
 What the phone keeps, its keys among it, is in the folder of the application, which no
 other one reads (`page.rs`), and goes to no backup and to no other phone

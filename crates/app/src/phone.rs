@@ -172,8 +172,11 @@ pub fn over_list(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, place: Place, 
     ui.painter().galley(at, title, theme.foreground);
 }
 
-/// Has a title that is painted be one that a reader of the screen finds.
+/// Has a title that is painted be one that a reader of the screen finds on a phone.
 pub fn says(ui: &Ui, what: &str, place: Rect, title: &str) {
+    if !is_on(ui.ctx()) {
+        return;
+    }
     let said = ui.interact(place, Id::unique(("title of", what)), Sense::hover());
     said.widget_info(|| WidgetInfo::labeled(Role::Label, true, title));
 }

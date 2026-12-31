@@ -345,14 +345,14 @@ pub fn keyed(ui: &mut Ui, set: &Setter, mark: char, name: &str, key: &str) -> bo
 /// A line that is on or off, with what it does under its name.
 pub fn choice(ui: &mut Ui, set: &Setter, on: bool, name: &str, about: Option<&str>) -> bool {
     let line = lines(ui, set, (on.then_some(icon::CHECK), None, set.theme.foreground), name, about, 0.0);
-    line.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
+    line.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
     line.clicked()
 }
 
 /// A line with its sign and a switch at its end. What it does is under the pointer.
 pub fn turned(ui: &mut Ui, set: &Setter, on: bool, (mark, name): (char, &str), about: &str) -> bool {
     let line = lines(ui, set, (Some(mark), None, set.theme.foreground), name, None, SWITCH.x);
-    line.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
+    line.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
     let place = Rect::from_center_size(line.rect.right_center() - vec2(END + SWITCH.x / 2.0, 0.0), SWITCH);
     let way = crate::motion::turn(ui.ctx(), line.id, on);
     form::track(ui.painter(), set.theme, place, way);

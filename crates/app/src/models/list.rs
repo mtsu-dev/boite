@@ -249,6 +249,7 @@ impl Picker {
                     .map_or(level, |one| words.level(one));
                 set.line(known, Theme::text(Face::Text, TEXT_META, theme.muted), 96.0)
             });
+            let thinks = level.as_ref().map(|level| level.text().to_owned());
             let name_room = level.as_ref().map_or(room, |level| (room - level.size().x - 8.0).max(24.0));
             let name = set.line(entry.name, named, name_room);
             ui.scope(|ui| {
@@ -276,7 +277,15 @@ impl Picker {
             } else {
                 format!("{}\n{}", words.fill(MODEL_GONE, &entry.agent.name), entry.star_id)
             };
-            if pressed.on_hover_text(tip).clicked() {
+            let pressed = pressed.on_hover_text(tip);
+            ui.ctx().accesskit_node_builder(pressed.id, |node| {
+                node.set_selected(entry.on);
+                if let Some(thinks) = thinks {
+                    // Two with a star may have only this apart.
+                    node.set_description(thinks);
+                }
+            });
+            if pressed.clicked() {
                 if is_there {
                     self.take(view, choice, entry.agent, (entry.id, entry.model, entry.effort), orders);
                     if self.asks.is_none() {
@@ -306,7 +315,9 @@ fn older(ui: &mut Ui, view: &View, open: bool) -> bool {
 
 fn note(ui: &mut Ui, view: &View, said: &str) {
     let ink = view.set.theme.subtle;
+    let name = said;
     let said = view.set.text(said, Theme::text(Face::Text, TEXT_META, ink), ui.available_width() - 38.0);
-    let place = ui.allocate_response(vec2(ui.available_width(), said.size().y + 12.0), Sense::hover()).rect;
-    ui.painter().galley(place.min + vec2(30.0, 4.0), said, Color32::PLACEHOLDER);
+    let place = ui.allocate_response(vec2(ui.available_width(), said.size().y + 12.0), Sense::hover());
+    crate::menu::says(&place, name);
+    ui.painter().galley(place.rect.min + vec2(30.0, 4.0), said, Color32::PLACEHOLDER);
 }

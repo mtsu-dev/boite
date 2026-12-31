@@ -169,7 +169,11 @@ fn slide(ui: &Ui, view: &View, (head, track): (Rect, Rect), levels: &Levels) -> 
     }
     moved(ui, &lever, levels.at, last).or_else(|| {
         let left = lever.drag_stopped() || lever.clicked();
-        left.then(|| lever.interact_pointer_pos().map(under)).flatten().filter(|to| Some(*to) != levels.at)
+        let to = left.then(|| lever.interact_pointer_pos().map(under)).flatten();
+        // What a reader of the screen presses has no place, and there is no key to go on with: it takes the next one.
+        let is_read = phone::is_on(ui.ctx()) && lever.clicked() && lever.interact_pointer_pos().is_none();
+        let next = is_read.then(|| levels.at.map_or(0, |at| (at + 1) % (last + 1)));
+        to.or(next).filter(|to| Some(*to) != levels.at)
     })
 }
 
