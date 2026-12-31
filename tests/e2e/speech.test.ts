@@ -199,7 +199,7 @@ test('voice settings save API selection, hide credentials on reload, and fit pho
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 950, deviceScaleFactor: 1, mobile: false });
   await page.waitFor(`document.querySelector('${id('voice-local')}')`);
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('voice-models')} > .models > .model')).map(row => row.dataset.testid)`)).toEqual([
-    'voice-model-cohere-nano', 'voice-model-parakeet-v3', 'voice-model-nemotron-streaming', 'voice-model-whistle',
+    'voice-model-cohere-nano', 'voice-model-parakeet-v3', 'voice-model-nemotron-streaming', 'voice-model-tinyasr',
   ]);
   await page.evaluate(`document.querySelector('${id('voice-models')}').scrollIntoView({block:'center'})`);
   await capture('speech-desktop-models.png');

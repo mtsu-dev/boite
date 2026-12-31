@@ -1314,6 +1314,9 @@ places where the Boite before this one had them: nobody downloads one twice.
   once, and it ends two and a half minutes after the last request, or with the
   core. The structures of its C interface are in `os/sherpa.rs`, for version
   1.13.8 and no other: `const` assertions hold them to what a C compiler says.
+- TinyASR needs no library: `vendor/tinyasr` is compiled in our program, and
+  `boite speech` asks it (`crates/host/src/speech/tiny.rs`) in the same process,
+  with the same frames. It is what a machine without a sherpa-onnx starts with.
 - whisper.cpp runs as `whisper-server`, which stays as long, or `whisper-cli`,
   which reads its model for each recording. Both get the sound in memory.
 - Whistle's own program only takes a file. That one is in a folder of this user,

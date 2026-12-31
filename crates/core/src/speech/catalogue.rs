@@ -25,9 +25,9 @@ type Pinned = (&'static str, u64, &'static str);
 
 /// In the order a person sees them. The first one there takes the place of one that is removed.
 ///
-/// Words wrong in French, in sixty clips of FLEURS in December 2026: Cohere Nano 5.8 %, Parakeet 8.1 %. In a quarter of
-/// the memory, Nano makes fewer mistakes than the Cohere before it.
-pub static CATALOGUE: [Entry; 8] = [
+/// Words wrong in French, in sixty clips of FLEURS in December 2026: Cohere Nano 5.8 %, Parakeet 8.1 %, TinyASR 8.5 %,
+/// and Whistle 20.2 % in twenty of them. In a quarter of the memory, Nano makes fewer mistakes than the Cohere before it.
+pub static CATALOGUE: [Entry; 9] = [
     Entry {
         id: "cohere-nano",
         name: "Cohere Nano",
@@ -94,11 +94,26 @@ pub static CATALOGUE: [Entry; 8] = [
         ],
     },
     Entry {
+        id: "tinyasr",
+        name: "TinyASR",
+        tier: Tier::Fast,
+        backend: Some(Backend::Tinyasr),
+        is_old: false,
+        folder: "tinyasr",
+        from: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/",
+        files: &[
+            ("fr-de.tzf.gz", 32_274_593, "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226"),
+            ("en-es-it-pt.tzf.gz", 32_201_841, "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"),
+            ("tinylid.bin.gz", 3_877_996, "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876"),
+            ("silero_vad.onnx.gz", 1_936_861, "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"),
+        ],
+    },
+    Entry {
         id: "whistle",
         name: "Whistle",
         tier: Tier::Fast,
         backend: Some(Backend::Whistle),
-        is_old: false,
+        is_old: true,
         folder: "",
         from: "https://huggingface.co/Cactus-Compute/whistle/resolve/b358ddadd89b7a713b5aa131f23032d3cca1b251/",
         files: &[("whistle.cact", 16_919_407, "b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb")],
@@ -141,7 +156,7 @@ pub fn entry(id: &str) -> Option<&'static Entry> {
 
 /// What a machine that nobody chose for uses: the most accurate that runs there.
 pub fn first_choice(has_sherpa: bool) -> &'static str {
-    if has_sherpa { "cohere-nano" } else { "whistle" }
+    if has_sherpa { "cohere-nano" } else { "tinyasr" }
 }
 
 impl Entry {
@@ -181,6 +196,11 @@ pub fn plain(url: String, bytes: u64, digest: &str) -> Archive {
     }
 }
 
+/// Whether Boite has what runs the models of a kind on a machine: in itself, or to bring.
+pub fn can_run(backend: Option<Backend>, os: &str, arch: &str) -> bool {
+    backend == Some(Backend::Tinyasr) || Runtime::of(backend, os, arch).is_some()
+}
+
 /// What runs the models of a kind.
 pub struct Runtime {
     pub name: &'static str,
@@ -192,10 +212,11 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// The one a backend needs on a machine, if its makers have one for it.
+    /// The one a backend needs on a machine, if its makers have one for it. TinyASR needs none.
     pub fn of(backend: Option<Backend>, os: &str, arch: &str) -> Option<Self> {
         match backend {
             None => whisper_runtime(os, arch),
+            Some(Backend::Tinyasr) => None,
             Some(Backend::Whistle) => needle(os, arch),
             Some(_) => sherpa(os, arch),
         }
@@ -344,9 +365,9 @@ mod tests {
 
     #[test]
     fn a_machine_starts_with_the_best_that_runs_there() {
-        assert_eq!([true, false].map(first_choice), ["cohere-nano", "whistle"]);
+        assert_eq!([true, false].map(first_choice), ["cohere-nano", "tinyasr"]);
         assert!(Runtime::of(Some(Backend::Parakeet), "windows", "aarch64").is_none());
-        assert!(Runtime::of(Some(Backend::Whistle), "windows", "aarch64").is_some());
+        assert!(can_run(Some(Backend::Tinyasr), "windows", "aarch64"));
     }
 
     #[test]
