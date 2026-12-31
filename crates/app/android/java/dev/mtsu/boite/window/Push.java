@@ -32,6 +32,8 @@ public final class Push extends BroadcastReceiver {
     private static final String KIND = "0:";
     /** A question that has an answer, in the way that the service is spoken to. */
     private static final int ASKS = 1;
+    /** How long that takes to come, in milliseconds. */
+    private static final int ANSWERS = 30_000;
 
     /** What this one was brought, as {@link Notices#shows} takes it. Nothing if it is for another, no text if it is read. */
     private static native String opens(String folder, String name, byte[] sealed);
@@ -78,7 +80,7 @@ public final class Push extends BroadcastReceiver {
         all.putBundle("data", about);
         Message asks = Message.obtain(null, ASKS, 1, 0);
         asks.setData(all);
-        ServiceConnection way = new ServiceConnection() {
+        var way = new ServiceConnection() {
             @Override
             public void onServiceConnected(ComponentName service, IBinder there) {
                 asks.replyTo = new Messenger(new Handler(Looper.getMainLooper(), answer -> {
@@ -99,17 +101,28 @@ public final class Push extends BroadcastReceiver {
             }
 
             @Override
+            public void onBindingDied(ComponentName service) {
+                ends(null);
+            }
+
+            @Override
             public void onNullBinding(ComponentName service) {
                 ends(null);
             }
 
+            private final Handler late = new Handler(Looper.getMainLooper());
             private boolean ended;
+
+            {
+                late.postDelayed(() -> ends(null), ANSWERS);
+            }
 
             private void ends(Bundle said) {
                 if (ended) {
                     return;
                 }
                 ended = true;
+                late.removeCallbacksAndMessages(null);
                 app.unbindService(this);
                 String given = said == null ? null : said.getString("registration_id");
                 if (given == null) {
@@ -131,8 +144,7 @@ public final class Push extends BroadcastReceiver {
             Log.w("boite", "Google Play services take nothing from this app", none);
         }
         if (!goes) {
-            app.unbindService(way);
-            then.accept(null);
+            way.ends(null);
         }
     }
 }

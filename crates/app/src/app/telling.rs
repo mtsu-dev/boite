@@ -117,6 +117,24 @@ impl App {
         });
     }
 
+    /// The phone heard nothing while it was put away, and Google may have brought what is not known here yet: no notice is
+    /// taken away before what waits was read again. The machine may have forgotten this phone too.
+    #[cfg(target_os = "android")]
+    pub(super) fn comes_back(&mut self, ctx: &Context) {
+        if !crate::browser::page::came_back() {
+            return;
+        }
+        self.each(|app| {
+            if app.store.connected {
+                app.notices.known.again();
+                app.requests();
+            }
+        });
+        if self.at(HOME, |app| app.store.connected) == Some(true) {
+            self.wakes(ctx, false);
+        }
+    }
+
     /// Goes where the last notification that was pressed leads, once that is known here: a phone that wakes hears of what
     /// is new after the press.
     pub(super) fn follow_press(&mut self) {

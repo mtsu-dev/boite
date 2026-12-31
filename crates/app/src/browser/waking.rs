@@ -129,7 +129,12 @@ pub fn by_itself(notices: &kept::Notices, first: bool) -> Order {
                 News::Done
             }
         }
-        Err(_) => News::Done,
+        Err(_) => {
+            if first {
+                push::tries_again();
+            }
+            News::Done
+        }
     }))
 }
 

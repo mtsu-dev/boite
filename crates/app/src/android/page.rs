@@ -27,6 +27,8 @@ const LEAVES: Duration = Duration::from_secs(2);
 
 static CTX: OnceLock<Context> = OnceLock::new();
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// Whether the person came back to the window since this was looked at.
+static BACK_NOW: AtomicBool = AtomicBool::new(false);
 static WENT: AtomicBool = AtomicBool::new(false);
 static TYPED: AtomicBool = AtomicBool::new(false);
 /// Whether what was chosen in the list shows.
@@ -357,8 +359,15 @@ pub fn goes(writes: impl FnOnce()) {
     }
 }
 
+/// Whether the person came back since this was asked last.
+pub fn came_back() -> bool {
+    BACK_NOW.swap(false, Relaxed)
+}
+
 pub fn returns() {
-    HIDDEN.store(false, Relaxed);
+    if HIDDEN.swap(false, Relaxed) {
+        BACK_NOW.store(true, Relaxed);
+    }
     looks();
     wakes();
 }

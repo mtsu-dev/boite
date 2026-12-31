@@ -114,9 +114,13 @@ pub fn is_open() -> bool {
         && ASKED.lock().is_ok_and(|mut asked| mem::replace(&mut *asked, machine.clone()) != machine)
 }
 
-/// The person let it, and it was not done: the next message tries again.
-fn fails(why: &str) -> String {
+/// It was not done, and nobody said no: the next message tries again.
+pub fn tries_again() {
     ASKED.lock().iter_mut().for_each(|asked| **asked = None);
+}
+
+fn fails(why: &str) -> String {
+    tries_again();
     why.into()
 }
 

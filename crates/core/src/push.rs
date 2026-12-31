@@ -279,8 +279,9 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
         let read = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
         for (seq, news) in tx.all("SELECT seq, data FROM news ORDER BY seq", [], read)? {
             let news: News = serde_json::from_str(&news)?;
-            let looks: Vec<_> =
-                news.thread_id.map_or_else(Vec::new, |thread| tx.app.hub.lock().looking(thread).collect());
+            // What a helper asks leads to the conversation that it works for, and is said there too.
+            let shown = [news.thread_id, news.note.thread_id].into_iter().flatten();
+            let looks: Vec<_> = shown.flat_map(|thread| tx.app.hub.lock().looking(thread).collect::<Vec<_>>()).collect();
             if let Some(until) = looks.iter().map(|(_, until)| *until).max().filter(|_| !news.urgent) {
                 next = Some(next.map_or(until, |next| next.min(until)));
                 continue;
