@@ -281,6 +281,29 @@ fn a_slow_disk_leaves_out_what_was_deleted_while_the_core_was_away() {
     }
 }
 
+/// It is in the box again, where the person changes it: neither the core nor the disk has it wait once more.
+#[test]
+fn a_slow_disk_leaves_in_the_box_what_was_taken_back() {
+    for is_in in [[true, false], [false, true], [true, true]] {
+        let (shown, mut drafts) = (thread(), Drafts::default());
+        drafts.again();
+        let key = drafts.missing(shown).unwrap();
+        let waits = item("Do it".into(), Vec::new());
+        let has = |revision, is_in: bool| {
+            let mut record = record(&key, revision, "");
+            record.value.as_mut().unwrap().input.queued.extend(is_in.then(|| waits.clone()));
+            record
+        };
+        drafts.hear(has(3, true));
+        drafts.of(shown).cancel();
+        drafts.hear(has(4, is_in[0]));
+        drafts.knew(vec![has(5, is_in[1])]);
+        let written = drafts.of(shown);
+        assert!(written.queued.is_empty() && written.leaving.is_empty(), "it would be sent: {is_in:?}");
+        assert_eq!(written.text, "Do it", "{is_in:?}");
+    }
+}
+
 /// Another device had it begin elsewhere since, which the core said before the disk was read.
 #[test]
 fn a_slow_disk_leaves_a_draft_where_the_core_has_it() {

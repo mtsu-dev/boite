@@ -687,7 +687,8 @@ impl Written {
         let same_points = given_pins.iter().all(|id| is_in(&there, id))
             && points::values(self.points.all()) == points::values(&known);
         let is_part = now.text.contains(&*self.text);
-        let anew = self.anew(&before.queued, &now.queued);
+        // Nobody knows what waited before for a core that lost it.
+        let anew = self.base.as_ref().map(|_| self.anew(&before.queued, &now.queued)).unwrap_or_default();
         let mut queued = self.waiting(&before.queued, &now.queued);
         let (mut points, mut more) = (self.points.clone(), there.clone());
         let (mut ours, mut given) = (self.text.clone(), now.text.clone());

@@ -162,7 +162,10 @@ impl Drafts {
                     written.base.iter_mut().for_each(|base| base.revision = 0);
                     let gone = (written.withdrawn.clone(), written.dropped.clone());
                     let unheard = std::mem::take(&mut written.unheard);
+                    let waits: Vec<_> = written.queued.iter().map(|item| item.id.clone()).collect();
                     written.take(record);
+                    let is_gone = |id: &String| gone.0.contains(id) || gone.1.contains(id);
+                    written.queued.retain(|item| waits.contains(&item.id) || !is_gone(&item.id));
                     // What the person took back or deleted is not in the older one, and the core still has it, or will as
                     // it says what became of the last that went there.
                     (written.withdrawn, written.dropped, written.unheard) = (gone.0, gone.1, unheard);
