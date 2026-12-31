@@ -63,6 +63,11 @@ pub fn everywhere(all: Machines) -> Vec<Order> {
     that_answer(all).flat_map(|(seat, store)| all_of(store).map(move |one| one.on(seat))).collect()
 }
 
+/// Whether a person can have it look for anything.
+pub fn can(store: &Store) -> bool {
+    all_of(store).next().is_some()
+}
+
 fn all_of(store: &Store) -> impl Iterator<Item = Order> + use<> {
     let own = store.update.as_ref().filter(|own| !own.is_busy() && may(store, Rule::UpdatesApp));
     let may = |rule| store.connected && may(store, rule);
@@ -218,7 +223,7 @@ mod tests {
         }
         store.facts.forget::<api::policy::Get>();
         store.guest = true;
-        assert_eq!((&*asked(&store), last_of(&store)), ("", None));
+        assert_eq!((&*asked(&store), last_of(&store), can(&store)), ("", None, false));
     }
 
     #[test]
