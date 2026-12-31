@@ -404,7 +404,8 @@ mod tests {
         Theme::install(&ctx);
         ctx.enable_accesskit();
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            let set = Setter { ctx: ui.ctx(), theme: &Theme::of(ui.ctx()), words: crate::words::Words::of("en") };
+            let ctx = ui.ctx().clone();
+            let set = Setter { ctx: &ctx, theme: &Theme::of(&ctx), words: crate::words::Words::of("en") };
             back(ui, &set, "Move");
             choice(ui, &set, true, "Remove", Some("Its files stay"));
         });
