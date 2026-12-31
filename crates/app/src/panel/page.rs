@@ -163,6 +163,13 @@ pub struct Rows<'a> {
     names: HashMap<String, usize>,
 }
 
+/// Takes all of the width, and as much as this of the height, for a page that places what is in it itself. A reader of the
+/// screen knows that a page scrolls by what is taken in it.
+pub fn takes(ui: &mut Ui, tall: f32) {
+    ui.set_min_width(ui.available_width());
+    ui.set_height(tall);
+}
+
 impl Default for Page {
     fn default() -> Self {
         let (flipped, rows) = (HashSet::new(), Vec::new());
@@ -230,7 +237,7 @@ impl Page {
             None => area,
         };
         area.show_viewport(ui, |ui, seen| {
-            ui.set_height(self.rows.iter().map(Item::tall).sum::<f32>() + FOOT);
+            takes(ui, self.rows.iter().map(Item::tall).sum::<f32>() + FOOT);
             self.seen = seen.y_range();
             let from = ui.min_rect().min;
             let place = |top: f32, tall| Rect::from_min_size(from + vec2(0.0, top), vec2(wide, tall));

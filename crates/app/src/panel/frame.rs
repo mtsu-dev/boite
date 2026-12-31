@@ -4,6 +4,7 @@ use super::{
     Asks, BESIDE, LEAST, Layout, Pane, Panel, Surface, Switcher, Tabs, Wish,
     apps::{HEADING, PINNED, opens},
     strip::{STRIP, Strip, tab_id},
+    takes,
 };
 use crate::{
     app::{Order, View},
@@ -448,7 +449,7 @@ fn launcher(ui: &mut Ui, view: &View, (called, more, switcher): (bool, Id, &mut 
             }
         }
         end += view.store.apps.len().div_ceil(across) as f32 * (TILE.y + 8.0);
-        ui.set_height(end - ui.max_rect().top());
+        takes(ui, end - ui.max_rect().top());
     });
 }
 
