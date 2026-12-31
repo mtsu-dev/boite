@@ -1,11 +1,11 @@
 //! What people add to Boite, from repositories that these tests write: nothing here goes to the network.
 
-use super::{Core, Window};
+use super::{App, Core, Harness, Window};
 use api::{
     Empty,
     plugins::{self, Plugin},
 };
-use egui::{Key, Modifiers, accesskit::Role};
+use egui::{Key, Modifiers, accesskit::Role, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -177,6 +177,23 @@ fn a_person_sets_what_an_extension_declares() {
     window.part("Off");
     window.until("it is there", |window| window.query_by_label("Settings of GREETER").is_some());
     assert!(window.is_named(Role::Switch, "GREETER"));
+    drop(window);
+
+    // On a phone, in the longer language, its ways out are apart, while it asks once more too.
+    let mut window = core.window_in("fr", |app| app);
+    window.click("Réglages");
+    let page = |window: &Harness<App>| {
+        window.query_all_by_role_and_label(Role::Button, "Extensions").next().map(|button| button.rect())
+    };
+    window.hit("Extensions", page);
+    window.click("Réglages de GREETER");
+    window.reach("Désinstaller");
+    window.harness.set_size(vec2(360.0, 740.0));
+    window.until("room for both", |window| {
+        let sure = window.query_by_role_and_label(Role::Button, "Confirmer\u{a0}: Désinstaller").map(|it| it.rect());
+        let mut ends = window.query_all_by_role_and_label(Role::Button, "Fermer").map(|it| it.rect());
+        sure.is_some_and(|sure| sure.right() < 360.0 && ends.all(|end| !end.intersects(sure)))
+    });
 }
 
 /// A Bun whose scripts are those of a shell, and one that says that it runs until it is told to end.

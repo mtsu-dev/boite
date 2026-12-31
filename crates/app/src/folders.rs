@@ -168,11 +168,14 @@ pub fn whole<T>(ui: &Ui, id: Id, frame: Frame, inside: impl FnOnce(&mut Ui) -> T
     let modal = Modal::new(id).frame(frame.inner_margin(0));
     let is_new = !ui.memory(|memory| memory.areas().visible_last_frame(&modal.area.layer()));
     modal.show(ui.ctx(), |ui| {
+        // Its corners are round, and the shade of what goes on under an edge is not.
+        let shade = std::mem::replace(&mut ui.spacing_mut().scroll.fade.strength, 0.0);
         let mut page = ScrollArea::vertical().content_margin(margin).max_height(high).min_scrolled_height(high);
         if is_new {
             page = page.vertical_scroll_offset(0.0);
         }
         let shown = page.show(ui, |ui| {
+            ui.spacing_mut().scroll.fade.strength = shade;
             let inner = inside(ui);
             follow(ui, id.with("written"), is_new, tall);
             inner
@@ -188,17 +191,23 @@ const BROUGHT: f64 = 0.5;
 type Followed = (Id, f32, f64);
 
 /// Brings what has the keyboard in view as it takes it, as the dialog comes or as the room changes: the keyboard of a
-/// phone takes half of it.
+/// phone takes half of it. A button that has it from the start stays where it is: the dialog opens on its title.
 fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
     if is_new {
         ui.data_mut(|data| data.remove::<Followed>(id));
     }
-    if ui.is_sizing_pass() {
-        return;
-    }
     let Some(focused) = ui.memory(|memory| memory.focused()) else { return };
     let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(focused).copied());
     let Some(drawn) = drawn.filter(|drawn| drawn.layer_id == ui.layer_id()) else { return };
+    if is_new && !drawn.sense.senses_drag() {
+        ui.data_mut(|data| data.insert_temp(id, (focused, tall, f64::NEG_INFINITY)));
+    }
+    if ui.is_sizing_pass() {
+        return;
+    }
+    // A long text goes on past its box: what is written there is at the caret.
+    let caret = ui.output(|output| output.ime.map(|ime| ime.cursor_rect.expand(8.0)));
+    let place = caret.unwrap_or(drawn.rect);
     let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
@@ -206,8 +215,8 @@ fn follow(ui: &Ui, id: Id, is_new: bool, tall: f32) {
         before.map_or(time, |before| before.2)
     });
     // A page in the dialog moves it meanwhile, and a hand goes before both.
-    if time - since < BROUGHT && !is_held && !ui.clip_rect().contains_rect(drawn.rect) {
-        ui.scroll_to_rect(drawn.rect.expand(8.0), None);
+    if time - since < BROUGHT && !is_held && !ui.clip_rect().contains_rect(place) {
+        ui.scroll_to_rect(place.expand(8.0), None);
     }
 }
 
@@ -306,23 +315,30 @@ mod tests {
 
     #[test]
     fn what_takes_the_keyboard_comes_in_view() {
-        let ctx = Context::default();
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
-        let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
-        for nth in 0..40 {
-            let time = Some(f64::from(nth) / 60.0);
-            let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time, ..Default::default() }, |ui| {
-                whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
-                    ui.allocate_space(vec2(300.0, 400.0));
-                    let field = ui.add(TextEdit::singleline(&mut text));
-                    if nth == 2 {
-                        field.request_focus();
-                    }
-                    seen = (field.rect, ui.clip_rect());
+        // A field that takes it later, and a button that has it as the dialog comes.
+        for (takes, is_field) in [(2, true), (0, false)] {
+            let ctx = Context::default();
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 180.0));
+            let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
+            for nth in 0..40 {
+                let time = Some(f64::from(nth) / 60.0);
+                let input = egui::RawInput { screen_rect: Some(screen), time, ..Default::default() };
+                let output = ctx.run_ui(input, |ui| {
+                    whole(ui, Id::unique("tall"), Frame::NONE, |ui| {
+                        ui.allocate_space(vec2(300.0, 400.0));
+                        let last = match is_field {
+                            true => ui.add(TextEdit::singleline(&mut text)),
+                            false => ui.button("Stay"),
+                        };
+                        if nth == takes {
+                            last.request_focus();
+                        }
+                        seen = (last.rect, ui.clip_rect());
+                    });
                 });
-            });
-            output.drop_without_applying_deltas();
+                output.drop_without_applying_deltas();
+            }
+            assert_eq!(seen.1.contains_rect(seen.0), is_field, "{seen:?}");
         }
-        assert!(seen.1.contains_rect(seen.0), "{seen:?}");
     }
 }

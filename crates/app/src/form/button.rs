@@ -139,14 +139,24 @@ fn pressed(ui: &Ui, set: &Setter, place: Rect, (of, name): (&str, &str), look: L
 
 impl Form<'_> {
     /// A small button that ends there, maybe with a sign before its name. The next one ends before it.
-    pub fn end(&mut self, right: &mut f32, middle: f32, (sign, name): (Option<char>, &str), look: Look) -> Response {
+    pub fn end(&mut self, right: &mut f32, middle: f32, what: (Option<char>, &str), look: Look) -> Response {
+        self.end_in(right, (middle, f32::INFINITY), what, look)
+    }
+
+    fn end_in(
+        &mut self,
+        right: &mut f32,
+        (middle, most): (f32, f32),
+        (sign, name): (Option<char>, &str),
+        look: Look,
+    ) -> Response {
         let (set, theme) = (self.view.set, self.view.set.theme);
         let ink = match look {
             Look::Primary => theme.accent_ink,
             Look::Outline | Look::Pill => theme.foreground,
             Look::Drawn | Look::Bare | Look::Link => theme.muted,
         };
-        let said = set.line(name, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY);
+        let said = set.line(name, Theme::text(Face::Text, TEXT_META, ink), most);
         let sign = sign.map(|sign| set.icon(sign, 14.0, ink));
         let before = if sign.is_some() { 20.0 } else { 0.0 };
         // The one that a line is there for is as tall as a button of a page.
@@ -176,11 +186,29 @@ impl Form<'_> {
 
     /// The same that begins there. The next one begins after it.
     pub fn start(&mut self, left: &mut f32, middle: f32, what: (Option<char>, &str), look: Look) -> Response {
-        let said = self.view.set.line(what.1, Theme::text(Face::Text, TEXT_META, Color32::WHITE), f32::INFINITY);
+        self.start_in(left, (middle, f32::INFINITY), what, look)
+    }
+
+    /// The same whose name is cut where it is wider than `most`.
+    pub fn start_in(
+        &mut self,
+        left: &mut f32,
+        (middle, most): (f32, f32),
+        what: (Option<char>, &str),
+        look: Look,
+    ) -> Response {
+        let said = self.view.set.line(what.1, Theme::text(Face::Text, TEXT_META, Color32::WHITE), most);
         let before = if what.0.is_some() { 20.0 } else { 0.0 };
         let mut right = *left + said.size().x + before + if look == Look::Bare { 20.0 } else { 26.0 };
         *left = right + 4.0;
-        self.end(&mut right, middle, what, look)
+        self.end_in(&mut right, (middle, most), what, look)
+    }
+
+    /// How wide the one that asks once more is while it asks, with its sign.
+    pub fn sure_room(&self, does: &str) -> f32 {
+        let set = self.view.set;
+        let said = set.words.fill(SURE, does);
+        set.line(said, Theme::text(Face::Text, TEXT_META, Color32::WHITE), f32::INFINITY).size().x + 46.0
     }
 
     /// The same for what cannot be taken back: it asks once more before it does it.
