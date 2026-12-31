@@ -13,6 +13,8 @@ const TURN: f32 = 100.0;
 const LEFT: f32 = 0.8;
 /// What sticks out by less than this is all there.
 const HIDDEN: f32 = 1.0;
+/// Where a page stands whose beginning is not known.
+const MIDDLE: f32 = 1e6;
 
 /// What is done otherwise than egui does it.
 #[derive(Default)]
@@ -27,10 +29,12 @@ pub struct Heard {
 /// How much of it is out of sight before and after, across and down.
 fn hidden(one: &WidgetRect) -> [Vec2; 2] {
     let (before, after) = (one.interact_rect.min - one.rect.min, one.rect.max - one.interact_rect.max);
-    [before, after].map(|by| vec2(f32::from(by.x > HIDDEN), f32::from(by.y > HIDDEN)))
+    let more = |by: f32| if by > HIDDEN { by } else { 0.0 };
+    [before, after].map(|by| vec2(more(by.x), more(by.y)))
 }
 
-/// Has a node be a page of which this shows. `before` and `after` are not zero where there is more of it.
+/// Has a node be a page of which this shows, with how much of it is before and after. A reader waits for what is before to
+/// change once it asked for more.
 fn scrolls(node: &mut Node, seen: Rect, [before, after]: [Vec2; 2]) {
     let ways = [
         (before.x, Action::ScrollLeft),
@@ -43,12 +47,33 @@ fn scrolls(node: &mut Node, seen: Rect, [before, after]: [Vec2; 2]) {
     let [x0, y0, x1, y1] = [seen.left(), seen.top(), seen.right(), seen.bottom()].map(f64::from);
     node.set_bounds(accesskit::Rect { x0, y0, x1, y1 });
     ways.into_iter().filter(|(more, _)| *more != 0.0).for_each(|(_, action)| node.add_action(action));
+    let [at, all] = [before, before + after].map(|by| [by.x, by.y].map(f64::from));
+    if all[0] > 0.0 {
+        node.set_scroll_x(at[0]);
+        node.set_scroll_x_min(0.0);
+        node.set_scroll_x_max(all[0]);
+    }
+    if all[1] > 0.0 {
+        node.set_scroll_y(at[1]);
+        node.set_scroll_y_min(0.0);
+        node.set_scroll_y_max(all[1]);
+    }
 }
 
-/// The same for a page that moves itself, which is all of this.
+/// The same for a page that moves itself, which is all of this. How tall it is is not known, so where it stands is how far
+/// it went since somebody reads it, from a place that nobody reaches.
 pub fn pages(ui: &Ui, seen: Rect, before: bool, after: bool) {
-    let ways = [before, after].map(|more| vec2(0.0, f32::from(more)));
+    let went: f32 = ui.data(|data| data.get_temp(ui.unique_id())).unwrap_or_default();
+    let ways = [(before, MIDDLE + went), (after, MIDDLE - went)];
+    let ways = ways.map(|(more, by)| vec2(0.0, if more { by.max(1.0) } else { 0.0 }));
     ui.ctx().accesskit_node_builder(ui.unique_id(), |node| scrolls(node, seen, ways));
+}
+
+/// Such a one moved up by this.
+pub fn went(ui: &Ui, up: f32) {
+    if up != 0.0 {
+        ui.data_mut(|data| *data.get_temp_mut_or_default::<f32>(ui.unique_id()) -= up);
+    }
 }
 
 /// How many pages up such a one is asked to go.
@@ -68,12 +93,15 @@ pub fn turns(ui: &Ui) -> f32 {
     turns
 }
 
-/// The name of a thing, with what it does.
+/// The name of a thing, with what it does. What is written in a text is its value.
 fn names(node: &mut Node) {
-    if let Some(about) = node.description().map(str::to_owned) {
-        let name = node.label().filter(|name| !name.is_empty());
-        node.set_label(name.map_or_else(|| about.clone(), |name| format!("{name}, {about}")));
-    } else if node.label().is_none()
+    let is_text = node.role() == Role::Label;
+    let name = if is_text { node.value() } else { node.label() }.filter(|name| !name.is_empty());
+    if let Some(about) = node.description().filter(|about| Some(*about) != name).map(str::to_owned) {
+        let both = name.map_or_else(|| about.clone(), |name| format!("{name}, {about}"));
+        if is_text { node.set_value(both) } else { node.set_label(both) }
+    } else if name.is_none()
+        && node.value().is_none_or(str::is_empty)
         && let Some(hint) = node.placeholder().map(str::to_owned)
     {
         node.set_label(hint);
@@ -102,7 +130,9 @@ impl Heard {
                     let Some(page) = known.get(id).filter(|one| one.interact_rect.is_positive()) else { continue };
                     let [before, after] = hidden(page);
                     let ways = known.get(&page.parent_id.accesskit_id()).map_or([Vec2::ZERO; 2], |over| hidden(over));
-                    let in_it = |by: Vec2| by * (Vec2::splat(1.0) - ways[0].max(ways[1]));
+                    let stays = |over: f32| if over > 0.0 { 0.0 } else { 1.0 };
+                    let over = ways[0] + ways[1];
+                    let in_it = |by: Vec2| by * vec2(stays(over.x), stays(over.y));
                     let all = [in_it(before), in_it(after)];
                     if all != [Vec2::ZERO; 2]
                         && let Some(last) = last.get(id)
@@ -119,16 +149,20 @@ impl Heard {
         heard
     }
 
-    /// What egui is asked in the place of this, and how many times.
-    pub fn asks(&self, asked: ActionRequest) -> (ActionRequest, usize) {
-        let ([across, down], last) = self.pages.get(&asked.target_node).copied().unwrap_or(([1; 2], asked.target_node));
+    /// What egui is asked in the place of this.
+    pub fn asks(&self, asked: ActionRequest) -> Vec<ActionRequest> {
+        let one = |action, target_node| ActionRequest { action, target_node, ..asked.clone() };
+        if asked.action == Action::Click && self.fields.contains(&asked.target_node) {
+            // egui presses it without writing there, and it is the press that opens the keyboard.
+            return vec![one(Action::Focus, asked.target_node), asked];
+        }
+        let Some(([across, down], last)) = self.pages.get(&asked.target_node).copied() else { return vec![asked] };
         match asked.action {
-            Action::Click if self.fields.contains(&asked.target_node) => {
-                (ActionRequest { action: Action::Focus, ..asked }, 1)
-            }
-            Action::ScrollLeft | Action::ScrollRight => (ActionRequest { target_node: last, ..asked }, across),
-            Action::ScrollUp | Action::ScrollDown => (ActionRequest { target_node: last, ..asked }, down),
-            _ => (asked, 1),
+            // Across, egui moves what is in the page to that side, and not what is seen of it.
+            Action::ScrollLeft => vec![one(Action::ScrollRight, last); across],
+            Action::ScrollRight => vec![one(Action::ScrollLeft, last); across],
+            Action::ScrollUp | Action::ScrollDown => vec![one(asked.action, last); down],
+            _ => vec![asked],
         }
     }
 }
@@ -142,6 +176,9 @@ mod tests {
         ctx: Context,
         text: String,
         at: f32,
+        /// How far the line of buttons went, and whether the field was pressed since that was last read.
+        across: f32,
+        pressed: bool,
         time: f64,
     }
 
@@ -151,7 +188,14 @@ mod tests {
             let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 600.0));
             let input = RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..RawInput::default() };
             let mut output: FullOutput = self.ctx.clone().run_ui(input, |ui| {
-                ui.add(TextEdit::singleline(&mut self.text).id_salt("field").hint_text("Say it"));
+                let field = TextEdit::singleline(&mut self.text).id_salt("field").hint_text("Say it");
+                let field = ui.add(field).id;
+                // What opens the keyboard asks this way too: egui takes the press out of what the field answers.
+                self.pressed |= ui.ctx().read_response(field).is_some_and(|field| field.clicked());
+                let line = ScrollArea::horizontal().id_salt("line").animated(false).show(ui, |ui| {
+                    ui.horizontal(|ui| (0..30).for_each(|one| drop(ui.button(format!("button {one}")))));
+                });
+                self.across = line.state.clamped_offset().x;
                 let shown = ScrollArea::vertical().auto_shrink(false).animated(false).show(ui, |ui| {
                     (0..90).for_each(|line| {
                         ui.horizontal(|ui| ui.button(format!("line {line}")).on_hover_text("why"));
@@ -168,39 +212,78 @@ mod tests {
 
         fn asks(&mut self, heard: &Heard, action: Action, target_node: NodeId) {
             let asked = ActionRequest { action, target_tree: TreeId::ROOT, target_node, data: None };
-            let (request, times) = heard.asks(asked);
-            self.frame(vec![Event::AccessKitActionRequest(request); times]);
+            self.frame(heard.asks(asked).into_iter().map(Event::AccessKitActionRequest).collect());
             self.frame(Vec::new());
         }
     }
 
-    fn pages(update: &TreeUpdate) -> Vec<(NodeId, bool, bool)> {
-        let pages = update.nodes.iter().filter(|(_, node)| node.role() == Role::ScrollView);
-        let can = |node: &Node, action| node.supports_action(action);
-        pages.map(|(id, node)| (*id, can(node, Action::ScrollUp), can(node, Action::ScrollDown))).collect()
+    /// What can go back or further in these two ways.
+    fn pages(update: &TreeUpdate, ways: [Action; 2]) -> Vec<(NodeId, bool, bool)> {
+        let can = |node: &Node| ways.map(|way| node.supports_action(way));
+        let pages = update.nodes.iter().filter(|(_, node)| node.role() == Role::ScrollView && can(node) != [false; 2]);
+        pages.map(|(id, node)| (*id, can(node)[0], can(node)[1])).collect()
     }
+
+    const DOWN: [Action; 2] = [Action::ScrollUp, Action::ScrollDown];
+    const ACROSS: [Action; 2] = [Action::ScrollLeft, Action::ScrollRight];
 
     #[test]
     fn a_page_scrolls_by_what_shows_of_it_and_a_field_is_written_in() {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let mut page = Page { ctx, text: String::new(), at: 0.0, time: 0.0 };
+        let mut page = Page { ctx, text: String::new(), at: 0.0, across: 0.0, pressed: false, time: 0.0 };
         page.frame(Vec::new());
         let (update, heard) = page.frame(Vec::new());
-        let [(list, false, true)] = pages(&update)[..] else { panic!("{:?}", pages(&update)) };
+        let [(list, false, true)] = pages(&update, DOWN)[..] else { panic!("{:?}", pages(&update, DOWN)) };
         page.asks(&heard, Action::ScrollDown, list);
         assert!((300.0..600.0).contains(&page.at), "it went {}", page.at);
         let (update, heard) = page.frame(Vec::new());
-        assert_eq!(pages(&update), [(list, true, true)], "a line that is cut is no page");
+        let stands = update.nodes.iter().find(|(id, _)| *id == list).and_then(|(_, node)| node.scroll_y());
+        assert!(stands.is_some_and(|at| (at - f64::from(page.at)).abs() < 1.0), "{stands:?} is not {}", page.at);
+        assert_eq!(pages(&update, DOWN), [(list, true, true)], "a line that is cut is no page");
         (0..9).for_each(|_| page.asks(&heard, Action::ScrollDown, list));
         let (update, heard) = page.frame(Vec::new());
-        assert_eq!(pages(&update), [(list, true, false)], "there is nothing after its end");
+        assert_eq!(pages(&update, DOWN), [(list, true, false)], "there is nothing after its end");
 
         let field = update.nodes.iter().find(|(_, node)| node.role() == Role::TextInput);
         let (field, node) = field.expect("there is no field");
         assert_eq!(node.label(), Some("Say it"));
         page.asks(&heard, Action::Click, *field);
+        assert!(page.pressed, "the keyboard opens for what is pressed");
         let (update, _) = page.frame(vec![Event::Text("yes".into())]);
         assert_eq!((update.focus, page.text.as_str()), (*field, "yes"));
+        assert_eq!(node.value().unwrap_or_default(), "");
+        let written = update.nodes.iter().find(|(id, _)| id == field).unwrap();
+        assert_eq!((written.1.label(), written.1.value()), (None, Some("yes")), "what it is for hides what is in it");
+
+        let (update, heard) = page.frame(Vec::new());
+        let [(line, false, true)] = pages(&update, ACROSS)[..] else { panic!("{:?}", pages(&update, ACROSS)) };
+        page.asks(&heard, Action::ScrollRight, line);
+        let far = page.across;
+        assert!((200.0..400.0).contains(&far), "it went {far}");
+        let (update, heard) = page.frame(Vec::new());
+        assert_eq!(pages(&update, ACROSS), [(line, true, true)]);
+        page.asks(&heard, Action::ScrollLeft, line);
+        assert!(page.across < far, "it went on to {}", page.across);
+    }
+
+    #[test]
+    fn a_thing_is_named_once_with_what_it_does() {
+        let named = |role, name: &str, about: &str| {
+            let mut node = Node::new(role);
+            if role == Role::Label {
+                node.set_value(name)
+            } else {
+                node.set_label(name)
+            }
+            node.set_description(about);
+            names(&mut node);
+            let said = if role == Role::Label { node.value() } else { node.label() };
+            said.unwrap_or_default().to_string()
+        };
+        assert_eq!(named(Role::Button, "Send", "Send"), "Send");
+        assert_eq!(named(Role::Button, "Send", "Enter does it"), "Send, Enter does it");
+        assert_eq!(named(Role::Button, "", "Send"), "Send");
+        assert_eq!(named(Role::Label, "3 h", "Since noon"), "3 h, Since noon");
     }
 }

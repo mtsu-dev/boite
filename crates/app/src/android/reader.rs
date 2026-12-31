@@ -69,8 +69,7 @@ impl Plugin for Reader {
             if reads { ctx.enable_accesskit() } else { ctx.disable_accesskit() }
         }
         for request in std::mem::take(&mut *ASKED.lock().unwrap_or_else(PoisonError::into_inner)) {
-            let (asked, times) = self.heard.asks(request);
-            input.events.extend(std::iter::repeat_n(Event::AccessKitActionRequest(asked), times));
+            input.events.extend(self.heard.asks(request).into_iter().map(Event::AccessKitActionRequest));
         }
     }
 
