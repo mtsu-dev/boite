@@ -299,8 +299,6 @@ impl Timeline {
         let count = open.messages.len() + 1;
         lit::shifted(ui.ctx(), own(open.thread), std::mem::take(&mut self.older));
         let moved = self.moved(ui, view);
-        #[cfg(any(test, target_os = "android"))]
-        crate::heard::went(ui, moved);
         self.turn_to(&shown, view.height());
         let was = self.place;
         self.meet(ui, open);
@@ -308,6 +306,9 @@ impl Timeline {
         let mut place = was;
         let seen = arrange(&mut place, moved, count, view.height(), |item| self.height(&shown, item));
         self.place = place;
+        // At either end it goes nowhere.
+        #[cfg(any(test, target_os = "android"))]
+        crate::heard::went(ui, if place == was { 0.0 } else { moved });
         self.saw(&seen);
         if store.reading.diffs && !self.wave {
             self.unfolded(open, &seen, orders);

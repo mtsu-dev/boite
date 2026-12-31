@@ -93,11 +93,20 @@ pub fn turns(ui: &Ui) -> f32 {
     turns
 }
 
+const fn is_field(role: Role) -> bool {
+    matches!(role, Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput)
+}
+
 /// The name of a thing, with what it does. What is written in a text is its value.
 fn names(node: &mut Node) {
+    if is_field(node.role()) && node.value().is_some_and(|value| !value.is_empty()) {
+        // What it is called would be read in the place of what is in it.
+        return node.clear_label();
+    }
     let is_text = node.role() == Role::Label;
     let name = if is_text { node.value() } else { node.label() }.filter(|name| !name.is_empty());
-    if let Some(about) = node.description().filter(|about| Some(*about) != name).map(str::to_owned) {
+    let about = node.description().filter(|about| !name.is_some_and(|name| name.contains(about)));
+    if let Some(about) = about.map(str::to_owned) {
         let both = name.map_or_else(|| about.clone(), |name| format!("{name}, {about}"));
         if is_text { node.set_value(both) } else { node.set_label(both) }
     } else if name.is_none()
@@ -122,9 +131,7 @@ impl Heard {
         for (id, node) in &mut update.nodes {
             names(node);
             match node.role() {
-                Role::TextInput | Role::MultilineTextInput | Role::SearchInput | Role::PasswordInput => {
-                    heard.fields.push(*id);
-                }
+                role if is_field(role) => heard.fields.push(*id),
                 // egui says nothing of what scrolls. It is what sticks out of its place, in what does not.
                 Role::GenericContainer => {
                     let Some(page) = known.get(id).filter(|one| one.interact_rect.is_positive()) else { continue };
@@ -206,14 +213,15 @@ mod tests {
             let mut update = output.platform_output.accesskit_update.take().expect("nothing is said");
             output.drop_without_applying_deltas();
             let heard =
-                self.ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.this_pass.widgets));
+                self.ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets));
             (update, heard)
         }
 
-        fn asks(&mut self, heard: &Heard, action: Action, target_node: NodeId) {
+        /// What is said once it did that.
+        fn asks(&mut self, heard: &Heard, action: Action, target_node: NodeId) -> (TreeUpdate, Heard) {
             let asked = ActionRequest { action, target_tree: TreeId::ROOT, target_node, data: None };
             self.frame(heard.asks(asked).into_iter().map(Event::AccessKitActionRequest).collect());
-            self.frame(Vec::new());
+            self.frame(Vec::new())
         }
     }
 
@@ -235,13 +243,12 @@ mod tests {
         page.frame(Vec::new());
         let (update, heard) = page.frame(Vec::new());
         let [(list, false, true)] = pages(&update, DOWN)[..] else { panic!("{:?}", pages(&update, DOWN)) };
-        page.asks(&heard, Action::ScrollDown, list);
+        let (update, heard) = page.asks(&heard, Action::ScrollDown, list);
         assert!((300.0..600.0).contains(&page.at), "it went {}", page.at);
-        let (update, heard) = page.frame(Vec::new());
         let stands = update.nodes.iter().find(|(id, _)| *id == list).and_then(|(_, node)| node.scroll_y());
         assert!(stands.is_some_and(|at| (at - f64::from(page.at)).abs() < 1.0), "{stands:?} is not {}", page.at);
         assert_eq!(pages(&update, DOWN), [(list, true, true)], "a line that is cut is no page");
-        (0..9).for_each(|_| page.asks(&heard, Action::ScrollDown, list));
+        (0..9).for_each(|_| drop(page.asks(&heard, Action::ScrollDown, list)));
         let (update, heard) = page.frame(Vec::new());
         assert_eq!(pages(&update, DOWN), [(list, true, false)], "there is nothing after its end");
 
@@ -258,10 +265,9 @@ mod tests {
 
         let (update, heard) = page.frame(Vec::new());
         let [(line, false, true)] = pages(&update, ACROSS)[..] else { panic!("{:?}", pages(&update, ACROSS)) };
-        page.asks(&heard, Action::ScrollRight, line);
+        let (update, heard) = page.asks(&heard, Action::ScrollRight, line);
         let far = page.across;
         assert!((200.0..400.0).contains(&far), "it went {far}");
-        let (update, heard) = page.frame(Vec::new());
         assert_eq!(pages(&update, ACROSS), [(line, true, true)]);
         page.asks(&heard, Action::ScrollLeft, line);
         assert!(page.across < far, "it went on to {}", page.across);
@@ -283,7 +289,18 @@ mod tests {
         };
         assert_eq!(named(Role::Button, "Send", "Send"), "Send");
         assert_eq!(named(Role::Button, "Send", "Enter does it"), "Send, Enter does it");
+        assert_eq!(named(Role::Button, "Copy the path", "the path"), "Copy the path");
         assert_eq!(named(Role::Button, "", "Send"), "Send");
         assert_eq!(named(Role::Label, "3 h", "Since noon"), "3 h, Since noon");
+
+        let mut field = Node::new(Role::TextInput);
+        field.set_label("Name");
+        field.set_description("How others see it");
+        let mut written = field.clone();
+        names(&mut field);
+        assert_eq!(field.label(), Some("Name, How others see it"));
+        written.set_value("Ada");
+        names(&mut written);
+        assert_eq!((written.label(), written.value()), (None, Some("Ada")), "its name hides what is in it");
     }
 }

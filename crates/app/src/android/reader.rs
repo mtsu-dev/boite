@@ -75,7 +75,8 @@ impl Plugin for Reader {
 
     fn output_hook(&mut self, ctx: &Context, output: &mut FullOutput) {
         let Some(mut update) = output.platform_output.accesskit_update.take() else { return };
-        self.heard = ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.this_pass.widgets));
+        // This pass is over, and is the last one by now.
+        self.heard = ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets));
         if let Some(view) = &mut *VIEW.lock().unwrap_or_else(PoisonError::into_inner) {
             view.update_if_active(|| update);
         }
