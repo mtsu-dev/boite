@@ -214,6 +214,73 @@ fn what_a_core_lost_joins_what_was_written_before_the_disk_was_read() {
     assert_eq!(text(Time(1), ["Mine", "Mine"]), "Mine", "that one was sent long ago");
 }
 
+/// The core counted up to the same number since, or went away once more before the disk was read.
+#[test]
+fn what_a_core_lost_is_known_by_its_date_and_on_a_later_connection() {
+    let text = |(revision, value): (u64, &str), is_cut: bool| {
+        let (shown, mut drafts) = (Shown::draft_of(Some(ProjectId::new())), Drafts::default());
+        drafts.again();
+        let key = drafts.missing(shown).unwrap();
+        let now = Time::now();
+        let said = Record { updated_at: now, ..record(&key, revision, value) };
+        drafts.hear(said.clone());
+        if is_cut {
+            drafts.again();
+        }
+        drafts.knew(vec![Record { updated_at: Time(now.0 - 9), ..record(&key, 5, "Half a sentence") }]);
+        drafts.hear(said);
+        drafts.of(shown).text.clone()
+    };
+    let both = text((5, "Another"), false);
+    assert!(both.contains("Half a sentence") && both.contains("Another"), "{both}");
+    assert_eq!(text((0, ""), true), "Half a sentence");
+    assert_eq!(text((6, "Another"), false), "Another", "the core has a later one");
+}
+
+/// The box of a conversation goes with it and not with time, and what was deleted there stays so.
+#[test]
+fn a_slow_disk_gives_a_conversation_what_it_had_and_not_what_was_deleted_since() {
+    let shown = thread();
+    let mut drafts = Drafts::default();
+    drafts.again();
+    let key = drafts.missing(shown).unwrap();
+    let mut said = record(&key, 3, "");
+    said.value.as_mut().unwrap().input.queued = vec![item("Do it".into(), Vec::new())];
+    drafts.hear(said);
+    drafts.of(shown).delete();
+    writes(&mut drafts, shown, "Mine", 0.0);
+    drafts.knew(vec![record(&key, 5, "Half a sentence")]);
+    let written = drafts.of(shown);
+    assert!(written.queued.is_empty() && written.leaving.is_empty(), "it was deleted");
+    assert!(written.text.contains("Half a sentence") && written.text.contains("Mine"), "{}", written.text);
+}
+
+/// It went, the connection with it, and the person deleted it or took it back before the disk was read.
+#[test]
+fn a_slow_disk_leaves_out_what_was_deleted_while_the_core_was_away() {
+    for is_deleted in [true, false] {
+        let (shown, mut drafts) = (thread(), Drafts::default());
+        drafts.again();
+        let key = drafts.missing(shown).unwrap();
+        let said = record(&key, 3, "");
+        drafts.hear(said.clone());
+        drafts.of(shown).send(item("Do it".into(), Vec::new()), false);
+        let went = drafts.due(9.0).0.remove(0);
+        drafts.again();
+        if is_deleted {
+            drafts.of(shown).delete()
+        } else {
+            drafts.of(shown).cancel()
+        }
+        drafts.knew(vec![record(&key, 5, "Half a sentence")]);
+        drafts.hear(Record { value: went.1.value, revision: 4, ..said });
+        let written = drafts.of(shown);
+        assert!(written.queued.is_empty() && written.leaving.is_empty(), "it would be sent");
+        assert!(written.text.contains("Half a sentence"), "{}", written.text);
+        assert_eq!(written.text.contains("Do it"), !is_deleted, "{}", written.text);
+    }
+}
+
 /// Another device had it begin elsewhere since, which the core said before the disk was read.
 #[test]
 fn a_slow_disk_leaves_a_draft_where_the_core_has_it() {

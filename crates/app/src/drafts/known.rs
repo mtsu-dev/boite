@@ -3,7 +3,7 @@
 
 use super::{Drafts, Written, is_old};
 use crate::vault;
-use api::composer::{Input, Key, Record};
+use api::composer::{Input, Key, Record, Section};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
@@ -147,21 +147,28 @@ impl Drafts {
         for record in all {
             let same = |written: &&Written| written.base.as_ref().is_some_and(|base| base.key == record.key);
             if let Some(written) = self.boxes.values().find(same) {
-                let is_later = written.base.as_ref().is_some_and(|base| base.revision < record.revision);
+                // One that lost some and counted up to the same number since has a later date.
+                let is_later = |base: &Record| (base.revision, record.updated_at) < (record.revision, base.updated_at);
                 // What somebody wrote there since is not to bring back one that was sent long ago.
-                let may = written.is_all_heard() || !is_old(&record);
-                if link > 0
-                    && written.told == link
-                    && is_later
+                let may = written.is_all_heard() || record.key.section == Section::Inputs || !is_old(&record);
+                if written.told > 0
                     && may
-                    && let Some(said) = written.base.clone()
+                    && let Some(said) = written.base.clone().filter(is_later)
                     && let Some(shown) = self.place(&record)
                 {
                     // It lost what this had, and said so before the disk did.
-                    let written = self.of(shown);
-                    written.told = 0;
+                    let (written, key) = (self.of(shown), record.key.clone());
+                    let told = std::mem::take(&mut written.told);
+                    written.base.iter_mut().for_each(|base| base.revision = 0);
+                    let gone = (written.withdrawn.clone(), written.dropped.clone());
+                    let unheard = std::mem::take(&mut written.unheard);
                     written.take(record);
+                    // What the person took back or deleted is not in the older one, and the core still has it, or will as
+                    // it says what became of the last that went there.
+                    (written.withdrawn, written.dropped, written.unheard) = (gone.0, gone.1, unheard);
                     self.hear(said);
+                    let is_it = |written: &&mut Written| written.base.as_ref().is_some_and(|base| base.key == key);
+                    self.boxes.values_mut().find(is_it).into_iter().for_each(|written| written.told = told);
                 }
                 continue;
             }
