@@ -813,7 +813,7 @@ describe('providers', () => {
     if (process.platform !== 'win32') {
       // A Mac has Boite's own release too, named before the one of the person.
       const own = join(harness.dataDir, 'agents', 'codex', 'current', 'bin', 'codex');
-      const installed = process.platform === 'darwin' ? [{ kind: 'file', value: own }] : [];
+      const installed = process.platform === 'darwin' ? [{ kind: 'file' as const, value: own }] : [];
       expect(profile?.executable).toEqual([...installed, { kind: 'path', value: 'codex' }]);
       return;
     }
