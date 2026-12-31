@@ -433,7 +433,9 @@ mod tests {
         // Nothing that is hidden is said to be over what stands above the page, and what was just there is still told apart.
         let told = |id: NodeId| bounds(&update.nodes.iter().find(|(one, _)| *one == id).unwrap().1).unwrap();
         let top = told(list).top();
-        let hidden: Vec<_> = heard.places.iter().filter(|one| one.all.max.y <= top && one.is_off() > 0.0).collect();
+        let is_in = |one: &Place| std::iter::successors(Some(&one.id), |id| heard.holds.get(id)).any(|id| *id == list);
+        let hidden = heard.places.iter().filter(|one| is_in(one) && one.all.max.y <= top && one.is_off() > 0.0);
+        let hidden: Vec<_> = hidden.collect();
         assert!(hidden.len() > 5 && hidden.iter().all(|one| told(one.id).top() >= top - SLIVER), "{}", hidden.len());
         let last = hidden.iter().max_by(|one, other| one.all.bottom().total_cmp(&other.all.bottom())).unwrap();
         let same = hidden.iter().filter(|one| one.told == last.told).count();
