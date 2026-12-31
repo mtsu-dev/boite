@@ -80,9 +80,11 @@ struct Sum {
     app: Option<At>,
     /// Somebody looks for what is newer on one of the machines.
     looks: bool,
-    /// That is about this program, which has something to bring.
+    /// Whether one of them can be asked to.
+    can_look: bool,
+    /// This program does, and neither brings nor installs anything until then.
     own_looks: bool,
-    /// The same, or about such a server: neither brings anything until then. An agent does right after.
+    /// So does one that has something to bring, this program or a server. An agent brings it right after.
     holds: bool,
     /// How many of them wait for a button.
     count: usize,
@@ -104,9 +106,10 @@ struct Sum {
 }
 
 impl Sum {
-    fn of(rows: &Rows, asked: bool, looks: bool) -> Self {
+    fn of(rows: &Rows, asked: bool, looks: bool, can_look: bool) -> Self {
         let left = || rows.left();
-        let is_looked_at = |id| rows.all.iter().any(|row| row.looks && row.part.at.begins() && row.part.id == id);
+        let looked_at = || rows.all.iter().filter(|row| row.looks);
+        let holds = |row: &Row| row.part.at.begins() && [OWN, SERVER].contains(&&*row.part.id);
         let app = left().find(|part| part.id == OWN).map(|part| part.at);
         let begins = left().filter(|part| part.at.begins()).count();
         let is_ready = |part: &Part| matches!(part.at, At::Ready(_));
@@ -115,8 +118,9 @@ impl Sum {
             asked,
             app,
             looks,
-            own_looks: is_looked_at(OWN),
-            holds: is_looked_at(OWN) || is_looked_at(SERVER),
+            can_look,
+            own_looks: looked_at().any(|row| row.part.id == OWN),
+            holds: looked_at().any(holds),
             count: begins + left().filter(|part| is_ready(part)).count(),
             others: left().any(|part| part.id != OWN && part.at.begins()),
             begins,
@@ -147,9 +151,9 @@ impl Sum {
         matches!(self.app, Some(At::Ready(_)))
     }
 
-    /// Whether there may be more than what it says.
+    /// Whether there may be more than what it says, for somebody to look for.
     const fn may_look(&self) -> bool {
-        !self.over && !self.finished
+        (self.can_look || self.looks) && !self.over && !self.finished
     }
 
     /// Whether all that is offered can be asked for: none of it would be refused, or left out without a word.
@@ -235,7 +239,8 @@ pub fn show(ui: &Ui, view: &View, center: Pos2, beside: bool, orders: &mut Vec<O
     rows.take(plan, |seat, part| stands(all, seat, part), now);
     let has_answered = |seat, mark| all.store(seat).is_none_or(|store: &Store| store.facts.taken(mark).is_some());
     let asked = rows.waits(has_answered, |seat| all.store(seat).is_some_and(look::is_on), now);
-    let sum = Sum::of(&rows, asked, there.iter().any(|(_, store)| look::is_on(store)));
+    let any = |is_so: fn(&Store) -> bool| there.iter().any(|(_, store)| is_so(store));
+    let sum = Sum::of(&rows, asked, any(look::is_on), any(look::can));
     let is_listed = !rows.all.is_empty() && !sum.gone || sum.finished;
     if !is_listed && moved.is_none() {
         return false;
@@ -685,7 +690,7 @@ mod tests {
             let mut rows = Rows { follows: true, ..Rows::default() };
             rows.take(vec![part(At::Updating)], |_, _| Stands::There, 0.0);
             rows.take(vec![], |_, _| stands.clone(), 1.0);
-            let sum = Sum::of(&rows, false, false);
+            let sum = Sum::of(&rows, false, false, true);
             assert_eq!((!sum.gone).then(|| sum.says(Words::of("en"))).as_deref(), says, "{stands:?}");
             assert_eq!(sum.over, stands == Stands::There);
         }
@@ -724,16 +729,28 @@ mod tests {
             let mut rows = Rows::default();
             rows.take(vec![part(id)], |_, _| Stands::There, 0.0);
             rows.take(vec![], |_, _| Stands::Looks, 1.0);
-            let sum = Sum::of(&rows, false, true);
+            let sum = Sum::of(&rows, false, true, true);
             assert_eq!((sum.holds, sum.count, sum.gone, sum.over), (holds, 1, false, false), "{id}");
             assert_eq!(sum.says(Words::of("en")), "Checking for updates");
             assert_eq!(all_of(&rows.left_of(HOME)).is_some(), id != OWN);
             // This program would be left out, and the core refuses a release that it looks after.
             rows.take(vec![part("codex")], |_, _| Stands::Looks, 2.0);
-            assert_eq!(Sum::of(&rows, false, true).may_bring(), id == "claude", "{id}");
+            assert_eq!(Sum::of(&rows, false, true, true).may_bring(), id == "claude", "{id}");
             // One that could not look has nothing to bring, and holds nobody up as it looks again.
             rows.all[0].part.at = At::Unseen;
-            assert!(Sum::of(&rows, false, true).may_bring(), "{id}");
+            assert!(Sum::of(&rows, false, true, true).may_bring(), "{id}");
+            // One that is here waits for that all the same, to restart.
+            rows.all[0].part.at = At::Ready(true);
+            assert_eq!(Sum::of(&rows, false, true, true).own_looks, id == OWN, "{id}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_told_to_look_where_no_machine_can() {
+        let mut rows = Rows::default();
+        rows.take(vec![(HOME, Part::boite(SERVER, "1.0", "1.1", At::Offered, None))], |_, _| Stands::There, 0.0);
+        for (looks, can_look, may) in [(false, true, true), (true, false, true), (false, false, false)] {
+            assert_eq!(Sum::of(&rows, false, looks, can_look).may_look(), may);
         }
     }
 }
