@@ -303,8 +303,10 @@ mod tests {
         let (update, heard) = page.frame(Vec::new());
         let [(list, ..)] = pages(&update, DOWN)[..] else { panic!("{:?}", pages(&update, DOWN)) };
         let line = |name: &str| {
-            let (id, node) =
-                update.nodes.iter().find(|(_, node)| node.label().is_some_and(|label| label.starts_with(name)))?;
+            let (id, node) = update
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label().is_some_and(|label| label.split(',').next() == Some(name)))?;
             let place = node.bounds()?;
             // Android has it in whole pixels.
             let [x0, y0, x1, y1] = [place.x0, place.y0, place.x1, place.y1].map(|side| side.trunc() as f32);
