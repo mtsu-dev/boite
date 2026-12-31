@@ -23,7 +23,7 @@ pub fn tail(scene: &Scene, phase: Option<&str>) -> ([Stack; 2], f32) {
     let [mut goes, mut waits] = <[Stack; 2]>::default();
     agents::put(scene, open.messages.len(), &mut goes);
     let begins = goes.under(&going(set, &store.going, width, false));
-    if let Some(since) = open.running().and_then(|turn| compacts::since(store, turn)) {
+    if let Some(since) = open.running().and_then(|turn| compacts::since(store, open, turn)) {
         goes.put(Kind::Event, &compacts::goes_on(set, since, width));
     }
     if !scene.wave {

@@ -1790,6 +1790,10 @@ Java in `android/java/` is what the system gives to nobody else:
   changed as the events of an input method. Each text that is given has a number:
   what the keyboard did to an older one is left.
 
+A screen that can show 90 or 120 pictures a second is asked to while a finger moves what is
+in the window, and for at least three seconds after it for what goes on by itself (`Main.moves`). The
+rest of the time Android chooses, as it does all the time in its battery saver.
+
 What the phone keeps, its keys among it, is in the folder of the application, which no
 other one reads (`page.rs`), and goes to no backup and to no other phone
 (`android/res/xml/stays.xml`). The list, the conversations and what was written and not

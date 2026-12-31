@@ -4,7 +4,9 @@
 use super::{ORIGIN, TOKEN, java, keys, ways};
 use crate::{App, Desk, Words, kept::On, notices::system};
 use eframe::NativeOptions;
-use egui::{Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, Ui, UiBuilder, epaint::MarginF32};
+use egui::{
+    Color32, Context, Event, Popup, RawInput, Rect, SafeAreaInsets, Theme, TouchPhase, Ui, UiBuilder, epaint::MarginF32,
+};
 use std::{
     cell::Cell,
     collections::BTreeMap,
@@ -16,7 +18,7 @@ use std::{
         Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Notify;
 use winit::platform::android::activity::AndroidApp;
@@ -382,16 +384,28 @@ pub fn hears(input: &mut RawInput, own: &str) {
         input.events.push(Event::Touch {
             device_id: egui::TouchDeviceId(0),
             id: egui::TouchId(u64::MAX),
-            phase: egui::TouchPhase::Cancel,
+            phase: TouchPhase::Cancel,
             pos: egui::Pos2::ZERO,
             force: None,
         });
     }
     input.safe_area_insets = Some(SafeAreaInsets(margin(ctx)));
     input.system_theme = Some(if DARK.load(Relaxed) { Theme::Dark } else { Theme::Light });
+    paces(input);
     STEP.set(WENT.swap(false, Relaxed));
     pastes(input);
     keys::gives(ctx, input, own, super::pasting::given());
+}
+
+/// Says that a finger moves what is there, which stays said for longer than this waits to say it again.
+fn paces(input: &RawInput) {
+    const AGAIN: Duration = Duration::from_secs(1);
+    thread_local!(static SAID: Cell<Option<Instant>> = const { Cell::new(None) });
+    let is_finger = |event: &Event| matches!(event, Event::Touch { phase, .. } if *phase != TouchPhase::Cancel);
+    if input.events.iter().any(is_finger) && SAID.get().is_none_or(|said| said.elapsed() >= AGAIN) {
+        SAID.set(Some(Instant::now()));
+        java::moves();
+    }
 }
 
 /// Keeps for itself the finger that presses the word that pastes: no field is to lose the keyboard for it.

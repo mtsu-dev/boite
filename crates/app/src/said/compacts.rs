@@ -41,10 +41,10 @@ pub fn is_one(turn: &Turn) -> bool {
     turn.execution.operation == Some(Operation::Compact)
 }
 
-/// Since when a turn is at it: from its beginning for one that does nothing else.
-pub(super) fn since(store: &Store, turn: &Turn) -> Option<Time> {
+/// Since when a turn is at it: from its beginning for one that does nothing else, until what came of it stands there.
+pub(super) fn since(store: &Store, open: &Conversation, turn: &Turn) -> Option<Time> {
     if is_one(turn) {
-        return turn.started_at;
+        return turn.started_at.filter(|_| !says(open, turn, |part| matches!(part, Part::Compaction { .. })));
     }
     let progress = store.thread(turn.thread_id)?.progress.as_ref()?;
     (progress.phase == Phase::Compacting && progress.turn_id == turn.id).then_some(progress.since)
@@ -94,18 +94,17 @@ pub(super) fn is_asked(message: &Message) -> bool {
     message.head.role == Role::System
 }
 
+/// Whether the agent said such a thing in one.
+fn says(open: &Conversation, turn: &Turn, what: impl Fn(&Part) -> bool) -> bool {
+    let its = open.messages.iter().filter(|message| message.head.turn_id == turn.id && !is_asked(message));
+    its.flat_map(|message| &message.parts).any(what)
+}
+
 /// Whether nothing else says what came of one: what was asked for stands for it then.
 pub(super) fn is_silent(open: &Conversation, turn: &Turn) -> bool {
-    let is_over = turn.finished_at.is_some();
-    is_over
-        && !open.messages.iter().filter(|message| message.head.turn_id == turn.id && !is_asked(message)).any(
-            |message| {
-                // Some agents only say in words that it is done.
-                let tells =
-                    |part: &Part| matches!(part, Part::Compaction { .. } | Part::Notice { .. } | Part::Error { .. });
-                message.parts.iter().any(tells)
-            },
-        )
+    // Some agents only say in words that it is done.
+    let tells = |part: &Part| matches!(part, Part::Compaction { .. } | Part::Notice { .. } | Part::Error { .. });
+    turn.finished_at.is_some() && !says(open, turn, tells)
 }
 
 /// What came of one that says nothing itself. Why it failed is on the card of its turn.

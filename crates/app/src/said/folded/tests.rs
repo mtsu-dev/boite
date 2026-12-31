@@ -1,7 +1,10 @@
 use super::*;
-use crate::said::{
-    checked::Times,
-    talk::{AGENT, MOCHI, Talk, call, compaction, shapes, shown, text},
+use crate::{
+    said::{
+        checked::Times,
+        talk::{AGENT, MOCHI, Talk, call, compaction, shapes, shown, text},
+    },
+    store::Store,
 };
 use api::{ThreadId, mochis::PassStatus};
 use serde_json::{Value, json};
@@ -242,6 +245,35 @@ fn nobody_reads_what_the_core_wrote_for_a_summary() {
     assert_eq!(of(&json!({}), &text("Compacted.")), [Shape::Whole, Shape::Summed, Shape::Whole]);
     let auto = json!({ "execution": { "automatic": true } });
     assert_eq!(of(&auto, &compaction(Some(9), Some(3))), [Shape::Whole, Shape::Gone, Shape::Whole]);
+}
+
+#[test]
+fn a_command_of_the_person_comes_after_a_turn_and_a_summary_does_not() {
+    let newest = |then: &dyn Fn(Talk) -> Talk, name: &str| {
+        let talk = then(Talk::default().turn("a", None, &json!({})).says("a", "assistant", 0, &[text("one")]));
+        let id = talk.id(name);
+        shapes(&talk.open(), AGENT, &[]).newest() == Some(id)
+    };
+    let made = [compaction(Some(9), Some(3))];
+    let sums = |talk: Talk| talk.turn("k", Some("compact"), &json!({})).says("k", "assistant", 0, &made);
+    assert!(newest(&sums, "a"));
+    let mut ran = call("c");
+    ran["userRun"] = json!({});
+    let runs = |talk: Talk| talk.turn("r", None, &json!({})).says("r", "user", 0, std::slice::from_ref(&ran));
+    assert!(newest(&runs, "r"));
+}
+
+#[test]
+fn a_summary_goes_on_until_what_came_of_it_stands_there() {
+    let goes_on = |said: &[Value]| {
+        let running = json!({ "status": "running", "startedAt": 5, "finishedAt": null });
+        let talk = Talk::default().turn("k", Some("compact"), &running).says("k", "system", 0, &[text("/compact")]);
+        let open = talk.says("k", "assistant", 0, said).open();
+        compacts::since(&Store::default(), &open, &open.turns[0]).is_some()
+    };
+    let notice = json!({ "type": "notice", "notice": "info", "detail": "It begins" });
+    assert!(goes_on(&[]) && goes_on(&[text("One moment.")]) && goes_on(&[notice]));
+    assert!(!goes_on(&[compaction(Some(9), Some(3))]), "both lines are there until its turn ends");
 }
 
 #[test]

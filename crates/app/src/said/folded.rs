@@ -79,6 +79,8 @@ pub struct Shapes {
     before: Vec<Option<Time>>,
     /// The last item that shows.
     last: Option<usize>,
+    /// The last turn that shows: neither a summary nor a call that keeps a cache warm comes after another.
+    newest: Option<TurnId>,
     /// The turn that a conversation at rest ends on.
     rests: Option<TurnId>,
     /// The turn at work, when all that it does shows.
@@ -219,6 +221,10 @@ impl Shapes {
     /// Whether the line of its turn stands under a message.
     pub fn ends(&self, message: &Message) -> bool {
         self.under(message.head.turn_id).is_some_and(|under| under.at == Some(message.head.id))
+    }
+
+    pub fn newest(&self) -> Option<TurnId> {
+        self.newest
     }
 
     pub(super) fn under(&self, turn: TurnId) -> Option<&Under> {
@@ -429,6 +435,7 @@ impl Shapes {
             if apart.contains(&turn) || self.closed.contains_key(&turn) {
                 continue;
             }
+            self.newest = Some(turn);
             let under = self.under.entry(turn).or_default();
             if !is_of_nobody(message) {
                 under.at = Some(id);

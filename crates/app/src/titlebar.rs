@@ -39,6 +39,8 @@ const MIDDLE: f32 = TITLEBAR / 2.0;
 /// A list as wide as this has room for a word above it.
 const WORDED: f32 = 320.0;
 const TEXT: f32 = 14.0;
+/// What a name has at least.
+const LEAST: f32 = 100.0;
 
 /// The buttons above the list.
 pub fn tools(ui: &Ui, view: &View, sidebar: &mut Sidebar, (back, forth): (bool, bool), orders: &mut Vec<Order>) {
@@ -143,7 +145,7 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     let left = above(ui, view, thread, sidebar, (start + 47.0, end), orders);
     let line = |right: f32| Rect::from_min_max(pos2(left, MIDDLE - 12.0), pos2(right, MIDDLE + 12.0));
     if let Some(name) = sidebar.naming.as_mut().filter(|name| name.what == Named::Title(thread.id)) {
-        let place = line((left + 420.0).min(end));
+        let place = line((left + 420.0).min(end).max(left + LEAST));
         if name.field(ui, set, place, FontId::new(TEXT, Face::Title.into()), orders) {
             sidebar.naming = None;
         }
@@ -197,6 +199,10 @@ fn above(
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let parent = thread.parent_thread_id.and_then(|id| view.store.thread(id));
     let project = thread.project_id.and_then(|id| view.store.project(id));
+    // Where there is room for one of them alone, that is its own name.
+    if end - left < LEAST {
+        return left;
+    }
     let most = (end - left) * 0.3;
     let mut text = |text: &str, face, ink| {
         let galley = set.line(text, Theme::text(face, TEXT, ink), most);

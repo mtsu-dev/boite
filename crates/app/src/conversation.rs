@@ -338,10 +338,11 @@ impl Timeline {
                 lit::page(ui.ctx(), page(item, Pos2::ZERO), || self.tell(ui, open, item));
             }
         }
+        let end = self.height(&shown, count - 1);
         (self.folds, self.shapes.1) = (folds, shapes);
         self.held(ui, set, open, &seen, Rect::from_x_y_ranges(left..=left + width, view.y_range()));
         self.forget(open, &seen);
-        self.bar(ui, view, open, &seen);
+        self.bar(ui, view, open, &seen, end);
         self.jump(ui, set, view, open);
         if moved != 0.0 {
             self.retry();

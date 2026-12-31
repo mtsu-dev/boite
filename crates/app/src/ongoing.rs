@@ -250,7 +250,8 @@ fn course(
             theme.live,
             Color32::TRANSPARENT,
         );
-        let end = sheet.button(set, width - 12.0, middle, words.say(REPLY), Look::Bare, Order::Reply);
+        // Its ground ends where that of the tools over it does.
+        let end = sheet.button(set, width - pad::SIGN + 14.0, middle, words.say(REPLY), Look::Bare, Order::Reply);
         let ask = set.line(words.say(BLOCKED), Theme::text(Face::Title, TEXT_META, theme.foreground), end - left);
         let after = left + ask.size().x + 6.0;
         say(sheet, left, middle, ask);

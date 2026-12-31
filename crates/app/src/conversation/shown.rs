@@ -58,9 +58,7 @@ impl<'a> Shown<'a> {
             // A turn may be known by its messages alone.
             None => (TurnStatus::Done, Course::of_messages(&messages)?),
         };
-        // Neither a summary nor a call that keeps a cache warm is a turn that came after it.
-        let last = open.messages.iter().rfind(|message| self.scene.shapes.ends(message));
-        let last = last.is_none_or(|last| last.head.turn_id == id) || course.to.is_none();
+        let last = self.scene.shapes.newest().is_none_or(|last| last == id) || course.to.is_none();
         Some(Turn { id, status, course, messages, last, waits: open.waits(), phase: self.phase })
     }
 }
