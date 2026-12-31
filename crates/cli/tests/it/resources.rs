@@ -455,9 +455,9 @@ async fn the_machine_stays_awake_while_an_agent_works_and_not_while_it_waits() {
 #[tokio::test]
 async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
     let folder = Folder::new();
-    let allows = folder.path().join("allows");
+    let (allows, ended) = (folder.path().join("allows"), folder.path().join("ended"));
     for name in ["systemd-inhibit", "caffeinate"] {
-        let script = format!("test -e '{}' && exec cat", allows.display());
+        let script = format!("test -e '{}' && cat && touch '{}'", allows.display(), ended.display());
         core::script(&folder.path().join("bin").join(name), &script);
     }
     let mut core = Core::start_with(&folder, [("BOITE_KEEP_AWAKE", "1".into())]).await;
@@ -477,6 +477,8 @@ async fn a_machine_that_refused_to_stay_awake_is_asked_again() {
         }
     };
     tokio::time::timeout(PATIENCE, allowed).await.expect("it is asked again once it is turned off and on");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!ended.exists(), "what holds it goes on for as long as the work does");
     core.call::<resources::KillTree>(ThreadParams { thread_id: thread.id }).await;
     core.finished(turn.id).await;
     core.stop().await;

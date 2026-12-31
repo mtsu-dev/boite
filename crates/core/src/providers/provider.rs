@@ -235,7 +235,9 @@ impl Provider {
         }
         let away = format!("{} is not installed on this machine", self.name);
         let Some(script) = self.profile.script() else {
-            return Err(Error::Away(away + ".", json!({ "providerId": self.id, "executable": null })));
+            let data =
+                json!({ "says": "provider-absent", "name": self.name, "providerId": self.id, "executable": null });
+            return Err(Error::Away(away + ".", data));
         };
         let script = script.display().to_string();
         let why = format!(

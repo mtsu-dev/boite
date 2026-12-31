@@ -43,7 +43,42 @@
     "macos": {
       "detect": {},
       "update": { "args": ["update"], "latestNpm": "@anthropic-ai/claude-code" },
-      "executable": [{ "kind": "path", "value": "claude" }],
+      "executable": [
+        { "kind": "file", "value": "{agentsDir}/claude" },
+        { "kind": "path", "value": "claude" }
+      ],
+      "install": [
+        {
+          "arch": "arm64",
+          "format": "binary",
+          "version": "2.1.355",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.355/darwin-arm64/claude",
+          "sha256": "6242fc4c883d615fa49ad051efe64b5879bc8d580252cf5e85ebb6860ee64853",
+          "archiveBytes": 339611984,
+          "files": [{ "path": "claude", "bytes": 339611984 }],
+          "latest": {
+            "versionUrl": "https://downloads.claude.ai/claude-code-releases/latest",
+            "manifest": "https://downloads.claude.ai/claude-code-releases/{version}/manifest.json",
+            "platform": "darwin-arm64",
+            "url": "https://downloads.claude.ai/claude-code-releases/{version}/darwin-arm64/claude"
+          }
+        },
+        {
+          "arch": "x64",
+          "format": "binary",
+          "version": "2.1.355",
+          "url": "https://downloads.claude.ai/claude-code-releases/2.1.355/darwin-x64/claude",
+          "sha256": "fe99e8b15d56c7411accf28e98ad0d72975520690b4f609ff44e0438d7347ec9",
+          "archiveBytes": 318132368,
+          "files": [{ "path": "claude", "bytes": 318132368 }],
+          "latest": {
+            "versionUrl": "https://downloads.claude.ai/claude-code-releases/latest",
+            "manifest": "https://downloads.claude.ai/claude-code-releases/{version}/manifest.json",
+            "platform": "darwin-x64",
+            "url": "https://downloads.claude.ai/claude-code-releases/{version}/darwin-x64/claude"
+          }
+        }
+      ],
       "isolation": { "CLAUDE_CONFIG_DIR": "{isolationDir}" },
       "session": [],
       "close": { "processes": ["claude"] }

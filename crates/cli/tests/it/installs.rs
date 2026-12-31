@@ -187,8 +187,8 @@ async fn nothing_but_the_announced_release_is_installed() {
     let listing = core.call::<providers::List>(Empty {}).await;
     assert_eq!(listed(&listing, "digest")["install"]["state"], "failed");
     let told = format!("elsewhere requires {other}; this machine is ");
-    let message = listed(&listing, "elsewhere")["install"]["message"].clone();
-    assert!(message.as_str().unwrap().starts_with(&told), "{message}");
+    let shown = &listed(&listing, "elsewhere")["install"];
+    assert!(shown.is_null(), "one that never runs here is not offered: {shown}");
     for (id, why) in [("elsewhere", &*told), ("huge", "not enough free space for huge: ")] {
         let refused = core.refused::<Install>(json!({ "providerId": id })).await;
         assert!(refused.message.starts_with(why), "{}", refused.message);

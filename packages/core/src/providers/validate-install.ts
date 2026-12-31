@@ -32,6 +32,15 @@ export function checkCandidate(value: unknown, file: string, field: string): Exe
   return candidate;
 }
 
+/** One release, or one for each processor: the one this machine runs, else the first, which says what it needs. */
+export function checkInstalls(value: unknown, file: string, field: string): ProviderInstall {
+  if (!Array.isArray(value)) return checkInstall(value, file, field);
+  const each = value.map((entry, index) => checkInstall(entry, file, `${field}[${index}]`));
+  const chosen = each.find(install => install.arch === undefined || install.arch === process.arch) ?? each[0];
+  if (chosen === undefined) reject(file, field, 'a release, or one for each processor', `${field} must be a release, or one for each processor`);
+  return chosen;
+}
+
 /**
  * A release Boite downloads itself: the archive, what it hashes to, and every
  * file that has to come out of it with its exact size. The first file is the
