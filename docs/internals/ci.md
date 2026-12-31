@@ -317,6 +317,14 @@ they know, with bubblewrap and a virtual screen on Linux, so none is passed over
 there. To run one part on a machine, see
 [the tests of the core](development.md#the-tests-of-the-core).
 
+`AGENTS` in `rust.yml` names these versions and, with npm's `--before`, a date
+after the newest of them. Their dependencies are then the ones of that date too.
+Without it, npm takes the latest, and a publisher that is halfway through a
+release fails every install: on 2026-12-30, the AWS SDK that pi depends on asked
+for a package that came out three minutes later, and each job ended with
+`ETARGET`. To raise a version, move the date past the day it came out: npm
+refuses a version newer than the date.
+
 Only `main` saves the Cargo caches, through the nightly or a run by hand; pull
 requests restore them.
 
