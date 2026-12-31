@@ -179,7 +179,10 @@ fn names(node: &mut Node) {
     let name = if is_text { node.value() } else { node.label() }.filter(|name| !name.is_empty());
     let about = node.description().filter(|about| !name.is_some_and(|name| name.contains(about)));
     if let Some(about) = about.map(str::to_owned) {
-        let both = name.map_or_else(|| about.clone(), |name| format!("{name}, {about}"));
+        // A tip often begins with the name it is under.
+        let more =
+            |name: &str| about.strip_prefix(name).and_then(|rest| rest.strip_prefix('\n')).unwrap_or(&about).to_owned();
+        let both = name.map_or_else(|| about.clone(), |name| format!("{name}, {}", more(name)));
         if is_text { node.set_value(both) } else { node.set_label(both) }
     } else if name.is_none()
         && node.value().is_none_or(str::is_empty)
@@ -538,6 +541,7 @@ mod tests {
         assert_eq!(named(Role::Button, "Send", "Send"), "Send");
         assert_eq!(named(Role::Button, "Send", "Enter does it"), "Send, Enter does it");
         assert_eq!(named(Role::Button, "Copy the path", "the path"), "Copy the path");
+        assert_eq!(named(Role::Button, "site", "site\n/work/site"), "site, /work/site");
         assert_eq!(named(Role::Button, "", "Send"), "Send");
         assert_eq!(named(Role::Label, "3 h", "Since noon"), "3 h, Since noon");
 
