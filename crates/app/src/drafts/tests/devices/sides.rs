@@ -48,7 +48,7 @@ impl Device {
 
     pub(super) fn holds(&mut self, now: f64, is_away: bool) {
         if let Ok(known) = self.drafts.knows(now) {
-            self.known = known;
+            self.known = known.all;
         }
         match self.drafts.holds(now, is_away) {
             Ok(keep) => self.keeps.push(keep),

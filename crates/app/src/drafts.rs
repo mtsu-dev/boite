@@ -21,7 +21,7 @@ pub use aside::DRAFTS;
 pub use came::bring;
 pub use held::Held;
 pub use instead::Instead;
-pub use known::{KNOWN, read as read_known, write as write_known};
+pub use known::{KNOWN, Known, read as read_known};
 pub use room::Next;
 pub use rows::{Entry, STARTS_LATER, Wish, loose, of, row, tall};
 pub use written::{Written, failure};
@@ -448,9 +448,10 @@ impl Drafts {
             let link = self.links;
             let written = self.of(shown);
             written.told = link;
+            let is_recalled = std::mem::take(&mut written.recalled);
             if record.revision == 0 && written.base.as_ref().is_some_and(|base| base.revision > 0) {
-                if record.key.section == Section::Drafts && !written.is_unsure() && !written.has_bytes() {
-                    // It was sent or deleted long ago, and nobody wrote there since.
+                if (record.key.section == Section::Drafts || is_recalled) && written.is_all_heard() {
+                    // It was sent or deleted long ago, or its conversation was erased, and nobody wrote there since.
                     *written = Written { asked: true, told: link, ..Written::default() };
                 } else {
                     written.begins_anew();
@@ -522,7 +523,7 @@ impl Drafts {
         let (is_told, mut news) = (answer.is_ok(), None);
         match answer {
             Ok(PutAnswer { accepted, record }) => {
-                written.told = link;
+                (written.told, written.recalled) = (link, false);
                 if accepted {
                     written.has(number, &record);
                 } else {

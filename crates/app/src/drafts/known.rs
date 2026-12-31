@@ -8,7 +8,12 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
 };
+use tokio::sync::Mutex;
 
 /// Where they are, in the folder of their machine.
 pub const KNOWN: &str = "boxes.json";
@@ -23,19 +28,41 @@ pub(super) struct Mark {
     due: Option<f64>,
     /// The core said all that it has, since it is there.
     pub is_whole: bool,
+    last: Arc<Last>,
+}
+
+/// Which write is the last that was asked for. They go to the disk in no order.
+#[derive(Default)]
+struct Last {
+    nth: AtomicU64,
+    writes: Mutex<()>,
+}
+
+/// What the core has, to be written down.
+pub struct Known {
+    last: Arc<Last>,
+    nth: u64,
+    pub(super) all: Vec<Record>,
+}
+
+impl Known {
+    /// Writes it down there, unless there is a later one.
+    pub async fn write(self, file: &Path) -> io::Result<()> {
+        let _one = self.last.writes.lock().await;
+        if self.last.nth.load(Relaxed) != self.nth {
+            return Ok(());
+        }
+        if self.all.is_empty() {
+            return vault::remove(file).await;
+        }
+        vault::write(file, serde_json::to_vec(&self.all)?).await
+    }
 }
 
 /// Nothing when there is none, or none that this build can read.
 pub async fn read(file: &Path) -> Vec<Record> {
     let read = vault::read(file).await.ok().flatten();
     read.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
-}
-
-pub async fn write(file: &Path, all: &[Record]) -> io::Result<()> {
-    if all.is_empty() {
-        return vault::remove(file).await;
-    }
-    vault::write(file, serde_json::to_vec(all)?).await
 }
 
 impl Written {
@@ -65,7 +92,7 @@ impl Drafts {
 
     /// What to write down now, or in how many seconds that is. Nothing before the core said all that it has: what is there
     /// is more than that.
-    pub fn knows(&mut self, now: f64) -> Result<Vec<Record>, Option<f64>> {
+    pub fn knows(&mut self, now: f64) -> Result<Known, Option<f64>> {
         if !self.known_here.is_whole {
             return Err(None);
         }
@@ -79,16 +106,27 @@ impl Drafts {
             return Err(Some(due - now));
         }
         (self.known_here.of, self.known_here.due) = (of, None);
-        Ok(self.all_known().cloned().collect())
+        let last = self.known_here.last.clone();
+        Ok(Known { nth: last.nth.fetch_add(1, Relaxed) + 1, last, all: self.all_known().cloned().collect() })
+    }
+
+    /// Nothing of it is written down from now on: that machine let go of this device, or this device of it.
+    pub fn knows_no_more(&mut self) {
+        self.known_here.last.nth.fetch_add(1, Relaxed);
+        self.known_here = Mark::default();
     }
 
     /// Puts there what the core had the last time, before it answers: from then on it is as if this window had heard it.
     pub fn knew(&mut self, all: Vec<Record>) {
+        if self.known_here.is_whole {
+            return;
+        }
         for record in all {
             let Some(shown) = self.place(&record) else { continue };
             let written = self.of(shown);
             if written.base.is_none() {
                 written.take(record);
+                written.recalled = true;
                 if written.changed() {
                     written.due.get_or_insert(0.0);
                 }

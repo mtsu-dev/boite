@@ -291,7 +291,8 @@ impl World {
                 device.said.push_back(Said::Record(Box::new(core.record.clone())));
             }
         }
-        device.drafts.known_here.is_whole = true;
+        // None is left: each was asked for just before.
+        assert!(device.drafts.is_whole().is_empty());
     }
 
     fn answers(&mut self, at: usize, letter: Letter, asked: PutParams) {

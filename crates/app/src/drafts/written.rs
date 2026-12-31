@@ -98,6 +98,8 @@ pub struct Written {
     pub(super) asked: bool,
     /// Which connection the core last said on what it has of this one.
     pub(super) told: u64,
+    /// What the core has of it is what the window before this one heard.
+    pub(super) recalled: bool,
     /// When something was first written here, for a draft: the list has the newest first.
     pub(super) since: i64,
     /// When what is here was begun. Nothing for an empty box.
@@ -580,6 +582,11 @@ impl Written {
     /// Whether the core may have something else than what is here: it never said whether it took what went before.
     pub(super) fn is_unsure(&self) -> bool {
         self.changed() || !self.unheard.is_empty()
+    }
+
+    /// Whether all that is here is what the core said.
+    pub(super) fn is_all_heard(&self) -> bool {
+        !self.is_unsure() && !self.has_bytes() && !self.has_flight() && !self.is_reading() && self.early.is_empty()
     }
 
     /// Whether the box is not what the core last said it has.

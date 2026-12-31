@@ -799,10 +799,14 @@ fn what_the_core_has_shows_in_a_window_that_opens_without_it() {
     assert!(drafts.knows(0.0).is_err());
     let known = drafts.knows(2.0).unwrap();
     assert!(drafts.knows(9.0).is_err(), "nothing changed");
-    assert_eq!(known.iter().map(|record| &record.key.id).collect::<Vec<_>>(), [&key.id], "what is private is not kept");
+    assert_eq!(
+        known.all.iter().map(|record| &record.key.id).collect::<Vec<_>>(),
+        [&key.id],
+        "what is private is not kept"
+    );
 
     let file = folder.0.join(KNOWN);
-    wait(write_known(&file, &known)).unwrap();
+    wait(known.write(&file)).unwrap();
     let mut next = folder.next();
     next.knew(wait(read_known(&file)));
     assert_eq!(next.of(shown).text, "Half a sentence");
@@ -814,30 +818,43 @@ fn what_the_core_has_shows_in_a_window_that_opens_without_it() {
     let (puts, _) = next.due(3.0);
     assert_eq!((puts[0].1.expected_revision, puts.len()), (3, 1));
     // Nothing is left there once the box is empty.
-    wait(write_known(&file, &[])).unwrap();
+    drafts.hear(record(&key, 4, "A sentence"));
+    let late = drafts.knows(f64::MAX).unwrap();
+    drafts.hear(record(&key, 5, ""));
+    wait(drafts.knows(f64::MAX).unwrap().write(&file)).unwrap();
     assert!(!file.exists());
+    wait(late.write(&file)).unwrap();
+    drafts.hear(record(&key, 6, "Another"));
+    let last = drafts.knows(f64::MAX).unwrap();
+    drafts.knows_no_more();
+    wait(last.write(&file)).unwrap();
+    assert!(!file.exists(), "one came after the last, and one after the machine let go of this device");
 }
 
-/// It was sent from another device while this one was off, and the core let go of it since.
+/// It was sent from another device while this one was off, or its conversation was erased, and the core let go of it.
 #[test]
 fn a_draft_that_is_gone_does_not_come_back_from_a_window_that_was_away() {
     let folder = Folder::new();
     let (gone, written) = [(), ()].map(|()| Shown::again(None, Some(MessageId::new().to_string()))).into();
+    let erased = thread();
     let mut drafts = folder.next();
-    let known = [gone, written].map(|shown| record(&drafts.missing(shown).unwrap(), 2, "Sent since"));
+    let known = [gone, erased, written].map(|shown| record(&drafts.missing(shown).unwrap(), 2, "Sent since"));
     let mut next = folder.next();
-    let all = [gone, written].map(|shown| next.of(shown).text.clone());
-    assert_eq!(all, ["", ""]);
+    let all = [gone, erased, written].map(|shown| next.of(shown).text.clone());
+    assert_eq!(all, [""; 3]);
     next.knew(known.to_vec());
     next.of(written).text.push_str(" and more");
     next.of(written).typed(0.0);
     next.again();
     let asked = next.is_whole();
-    assert_eq!(asked.iter().map(|key| &key.id).collect::<Vec<_>>(), [&known[0].key.id], "the other goes by itself");
+    let asked: HashSet<_> = asked.iter().map(|key| &key.id).collect();
+    assert_eq!(asked, known[..2].iter().map(|record| &record.key.id).collect(), "the other goes by itself");
     for record in &known {
         next.hear(Record { revision: 0, value: None, ..record.clone() });
     }
-    assert!(next.of(gone).is_empty() && next.of(gone).due.is_none());
+    for shown in [gone, erased] {
+        assert!(next.of(shown).is_empty() && next.of(shown).due.is_none());
+    }
     assert_eq!(next.of(written).text, "Sent since and more", "what was written here since is given again");
     assert!(next.entries().len() == 1);
 }

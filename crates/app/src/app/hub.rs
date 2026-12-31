@@ -378,6 +378,7 @@ impl App {
             let file = standing::unsent(&self.folder, (side.seat, &side.has.store.core));
             // A phone that is of that machine itself now has taken up what was there.
             if own != side.has.store.core {
+                side.has.composer.drafts.knows_no_more();
                 side.has.composer.hold_last(&side.link, file);
                 far::forget(&self.folder, &side.has.store.core);
             }

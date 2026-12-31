@@ -398,7 +398,7 @@ pub fn hears(input: &mut RawInput, own: &str) {
     STEP.set(WENT.swap(false, Relaxed));
     pastes(input);
     // Before the keys are taken: who leaves looks for them first.
-    if !HIDDEN.load(Relaxed) || !keys::is_heard() {
+    if !HIDDEN.load(Relaxed) || !keys::is_heard() || !input.events.is_empty() {
         DREW.store(true, Relaxed);
     }
     keys::gives(ctx, input, own, super::pasting::given());

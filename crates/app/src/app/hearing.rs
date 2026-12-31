@@ -52,6 +52,9 @@ impl App {
                 if ends && matches!(change, Change::Away(Away::Refused)) {
                     self.grouped(&None);
                 }
+                if matches!(change, Change::Away(Away::Refused)) {
+                    self.composer.drafts.knows_no_more();
+                }
                 self.store.apply(change);
                 if keeping::is_on(&self.store) != keeps {
                     self.ask_apps();
@@ -212,10 +215,7 @@ impl App {
             News::Held(file, ..)
                 if standing::unsent(&self.folder, (self.hub.seat, &self.store.core)).as_ref() != Some(&file) => {}
             News::Held(_, held, known) => {
-                // One that is there says what it has itself.
-                if !self.store.connected {
-                    self.composer.drafts.knew(known);
-                }
+                self.composer.drafts.knew(known);
                 self.composer.held(&self.link, held);
                 self.shown = self.composer.drafts.named(self.shown);
             }
