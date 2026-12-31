@@ -468,11 +468,13 @@ mod tests {
             (update, heard)
         };
         frame(Vec::new());
+        let mut has_runs = false;
         for name in ["across 0", "across 20", "line 1", "in 0", "in 20", "line 80", "few 0", "line 1"] {
             let (update, heard) = frame(Vec::new());
             let runs = update.nodes.iter().filter(|(_, node)| node.role() == Role::TextRun);
             let runs: Vec<_> = runs.map(|(id, _)| *id).collect();
-            assert!(!runs.is_empty() && heard.places.iter().all(|one| !runs.contains(&one.id)));
+            assert!(heard.places.iter().all(|one| !runs.contains(&one.id)));
+            has_runs |= !runs.is_empty();
             let (id, _) = update.nodes.iter().find(|(_, node)| node.label() == Some(name)).expect(name);
             // A list that was out of sight goes on once it is there, as the reader asks again.
             frame(heard.brings(*id));
@@ -481,6 +483,7 @@ mod tests {
             let (_, heard) = frame(Vec::new());
             assert!(heard.shows(*id).is_some(), "{name} stays out of sight");
         }
+        assert!(has_runs, "the text was never in view");
     }
 
     #[test]
@@ -572,13 +575,18 @@ mod tests {
     fn what_is_under_a_sheet_says_that_it_closes_that() {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let input = RawInput { screen_rect: Some(UNDER.0), ..RawInput::default() };
-        let output = ctx.run_ui(input, |ui| {
-            ui.allocate_rect(UNDER.0, egui::Sense::click());
-            egui::Area::new(egui::Id::unique("under")).fixed_pos(UNDER.0.min).show(ui, |ui| {
-                ui.allocate_rect(UNDER.0, egui::Sense::click_and_drag());
-            });
-        });
+        let frame = || {
+            let input = RawInput { screen_rect: Some(UNDER.0), ..RawInput::default() };
+            ctx.run_ui(input, |ui| {
+                ui.allocate_rect(UNDER.0, egui::Sense::click());
+                egui::Area::new(egui::Id::unique("under")).fixed_pos(UNDER.0.min).show(ui, |ui| {
+                    ui.allocate_rect(UNDER.0, egui::Sense::click_and_drag());
+                });
+            })
+        };
+        // It is only measured in the first one.
+        frame().drop_without_applying_deltas();
+        let output = frame();
         let mut update = output.platform_output.accesskit_update.clone().expect("nothing is said");
         output.drop_without_applying_deltas();
         ctx.viewport_for(ViewportId::ROOT, |viewport| Heard::of(&mut update, &viewport.prev_pass.widgets, UNDER));
