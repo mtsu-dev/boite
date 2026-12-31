@@ -676,7 +676,7 @@ mod tests {
     fn a_page_that_places_what_is_in_it_goes_on() {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let mut frame = || {
+        let frame = || {
             let input = RawInput { screen_rect: Some(UNDER.0), ..RawInput::default() };
             let output = ctx.run_ui(input, |ui| {
                 ScrollArea::vertical().auto_shrink(false).show_viewport(ui, |ui, _| {
