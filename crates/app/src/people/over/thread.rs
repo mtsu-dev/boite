@@ -126,7 +126,8 @@ fn entries(ui: &mut Ui, set: &Setter, place: Rect, read: &Reading, orders: &mut 
     }
     ui.scope_builder(UiBuilder::new().max_rect(rest).id_salt("their conversation"), |ui| {
         let area = ScrollArea::vertical().id_salt(read.target.thread_id.as_str()).stick_to_bottom(true);
-        area.auto_shrink(false).show(ui, |ui| {
+        // It is as low as what the box leaves, and not over it.
+        area.auto_shrink(false).min_scrolled_height(0.0).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             for entry in &read.entries {
                 ui.push_id(&entry.id, |ui| said(ui, set, entry));
@@ -180,7 +181,7 @@ fn writes(
     let wide = place.width() - 62.0;
     let tall = set.text(&*draft.text, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide).size().y;
     // A low dialog keeps a line of what was said over it.
-    let tall = tall.clamp(20.0, TALLEST.min(place.height() - 62.0).max(20.0));
+    let tall = tall.clamp(20.0, TALLEST.min(place.height() - 92.0).max(20.0));
     let whole = place.with_min_y(place.bottom() - tall - 24.0);
     let id = field(&key);
     let edge = if ui.memory(|memory| memory.has_focus(id)) { theme.composer_focus } else { theme.border };
