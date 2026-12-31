@@ -153,13 +153,13 @@ function hiddenParts(turn: Turn, messages: readonly Message[], mochi: boolean, a
   return hidden;
 }
 
-/** Whether a turn at work took more than one step, for its line to lay out. Of the thought it writes, no word is read. */
-function manySteps(messages: readonly Message[]): boolean {
+/** Whether a turn at work took more than one step, for its line to lay out: a call that has a row of its own (`apart`) is laid out already. Of the thought it writes, no word is read. */
+function manySteps(messages: readonly Message[], apart: (part: ToolPart) => boolean): boolean {
   let steps = 0;
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const part of message.parts) {
-      if (isCall(part) || (part.type === 'thinking' && (part.finishedAt == null || thinkingShown(part, false)))) steps += 1;
+      if (isCall(part) ? !apart(part) : (part.type === 'thinking' && (part.finishedAt == null || thinkingShown(part, false)))) steps += 1;
       if (steps > 1) return true;
     }
   }
@@ -267,7 +267,8 @@ export class TurnFolds {
     const seen = this.#seen.get(turn.id);
     if (seen && same(seen.turn, state) && same(seen.messages, messages) && same(seen.parts, parts) && parts.every((list, at) => list.length === seen.counts[at])) return seen.shape;
     const reason = mochi || turn.quiet ? quietReason(turn, messages) : null;
-    const hidden = reason === null ? hiddenParts(turn, messages, mochi, part => !mochi && standsAlone(part, groupChanges)) : new Map<Message, Set<number>>();
+    const apart = (part: ToolPart) => !mochi && standsAlone(part, groupChanges);
+    const hidden = reason === null ? hiddenParts(turn, messages, mochi, apart) : new Map<Message, Set<number>>();
     const live = !settled(turn);
     // Reasoning with nothing to show is left out like the rest, but it alone opens on nothing.
     const opens = Array.from(hidden).some(([message, indices]) => Array.from(indices).some(index => {
@@ -276,7 +277,7 @@ export class TurnFolds {
     }));
     let words: string | undefined;
     const shape: Shape = {
-      reason, hidden: opens || reason !== null ? hidden : new Map(), opens: opens || showsWork(turn, mochi) && manySteps(messages),
+      reason, hidden: opens || reason !== null ? hidden : new Map(), opens: opens || showsWork(turn, mochi) && manySteps(messages, apart),
       notices: reason === null ? [] : messages.filter(message => cameAfter(turn, message)),
       words: () => live ? '' : words ??= runSummary(messages.flatMap(message => message.role === 'assistant' ? message.parts.filter(isCall) : [])),
     };

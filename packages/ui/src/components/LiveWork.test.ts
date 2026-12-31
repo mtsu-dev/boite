@@ -122,6 +122,11 @@ test('with each edit on a row of its own, what the turn thinks stays under it an
   thread.messages[1]!.parts.push(runs('b'));
   flushSync();
   expect(lines()).toEqual(['Looking.', 'Ran 1 command', expect.stringContaining('a.ts'), says, 'Running make b']);
+  // Edits alone leave nothing for the line of the turn to lay out.
+  thread.messages[1]!.parts.splice(1, 4, { ...edit, status: 'done' } as MessagePart, { ...edit, toolId: 'f' } as MessagePart);
+  flushSync();
+  expect(document.querySelector('[data-testid=turn-summary]')!.textContent).toContain('Working for');
+  expect(document.querySelector('[data-testid=turn-steps]')).toBeNull();
 });
 
 test('what a turn is at stays under its last answer when the user writes meanwhile or a card or a file of its own comes', async ({ createStore }) => {
@@ -204,13 +209,15 @@ test('the line of a turn at work stands from its first step on, with what it cha
   expect(line().querySelector('[data-testid=turn-files]')).not.toBeNull();
 });
 
-test('what a turn changed still shows while a question waits, when it has no line yet', async ({ createStore }) => {
+const wrote: MessagePart = { type: 'tool', toolId: 'w', name: 'Write', input: { file_path: 'a.ts', content: 'one\ntwo' }, output: null, status: 'done' };
+test.for<[string, MessagePart[]]>([
+  ['while a question waits', [wrote, { type: 'question', questionId: 'q', text: 'Which key?', options: [], allowText: true, multiple: false, answer: null }]],
+  ['in a message that begins with a proof', [{ type: 'text', text: 'ok', proof: true }, wrote]],
+])('what a turn changed still shows when its line has no place for it: %s', async ([, parts], { createStore }) => {
   const { store, client } = createStore({ delayMs: 0 });
-  const edit: MessagePart = { type: 'tool', toolId: 'w', name: 'Write', input: { file_path: 'a.ts', content: 'one\ntwo' }, output: null, status: 'done' };
-  const thread = await draw(store, client, [edit, { type: 'question', questionId: 'q', text: 'Which key?', options: [], allowText: true, multiple: false, answer: null }]);
-  store.pendingQuestions = [{ id: 'q', threadId: thread.id, turnId: TURN, text: 'Which key?', options: [], allowText: true, multiple: false, createdAt: 3 }];
+  const thread = await draw(store, client, parts);
+  if (parts.some(part => part.type === 'question')) store.pendingQuestions = [{ id: 'q', threadId: thread.id, turnId: TURN, text: 'Which key?', options: [], allowText: true, multiple: false, createdAt: 3 }];
   flushSync();
-  expect(document.querySelector('[data-testid=turn-summary]')).toBeNull();
   await vi.waitFor(() => expect(document.querySelector('[data-testid=turn-files-toggle]')?.textContent).toContain('1 file, +2'), { timeout: 5_000 });
 });
 

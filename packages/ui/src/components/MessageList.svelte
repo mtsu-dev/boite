@@ -731,7 +731,7 @@
         {@const source = group || viewPart(message) || publishedFile(message) ? lastMessageByTurn.get(message.turnId) : message}
         <!-- A fold can leave out the turn's last message, and a fork from an earlier one would lose it. -->
         {@const end = marks?.steps ? lastMessageByTurn.get(message.turnId) : source}
-        {@const works = turn !== undefined && shaped.work === turn.id}
+        {@const works = turn !== undefined && shaped.work === turn.id && workingIn !== null}
         {@const steps = turn && stepsShown(shaped, turn.id)}
         <!-- While a line stands for the turn's steps, it carries what they changed too, even beside the call being made; that of a turn at work, or kept as it was, always does. -->
         {@const host = turn && !steps && (!marks?.steps || marks.steps.open) ? turnChanges.hostOf(turn.id) : null}
@@ -780,7 +780,7 @@
             {@const carded = failureCarded(turn, messages)}<!-- A failure's card holds its cause and its one Retry: the line keeps copy, fork and the background stop; a question at the composer's top is a running turn's status. -->
             {#if !(asking && turn.status === 'running' && !marks.steps)}
             <MessageTurnSummary {store} {threadId} {turn} {carded} turns={shownTurns} message={source ?? message} messages={timeline} pointed={pointed === turn.id || focused === turn.id} tucked={!(reveal.showsTurn(turn.id) || reveal.shows(message) || (store.openThread?.turns.at(-1)?.id === turn.id && (turn.status === 'stopped' || (turn.status === 'error' && !carded))))} resting={restingShown === turn.id}
-              {...marks} works={works && workingIn !== null} changes={merged ? onLine : undefined}>
+              {...marks} {works} changes={merged ? onLine : undefined}>
               {#snippet actions()}
                 <MessageActions {store}
                   text={hasTurnAnswer(timeline, turn.id, copiedText) ? () => turnAnswer(timeline, turn.id, copiedText) : ''}

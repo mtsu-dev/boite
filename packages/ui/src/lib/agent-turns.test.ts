@@ -100,7 +100,9 @@ test('a turn at work leaves out nothing it said or did; a mochi shows the senten
   expect(shown(working, [live('w')], false, ['w'])).toEqual(all);
   // Its line stands from its second step on, to lay them out.
   const folds = new TurnFolds();
-  expect(folds.build(steps(text('Reading first.'), call('c1')), [live('w')], new Set(), false).length + folds.folds.size).toBe(2);
+  const first = steps(text('Reading first.'), call('c1'));
+  expect(folds.build(first, [live('w')], new Set(), false)).toBe(first);
+  expect(folds.folds.size).toBe(0);
   expect(folds.build(working, [live('w')], new Set(), false)).toBe(working);
   expect(folds.folds.get(`${FOLD_PREFIX}w`)).toMatchObject({ kind: 'worked', open: false });
   expect(shown(working, [live('w')], true)).toEqual([['Fix it'], ['Running the tests.']]);
