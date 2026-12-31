@@ -21,7 +21,7 @@ mod why;
 
 pub use channel::Moved;
 pub use place::{Next, Package};
-pub use updater::Updater;
+pub use updater::{Updater, is_old};
 pub use why::Why;
 
 use super::release;

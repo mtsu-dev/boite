@@ -3,7 +3,7 @@
 //!
 //! A machine is known by its seat: a project or a conversation can have the same id on two of them.
 
-use super::{App, Machines, Order, Shown, standing};
+use super::{App, Machines, Order, Shown, standing, updating};
 use crate::{
     ask::Ask,
     composer::Composer,
@@ -123,6 +123,11 @@ impl Side {
         if !self.has.store.connected && self.has.store.away == Away::Looking {
             self.link.restart();
         }
+    }
+
+    /// Has it look for what is newer, for a person who is back.
+    pub(super) fn looks(&mut self) {
+        updating::looks(&self.link, &mut self.has.store);
     }
 
     /// Before each frame, what the surfaces read of it that is not said by its core.

@@ -24,12 +24,6 @@ impl Words {
         self.either(format!("at {time}"), format!("à {time}"))
     }
 
-    /// How long something took.
-    pub fn within(&self, seconds: f32) -> String {
-        let time = self.lasted(seconds);
-        self.either(format!("in {time}"), format!("en {time}"))
-    }
-
     /// How long a turn worked, or how long until it was stopped.
     pub fn worked(&self, status: TurnStatus, seconds: f32) -> String {
         let time = self.lasted(seconds);

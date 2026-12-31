@@ -19,7 +19,7 @@ fn maps(core: &Core) {
     }
 }
 
-/// Where a picture is in view, and not its tile under the answer. One that went up out of it is as it was last seen.
+/// Where a picture is in view. One that went up out of it is as it was last seen.
 fn place(window: &Harness<App>, name: &str) -> Option<Rect> {
     let view = window.ctx.content_rect();
     let all = window.query_all_by_role_and_label(Role::Button, name).map(|one| one.rect());

@@ -14,7 +14,6 @@ use crate::{
     store::{Message, Store},
     texts::{COPY, EFFORT, FORK_HERE, FORK_WORKTREE, Text},
     theme::icon,
-    tiles::tiles,
     words::Words,
 };
 use api::{
@@ -90,9 +89,6 @@ pub(super) fn end(scene: &Scene, message: &Message, stack: &mut Stack) {
     let failed = |turn: &&Turn| turn.status == TurnStatus::Error && !told;
     if let Some(turn) = foot.as_ref().and_then(|foot| foot.turn).filter(failed) {
         stack.put(Kind::Card, &wrong(scene, message, turn.error.as_deref().unwrap_or_default()));
-    }
-    if scene.wave && scene.shapes.is_last(message.head.id, scene.open) && foot.is_some() {
-        stack.put(Kind::Answer, &tiles(scene, message.head.turn_id));
     }
     if let Some(foot) = foot.filter(|_| !scene.wave) {
         foot.put(stack);

@@ -3,6 +3,7 @@
 
 use super::{
     App, HOME,
+    hub::Side,
     wishes::{Leaving, working},
 };
 use crate::{
@@ -10,7 +11,10 @@ use crate::{
         Wish, diary,
         update::{Heard, Phase, Step, Why},
     },
+    link::Link,
+    store::Store,
     texts::Text,
+    updates::look,
 };
 use egui::{Context, ViewportCommand, ViewportId};
 use serde_json::json;
@@ -19,6 +23,13 @@ const REQUESTED: Text = Text(
     "Another machine is installing Boite {} here. Boite restarts in a moment.",
     "Une autre machine installe Boite {} ici. Boite redémarre dans un instant.",
 );
+
+/// Has a machine that is there look, when nobody did for a while.
+pub(super) fn looks(link: &Link, store: &mut Store) {
+    if store.connected {
+        look::again(store).iter().for_each(|ask| ask.run(link));
+    }
+}
 
 // The updater speaks to the core of this computer, whatever machine is in front.
 impl App {
@@ -84,10 +95,14 @@ impl App {
         self.hidden || ctx.input(|input| input.viewport().visible() == Some(false))
     }
 
-    /// Looks again for a person who comes back. Where that is wanted, brings what is newer by itself, and installs it
+    /// Has every machine look again for a person who comes back. Where that is wanted, brings what is newer by itself, and installs it
     /// once nobody and nothing needs this window.
     pub(super) fn tend_update(&mut self, ctx: &Context) {
         self.at(HOME, |app| app.tend_own(ctx));
+        if ctx.input(|input| input.focused) {
+            looks(&self.link, &mut self.store);
+            self.hub.sides.iter_mut().for_each(Side::looks);
+        }
     }
 
     fn tend_own(&mut self, ctx: &Context) {

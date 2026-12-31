@@ -22,6 +22,8 @@ pub struct Row {
     pub done: Option<f64>,
     /// Since when its machine says nothing of it.
     pub away: Option<f64>,
+    /// Its machine looks for what is newer, and says nothing of it until then.
+    pub looks: bool,
 }
 
 impl Row {
@@ -46,6 +48,10 @@ pub enum Stands {
     There,
     /// It restarts, or its line is down: what it was at is not done for that.
     Away,
+    /// Somebody looks whether there is a newer one: what was offered is until then.
+    Looks,
+    /// The look failed, for this reason: nobody knows any more whether there is.
+    Unseen(Option<String>),
     /// What it was at failed, for this reason, and is not offered again.
     Dropped(Option<String>),
     /// What it was at came to nothing, or it is no machine of this window any more.
@@ -74,11 +80,20 @@ impl Rows {
         self.all.retain_mut(|row| {
             let next = plan.iter().position(|(seat, part)| *seat == row.seat && part.id == row.part.id);
             if let Some(next) = next {
-                (row.part, row.done, row.away) = (plan.remove(next).1, None, None);
+                (row.part, row.done, row.away, row.looks) = (plan.remove(next).1, None, None, false);
                 return true;
             }
+            row.looks = false;
             match (row.done, stands(row.seat, &row.part)) {
                 (Some(done), _) => now - done < STAYS + FOLDS,
+                (None, Stands::Looks) => {
+                    row.looks = true;
+                    true
+                }
+                (None, Stands::Unseen(why)) if !row.part.at.goes_on() => {
+                    (row.part.at, row.part.why, row.away) = (At::Unseen, why, None);
+                    true
+                }
                 (None, Stands::There) if row.part.at.goes_on() => {
                     row.done = Some(now);
                     true
@@ -98,7 +113,8 @@ impl Rows {
         self.lost |= lost && follows;
         for (seat, part) in plan {
             let last = self.all.iter().rposition(|row| row.seat == seat);
-            self.all.insert(last.map_or(self.all.len(), |last| last + 1), Row { seat, part, done: None, away: None });
+            let row = Row { seat, part, done: None, away: None, looks: false };
+            self.all.insert(last.map_or(self.all.len(), |last| last + 1), row);
         }
     }
 
@@ -106,15 +122,24 @@ impl Rows {
         self.asked.push((seat, mark, now));
     }
 
-    /// Whether a machine did not answer yet to what was asked of it.
-    pub fn waits(&mut self, answered: impl Fn(Seat, Mark) -> bool, now: f64) -> bool {
-        self.asked.retain(|(seat, mark, since)| now - since < ANSWERS && !answered(*seat, *mark));
+    /// Whether a machine did not answer yet to what was asked of it. One that looks for what is newer answers after that.
+    pub fn waits(&mut self, answered: impl Fn(Seat, Mark) -> bool, looks: impl Fn(Seat) -> bool, now: f64) -> bool {
+        self.asked.retain_mut(|(seat, mark, since)| {
+            *since = if looks(*seat) { now } else { *since };
+            now - *since < ANSWERS && !answered(*seat, *mark)
+        });
         !self.asked.is_empty()
     }
 
     /// Those that are not done.
     pub fn left(&self) -> impl Iterator<Item = &Part> + Clone {
         self.all.iter().filter(|row| row.done.is_none()).map(|row| &row.part)
+    }
+
+    /// The same of a machine.
+    pub fn left_of(&self, seat: Seat) -> Vec<Part> {
+        let own = self.all.iter().filter(|row| row.seat == seat && row.done.is_none());
+        own.map(|row| row.part.clone()).collect()
     }
 
     /// Whether what says that nothing is left was there long enough.
@@ -161,6 +186,36 @@ mod tests {
         assert_eq!(rows.next(2.5), Some(0.0));
         rows.take(vec![], there, 1.0 + STAYS + FOLDS);
         assert_eq!(seen(&rows), []);
+    }
+
+    #[test]
+    fn what_is_offered_stays_while_somebody_looks_for_a_newer_one() {
+        let mut rows = Rows::default();
+        rows.take(vec![part("claude", At::Offered), part("codex", At::Failed)], there, 0.0);
+        rows.take(vec![], |_, _| Stands::Looks, 1.0);
+        assert_eq!(seen(&rows), [("claude", false), ("codex", false)]);
+        assert!(rows.all.iter().all(|row| row.looks && !row.moves()));
+        // It is as new as can be after all.
+        rows.take(vec![part("claude", At::Offered)], there, 2.0);
+        assert_eq!((seen(&rows), rows.all[0].looks), (vec![("claude", false)], false));
+    }
+
+    #[test]
+    fn what_was_offered_stays_when_the_look_failed_and_no_button_brings_it() {
+        let failed = |_, _: &Part| Stands::Unseen(Some("No network.".into()));
+        let mut rows = Rows { follows: true, ..Rows::default() };
+        rows.take(vec![part("server", At::Failed)], there, 0.0);
+        rows.take(vec![], |_, _| Stands::Looks, 1.0);
+        rows.take(vec![], failed, 2.0);
+        rows.take(vec![], failed, 60.0);
+        let row = &rows.all[0];
+        assert_eq!((row.part.at, row.part.why.as_deref(), row.looks), (At::Unseen, Some("No network."), false));
+        assert!(!row.part.at.begins() && !row.part.at.goes_on());
+        rows.take(vec![part("server", At::Offered)], there, 61.0);
+        assert_eq!((rows.all[0].part.at, &rows.all[0].part.why), (At::Offered, &None));
+        rows.take(vec![], failed, 62.0);
+        rows.take(vec![], there, 63.0);
+        assert_eq!((seen(&rows), rows.lost), (vec![], false), "it is as new as can be");
     }
 
     #[test]
@@ -238,8 +293,12 @@ mod tests {
     fn nobody_waits_for_ever_for_an_answer() {
         let (mut rows, mark) = (Rows::default(), Mark::next());
         rows.asks(HOME, mark, 0.0);
-        assert!(rows.waits(|_, _| false, 1.0));
-        assert!(!rows.clone().waits(|_, of| of == mark, 1.0));
-        assert!(!rows.waits(|_, _| false, ANSWERS));
+        assert!(rows.waits(|_, _| false, |_| false, 1.0));
+        assert!(!rows.clone().waits(|_, of| of == mark, |_| true, 1.0));
+        assert!(!rows.clone().waits(|_, _| false, |_| false, ANSWERS));
+        // One that looks for what is newer answers after that.
+        assert!(rows.waits(|_, _| false, |_| true, 3.0 * ANSWERS));
+        assert!(rows.waits(|_, _| false, |_| false, 3.5 * ANSWERS));
+        assert!(!rows.waits(|_, _| false, |_| false, 4.0 * ANSWERS));
     }
 }

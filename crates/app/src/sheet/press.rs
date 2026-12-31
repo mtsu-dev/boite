@@ -9,7 +9,7 @@ use egui::{
     Color32, CornerRadius, CursorIcon, Galley, Id, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
     UiBuilder, Vec2, WidgetInfo, accesskit::Action,
 };
-use std::ops::RangeInclusive;
+use std::{ops::RangeInclusive, sync::Arc};
 
 /// How many steps a reader of the screen takes a slider up by, or down. One that is pressed has no place for it. It says how
 /// far along it is where it is told from where to where that goes. Comes after its `widget_info`, which has it pressed.
@@ -136,16 +136,20 @@ pub fn turning(ui: &Ui, set: &Setter, center: Pos2, (icon, size): (char, f32), n
     }
     let rect = Rect::from_center_size(center, Vec2::splat(theme::CONTROL_HEAD));
     let pressed = press(ui, ui.scope_id().with(name), rect, name, Look::Bare, set.theme).on_hover_text(name);
+    turn(ui, &pressed, set.icon(icon, size, set.theme.muted), set.theme.muted);
+    pressed.clicked()
+}
+
+/// Draws the sign of a button that turns.
+pub fn turn(ui: &Ui, pressed: &Response, sign: Arc<Galley>, ink: Color32) {
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_busy());
-    let sign = set.icon(icon, size, set.theme.muted);
-    let mut sign = egui::epaint::TextShape::new(center - sign.size() / 2.0, sign, set.theme.muted);
+    let mut sign = egui::epaint::TextShape::new(pressed.rect.center() - sign.size() / 2.0, sign, ink);
     if !motion::is_still(ui.ctx()) {
         let turn = (ui.input(|input| input.time) / 0.9).fract() as f32 * std::f32::consts::TAU;
         sign = sign.with_angle_and_anchor(turn, egui::Align2::CENTER_CENTER);
         ui.ctx().request_repaint_after_secs(1.0 / 60.0);
     }
     ui.painter().add(sign);
-    pressed.clicked()
 }
 
 /// The room a text takes: all of the width once it wraps, as in a browser.

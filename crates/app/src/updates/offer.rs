@@ -1,7 +1,7 @@
 //! The releases that can be had now: the card opens by itself once for each, until the person puts it off.
 
-use super::{At, parts};
-use crate::{app::Order, store::Store, words::Words};
+use super::{At, Part};
+use crate::{app::Order, store::Store};
 use egui::{Id, Popup, Response, Ui};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -9,11 +9,10 @@ use std::collections::HashSet;
 /// How many are kept of those put off.
 const MOST: usize = 200;
 
-/// One name for each release that a button of the card can bring to this machine, or finish.
-pub fn all(store: &Store) -> Vec<String> {
-    let all =
-        parts(store, Words::of("en")).into_iter().filter(|part| part.at.begins() || matches!(part.at, At::Ready(_)));
-    all.map(|part| format!("{}/{}@{}", store.core, part.id, part.to)).collect()
+/// The name of a release that a button of the card can bring to this machine, or finish.
+pub fn of(store: &Store, part: &Part) -> Option<String> {
+    let is_offered = part.at.begins() || matches!(part.at, At::Ready(_));
+    is_offered.then(|| format!("{}/{}@{}", store.core, part.id, part.to))
 }
 
 fn kept<'a>(store: &'a Store, name: &str) -> Option<&'a Value> {
@@ -42,10 +41,13 @@ pub fn later(store: &Store, offers: Vec<String>) -> Order {
 }
 
 /// Opens the card for a release it did not open for yet, unless the person is at something that this would close, or was
-/// not shown around yet.
+/// not shown around yet. What comes while it is open was seen there.
 pub fn comes(ui: &Ui, store: &Store, button: &Response, mut fresh: Vec<String>, moved: bool) {
     let toured = kept(store, "toured").and_then(Value::as_u64).is_some_and(|toured| toured > 0);
-    let is_taken = Popup::is_any_open(ui.ctx()) || ui.memory(|memory| memory.top_modal_layer().is_some());
+    let popup = Popup::default_response_id(button);
+    let is_open = Popup::is_id_open(ui.ctx(), popup);
+    let is_covered = !is_open && Popup::is_any_open(ui.ctx());
+    let is_taken = is_covered || ui.memory(|memory| memory.top_modal_layer().is_some());
     fresh.extend(moved.then(|| "moved".into()));
     if !toured || is_taken || fresh.is_empty() {
         return;
@@ -56,15 +58,18 @@ pub fn comes(ui: &Ui, store: &Store, button: &Response, mut fresh: Vec<String>, 
         known.extend(fresh);
         known.len() > before
     });
-    if is_new {
-        Popup::open_id(ui.ctx(), Popup::default_response_id(button));
+    if is_new && !is_open {
+        Popup::open_id(ui.ctx(), popup);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::desk::update::{Phase, State};
+    use super::{super::parts, *};
+    use crate::{
+        desk::update::{Phase, State},
+        words::Words,
+    };
     use api::update::Channel;
 
     #[test]
@@ -79,6 +84,9 @@ mod tests {
             why: None,
             checked: None,
             moved: None,
+        };
+        let all = |store: &Store| -> Vec<_> {
+            parts(store, Words::of("en")).iter().filter_map(|part| of(store, part)).collect()
         };
         let mut store = Store { update: Some(update), ..Store::default() };
         store.settings.insert("window".into(), serde_json::json!({ "put_off": ["shed/app@2.1.0"] }));

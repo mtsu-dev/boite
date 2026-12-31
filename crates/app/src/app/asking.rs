@@ -37,8 +37,9 @@ impl App {
         self.link.keep::<providers::List>(Empty {}, |listing| Change::Providers(readable(&listing.loaded)));
         self.link.keep::<settings::Get>(Empty {}, |settings| Change::Settings(Box::new(settings)));
         self.link.keep::<keybindings::Get>(Empty {}, Change::Keys);
-        // What was asked of its app before that may be lost with it.
+        // What was asked of its app before that may be lost with it, and so may a look for what is newer.
         self.store.facts.forget::<update::Everything>();
+        self.store.looked = None;
         for errand in [
             Ask::learn::<update::Get>(api::Refresh { refresh: false }),
             Ask::learn::<update::GetApp>(Empty {}),

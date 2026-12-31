@@ -1,7 +1,7 @@
 //! The updates of this program in the settings: the version that runs and the one that is newer, the channel it follows,
 //! what it is at, and the buttons for what comes next.
 
-use super::{APP, RESTART, asks, percent};
+use super::{APP, RESTART, asks, look, percent};
 use crate::{
     app::Order,
     desk::{
@@ -125,7 +125,7 @@ fn at(form: &mut Form, state: &State, is_free: bool) {
     }
     if !state.is_busy() && form.end(&mut right, middle, (Some(icon::REFRESH), words.say(LOOK)), Look::Outline).clicked()
     {
-        form.orders.push(asks(Step::Look));
+        form.orders.extend(look::everywhere(form.view.machines));
     }
     if state.phase == Phase::Downloading {
         let place = form.more(14.0);

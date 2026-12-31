@@ -287,7 +287,32 @@ fn what_a_person_adds_to_a_turn_goes_over_its_wave() {
     // What was done opens under it, in view.
     window.press("Ran 2 commands");
     window.wait();
-    // Its line, and not the tile of the last command.
     let steps = window.harness.get_by_label_contains("echo two two").rect();
     assert!(steps.bottom() < window.harness.ctx.content_rect().bottom() - 60.0, "{steps:?}");
+}
+
+#[test]
+fn a_turn_told_by_its_wave_leaves_its_picture_where_it_was_and_nothing_else_under_its_answer() {
+    let Some(core) = Core::paced("bare", 1) else { return };
+    image::RgbImage::from_pixel(200, 60, image::Rgb([40, 90, 160])).save(core.folder.join("site/street.png")).unwrap();
+    core.conversation("The street", "/show diff\n/run boite attach street.png\n/tool ok\nIt is all repaired.");
+    let mut window = core.window();
+    window.click("The street");
+    window.see("Worked for");
+    window.switch("Wave");
+    window.until("the wave", |window| window.query_by_role_and_label(Role::Slider, "The work of this turn").is_some());
+    let picture = |window: &Harness<App>| {
+        let all: Vec<_> = window.query_all_by_role_and_label(Role::Button, "street.png").collect();
+        if let [one] = &*all { Some(one.rect()) } else { None }
+    };
+    window.until("its picture, whole", |window| picture(window).is_some_and(|place| place.width() == 200.0));
+    window.wait();
+    assert_eq!(picture(&window.harness).map(|place| place.width()), Some(200.0));
+    let answer = window.harness.get_by_label("It is all repaired.").rect();
+    let under = |node: &Node| {
+        let place = node.rect();
+        place.top() > answer.bottom() && place.left() >= answer.left() - 1.0 && place.height() > 60.0
+    };
+    let cards: Vec<_> = window.harness.query_all_by_role(Role::Button).filter(under).map(|node| node.rect()).collect();
+    assert!(cards.is_empty(), "{cards:?}");
 }
