@@ -1822,7 +1822,8 @@ name leads to. The key of the phone goes there in clear at each connection, also
 whoever has the same address on another network: `https` is the way for a phone that
 leaves the house. A machine that no longer answers is tried again with `Reconnect`,
 which also takes another link: its address may have changed. What let the phone in to
-the machine before stays aside until the one of the link lets it in (`ways.rs`).
+the machine before stays aside until the one of the link lets it in (`ways.rs`). One
+that turns out to be the same machine goes on with its notifications.
 
 What a page has and this does not yet: the camera that reads a code (the link is
 pasted), films, the copy of a picture,
