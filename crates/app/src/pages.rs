@@ -274,7 +274,7 @@ impl Page {
                 Ask::learn::<api::push::Status>(Empty {}),
             ],
             Self::Notices => vec![
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(afar)]
                 Ask::learn::<api::push::Status>(Empty {}),
             ],
             Self::Keyboard => vec![Ask::learn::<api::keybindings::Get>(Empty {})],
