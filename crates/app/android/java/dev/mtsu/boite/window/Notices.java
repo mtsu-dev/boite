@@ -21,7 +21,8 @@ final class Notices {
     /** What a person turns on or off for itself in the settings of the phone: what waits for them, and the rest. */
     private static final String CALLS = "calls";
     private static final String TELLS = "tells";
-    /** They are of one group, whose head unfolds it. Without one the phone makes its own, that opens the window instead. */
+    /** They are of one group, whose head opens the window as it was. Without one the phone makes its own head, which leads
+     * to the last conversation and takes all of them away. */
     private static final String GROUP = "all";
     private static final int HEAD = 1;
 
@@ -51,8 +52,7 @@ final class Notices {
         Intent opens = new Intent(app, Main.class)
                 .setIdentifier(tag)
                 .putExtra(THREAD, thread)
-                .putExtra(CORE, core)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                .putExtra(CORE, core);
         Bundle about = new Bundle();
         about.putString(THREAD, thread);
         about.putString(CORE, core);
@@ -66,8 +66,7 @@ final class Notices {
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setCategory(calls ? Notification.CATEGORY_MESSAGE : Notification.CATEGORY_STATUS)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentIntent(PendingIntent.getActivity(
-                        app, 0, opens, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .setContentIntent(opens(app, opens))
                 .setAutoCancel(true)
                 .addExtras(about)
                 .build();
@@ -78,8 +77,17 @@ final class Notices {
                 .setGroup(GROUP)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+                .setContentIntent(opens(app, new Intent(app, Main.class).setIdentifier(GROUP)))
                 .build();
         all.notify(null, HEAD, head);
+    }
+
+    private static PendingIntent opens(Context app, Intent intent) {
+        return PendingIntent.getActivity(
+                app,
+                0,
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     private static int icon(Context app) {
