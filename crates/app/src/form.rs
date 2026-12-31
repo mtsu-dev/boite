@@ -112,7 +112,7 @@ pub fn page_from(
 ) {
     let place = place.shrink(1.0);
     ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("page"), |ui| {
-        ui.set_clip_rect(place);
+        ui.shrink_clip_rect(place);
         stay::scroll(ui, id, |ui| {
             // What fills its place stands as near its edge as the title over it.
             let gutter = if phone::is_on(ui.ctx()) { phone::AIR } else { GUTTER };
@@ -132,13 +132,13 @@ pub fn page_from(
     });
 }
 
-/// Tab can lead to what is out of sight: the page goes there, once.
+/// Tab can lead to what is out of sight, and the keyboard of a phone can cover it: the page goes there, once.
 fn follow(ui: &Ui) {
     let (held, last) = (stay::held(ui), Id::unique(("followed", ui.layer_id())));
-    let before =
-        ui.data_mut(|data| mem::replace(data.get_temp_mut_or_default::<Option<Id>>(last), held.map(|held| held.0)));
-    if let Some((focused, rect)) = held
-        && before != Some(focused)
+    let now = held.map(|held| (held.0, ui.clip_rect().height()));
+    let before = ui.data_mut(|data| mem::replace(data.get_temp_mut_or_default::<Option<(Id, f32)>>(last), now));
+    if let (Some((_, rect)), Some((focused, tall))) = (held, now)
+        && before.is_none_or(|before| before.0 != focused || before.1 > tall)
         && !ui.clip_rect().contains_rect(rect)
     {
         ui.scroll_to_rect(rect.expand(24.0), None);

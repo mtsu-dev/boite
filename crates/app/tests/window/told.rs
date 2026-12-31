@@ -53,7 +53,9 @@ fn a_person_lends_a_key_that_shows_nowhere() {
     window.see("to_call_the_weather");
     window.see("Send for 1 hour");
     window.until("the field", |window| window.query_by_role(Role::PasswordInput).is_some());
+    window.click("Toggle the sidebar");
     window.fits(&["Send for 1 hour", "Conversation", "Decline"]);
+    window.click("Toggle the sidebar");
     window.harness.get_by_role(Role::PasswordInput).focus();
     window.harness.step();
     window.harness.event(Event::Paste(KEY.into()));
