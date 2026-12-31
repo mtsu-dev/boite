@@ -38,8 +38,8 @@ const READING: Text = Text("Added to the message once it is read.", "Ajouté au 
 const ELSEWHERE: Text = Text("Goes in the conversation that you chose.", "Ira dans la conversation choisie.");
 #[cfg(target_os = "android")]
 const PART_LOST: Text = Text(
-    "Some of it was lost when Android closed Boite. Open the conversation that the rest is for, or share it again.",
-    "Une partie a été perdue quand Android a fermé Boite. Ouvrez la conversation à laquelle ajouter le reste, ou partagez de nouveau.",
+    "Some of it was too long, or was lost when Android closed Boite. Open the conversation that the rest is for.",
+    "Une partie était trop longue, ou a été perdue quand Android a fermé Boite. Ouvrez la conversation à laquelle ajouter le reste.",
 );
 #[cfg(target_os = "android")]
 const ALL_LOST: Text = Text(

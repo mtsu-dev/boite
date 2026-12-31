@@ -331,7 +331,7 @@ public final class Main extends NativeActivity {
         }
         // All that waits goes with one message.
         boolean alone = waits() == 0;
-        boolean fits = given.length() <= LONGEST - (alone ? 0 : text.length());
+        boolean fits = given.isBlank() || given.length() <= LONGEST - (alone ? 0 : text.length());
         String said = given.isBlank() || !fits ? "" : whole(given);
         List<Uri> all = files.subList(0, Math.min(files.size(), MOST - (alone ? 0 : streams.size())));
         more += files.size() - all.size();
