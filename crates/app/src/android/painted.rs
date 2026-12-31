@@ -45,7 +45,8 @@ fn texts(shape: &Shape, found: &mut impl FnMut(&str, Rect)) {
 }
 
 impl Painted {
-    /// The texts of this pass, while what is painted in it is still there.
+    /// The texts of this pass, while what is painted in it is still there. What a pointer alone brings, on a layer that is
+    /// no area, is not among them.
     pub fn all(ctx: &Context) -> Vec<Self> {
         let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
         let mut painted = Vec::new();
@@ -71,8 +72,8 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// Whether this is said there already: as it is, or each of its words when it has several.
 fn is_in(text: &str, all: &str) -> bool {
     // One that was cut ends in a sign of its own.
-    let cut = text.trim_end_matches(|one: char| !one.is_alphanumeric());
-    let (text, all) = (if cut.is_empty() { text } else { cut }.to_lowercase(), all.to_lowercase());
+    let text = text.strip_suffix('\u{2026}').unwrap_or(text);
+    let (text, all) = (text.to_lowercase(), all.to_lowercase());
     let ends = |rest: Option<char>| !rest.is_some_and(char::is_alphanumeric);
     let mut found = all.match_indices(&text);
     found.any(|(at, _)| ends(all[..at].chars().next_back()) && ends(all[at + text.len()..].chars().next())) || {
@@ -227,16 +228,19 @@ impl Heard {
             // egui cuts what is in a page only in the ways that it goes.
             let is_cut = |page: &Page| {
                 let [across, down] = page.goes;
-                let is_by = |is: bool, one: Rangef, page: Rangef| {
-                    !is || (one.min - page.min).abs().max((one.max - page.max).abs()) <= MARGIN
+                let is_by = |is: bool, one: Rangef, page: Rangef| match is {
+                    true => (one.min - page.min).abs().max((one.max - page.max).abs()) <= MARGIN,
+                    false => page.contains(one.center()),
                 };
                 clip.is_positive()
                     && is_by(across, clip.x_range(), page.seen.x_range())
                     && is_by(down, clip.y_range(), page.seen.y_range())
             };
-            let pages = || self.pages.iter().filter(|(id, page)| is_its(id) && is_cut(page)).map(|(id, _)| *id);
+            let is_behind = |id: &NodeId| self.over(*id).any(|id| behind.contains(&id));
+            let is_one = |(id, page): &(&NodeId, &Page)| is_its(id) && is_cut(page) && !is_behind(id);
             let deep = |id: NodeId| self.over(id).count();
-            let page = if seen.is_positive() { None } else { pages().max_by_key(|id| deep(*id)) };
+            let pages = || self.pages.iter().filter(is_one).map(|(id, _)| *id);
+            let page = if seen.is_positive() { None } else { pages().max_by_key(|id| (deep(*id), *id)) };
             if page.is_none() && !seen.is_positive() {
                 continue;
             }
@@ -252,7 +256,10 @@ impl Heard {
                 continue;
             }
             let told = beside.iter().filter(|one| one.layer == *layer && one.all.contains(all.center()));
-            if under.iter().any(|one| has(&nodes[one.nth].1, text))
+            // What a terminal has on its screen is not what lies over it.
+            let is_far = |nth: usize, node: &Node| nth > 0 && node.role() == Role::Terminal;
+            let mut unders = under.iter().map(|one| &nodes[one.nth].1).enumerate();
+            if unders.any(|(nth, node)| !is_far(nth, node) && has(node, text))
                 || told.into_iter().any(|one| is_in(text, &one.text))
             {
                 continue;
@@ -458,7 +465,7 @@ mod tests {
     #[test]
     fn what_is_said_is_known_by_its_words() {
         assert!(is_in("Fix it", "fix it, 3 h") && is_in("mark done", "Mark as done") && is_in("3", "3 unread"));
-        assert!(is_in("Two\u{2026}", "Two, three") && !is_in("\u{1f44d}", "Sent"));
+        assert!(is_in("Two\u{2026}", "Two, three") && !is_in("50%", "50 tokens") && !is_in("\u{1f44d}", "Sent"));
         assert!(!is_in("3", "13 unread") && !is_in("Do", "Done"));
         assert_eq!([said("\u{b7}"), said("\u{e000}")], [None, None]);
         assert_eq!(said("\u{1f44d}").as_deref(), Some("\u{1f44d}"));
