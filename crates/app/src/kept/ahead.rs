@@ -322,7 +322,8 @@ mod tests {
         let opened = folder.join(talks::FOLDER).join(format!("{}.json", one.id));
         run.block_on(vault::write(&opened, b"{}".to_vec())).unwrap();
         let came = |message: serde_json::Value| {
-            let shown = json!({ "messages": [message], "turns": [], "commands": [], "permissions": [], "questions": [] });
+            let shown =
+                json!({ "messages": [message], "turns": [], "commands": [], "permissions": [], "questions": [] });
             let mut snapshot = serde_json::to_value(&one).unwrap();
             snapshot.as_object_mut().unwrap().extend(shown.as_object().unwrap().clone());
             Json::<Snapshot>::trusted(snapshot.to_string())
