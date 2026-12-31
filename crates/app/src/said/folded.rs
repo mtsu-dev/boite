@@ -6,8 +6,9 @@ mod wakes;
 
 use super::{
     checked::{Row, Summary, summary},
-    hidden::{Read, Reads, read},
+    hidden::{Read, Reads, read, shows_work},
     placed::{Placing, is_made},
+    work,
 };
 use crate::{
     edits::Edits,
@@ -76,6 +77,8 @@ pub struct Shapes {
     last: Option<usize>,
     /// The turn that a conversation at rest ends on.
     rests: Option<TurnId>,
+    /// The turn at work, when all that it does shows.
+    works: Option<TurnId>,
     /// What each turn leaves out, and what that was read from.
     read: HashMap<TurnId, (u64, Rc<Read>)>,
     /// What each turn changed, once it was asked for.
@@ -195,6 +198,16 @@ impl Shapes {
         self.under(turn).is_some_and(|under| under.steps == Some(false))
     }
 
+    /// Whether a turn is at work and shows all that it does.
+    pub fn works(&self, turn: TurnId) -> bool {
+        self.works == Some(turn)
+    }
+
+    /// Whether the line of a turn says what it changed: the last of its steps that changed something does otherwise.
+    pub fn tells_changes(&self, turn: TurnId) -> bool {
+        self.is_closed(turn) || self.works(turn)
+    }
+
     pub(super) fn under(&self, turn: TurnId) -> Option<&Under> {
         self.under.get(&turn)
     }
@@ -264,6 +277,7 @@ impl Shapes {
         (self.shape(item), self.left(id), self.before(item).map(|at| at.0), self.last == Some(item)).hash(&mut key);
         self.rows(item).hash(&mut key);
         self.placing(open, turn).hash(&mut key);
+        work::is_at(self, open, message).hash(&mut key);
         // Only the last turn can be asked again, and the news of another may come after its messages.
         open.turns.last().is_some_and(|last| last.id == turn).hash(&mut key);
         if let Some(under) = self.under(turn) {
@@ -316,6 +330,9 @@ impl Shapes {
             let Some(items) = items.get(&turn.id).filter(|_| !is_apart && turn.status != TurnStatus::Queued) else {
                 continue;
             };
+            if shows_work(turn, how.reads) {
+                self.works = Some(turn.id);
+            }
             let read = known(open, turn, items, how.reads, was);
             let kept = self.read.entry(turn.id).insert_entry(read);
             let read = kept.get().1.clone();
@@ -325,7 +342,7 @@ impl Shapes {
                 if !items.is_empty() {
                     wakes.insert(turn.id, Wake { turn: turn.id, items, reason: reason.clone() });
                 }
-            } else if read.left.iter().any(|left| !left.is_empty()) {
+            } else if read.opens {
                 let is_open = how.folds.contains(&Fold::Steps(turn.id));
                 self.under.entry(turn.id).or_default().steps = Some(is_open);
                 if !is_open {

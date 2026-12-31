@@ -469,6 +469,43 @@ test('Save waits until the trigger form holds what the core accepts, instead of 
   } finally { await unmount(component); view.close(); }
 });
 
+test('over a link others can read, Save rests when a secret would cross it: a new webhook\'s, or a mail client not sent yet', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0, agentsDemo: true, link: 'plain' });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const agent = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const component = mount(TriggerForm, { target: document.body, props: { view, agentId: agent.id, ondone() {}, oncancel() {} } });
+  const set = (id: string, value: string) => {
+    const field = element<HTMLInputElement>(id);
+    field.value = value;
+    flushSync(() => field.dispatchEvent(new Event('input', { bubbles: true })));
+  };
+  try {
+    flushSync(() => element('trigger-kind-webhook').click());
+    set('trigger-name', 'Deploys');
+    set('trigger-prompt', 'Check the deploy.');
+    const save = element<HTMLButtonElement>('trigger-save');
+    expect(save.disabled).toBe(true);
+    expect(element('link-note').textContent).toContain(strings.mcp.plainLinkSecrets);
+    flushSync(() => element('trigger-kind-file').click());
+    expect(element('link-note')).toBeNull();
+    expect(save.disabled).toBe(false);
+    flushSync(() => element('trigger-kind-mail').click());
+    flushSync(() => element('trigger-mail-connect').click());
+    await vi.waitFor(() => expect(element('trigger-mail-client-hint')).not.toBeNull());
+    // The mailbox is there from this first try on: Save alone would send its client.
+    await view.refresh();
+    flushSync();
+    expect(save.disabled).toBe(false);
+    set('trigger-mail-client-id', '123456789012-uitestclient0001.apps.googleusercontent.com');
+    set('trigger-mail-client-secret', 'GOCSPX-ui-test-only-0001');
+    expect(save.disabled).toBe(true);
+    expect(element('link-note').textContent).toContain(strings.mcp.plainLinkSecrets);
+    set('trigger-mail-client-secret', '');
+    expect(save.disabled).toBe(false);
+  } finally { await unmount(component); view.close(); }
+});
+
 test('Escape cancels the trigger form, asking first once something was typed, and leaves the sheet around it open', async ({ ready }) => {
   const { confirm } = await import('../../lib/confirm.svelte');
   const { store } = await ready({ delayMs: 0, agentsDemo: true });

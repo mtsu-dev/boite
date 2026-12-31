@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChevronRight, KeyRound, LockKeyhole } from '@lucide/svelte';
-  import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, SECRET_MAX_BYTES, type MessagePart, type SecretHeld, type SecretLifetime } from '@boite/contracts';
+  import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, SECRET_MAX_BYTES, type ClientLink, type MessagePart, type SecretHeld, type SecretLifetime } from '@boite/contracts';
   import { errorText } from '../lib/errors';
   import { dayClock } from '../lib/format';
   import { keepFocus, stepChoice } from '../lib/focus';
@@ -39,13 +39,16 @@
   const bytes = $derived(value.length * 3 <= SECRET_MAX_BYTES ? value.length : encoder.encode(value).length);
   const tooLong = $derived(bytes > SECRET_MAX_BYTES);
   const nearLimit = $derived(bytes > SECRET_MAX_BYTES * 0.9);
-  /** Whether this connection may carry a value (`secrets.list`); null until it answers. */
-  let encrypted = $state<boolean | null>(null);
+  /** What a core too old to say its link in the hello answers to `secrets.list`. */
+  let listed = $state<ClientLink | null>(null);
+  /** Who could read a value sent from here. */
+  const link = $derived(store.link ?? listed);
   let now = $state(Date.now());
 
   const expired = $derived(part.expiresAt !== undefined && part.expiresAt <= now);
   const open = $derived(part.status === 'pending' && !expired);
-  const plain = $derived(encrypted === false);
+  /** No value may leave from here: the card says where to answer instead. */
+  const blocked = $derived(link === 'plain');
   /** The key while this conversation still holds it; gone once used up, expired or revoked. */
   const held = $derived(part.status === 'saved' && part.ref !== null ? store.secrets.heldSecrets.find(row => row.ref === part.ref) : undefined);
 
@@ -65,7 +68,7 @@
   );
 
   $effect(() => {
-    if (!open) value = '';
+    if (!open || blocked) value = '';
   });
 
   // The card stops taking an answer the moment its deadline passes, before the core says so.
@@ -79,18 +82,18 @@
 
   $effect(() => {
     const client = store.client;
-    if (!docked || !open || !client || store.connection !== 'ready') return;
+    if (!docked || !open || store.link || !client || store.connection !== 'ready') return;
     let live = true;
     client.call('secrets.list', { threadId }).then(
-      (listed) => { if (live) encrypted = listed.encrypted; },
-      () => { /* An older core: the answer itself says whether the link carries a value. */ }
+      ({ encrypted }) => { if (live) listed = encrypted ? 'encrypted' : 'plain'; },
+      () => { /* Older still: the answer itself says whether the link carries a value. */ }
     );
     return () => { live = false; };
   });
 
   async function save(): Promise<void> {
     const client = store.client;
-    if (!open || plain || busy || value.length === 0 || tooLong || !client) return;
+    if (!open || blocked || busy || value.length === 0 || tooLong || !client) return;
     busy = true;
     error = null;
     const sending = client.call('secrets.answer', { threadId, requestId: part.requestId, value, ...(store.secrets.secretLifetimes ? { lifetime } : {}) });
@@ -171,6 +174,9 @@
   <!-- Docked over a short chat (a terminal drawer open), the card scrolls inside its cap: the fold fades so the steps and Decline under it read as there. -->
   <div class="secret" data-testid="secret-card" data-state="pending" role="group" aria-label={s.cardLabel} {@attach docked && moreBelow}>
     <p class="reason" data-testid="secret-reason">{part.reason}</p>
+    {#if blocked}
+      <p class="warn note" data-testid="secret-plain">{s.plainLink}</p>
+    {:else}
     <div class="field-row">
     <span class="field-glyph" aria-hidden="true"><LockKeyhole size={16} /></span>
     <input
@@ -190,7 +196,6 @@
       aria-invalid={tooLong || undefined}
       aria-describedby={nearLimit ? `${fieldId}-size` : undefined}
       placeholder={part.placeholder ?? s.fieldPlaceholder}
-      disabled={plain}
       readonly={busy}
       {@attach holdKeys}
       bind:value
@@ -204,7 +209,7 @@
       type="button"
       class="primary"
       data-testid="secret-save"
-      disabled={plain || busy || value.length === 0 || tooLong}
+      disabled={busy || value.length === 0 || tooLong}
       onmousedown={keepFocus}
       onclick={save}><span class="ui-label">{s.save}{#if store.secrets.secretLifetimes}<span class="for">{` ${s.saveFor[lifetime]}`}</span>{/if}</span></button
     >
@@ -212,13 +217,14 @@
     {#if nearLimit}
       <p class="note size" class:error={tooLong} class:muted={!tooLong} id="{fieldId}-size" role={tooLong ? 'alert' : undefined} data-testid="secret-size">{fill(tooLong ? s.tooLong : s.size, { size: kib(bytes), max: kib(SECRET_MAX_BYTES), over: String(bytes - SECRET_MAX_BYTES) })}</p>
     {/if}
-    {#if plain}
-      <p class="warn note" data-testid="secret-plain">{s.plainLink}</p>
+    {#if link === 'private'}
+      <p class="warn note" data-testid="secret-plain">{s.privateLink}</p>
+    {/if}
     {/if}
     {#if error}
       <p class="error note" role="alert" data-testid="secret-error">{error}</p>
     {/if}
-    {#if store.secrets.secretLifetimes}
+    {#if store.secrets.secretLifetimes && !blocked}
       <div class="segmented lifetime" role="radiogroup" aria-label={s.lifetimeLabel} data-testid="secret-lifetime">
         {#each SECRET_LIFETIMES as step (step)}
           <button type="button" role="radio" class:on={lifetime === step} aria-checked={lifetime === step} tabindex={lifetime === step ? 0 : -1} data-testid="secret-lifetime-{step}" disabled={busy}
@@ -227,7 +233,7 @@
       </div>
     {/if}
     <div class="actions">
-      <p class="muted note" data-testid="secret-transit">{s.lifetimeNotes[lifetime]}</p>
+      {#if !blocked}<p class="muted note" data-testid="secret-transit">{s.lifetimeNotes[lifetime]}</p>{/if}
       <button type="button" class="small" data-testid="secret-decline" disabled={busy} onmousedown={keepFocus} onclick={decline}
         ><span class="ui-label">{s.decline}</span></button
       >

@@ -39,6 +39,7 @@ use crate::{
 };
 use api::{
     ById, MochiId, ProjectId, Removed, ThreadId,
+    core::Overheard,
     mcp::{
         Changed, Connect, ConnectParams, Connector, Connectors, ConnectorsAnswer, List, Listed, Remove, Save,
         SaveParams, Scope, Server, Test, Toggle, ToggleParams, Values, Way,
@@ -292,7 +293,7 @@ async fn list(Ctx { app, client, .. }: Ctx, _: api::Empty) -> Result<Listed> {
     Ok(Listed {
         missing: missing.map(|server| server.id.clone()).collect(),
         presets: serde_json::from_str(PRESETS)?,
-        encrypted: app.hub.lock().is_sealed(client),
+        encrypted: app.hub.lock().overheard(client) == Overheard::Never,
         servers,
     })
 }
@@ -300,7 +301,7 @@ async fn list(Ctx { app, client, .. }: Ctx, _: api::Empty) -> Result<Listed> {
 fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
     let (env, headers) = (asked.secret_env.clone(), asked.secret_headers.clone());
     if env.values().chain(headers.values()).any(Option::is_some) {
-        check_link(tx.app, tx.client, "mcp.save: credentials travel only over an encrypted link")?;
+        check_link(tx.app, tx.client, "mcp.save: credentials do not travel in plain outside a private network")?;
     }
     let is_new = asked.id.is_none();
     let projects = tx.rows::<Project>("WHERE NOT coalesce(data ->> 'archived', 0)", [])?;

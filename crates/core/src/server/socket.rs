@@ -24,7 +24,7 @@ use crate::{
 use api::{
     Audience::Members,
     LARGEST, PACED, PROTOCOL, Request as Call, close,
-    core::{Hello, Named, Welcome},
+    core::{Hello, Named, Overheard, Welcome},
     logs::Level,
     threads::Thread,
 };
@@ -67,8 +67,7 @@ pub fn upgrade(
     let distant = elsewhere(request.headers(), from);
     let knock = distant.and_then(|from| server.strangers.knock(from));
     let near = distant.is_none();
-    let is_plain = request.headers().get(relay::LINK).is_some_and(|link| link == "plain");
-    let is_sealed = (near || server.is_sealed(request.headers(), from)) && !is_plain;
+    let overheard = server.overheard(request.headers(), from, near);
     if !server.trusts(request.headers()) {
         let origin =
             request.headers().get(ORIGIN).map(|origin| words::start(&String::from_utf8_lossy(origin.as_bytes()), 100));
@@ -91,11 +90,11 @@ pub fn upgrade(
                 let Ok(socket) = socket.await else { return };
                 let (to, from) = socket.split();
                 if let Some(way) = way {
-                    relay::converse(server, way, to, from, knock, is_sealed, door).await;
+                    relay::converse(server, way, to, from, knock, overheard, door).await;
                 } else {
                     // Even a phone that has no key yet says where it was served.
                     page.inspect(|page| group::served(server.app, page));
-                    converse(server, to, Quiet::of(from), knock, is_sealed, door).await;
+                    converse(server, to, Quiet::of(from), knock, overheard, door).await;
                 }
             });
             response.map(|_| Body::default())
@@ -110,7 +109,7 @@ async fn converse(
     mut to: Sender,
     (quiet, mut from): (Quiet, impl Stream<Item = WebFrame> + Unpin),
     knock: Option<Knock>,
-    is_sealed: bool,
+    overheard: Overheard,
     mut door: watch::Receiver<()>,
 ) {
     let (near, began) = (knock.is_none(), Instant::now());
@@ -136,7 +135,7 @@ async fn converse(
     let road = accepts.iter().any(|name| name == PACED).then(|| Road::new(road));
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
-        let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
+        let (client, outgoing) = hub.join(caller, key.clone(), overheard);
         hub.accepts(client, accepts);
         match &*program.name {
             "shell" => hub.is_desktop(client, near),
@@ -157,7 +156,10 @@ async fn converse(
         let project = server.app.read(|view| Ok(view.get::<Thread>(own)?.project_id));
         project.ok().flatten().into_iter().for_each(|project| server.app.hub.lock().watch(client, Members(project)));
     }
-    answer.fill(Frame::answer(&id, Ok(&Welcome { session: token, device, ..server.welcome(caller) })));
+    answer.fill(Frame::answer(
+        &id,
+        Ok(&Welcome { session: token, device, link: Some(overheard), ..server.welcome(caller) }),
+    ));
     group::presence(server.app, caller);
     let peer = Peer::new(client, caller, &program, near);
     peer.came();

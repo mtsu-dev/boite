@@ -1,5 +1,5 @@
 import type { ServerWebSocket } from 'bun';
-import type { Channel, RpcEventName, RpcEvents, ThreadId } from '@boite/contracts';
+import type { Channel, ClientLink, RpcEventName, RpcEvents, ThreadId } from '@boite/contracts';
 import { AGENT_REMOTE_ROUTE, AGENT_TRIGGER_WEBHOOK_ROUTE, FILE_ROUTE, RPC_MAX_FRAME_BYTES, RPC_PATH, RpcCloseCode, VIEW_ROUTE, SUBSCRIBED_EVENTS, agentHearsEvent } from '@boite/contracts';
 import { timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
@@ -15,7 +15,7 @@ import { lanRequestAllowed } from './contacts/lan.ts';
 import type { ContactSocketData } from './contacts/link-hello.ts';
 import { LAZY_MCP_ROUTE } from './mcp/lazy.ts';
 import { tailnetAddress } from './group/addresses.ts';
-import { encryptedLink, hostName, isLoopbackAddress, isLoopbackHost, localHealthProbe, RELAYED_LINK_HEADER } from './server/peer.ts';
+import { hostName, isLoopbackAddress, isLoopbackHost, linkOf, localHealthProbe, RELAYED_LINK_HEADER } from './server/peer.ts';
 import { parseRelayPath, RelayHub, type RelaySocketData } from './group/relay.ts';
 import { browserStreamMessage, browserStreamOpened, browserStreamRequest, type StreamSocketData } from './server/browser-stream.ts';
 import { isAllowedOrigin, readableImage, SHELL_ORIGINS } from './server/origin.ts';
@@ -38,7 +38,7 @@ import { strangerAddress, TrustedProxies } from './server/trusted-proxies.ts';
 import { ticketedFile, viewPage } from './server/tickets.ts';
 export { ServerConnection } from './server/connection.ts';
 export { isAllowedOrigin } from './server/origin.ts';
-export { encryptedLink, isLoopbackAddress, isLoopbackHost } from './server/peer.ts';
+export { encryptedLink, isLoopbackAddress, isLoopbackHost, linkOf } from './server/peer.ts';
 export { strangerAddress } from './server/trusted-proxies.ts';
 
 const DEFAULT_HELLO_TIMEOUT_MS = 5000;
@@ -134,13 +134,13 @@ function servedOrigin(core: Core, origin: string | null, host: string | null): v
 }
 
 /**
- * `encryptedLink` for a socket being upgraded, from this machine's interfaces
+ * `linkOf` for a socket being upgraded, from this machine's interfaces
  * read once, now, so a new lease or adapter counts at once. The names it may
  * take as dialled over an encrypted hop: the tailnet address, and the public
  * address once it is HTTPS. The addresses a client reaches here in plain: all
  * of this machine's but the tailnet one, whose hop is WireGuard.
  */
-function linkEncrypted(core: Core, address: string | null, headers: Headers): boolean {
+function linkTo(core: Core, address: string | null, headers: Headers): ClientLink {
   const interfaces = networkInterfaces();
   const tailnet = tailnetAddress(interfaces);
   const hosts = tailnet === null ? [] : [tailnet];
@@ -148,7 +148,7 @@ function linkEncrypted(core: Core, address: string | null, headers: Headers): bo
     const url = new URL(core.settings.get().publicUrl ?? '');
     if (url.protocol === 'https:') hosts.push(hostName(url.host));
   } catch { /* No address, or not one: nothing to trust. */ }
-  return encryptedLink(address, headers.get('host'), headers.get('origin'), headers.get(RELAYED_LINK_HEADER), tailnet !== null, hosts, externalAddresses(() => interfaces).filter((own) => own !== tailnet));
+  return linkOf(address, headers.get('host'), headers.get('origin'), headers.get(RELAYED_LINK_HEADER), tailnet !== null, hosts, externalAddresses(() => interfaces).filter((own) => own !== tailnet), headers.get('x-forwarded-for') ?? headers.get('x-real-ip'));
 }
 
 /**
@@ -585,8 +585,8 @@ export function startServer(options: ServerOptions): RunningServer {
             core.log('warn', `refused a relayed websocket: ${refusal}`, { source: 'connections', event: 'connection.preauth-refused' });
             return new Response('too many connections waiting for hello', { status: 503 });
           }
-          const encrypted = linkEncrypted(core, self.requestIP(request)?.address ?? null, request.headers);
-          const pipe = relays.pipe(relayed.coreId, peer, !isLoopbackHost(request.headers.get('host')), encrypted);
+          const link = linkTo(core, self.requestIP(request)?.address ?? null, request.headers);
+          const pipe = relays.pipe(relayed.coreId, peer, !isLoopbackHost(request.headers.get('host')), link);
           if (self.upgrade(request, { data: { relay: pipe } })) return undefined;
           pipe.close(1000);
           return new Response('expected a websocket upgrade', { status: 400 });
@@ -612,7 +612,7 @@ export function startServer(options: ServerOptions): RunningServer {
         // this machine is served there, and the others of its group accept that origin from now on. Learned
         // before any hello, so a phone's first page, which holds no key yet, already opens the way to the others.
         const connection = new ServerConnection(core, !isLoopbackHost(request.headers.get('host')));
-        connection.encrypted = linkEncrypted(core, self.requestIP(request)?.address ?? null, request.headers);
+        connection.link = linkTo(core, self.requestIP(request)?.address ?? null, request.headers);
         if (self.upgrade(request, { data: { connection, peer } })) {
           // A page of this machine, at an origin it trusts itself and that names the host the socket asked for:
           // this machine is served there, and the others of its group accept that origin from now on. Learned at

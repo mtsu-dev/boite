@@ -71,7 +71,7 @@ pub fn routes(routes: &mut Routes) {
             refuse!("triggerId: expected a webhook trigger");
         }
         if check_link(tx.app, tx.client, "").is_err() {
-            refuse!("triggerId: rotate webhook secrets over HTTPS, Tailscale or the local app");
+            refuse!("triggerId: rotate webhook secrets over HTTPS, Tailscale, a private network or the local app");
         }
         Ok(Rotated { trigger, secret: new_secret(tx, trigger_id)? })
     });
@@ -195,7 +195,7 @@ fn refuse_change(tx: &Tx, own: &Draft, before: Option<&Trigger>, seen: Option<u6
             return Err(of_field("source.kind", why));
         }
         if check_link(tx.app, tx.client, "").is_err() {
-            refuse!("source.kind: create webhook secrets over HTTPS, Tailscale or the local app");
+            refuse!("source.kind: create webhook secrets over HTTPS, Tailscale, a private network or the local app");
         }
     }
     // Its project may have been put away since. It can still be turned off.

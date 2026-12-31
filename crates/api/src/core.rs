@@ -70,6 +70,46 @@ pub struct Welcome {
     /// What a grant became, for a device with one: its id.
     #[serde(default, skip_serializing_if = "none")]
     pub device: Option<String>,
+    /// Who can read what the client and this core say to each other. An older core does not say it, and takes a key only
+    /// where nobody can.
+    #[serde(default, skip_serializing_if = "none")]
+    pub link: Option<Overheard>,
+}
+
+/// Who can read along on the way between two, from the best to the worst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(from = "String")]
+pub enum Overheard {
+    #[serde(rename = "encrypted")]
+    Never,
+    /// Whoever is on the same private network.
+    #[serde(rename = "private")]
+    Nearby,
+    #[serde(rename = "plain")]
+    Anywhere,
+}
+
+impl Overheard {
+    /// How one machine says it to another. An older one knows the first word, and takes every other one for the worst.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Never => "encrypted",
+            Self::Nearby => "private",
+            Self::Anywhere => "plain",
+        }
+    }
+}
+
+impl From<&str> for Overheard {
+    fn from(word: &str) -> Self {
+        [Self::Never, Self::Nearby].into_iter().find(|it| it.word() == word).unwrap_or(Self::Anywhere)
+    }
+}
+
+impl From<String> for Overheard {
+    fn from(word: String) -> Self {
+        word.as_str().into()
+    }
 }
 
 /// The token a client says hello with from now on. It is told once.

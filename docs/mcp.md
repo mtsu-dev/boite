@@ -44,8 +44,8 @@ kept out of server definitions and masked. Boite keeps saved credentials out of
 your conversations in a local owner-only file in its data folder on that
 machine (protected by your operating system account permissions, not a separate
 passphrase). When you edit a saved secret, leave the field blank to keep it.
-Remove its row to delete it. Use an encrypted connection to Boite to save
-credentials. HTTP servers with secret headers use HTTPS unless they run on this
+Remove its row to delete it. Save credentials over an encrypted
+connection to Boite or from your private network. HTTP servers with secret headers use HTTPS unless they run on this
 machine's loopback. If you change the server's scheme, host, or port, re-enter
 the credentials for the new address. Environment variable names are
 case-sensitive on Linux and macOS, and case-insensitive on Windows.

@@ -81,12 +81,12 @@ export function distinctRemoteName(name: string, owner: string, taken: ReadonlyS
 export interface AgentRemoteRpcMethods {
   /**
    * Creates or edits a mochi's remote access (owner only). A creation answers
-   * its token once and needs an encrypted connection, as does a new notify
-   * header. Refused while the `remote-access` experiment is off or the admin
+   * its token once and needs a connection that carries a key (`ClientLink`, the hello's
+   * `link`), as does a new notify header. Refused while the `remote-access` experiment is off or the admin
    * policy's `mochiRemoteAccess` is false.
    */
   'agents.remote.save': { params: { id?: string; expectedRevision?: number; value: AgentRemoteAccessConfig }; result: { access: AgentRemoteAccess; token?: string } };
-  /** A new token, answered once; the old one stops at once. Owner only, over an encrypted connection. */
+  /** A new token, answered once; the old one stops at once. Owner only, over a connection that carries a key. */
   'agents.remote.rotateToken': { params: { accessId: string }; result: { access: AgentRemoteAccess; token: string } };
   /** Removes the access, its token, header, requests and replies. Owner only. */
   'agents.remote.remove': { params: { accessId: string }; result: { removed: true } };
