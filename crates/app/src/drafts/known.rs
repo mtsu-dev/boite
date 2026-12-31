@@ -147,6 +147,18 @@ impl Drafts {
         for record in all {
             let Some(shown) = self.place(&record) else { continue };
             let written = self.of(shown);
+            let lost = |base: &mut Record| base.revision < record.revision;
+            if link > 0
+                && written.told == link
+                && written.is_all_heard()
+                && let Some(said) = written.base.take_if(lost)
+            {
+                // It lost what this had, and said so before the disk did.
+                *written = Written { asked: true, ..Written::default() };
+                written.take(record);
+                self.hear(said);
+                continue;
+            }
             // The core said what it has of it on this connection, be it that there is no such conversation.
             if written.base.is_some() || link > 0 && written.told == link {
                 continue;
