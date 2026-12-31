@@ -721,9 +721,11 @@ mod tests {
         }
         assert_eq!(finds(&update, root, at.center()).as_deref(), Some(UNDER.1));
         assert_eq!(heard.shows(line), None, "it is behind");
-        let mut unnamed =
-            update.nodes.iter().filter(|(_, node)| node.role() == Role::Unknown && node.label().is_none());
-        assert!(unnamed.all(|(_, node)| node.is_hidden() || !node.children().is_empty()), "a grip is read");
+        let is_grip = |node: &Node| {
+            node.role() == Role::Unknown && node.children().is_empty() && !node.supports_action(Action::Click)
+        };
+        let mut grips = update.nodes.iter().filter(|(_, node)| is_grip(node)).peekable();
+        assert!(grips.peek().is_some() && grips.all(|(_, node)| node.is_hidden()), "a grip is read");
         let (update, heard) = frame(false);
         assert!(named(&update, "line 2").is_some() && heard.shows(line).is_some(), "it is back");
     }
