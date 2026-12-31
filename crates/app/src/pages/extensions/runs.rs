@@ -179,7 +179,8 @@ pub fn pools(form: &mut Form, plugin: &Plugin, logins: &mut Logins, acts: &mut A
             logins.ask(form.orders, &plugin.id, true);
         }
     });
-    let title = form.view.set.line(words.say(POOLS), Theme::text(Face::Title, TEXT_META, theme.foreground), 300.0);
+    let title = Theme::text(Face::Title, TEXT_META, theme.foreground);
+    let title = form.view.set.line(words.say(POOLS), title, right - place.left() - tip::ROOM);
     let (at, wide) = (pos2(place.left(), middle - title.size().y / 2.0), title.size().x);
     form.read(at, title, theme.foreground);
     let about = [("", words.say(POOLS_ABOUT))];

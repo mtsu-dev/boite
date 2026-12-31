@@ -179,7 +179,8 @@ fn writes(
     let place = place.with_max_y(foot.top() - 8.0);
     let wide = place.width() - 62.0;
     let tall = set.text(&*draft.text, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide).size().y;
-    let tall = tall.clamp(20.0, TALLEST);
+    // A low dialog keeps a line of what was said over it.
+    let tall = tall.clamp(20.0, TALLEST.min(place.height() - 62.0).max(20.0));
     let whole = place.with_min_y(place.bottom() - tall - 24.0);
     let id = field(&key);
     let edge = if ui.memory(|memory| memory.has_focus(id)) { theme.composer_focus } else { theme.border };

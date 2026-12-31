@@ -13,7 +13,7 @@ use super::{
 use crate::{
     app::Order,
     facts::Mark,
-    form::{Form, button_wide},
+    form::Form,
     pages::{accounts, versions},
     sheet::Look,
     texts::{CLOSE, EDIT, LOOKS, SETTINGS, Text},
@@ -210,7 +210,7 @@ impl Gear {
         if is_ours && plugin.status != Status::Installing {
             let name = words.say(accounts::UNINSTALL);
             // The way out goes under it before it asks: nothing moves under a second press.
-            if left + form.sure_room(name) + tip::ROOM > right - button_wide(set, words.say(CLOSE)) {
+            if left + form.sure_room(name) + tip::ROOM > right - form.end_room(words.say(CLOSE)) {
                 let next = form.ui.allocate_exact_size(place.size(), Sense::hover()).0;
                 (right, under) = (next.right(), next.center().y);
             }

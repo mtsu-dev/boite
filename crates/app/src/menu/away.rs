@@ -209,8 +209,7 @@ impl Later {
             let wide = SIZE.x.min(room(ui.ctx()).x);
             let names = [HIDE, CANCEL].map(|name| words.say(name));
             let (places, tall) = ends(set, &names, wide);
-            let until = self.until(Time::now());
-            let (says, ink) = match until {
+            let (says, ink) = match self.until(Time::now()) {
                 Some(until) => (words.back(until), theme.muted),
                 None => (words.say(REFUSED).into(), theme.danger),
             };
@@ -237,7 +236,8 @@ impl Later {
             ui.painter().galley(area.left_top() + vec2(0.0, 124.0), says, ink);
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             let pressed = end(ui, set, area.right_bottom(), names[0], Look::Primary).1;
-            if let Some(until) = until.filter(|_| entered || pressed) {
+            // What was written in this very frame counts.
+            if let Some(until) = self.until(Time::now()).filter(|_| entered || pressed) {
                 orders.push(snooze(self.thread, Some(until)));
                 return true;
             }

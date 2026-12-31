@@ -204,11 +204,14 @@ impl Form<'_> {
         self.end_in(&mut right, (middle, most), what, look)
     }
 
+    /// How wide one of them is, without a sign.
+    pub fn end_room(&self, name: &str) -> f32 {
+        self.view.set.line(name, Theme::text(Face::Text, TEXT_META, Color32::WHITE), f32::INFINITY).size().x + 26.0
+    }
+
     /// How wide the one that asks once more is while it asks, with its sign.
     pub fn sure_room(&self, does: &str) -> f32 {
-        let set = self.view.set;
-        let said = set.words.fill(SURE, does);
-        set.line(said, Theme::text(Face::Text, TEXT_META, Color32::WHITE), f32::INFINITY).size().x + 46.0
+        self.end_room(&self.view.set.words.fill(SURE, does)) + 20.0
     }
 
     /// The same for what cannot be taken back: it asks once more before it does it.

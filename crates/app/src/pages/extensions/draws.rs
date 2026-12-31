@@ -20,7 +20,7 @@ pub fn dialog(form: &mut Form, (id, wide): (Id, f32), inside: impl FnOnce(&mut F
     let Form { ui, view, written, orders, .. } = form;
     let (theme, ctx) = (view.set.theme, ui.ctx().clone());
     let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::ZERO).fill(theme.overlay());
-    let room = ctx.content_rect().size() - vec2(64.0, 64.0);
+    let room = (ctx.content_rect().size() - vec2(64.0, 64.0)).max(vec2(120.0, 60.0));
     let before = ctx.data(|data| data.get_temp::<f32>(id));
     let (mut tall, mut stays) = (0.0, true);
     let modal = Modal::new(id).frame(frame);
