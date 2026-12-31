@@ -113,6 +113,17 @@ export class ReadingAnchor {
     };
   }
 
+  /** Whether an answer of turn `turnId` is on screen. */
+  shows(viewport: HTMLElement | undefined, turnId: string): boolean {
+    if (!viewport) return false;
+    const view = viewport.getBoundingClientRect();
+    return [...this.nodes.values()].some(node => {
+      if (node.dataset['turn'] !== turnId || node.dataset['role'] !== 'assistant') return false;
+      const box = node.getBoundingClientRect();
+      return box.bottom > view.top && box.top < view.bottom;
+    });
+  }
+
   /** Keeps `anchor` until the reader moves it (`release`). */
   hold(anchor: RowAnchor): void {
     this.current = anchor;

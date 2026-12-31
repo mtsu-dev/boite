@@ -10,12 +10,15 @@
     }
     return undefined;
   }
-  function runSlices(run: { indices: number[] }, parts: readonly MessagePart[]): { activity: ActivityPart[]; compactions: CompactionPart[] } {
+  /** The steps that stand `apart`, for a run that holds one: any other draws nothing again when they change. */
+  const apartIn = (run: { indices: number[] }, apart?: ReadonlySet<number>) => apart && run.indices.some(index => apart.has(index)) ? apart : undefined;
+  /** What a run draws of its steps and its compactions, but for those that stand `apart`. */
+  function runSlices(run: { indices: number[] }, parts: readonly MessagePart[], apart?: ReadonlySet<number>): { activity: ActivityPart[]; compactions: CompactionPart[] } {
     const activity: ActivityPart[] = [];
     const compactions: CompactionPart[] = [];
     for (let i = 0; i < run.indices.length; i++) {
       const part = parts[run.indices[i]!];
-      if (!part) continue;
+      if (!part || apart?.has(run.indices[i]!)) continue;
       if (part.type === 'tool' || part.type === 'thinking' || part.type === 'permission') activity.push(part);
       else if (part.type === 'compaction') compactions.push(part);
     }
@@ -53,6 +56,9 @@
   import GoneFile from './GoneFile.svelte';
   import InlineView from './InlineView.svelte';
   import ToolGroup from './ToolGroup.svelte';
+  import LiveWorkBlock from './LiveWork.svelte';
+  import { LiveWork } from '../lib/live-work.svelte';
+  import { ownRow } from '../lib/live-work';
   import { activityShown, compactionText, runKey } from '../lib/tool-groups';
   import { MessageRuns } from '../lib/memory-timeline';
   import { fallbackModel, lastStep, lastText, runningCall } from '../lib/part-fold.svelte';
@@ -90,7 +96,9 @@
    * and the element `anchor` in it, for a link to a heading of another slice.
    * `views` are the pages and files its turn published, for its answer to place.
    * `changes` is its turn's change count, drawn on the line of the run that
-   * holds part `at`.
+   * holds part `at`. `steps` is how those of a turn at work show: each run
+   * between two sentences by its count, or every step on its line; `atWork`,
+   * that what the turn is at stands under this message (`LiveWork`).
    */
   let {
     store,
@@ -104,7 +112,9 @@
     showModel,
     latestInTurn = true,
     views,
-    changes
+    changes,
+    steps,
+    atWork = false
   }: {
     store: Store;
     threadId: string;
@@ -118,6 +128,8 @@
     latestInTurn?: boolean;
     views?: readonly Message[];
     changes?: { at: number; line: Snippet<[inline: boolean]> };
+    steps?: 'counted' | 'flat';
+    atWork?: boolean;
   } = $props();
 
   const turn = $derived(turnById(store.openThread?.turns, message.turnId));
@@ -180,6 +192,7 @@
   // A run over the same parts stays the same object, so a new part does not redraw the groups above it.
   const runList = new MessageRuns();
   const runs = $derived(ping ? [] : runList.build(message.parts, [], from, end, chatPrefs.groupChanges));
+  const live = new LiveWork(() => message, () => atWork && steps === 'counted' && end === message.parts.length ? runs : null);
   const toolRunning = $derived(runningCall.of(message) ||
     latestInTurn && store.openThread?.messages.some(current => current.turnId === message.turnId && current.role === 'assistant' && runningCall.of(current)));
   const isBackground = (toolId: string) => store.openThread?.background?.some((task) => task.toolId === toolId) ?? false;
@@ -227,27 +240,38 @@
     <span class="rule"></span>
   </div>
 {/snippet}
+{#snippet divide(compactions: CompactionPart[])}
+  {#each compactions as part, at (at)}<div class="part" data-kind="compaction">{@render compaction(part)}</div>{/each}
+{/snippet}
+{#snippet group(activity: ActivityPart[], shows?: 'counted' | 'flat' | 'now', besides = 0, compactions: CompactionPart[] = [], thinkingLive = false, hosted?: Snippet<[inline: boolean]>)}
+  <ToolGroup parts={activity} {compactions} {thinkingLive} {isBackground} {store} {threadId} {carded} {shows} {besides} changes={hosted}
+    loadOutput={toolId => store.loadToolOutput(threadId, message.id, toolId)}
+    loadThinking={part => store.loadThinking(threadId, message.id, wholePart(message, message.parts.indexOf(part)))}
+    acquireOutput={toolId => store.acquireToolOutput(threadId, message.id, toolId)}
+    permissionRequest={requestId => store.permissionRequests[requestId] ?? null}
+    answerPermission={(requestId, decision, always) => store.answer(requestId, decision, always)} />
+{/snippet}
 <div class="parts" class:stale data-stale={stale || undefined}>
   {#each runs as run (run.kind === 'memory' ? run.key : runKey(run))}
     {#if run.kind === 'memory'}
       <!-- Never built here (no events go in): a memory stop is machine news for the corner. -->
     {:else if run.kind === 'activity'}
-      {@const { activity, compactions } = runSlices(run, message.parts)}
+      {@const apart = apartIn(run, live.now?.apart)}
+      {@const { activity, compactions } = runSlices(run, message.parts, apart)}
+      {@const shows = steps === 'counted' && ownRow(message.parts, run.indices, chatPrefs.groupChanges) ? undefined : steps}
       {@const lastAt = run.indices.at(-1) ?? -1}
       {@const tail = message.parts[lastAt]}
-      {@const thinkingLive = message.state === 'streaming' && lastAt === message.parts.length - 1 && tail?.type === 'thinking' && tail.finishedAt == null}
+      {@const thinkingLive = message.state === 'streaming' && lastAt === message.parts.length - 1 && tail?.type === 'thinking' && tail.finishedAt == null && !live.now}
       {@const hosted = changes && run.indices.includes(changes.at) ? changes.line : undefined}
-      {#if activityShown(activity, thinkingLive)}
+      <!-- Between two sentences of a turn at work, thoughts alone are not worth a line. -->
+      {#if shows === 'counted' ? activity.some(part => part.type !== 'thinking') : activityShown(activity, thinkingLive)}
       <div class="part" data-kind={activity.every((part) => part.type === 'thinking') ? 'thinking' : 'tool'}>
-        <ToolGroup parts={activity} {compactions} {thinkingLive} {isBackground} {store} {threadId} {carded} changes={hosted}
-          loadOutput={toolId => store.loadToolOutput(threadId, message.id, toolId)}
-          loadThinking={part => store.loadThinking(threadId, message.id, wholePart(message, message.parts.indexOf(part)))}
-          acquireOutput={toolId => store.acquireToolOutput(threadId, message.id, toolId)}
-          permissionRequest={requestId => store.permissionRequests[requestId] ?? null}
-          answerPermission={(requestId, decision, always) => store.answer(requestId, decision, always)} />
+        {@render group(activity, shows, 0, compactions, thinkingLive, hosted)}
       </div>
+      <!-- Laid flat, a run has no line of its own to carry them. -->
+      {#if shows === 'flat'}{@render divide(compactions)}{/if}
       {:else}
-        {#each compactions as part, at (at)}<div class="part" data-kind="compaction">{@render compaction(part)}</div>{/each}
+        {@render divide(compactions)}
         {#if hosted}<div class="part" data-kind="tool">{@render hosted(false)}</div>{/if}
       {/if}
     {:else if message.parts[run.index]}
@@ -398,6 +422,7 @@
     {/if}
     {/if}
   {/each}
+  {#if live.now}<div class="part" data-kind="now"><LiveWorkBlock work={live} now={live.now} {store} {threadId} {message} {group} /></div>{/if}
   {#if choices.length}<div class="part" data-kind="choices"><UnaskedChoices {choices} onpick={composes() ? takeOther : undefined} /></div>{/if}
 </div>
 
@@ -432,6 +457,9 @@
   .part {
     min-width: 0;
   }
+
+  /* What the turn is at goes on from the count of its steps: the gap of two steps, not of two blocks. */
+  .part[data-kind='tool'] + .part[data-kind='now'] { margin-top: calc(var(--chat-part-gap) - var(--chat-block-gap)); }
 
   /* An answer is read at its own measure; cards keep the whole column. */
   .part[data-kind='text'] {

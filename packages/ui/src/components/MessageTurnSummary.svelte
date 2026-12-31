@@ -8,9 +8,11 @@
   import { runningCall } from '../lib/part-fold.svelte';
   import type { CompactionPart } from '../lib/tool-groups';
 
-  let { store, threadId, turn, turns = [], message, messages, pointed = false, tucked = false, resting = false, steps, memory, compactions, actions, changes, carded = false }: {
+  let { store, threadId, turn, turns = [], message, messages, pointed = false, tucked = false, resting = false, steps, memory, compactions, actions, changes, carded = false, works = false }: {
     /** The failure has its own card: the line keeps its time and buttons, not a second failure mark. */
     carded?: boolean;
+    /** The turn is at work and shows all it does above this line (`TurnSummary`). */
+    works?: boolean;
     store: Store;
     threadId: string;
     turn: Turn;
@@ -53,6 +55,7 @@
   {store}
   {turn}
   {carded}
+  {works}
   {workedBefore}
   {waited}
   clockOffset={store.clockOffset}

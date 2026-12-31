@@ -117,6 +117,8 @@ export const strings = {
     toolBare: { command: 'Ran a command', read: 'Read a file', edit: 'Edited a file', write: 'Wrote a file', search: 'Searched the code', fetch: 'Fetched a page', web: 'Searched the web', agent: 'Delegated a task', other: 'Used a tool' },
     /** `Running {subject}` for a command whose program has no name. */
     toolCommandWord: 'a command',
+    /** Beside the call a turn at work is at: how many others run with it. */
+    toolBesides: 'and {count} more',
     /** A folded run of calls: one clause per kind, joined into one sentence. */
     toolRunOne: { command: 'Ran {count} command', read: 'Read {count} file', edit: 'Changed {count} file', search: 'Searched the code once', fetch: 'Fetched {count} page', web: 'Searched the web once', agent: 'Delegated {count} task', other: 'Used {count} tool', attempt: 'Attempted {count} call' },
     toolRunMany: { command: 'Ran {count} commands', read: 'Read {count} files', edit: 'Changed {count} files', search: 'Searched the code {count} times', fetch: 'Fetched {count} pages', web: 'Searched the web {count} times', agent: 'Delegated {count} tasks', other: 'Used {count} tools', attempt: 'Attempted {count} calls' },

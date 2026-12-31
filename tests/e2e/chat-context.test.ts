@@ -90,7 +90,7 @@ test('silent work has no typing bubble, live text stays visible, and receipts fo
   await update(`thread.status = 'waiting';`);
   await page.waitFor(`!document.querySelector('[data-testid="typing-indicator"]')`);
   await update(`thread.status = 'running'; thread.messages.at(-1).parts.push({type:'tool',toolId:'typing-tool',name:'Read',input:{file_path:'src/app.css'},output:null,status:'running'});`);
-  await page.waitFor(`document.querySelector('[data-kind="tool"]')`);
+  await page.waitFor(`document.querySelector('[data-testid="live-work"] [data-testid="tool-card"][data-status="running"]')`);
   expect(await page.evaluate(`document.querySelector('[data-testid="typing-indicator"]') === null`)).toBe(true);
   await update(`thread.messages.push({...thread.messages[0],id:'tool-steer',createdAt:Date.now(),parts:[{type:'text',text:'Keep checking the layout.'}]});`);
   expect(await page.evaluate(`document.querySelector('[data-testid="typing-indicator"]') === null`)).toBe(true);
@@ -101,12 +101,12 @@ test('silent work has no typing bubble, live text stays visible, and receipts fo
   await update(`thread.messages.at(-1).parts.at(-1).status = 'done';`);
   await page.waitFor(`!document.querySelector('[data-testid="typing-indicator"]')`);
   await update(`thread.messages.at(-1).parts.push({type:'thinking',text:'Checking the result',startedAt:Date.now()});`);
-  // Reasoning right after a call folds into that call's line, which says what it is thinking about.
-  await page.waitFor(`document.querySelector('[data-testid="tool-group"][data-live="true"] [data-testid="tool-group-label"]')?.textContent === 'Checking the result'`);
-  expect(await page.evaluate(`document.querySelector('[data-testid="thinking-part"]') === null`)).toBe(true);
+  // Reasoning right after a call: the call is counted, and under it stand the thought and that it goes on.
+  const under = `[...document.querySelectorAll('[data-testid="tool-group-label"], [data-testid="live-work"] [data-testid="thinking-label"]')].map(label => label.textContent).join()`;
+  await page.waitFor(`${under} === 'Read 1 file,Checking the result,Thinking'`);
   expect(await page.evaluate(`document.querySelector('[data-testid="typing-indicator"]') === null`)).toBe(true);
   await update(`thread.messages.push({...thread.messages[0],id:'thinking-steer',createdAt:Date.now(),parts:[{type:'text',text:'Check the desktop too.'}]});`);
-  expect(await page.evaluate(`document.querySelector('[data-testid="tool-group"][data-live="true"] .shimmer') !== null`)).toBe(true);
+  expect(await page.evaluate(under)).toBe('Read 1 file,Checking the result,Thinking');
   expect(await page.evaluate(`document.querySelector('[data-testid="typing-indicator"]') === null`)).toBe(true);
   await capture('quiet-chat-thinking-steering');
   await page.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
@@ -273,18 +273,18 @@ test('running edits group by default and expose successful files and diffs on de
     ];
   `);
   try {
-    await page.waitFor(`document.querySelector('[data-testid="turn-files"]') && document.querySelector('[data-testid="tool-group"][data-count="5"]')`);
+    // The edits that ended are counted, the one it makes stands under them, and the turn's line has what they changed.
+    await page.waitFor(`document.querySelector('[data-testid="turn-summary"] [data-testid="turn-files"]') && document.querySelector('[data-testid="tool-group"][data-count="4"]')`);
+    expect(await page.evaluate(`document.querySelector('[data-testid="live-work"] [data-testid="tool-toggle"] .line').textContent`)).toBe('Editing pending.ts');
     expect(await page.evaluate(`document.querySelectorAll('[data-testid="tool-group"]').length`)).toBe(1);
     expect(await page.evaluate(`document.querySelectorAll('[data-testid="turn-files"]').length`)).toBe(1);
-    expect(await page.evaluate(`document.querySelector('[data-testid="turn-summary"]') === null`)).toBe(true);
     expect(await page.evaluate(`document.querySelector('[data-testid="tool-group-toggle"]').getAttribute('aria-expanded')`)).toBe('false');
     expect(await page.evaluate(`document.querySelector('[data-testid="turn-files-toggle"]').getAttribute('aria-expanded')`)).toBe('false');
-    // On the tool line the toggle reads the lines alone; the file count moved to its title.
     expect(await page.evaluate(`document.querySelector('[data-testid="turn-files-toggle"]').title`)).toBe('Changed files: 2 files, +3 −2');
     expect(await page.evaluate(`document.querySelector('[data-testid="turn-files-tree"], [data-testid="diff-view"]') === null`)).toBe(true);
     expect(await page.evaluate(`document.querySelector('[data-testid="turn-diff-toggle"]').getAttribute('aria-expanded')`)).toBe('false');
-    expect(await page.evaluate(`document.querySelector('[data-testid="turn-files"] header .added').textContent`)).toBe('+3');
-    expect(await page.evaluate(`document.querySelector('[data-testid="turn-files"] header .removed').textContent`)).toBe('−2');
+    expect(await page.evaluate(`document.querySelector('[data-testid="turn-lines"] .added').textContent`)).toBe('+3');
+    expect(await page.evaluate(`document.querySelector('[data-testid="turn-lines"] .removed').textContent`)).toBe('−2');
     await capture('running-edits-desktop');
     await page.send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
     await capture('running-edits-phone');
@@ -316,7 +316,7 @@ test('running edits group by default and expose successful files and diffs on de
     await update(`const {setChatPref} = await import('/src/lib/chat-prefs.svelte.ts'); setChatPref('groupChanges',false);`);
     await page.waitFor(`!document.querySelector('[data-testid="turn-files"]')`);
     await update(`const {setChatPref} = await import('/src/lib/chat-prefs.svelte.ts'); setChatPref('groupChanges',true);`);
-    await page.waitFor(`document.querySelector('[data-testid="turn-files-toggle"][aria-expanded="false"]') && document.querySelector('[data-testid="tool-group"][data-count="5"]')`);
+    await page.waitFor(`document.querySelector('[data-testid="turn-files-toggle"][aria-expanded="false"]') && document.querySelector('[data-testid="tool-group"][data-count="4"]')`);
     await update(`thread.turns[0].status='done';thread.turns[0].finishedAt=Date.now();thread.status='idle';thread.messages.at(-1).state='complete';`);
     await page.waitFor(`document.querySelector('[data-testid="turn-summary"]').dataset.status === 'done'`);
     await page.waitFor(`document.querySelectorAll('[data-testid="turn-files"]').length === 1`);

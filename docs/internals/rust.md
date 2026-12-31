@@ -1533,8 +1533,8 @@ loaded before a page is in view, and the last one that closes takes it away.
 - `tests/page.rs` opens real pages. On Linux it wants a screen (`xvfb-run`) and
   `cargo build -p boite-page --features webkit` before it, and says so when it runs none.
 
-A conversation shows what `packages/ui` shows of it (`app/src/said/`), but for a turn at work,
-which shows all that it does here and only its last sentence there:
+A conversation shows what `packages/ui` shows of it (`app/src/said/`). A turn at work there is
+`LiveWork.svelte` and `lib/live-work.ts`:
 
 - `stack.rs` gives the room between two things from what they are: a prompt, an
   answer, a step, the end of a turn, an event, a card. Nothing that is laid out keeps

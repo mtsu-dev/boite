@@ -176,10 +176,10 @@ test('live paragraphs stay visible and preserve completed nodes; reasoning steps
   await update(`thread.messages.at(-1).parts[1].text += ' paragraph.\\n\\n'; thread.messages.at(-1).parts.push({type:'thinking',text:'**Checking results**',startedAt:Date.now()-2000,finishedAt:null});`);
   await page.waitFor(`document.querySelectorAll('${id('paragraph')}').length === 2`);
   expect(await page.evaluate(`document.querySelector('${id('paragraph')}') === window.__firstParagraph`)).toBe(true);
-  // The step before the sentence waits behind the line; the one after it is where the agent is.
-  expect(await page.evaluate(`[...document.querySelectorAll('${id('thinking-label')}')].map(label => label.textContent)`)).toEqual(['Checking results']);
+  // Thoughts alone before a sentence wait behind the line; under it stand what the agent thinks and that it goes on.
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('thinking-label')}')].map(label => label.textContent)`)).toEqual(['Checking results', 'Thinking']);
   await openSteps(page);
-  await page.waitFor(`document.querySelectorAll('${id('thinking-part')}').length === 2`);
+  await page.waitFor(`!document.querySelector('${id('live-work')}') && document.querySelectorAll('${id('thinking-part')}').length === 2`);
   // A step reads as what it was about: its heading, not the bare word.
   expect(await page.text(id('thinking-label'))).toBe('Inspecting files');
   expect(await page.text(id('thinking-elapsed'))).toBe('4s');
@@ -277,15 +277,13 @@ test('tool activity folds unsuccessful calls and keeps their details accessible 
   await page.waitFor(`document.querySelector('${id('question-card')}[data-state=answered]')`);
   await page.evaluate(`document.documentElement.dataset.theme = 'dark'`);
   await capture('activity-desktop-folded');
-  // The sentence it is on and the call it runs; what came before waits behind the line, the answered question apart.
+  // Each run of steps is one line between what it said and asked; under the last sentence, the call it is at.
+  const run = `${id('tool-group')}[data-count="6"]`;
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('tool-group')}')].map(group => group.dataset.count)`)).toEqual(['1', '6']);
+  expect(await page.text(id('tool-group-label'))).toBe('Ran 1 command');
   expect(await page.evaluate(`[...document.querySelectorAll('${id('tool-card')} .line')].map(line => line.textContent)`)).toEqual(['Running gh repo create']);
-  await openSteps(page);
-  await page.waitFor(`document.querySelector('${id('tool-group')}')`);
-  await capture('activity-desktop');
-  expect(await page.evaluate(`document.querySelector('${id('tool-card')} .line').textContent`)).toBe('Ran 1 command');
-  expect(await page.evaluate(`document.querySelector('${id('tool-group')}').dataset.count`)).toBe('6');
   expect(await page.text(id('tool-group-issues'))).toBe('4');
-  expect(await page.evaluate(`document.querySelector('${id('tool-group-toggle')}').getAttribute('aria-label')`)).toContain('4 unsuccessful calls');
+  expect(await page.evaluate(`document.querySelector('${run} ${id('tool-group-toggle')}').getAttribute('aria-label')`)).toContain('4 unsuccessful calls');
   expect(await page.evaluate(`document.querySelectorAll('${id('tool-error-preview')}').length`)).toBe(0);
   expect(await page.evaluate(`document.querySelector('${id('question-toggle')}').getAttribute('aria-expanded')`)).toBe('false');
   expect(await page.evaluate(`document.querySelector('${id('tool-card')}[data-status=running] .line').textContent`)).toBe('Running gh repo create');
@@ -301,7 +299,7 @@ test('tool activity folds unsuccessful calls and keeps their details accessible 
     await page.waitFor(`document.querySelector('${id('question-toggle')}').getAttribute('aria-expanded') === 'false'`);
     await page.evaluate(`document.querySelector('${id('timeline')}').scrollTop = 0`);
     await capture(width<720 ? 'activity-phone' : 'activity-desktop');
-    await page.click(id('tool-group-toggle'));
+    await page.click(`${run} ${id('tool-group-toggle')}`);
     await page.waitFor(`document.querySelectorAll('${id('tool-card')}[data-status=error]').length === 4`);
     expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('tool-exit-code')}')).map(e => e.textContent)`)).toEqual(['Exit code 128', 'Exit code 1', 'Exit code 1', 'Exit code 128']);
     expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('tool-card')}[data-status=error]')).every(e => { const preview = e.querySelector('${id('tool-error-preview')}'); return preview === null || preview.closest('[inert]') !== null; })`)).toBe(true);
@@ -311,8 +309,8 @@ test('tool activity folds unsuccessful calls and keeps their details accessible 
     await page.evaluate(`document.querySelector('${id('tool-card')}[data-status=error]').scrollIntoView({block:'center'})`);
     await capture(width<720 ? 'activity-phone-errors' : 'activity-desktop-errors');
     await page.click(`${id('tool-card')}[data-status=error] ${id('tool-toggle')}`);
-    await page.click(id('tool-group-toggle'));
-    await page.waitFor(`document.querySelector('${id('tool-group-toggle')}').getAttribute('aria-expanded') === 'false'`);
+    await page.click(`${run} ${id('tool-group-toggle')}`);
+    await page.waitFor(`document.querySelector('${run} ${id('tool-group-toggle')}').getAttribute('aria-expanded') === 'false'`);
     expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
     const rows = await page.evaluate<number[]>(`Array.from(document.querySelectorAll('${id('question-toggle')}, ${id('tool-toggle')}, ${id('thinking-toggle')}')).filter(e=>!e.closest('[inert]')).map(e=>e.getBoundingClientRect().height)`);
     expect(rows.every(height => height >= (width<720 ? 44 : 30))).toBe(true);
