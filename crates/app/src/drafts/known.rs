@@ -1,7 +1,7 @@
 //! The boxes as the core has them, kept here for when it is away: the window that opens then shows what was written there
 //! before, as the one that heard of it did.
 
-use super::{Drafts, Written};
+use super::{Drafts, Written, is_old};
 use crate::vault;
 use api::composer::{Input, Key, Record};
 use std::{
@@ -145,22 +145,30 @@ impl Drafts {
         self.known_here.last.reads.store(false, Relaxed);
         let mut asks = Vec::new();
         for record in all {
-            let Some(shown) = self.place(&record) else { continue };
-            let written = self.of(shown);
-            let lost = |base: &mut Record| base.revision < record.revision;
-            if link > 0
-                && written.told == link
-                && written.is_all_heard()
-                && let Some(said) = written.base.take_if(lost)
-            {
-                // It lost what this had, and said so before the disk did.
-                *written = Written { asked: true, ..Written::default() };
-                written.take(record);
-                self.hear(said);
+            let same = |written: &&Written| written.base.as_ref().is_some_and(|base| base.key == record.key);
+            if let Some(written) = self.boxes.values().find(same) {
+                let is_later = written.base.as_ref().is_some_and(|base| base.revision < record.revision);
+                // What somebody wrote there since is not to bring back one that was sent long ago.
+                let may = written.is_all_heard() || !is_old(&record);
+                if link > 0
+                    && written.told == link
+                    && is_later
+                    && may
+                    && let Some(said) = written.base.clone()
+                    && let Some(shown) = self.place(&record)
+                {
+                    // It lost what this had, and said so before the disk did.
+                    let written = self.of(shown);
+                    written.told = 0;
+                    written.take(record);
+                    self.hear(said);
+                }
                 continue;
             }
+            let Some(shown) = self.place(&record) else { continue };
+            let written = self.of(shown);
             // The core said what it has of it on this connection, be it that there is no such conversation.
-            if written.base.is_some() || link > 0 && written.told == link {
+            if link > 0 && written.told == link {
                 continue;
             }
             if is_late && !std::mem::replace(&mut written.asked, true) {

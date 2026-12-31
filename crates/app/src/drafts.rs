@@ -125,6 +125,11 @@ pub struct Drafts {
 /// A box on its way to the core: whose it is, and which one.
 pub type Letter = (Shown, u64);
 
+/// Whether the core may have let go of it by now.
+fn is_old(record: &Record) -> bool {
+    Time::now().0 - record.updated_at.0 >= STAYS
+}
+
 /// Where the core keeps the box of what is shown.
 fn key(shown: Shown) -> Option<Key> {
     match shown {
@@ -467,8 +472,7 @@ impl Drafts {
                 let is_later = record.revision <= base.revision && record.updated_at > base.updated_at;
                 let is_lost = record.revision < base.revision && (is_first || record.revision == 0);
                 // That of a conversation is let go of with it, which the core says as it is given the box again.
-                let is_old = Time::now().0 - base.updated_at.0 >= STAYS;
-                (is_later || is_lost).then_some(is_old && record.key.section == Section::Drafts)
+                (is_later || is_lost).then_some(is_old(base) && record.key.section == Section::Drafts)
             });
             if let Some(is_over) = is_over {
                 if is_over && written.is_all_heard() {

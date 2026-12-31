@@ -192,6 +192,47 @@ fn what_a_slow_disk_had_is_given_back_to_a_core_that_lost_it() {
     assert!(drafts.of(over).is_empty(), "it was sent or deleted long ago");
 }
 
+/// Somebody wrote there before the disk was read, or erased a word that was on its way.
+#[test]
+fn what_a_core_lost_joins_what_was_written_before_the_disk_was_read() {
+    let text = |at, words: [&str; 2]| {
+        let (shown, mut drafts) = (Shown::draft_of(Some(ProjectId::new())), Drafts::default());
+        drafts.again();
+        let key = drafts.missing(shown).unwrap();
+        drafts.hear(Record { value: None, ..record(&key, 0, "") });
+        drafts.is_whole();
+        writes(&mut drafts, shown, words[0], 0.0);
+        let went = drafts.due(9.0).0.remove(0).0;
+        writes(&mut drafts, shown, words[1], 9.0);
+        drafts.knew(vec![Record { updated_at: at, ..record(&key, 5, "Half a sentence") }]);
+        drafts.kept(went, Ok(PutAnswer { accepted: true, record: record(&key, 1, words[0]) }));
+        drafts.of(shown).text.clone()
+    };
+    let both = text(Time::now(), ["Mine", "Mine"]);
+    assert!(both.contains("Half a sentence") && both.contains("Mine"), "{both}");
+    assert_eq!(text(Time::now(), ["Mine", ""]), "Half a sentence");
+    assert_eq!(text(Time(1), ["Mine", "Mine"]), "Mine", "that one was sent long ago");
+}
+
+/// Another device had it begin elsewhere since, which the core said before the disk was read.
+#[test]
+fn a_slow_disk_leaves_a_draft_where_the_core_has_it() {
+    let (first, then) = (ProjectId::new(), ProjectId::new());
+    let at = |project: ProjectId, revision| {
+        let mut record = record(&Key { section: Section::Drafts, id: MessageId::new().to_string() }, revision, "Look");
+        let draft = json!({ "projectId": project, "worktree": false });
+        record.value.as_mut().unwrap().draft = Some(serde_json::from_value(draft).unwrap());
+        record
+    };
+    let known = at(first, 5);
+    let mut drafts = Drafts::default();
+    drafts.again();
+    drafts.hear(Record { key: known.key.clone(), ..at(then, 7) });
+    drafts.knew(vec![known]);
+    let shown: Vec<_> = drafts.boxes.keys().filter_map(|shown| shown.draft()?).collect();
+    assert_eq!(shown, [then]);
+}
+
 /// The core came back from a copy of a moment before: it counts up from there, and the box here has what was lost.
 #[test]
 fn what_a_core_lost_of_a_box_stays_with_what_was_written_there_since() {
