@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
-    net::TcpStream,
+    iter,
+    net::{Ipv4Addr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -284,6 +285,17 @@ fn program() -> Option<PathBuf> {
 /// What a core had to say, in its folder.
 const SAID: &str = "said.log";
 
+/// A port for one core of these tests, outside those that a system hands out by itself: a core that comes back finds its
+/// own again, for neither a test beside this one nor what leaves this machine got it meanwhile.
+fn port() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    // Another run on the same machine starts somewhere else.
+    let first = std::process::id().wrapping_mul(997) % 10_000;
+    let next = || 20_000 + ((first + NEXT.fetch_add(1, Ordering::Relaxed)) % 10_000) as u16;
+    let is_free = |port: &u16| TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).is_ok();
+    iter::repeat_with(next).find(is_free).unwrap().to_string()
+}
+
 /// Starts the program on this folder, and waits until it says where it listens.
 fn run(program: &Path, folder: &Path, port: &str, pace: u32, env: Vec<(&'static str, String)>) -> Child {
     let said = fs::File::options().create(true).append(true).open(folder.join(SAID)).unwrap();
@@ -346,7 +358,7 @@ impl Core {
         fs::create_dir(folder.join("site")).unwrap();
         let env = put(&folder);
         known(&folder);
-        let child = run(program, &folder, "0", pace, env);
+        let child = run(program, &folder, &port(), pace, env);
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let (address, token) = opens_at(&folder);
         let (client, ..) = runtime.block_on(Client::connect(&format!("http://{address}"), &token, "test")).unwrap();

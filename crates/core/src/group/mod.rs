@@ -29,7 +29,7 @@ mod view;
 mod visits;
 
 pub use ask::{ROUTE as ASK, first, hear};
-pub use begin::is_entering;
+pub use begin::standing;
 pub use clients::{admit, end, refuse_removed, sign_in};
 pub use former::{follow, take_over};
 pub use join::{ROUTE as JOIN, unknown, welcome};
