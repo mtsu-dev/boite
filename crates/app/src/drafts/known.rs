@@ -192,8 +192,8 @@ impl Drafts {
         self.known_here.last.reads.store(false, Relaxed);
         for record in all {
             let link = self.links;
-            // It went as the window did, or the disk took too long, and the core said what it has. What somebody wrote there since is not to bring
-            // back one that was sent long ago.
+            // It went as the window did, or the disk took too long, and the core said what it has. What somebody wrote there
+            // since is not to bring back one that was sent long ago.
             let is_over = record.key.section == Section::Drafts && is_old(&record);
             let is_left = |written: &Written| is_over && !written.is_all_heard() || link > 0 && written.told == link;
             // It is looked for by its name alone: where the disk has it begin would move it there.

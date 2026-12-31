@@ -240,6 +240,12 @@ impl World {
         self.doubt.extend(self.returned.iter().filter(is_new).map(|(word, _)| word));
         self.unread(at);
         if self.devices[at].left.is_some() {
+            // Nothing that was written meanwhile went to the core: it goes from now on.
+            let now = self.devices[at].now;
+            for shown in self.shown {
+                let here = here(self.devices[at].drafts.of(shown));
+                self.when.extend(here.into_iter().map(|word| (word, (at, now))));
+            }
             // What the core had is read with the rest, and may come after what it has.
             let known = self.devices[at].known.clone();
             for key in self.devices[at].drafts.knew(known) {
