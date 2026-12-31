@@ -80,7 +80,7 @@ pub fn is_to_close(ctx: &Context) -> bool {
 }
 
 /// Whether this writes, or changes what is written.
-pub const fn writes(key: Key) -> bool {
+const fn writes(key: Key) -> bool {
     matches!(key, Key::Backspace | Key::Delete | Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End)
 }
 

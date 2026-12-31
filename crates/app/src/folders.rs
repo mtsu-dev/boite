@@ -1,7 +1,7 @@
 //! Choosing the folder of a new project among those of a machine.
 
 use crate::{
-    app::{Order, Reached, View, late},
+    app::{Order, Reached, View},
     cut, menu,
     sheet::{Look, Setter, press},
     store::News,
@@ -11,8 +11,8 @@ use crate::{
 };
 use api::projects::{Add, AddParams, Browsed};
 use egui::{
-    Align2, Color32, Context, Event, FontId, Frame, Galley, Id, ImeEvent, Key, Margin, Modal, ModalResponse, Pos2,
-    Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, Vec2, pos2, text_edit::TextEditState, vec2,
+    Align2, Color32, Context, FontId, Frame, Galley, Id, Key, Margin, Modal, ModalResponse, Pos2, Rect, Role,
+    ScrollArea, Sense, StrokeKind, TextEdit, Ui, Vec2, output::OutputEvent, pos2, text_edit::TextEditState, vec2,
 };
 use std::sync::Arc;
 
@@ -221,9 +221,9 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     // Past the end of the page there is nothing to go to, and each frame would go further.
     let all = ui.min_rect() + margin;
     let place = caret.unwrap_or(drawn.rect).intersect(all);
-    let (time, is_held, is_typed) =
-        ui.input(|input| (input.time, input.pointer.any_down(), input.events.iter().any(is_written)));
-    let writes = is_typed && ui.ctx().text_edit_focused();
+    let (time, is_held) = ui.input(|input| (input.time, input.pointer.any_down()));
+    // What egui says that a key or a word did to the field, which is drawn by now: many keys write, and Alt does not.
+    let writes = ui.output(|output| output.events.iter().any(is_written));
     let since = ui.data_mut(|data| {
         let before = data.get_temp::<Followed>(id).filter(|before| (before.0, before.1) == (focused, tall));
         // Who writes goes with the caret, also in a box that is taller than the room, or that they had scrolled away.
@@ -239,17 +239,10 @@ fn follow(ui: &Ui, id: Id, (is_new, leaves): (bool, bool), (tall, margin): (f32,
     }
 }
 
-/// Whether this changes a field or moves its caret. A key such as Shift or Alt alone does not.
-fn is_written(event: &Event) -> bool {
-    match event {
-        // Wayland answers a caret that moves on the screen with a word that is empty, which nobody wrote.
-        Event::Ime(ImeEvent::Preedit { text, .. }) => !text.is_empty(),
-        Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) => true,
-        Event::Key { key, pressed: true, .. } => {
-            late::writes(*key) || matches!(key, Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::Z)
-        }
-        _ => false,
-    }
+/// Whether a field was written in or its caret moved.
+fn is_written(event: &OutputEvent) -> bool {
+    let is_change = matches!(event, OutputEvent::ValueChanged(_) | OutputEvent::TextSelectionChanged(_));
+    is_change && event.widget_info().role == Role::TextInput
 }
 
 /// Where the lower right corners of these buttons are from that of their dialog, in lines that are no wider than this, and
@@ -293,7 +286,7 @@ pub fn end(ui: &Ui, set: &Setter, at: Pos2, name: &str, look: Look) -> (Pos2, bo
 mod tests {
     use super::*;
     use egui::{
-        Align,
+        Align, Event, ImeEvent, Modifiers,
         accesskit::{Action, ActionRequest, TreeId},
         style::ScrollAnimation,
     };
@@ -383,18 +376,18 @@ mod tests {
     fn who_writes_sees_the_caret_in_a_box_that_is_taller_than_the_room_or_out_of_sight() {
         let paste = |text: &str| Event::Paste(text.to_owned());
         let nothing = Event::Ime(ImeEvent::Preedit { text: String::new(), active_range_chars: None });
-        let (key, modifiers) = (Key::AltLeft, egui::Modifiers::ALT);
-        let held = Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
-        // Some lines at once, or a word once the page was scrolled back to its top, or what writes nothing.
-        for (above, leaves, event) in [
-            (0.0, false, paste("one\ntwo\nthree\nfour\nfive")),
-            (300.0, true, paste("one")),
-            (300.0, true, nothing),
-            (300.0, true, held),
+        let press = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        // Some lines at once, or what writes once the page was scrolled back to its top, or what writes nothing.
+        for (above, leaves, event, written) in [
+            (0.0, false, paste("\ntwo\nthree\nfour\nfive"), "one\ntwo\nthree\nfour\nfive"),
+            (300.0, true, paste(" two"), "one two"),
+            (300.0, true, press(Key::W, Modifiers::CTRL), ""),
+            (300.0, true, press(Key::AltLeft, Modifiers::ALT), "one"),
+            (300.0, true, nothing, "one"),
         ] {
             let ctx = Context::default();
             ctx.all_styles_mut(|style| style.scroll_animation = ScrollAnimation::none());
-            let (mut text, mut seen) = (String::new(), (Rect::NOTHING, Rect::NOTHING));
+            let (mut text, mut seen) = (String::from("one"), (Rect::NOTHING, Rect::NOTHING));
             for nth in 0..90 {
                 let writes = (nth == 60).then(|| event.clone());
                 let screen = Rect::from_min_size(Pos2::ZERO, vec2(640.0, 136.0));
@@ -422,10 +415,9 @@ mod tests {
                 output.drop_without_applying_deltas();
                 assert!(!leaves || nth != 59 || seen.0 == Rect::NOTHING, "the box is out of sight: {seen:?}");
             }
-            let written = if let Event::Paste(written) = &event { written.as_str() } else { "" };
             assert_eq!(text, written);
             let shows = seen.0.is_positive() && seen.1.contains_rect(seen.0);
-            assert_eq!(shows, !written.is_empty(), "{seen:?}");
+            assert_eq!(shows, written != "one", "{event:?}: {seen:?}");
         }
     }
 
