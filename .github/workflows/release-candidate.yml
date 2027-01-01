@@ -55,10 +55,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          for wait in 5 30 0; do
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json" && break
+            sleep $wait
+          done
           previous=$(bun -e 'import { releaseRange } from "./scripts/ci/changelog.ts"; console.log(releaseRange(process.env.RELEASE_TAG, process.argv.at(-1)).previous ?? "")' "$RUNNER_TEMP/released.json")
           echo "$RELEASE_TAG follows ${previous:?no published Release is below it}"
           echo "tag=$previous" >> "$GITHUB_OUTPUT"
+          # The packages are checked against the key of this tree, and an app knows only that of its own.
+          key() { jq -er .plugins.updater.pubkey; }
+          if [ "$(git show "$previous:apps/shell/src-tauri/tauri.conf.json" | key)" != "$(key < apps/shell/src-tauri/tauri.conf.json)" ]; then
+            echo "::error::The apps of $previous trust another updater key than this one: each would refuse the update"; exit 1
+          fi
       - name: Write the English version note
         if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
         continue-on-error: true
@@ -140,16 +148,24 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: to
-      - name: Update the last Release
+      - name: Download the last Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PREVIOUS: ${{ needs.version.outputs.previous }}
           PACKAGE: ${{ matrix.file }}
+        run: |
+          for wait in 5 30 0; do
+            gh release download "$PREVIOUS" --pattern "$PACKAGE" --dir from --clobber && exit
+            sleep $wait
+          done
+          exit 1
+      - name: Update the last Release
+        env:
+          PACKAGE: ${{ matrix.file }}
           SEEN: ${{ runner.temp }}/seen
           BOITE_SMOKE_STARTUP_SECONDS: 90
         run: |
-          gh release download "$PREVIOUS" --pattern "$PACKAGE" --dir from
           screen=()
           if [ "$RUNNER_OS" = Linux ]; then screen=(dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24'); fi
           "${screen[@]}" bun scripts/ci/desktop-upgrade.ts --from from/* --to "$(find to -name "$PACKAGE")" --captures "$SEEN"

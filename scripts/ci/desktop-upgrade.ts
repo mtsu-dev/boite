@@ -176,7 +176,7 @@ async function update(before: Running, file: string): Promise<Running> {
   const byItself = place.startsItself && await startedBy(known);
   const visible = shown && file === to ? { BOITE_SHELL_HIDDEN: undefined } : {};
   const shell = byItself ? null : app.launch(place.program, { ...changes, ...visible, BOITE_RESTARTED_AFTER_UPDATE: '1' });
-  if (place.startsItself && !byItself) await check('the restart', async () => { throw new Error('The installer started no app in ten seconds: a person would have to, and it was started here for what follows'); });
+  if (place.startsItself && !byItself) await check('the restart', async () => { throw new Error('The installer started no app: a person would have to, and it was started here for what follows'); });
   const now = await answers(shell, before.core.pid);
   say('ok', 'the time it took', `${seconds(asked)} without a core: it ended after ${ended}, the package was replaced in ${replaced}, ${now.version} answers ${seconds(started)} after that`);
   await seenNow();
@@ -185,9 +185,8 @@ async function update(before: Running, file: string): Promise<Running> {
 
 /** The installer said it is done: has it started the app? */
 async function startedBy(known: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (const deadline = Date.now() + app.seconds * 1000; Date.now() < deadline; await Bun.sleep(100)) {
     if (shells().length > known) return true;
-    await Bun.sleep(100);
   }
   return false;
 }
@@ -233,8 +232,9 @@ async function environmentOfUser(set: boolean): Promise<void> {
   }
 }
 
-/** What the updater reads first (`updater/release.rs`). */
-const FEED = 'https://raw.githubusercontent.com/mtsu-dev/boite/refs/heads/desktop-feed-stable/latest.json';
+/** What the updater reads, in this order (`updater/release.rs`). */
+const FEED = 'https://raw.githubusercontent.com/mtsu-dev/boite/refs/heads/desktop-feed-stable/latest.json', RELEASES = 'https://api.github.com/repos/mtsu-dev/boite/releases/latest';
+const answersHere = (address: string): Promise<boolean> => fetch(address, { signal: AbortSignal.timeout(10_000) }).then(({ ok }) => ok, () => false);
 /** Each time that the updater gave up: GitHub's rate limit alone has a time to wait with it. */
 const refusals = () => lines('shell.update.failed', 'shell.update.limited').filter(({ data }) => 'phase' in data || 'waitSeconds' in data);
 
@@ -249,8 +249,9 @@ async function offered(currentVersion: string, known: number): Promise<string> {
     // It asks again after six hours only.
     const refused = refusals().slice(known).at(-1);
     if (!refused) continue;
-    // An updater that reads no feed never updates again: it is the app's fault, unless GitHub answers nobody here.
-    const answers = !('waitSeconds' in refused.data) && await fetch(FEED, { signal: AbortSignal.timeout(10_000) }).then(({ ok }) => ok, () => false);
+    // An updater that reads no feed never updates again: it is the app's fault, unless GitHub answers nobody here. Only
+    // one that did not find the feed meets a rate limit that stops it.
+    const answers = await answersHere(FEED) && ('waitSeconds' in refused.data || await answersHere(RELEASES));
     throw answers ? new Error(`${refused.message}, and GitHub answers this machine`) : new Unknown(`GitHub did not answer it: ${refused.message}`);
   }
   throw new Error(`It found no answer in four minutes: ${JSON.stringify(logged('shell.update.phase'))}`);
@@ -269,6 +270,7 @@ async function theNewOne(life: Life, before: Running): Promise<First> {
     return `${(await family(running)).get(running.core.pid)}, version ${running.version} after ${before.version}`;
   });
   if (shown) await check(isSame ? 'its updater has an answer' : 'no release of the old core is offered to it', () => offered(running.version, known));
+  else say('note', 'its updater', 'nobody asked it: a hidden window has none, and only Linux has a screen of its own here');
   await life.goesOn(check, running.core, words);
   writeFileSync(door, '');
   await check(`the turn that was ${isSame ? 'at work' : 'cut'}, and the prompt behind it`, () => life.settles(work));
