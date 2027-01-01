@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { removeDirectory } from '../../tests/e2e/lib/cleanup.ts';
 
 /**
  * An agent on Windows runs `boite` from PowerShell or cmd. A `.cmd` file always
@@ -15,8 +16,9 @@ const launcher = resolve('apps/shell/src-tauri/binaries/boite.exe');
 const required = process.env.BOITE_CI_INSTALLER_REQUIRED === '1';
 
 test.skipIf(process.platform !== 'win32' || (!required && !existsSync(launcher)))(
-  'the installed CLI on Windows passes an argument holding & through PowerShell and cmd', () => {
+  'the installed CLI on Windows passes an argument holding & through PowerShell and cmd', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'boite-cli-windows-'));
+  let removed = false;
   try {
     // The installed layout: the runtime as boite-core.exe, the bundle in core\, both shims.
     copyFileSync(process.execPath, join(directory, 'boite-core.exe'));
@@ -43,6 +45,9 @@ test.skipIf(process.platform !== 'win32' || (!required && !existsSync(launcher))
     writeFileSync(join(directory, 'core', 'main.js'), 'process.exit(7);\n');
     expect(run(['cmd.exe', '/d', '/c', 'boite status']).code).toBe(7);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    // Windows can hold a program for a moment after it ends. This never throws, so an expectation that failed above
+    // is still the one reported.
+    removed = await removeDirectory(directory);
   }
+  expect(removed, `${directory} is removed`).toBe(true);
 }, 60_000);
