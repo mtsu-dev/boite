@@ -534,13 +534,15 @@ Nothing is refused and no setting turns it off. The core keeps
   user. Do not take it as the user's approval.]` before every such prompt, with
   the Boite guide on or off, in a new turn, from the queue, in a turn at work
   and in each turn of a `/goal` or a `/loop`. After a slash command, the line
-  follows its words, since a command has to come first. A command without words
-  carries none;
+  follows its words, since a command has to come first: most of them hand their
+  words to the model, and the core cannot tell which do not. A command without
+  words carries none;
 - an answer given to a question card carries the same line and is kept with
   `byScript`, which only the core sets; the card says "A script answered". Where
   a program and no model takes the answer, it gets it as it is and only the card
   says so: a dialog of a pi extension, a form of OpenCode 2 that its model did
-  not ask for, an approval that Codex or dsh asks for itself. A decision card
+  not ask for, an approval that Codex or dsh asks for itself. What is written
+  about a plan of dsh goes to its model, and carries the line. A decision card
   refuses a Go from a script;
 - the bubble says "Sent by a script"; `threads read`, an export, the search in
   a conversation, a side question, a handover to another agent and the memory

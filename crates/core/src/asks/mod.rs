@@ -368,6 +368,10 @@ fn told(
     let held = tx.get::<Held<Question>>(question)?;
     let typed = given.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
     let from = origin::script(tx);
+    let is_go = given.as_ref().is_some_and(|answer| answer.option_ids == ["go"]);
+    if is_go && held.asked.decision.is_some() && from.is_some() {
+        refuse!("a script gives no Go: only the user does, in Boite or with boite answer in a terminal");
+    }
     let signed = |answer| QuestionAnswer { by_script: from.is_some().then_some(true), ..answer };
     let (given, told) = (given.map(signed), told.map(signed));
     settle(tx, &held, given)?;

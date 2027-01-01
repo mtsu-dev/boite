@@ -33,9 +33,13 @@ const messages: Message[] = [
 test('a prompt that a script sent is not said by the user', () => {
   const [asked, answer] = messages as [Message, Message];
   const sent: Message = { ...asked, parts: [{ type: 'text', text: 'Go', sentFrom: { client: 'script', device: null } }] };
-  const said = exportThreadMarkdown(thread, [sent, answer], clean);
-  expect(said).toContain(`## ${strings.threadExport.doc.script}`);
-  expect(said).not.toContain(`## ${strings.threadExport.doc.user}`);
+  const { script, user } = strings.threadExport.doc;
+  const markdown = exportThreadMarkdown(thread, [sent, answer], clean);
+  expect(markdown).toContain(`## ${script}`);
+  expect(markdown).not.toContain(`## ${user}`);
+  const html = exportThreadHtml(thread, [sent, answer], clean);
+  expect(html).toContain(`<h2>${script}</h2>`);
+  expect(html).not.toContain(`<h2>${user}</h2>`);
 });
 
 test('the formats include chronological text and attachment names, with each optional part independently controlled', () => {

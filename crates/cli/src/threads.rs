@@ -5,6 +5,7 @@ use crate::{
     ask,
     boite::{Boite, Said, word},
     pending,
+    reach::SCRIPT,
     rows::{self, Owned},
     talk::{self, told},
     thread::{drives, target},
@@ -248,7 +249,7 @@ fn text(message: &Message) -> String {
 /// Who wrote a message: a script that sends one in the name of its owner is named for what it is.
 fn who(message: &Message) -> String {
     match message.parts.first().map(|part| part.read()) {
-        Some(Ok(Part::Text(Text { sent_from: Some(from), .. }))) if from.client == "script" => from.client,
+        Some(Ok(Part::Text(Text { sent_from: Some(from), .. }))) if from.client == SCRIPT => from.client,
         _ => word(&message.head.role),
     }
 }

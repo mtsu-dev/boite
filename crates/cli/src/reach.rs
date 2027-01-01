@@ -25,6 +25,9 @@ use std::{
 /// The token of a core on another machine. It is not an option: a list of processes shows those.
 const TOKEN: &str = "BOITE_TOKEN";
 
+/// The name of a command that nobody typed, which the core keeps on what it sends.
+pub const SCRIPT: &str = "script";
+
 /// The families that speak for a conversation. Without one, that is said before any core is looked for.
 const OF_A_CONVERSATION: &[&str] = &[
     "where",
@@ -145,7 +148,7 @@ pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
 /// `boite mcp` always does. That is why the input comes last for the owner.
 fn name(is_agent: bool) -> &'static str {
     let is_typed = || io::stderr().is_terminal() || io::stdout().is_terminal() || io::stdin().is_terminal();
-    if is_agent || is_typed() { "cli" } else { "script" }
+    if is_agent || is_typed() { "cli" } else { SCRIPT }
 }
 
 async fn open(url: &str, token: &str, is_agent: bool) -> Result<(Client, Principal)> {

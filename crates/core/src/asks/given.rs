@@ -4,7 +4,6 @@ use super::{Held, told};
 use crate::{
     App, attachments,
     error::{Result, refuse},
-    origin,
     store::Tx,
 };
 use agents::Prompt;
@@ -37,9 +36,6 @@ pub fn answer(tx: &mut Tx, given: AnswerParams) -> Result<Done> {
     let AnswerParams { thread_id, question_id, mut answer, attachments } = given;
     let asked = named(tx, thread_id, question_id)?;
     check(&asked, &answer, &attachments)?;
-    if asked.decision.is_some() && answer.option_ids == ["go"] && origin::script(tx).is_some() {
-        refuse!("a script gives no Go: only the user does, in Boite or with boite answer in a terminal");
-    }
     if attachments.is_empty() {
         return super::answer(tx, question_id, Some(answer));
     }
