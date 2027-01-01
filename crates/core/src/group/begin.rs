@@ -6,7 +6,13 @@ use super::{
 };
 use crate::{App, error::Result, router::Ctx, server, store::Tx};
 use api::rules::MachineId;
-use std::{collections::BTreeMap, sync::atomic::Ordering::Relaxed};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{
+        AtomicUsize,
+        Ordering::{AcqRel, Acquire},
+    },
+};
 
 /// Whatever takes this machine into a group holds one. The doors of a group are open meanwhile, for what the others hear
 /// first of a machine is where they find it.
@@ -14,20 +20,28 @@ pub struct Entering(&'static App);
 
 impl Entering {
     pub fn new(app: &'static App) -> Self {
-        app.group.entering.fetch_add(1, Relaxed);
+        app.group.entering.fetch_add(1, AcqRel);
         Self(app)
     }
 }
 
 impl Drop for Entering {
     fn drop(&mut self) {
-        self.0.group.entering.fetch_sub(1, Relaxed);
+        self.0.group.entering.fetch_sub(1, AcqRel);
         self.0.reach.asked.notify_one();
     }
 }
 
-pub fn is_entering(app: &App) -> bool {
-    app.group.entering.load(Relaxed) > 0
+/// Whether something takes this machine into a group now, and the group that it is in.
+pub fn standing(app: &'static App) -> (bool, Result<Option<Roster>>) {
+    around(&app.group.entering, || app.read(|view| roster(view)))
+}
+
+/// The group is written before whoever takes the machine in is done. Read in this order, one of the two always tells
+/// of it; in the other, a machine that comes in meanwhile is in no group for an instant, and its doors close.
+fn around<T>(entering: &AtomicUsize, read: impl FnOnce() -> T) -> (bool, T) {
+    let is_entering = entering.load(Acquire) > 0;
+    (is_entering, read())
 }
 
 /// Does what starts a group where there is none.
@@ -64,4 +78,20 @@ pub fn create(tx: &mut Tx, name: String) -> Result<Roster> {
 /// The list of this machine, which has one from now on.
 pub fn ensure(tx: &mut Tx) -> Result<Roster> {
     roster(tx)?.map_or_else(|| create(tx, roster::named(&server::machine_name(), 80, "Boite")), Ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_that_comes_in_while_its_group_is_read_is_on_its_way() {
+        let entering = AtomicUsize::new(1);
+        let read = around(&entering, || {
+            // What was read is from before, and the group is written and all is done before anybody looks at it.
+            entering.fetch_sub(1, AcqRel);
+            None::<Roster>
+        });
+        assert!(read.0, "it is in no group, and on its way into none");
+    }
 }
