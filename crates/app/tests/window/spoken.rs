@@ -5,10 +5,10 @@ use super::{
     early::slow,
     programs::codex_on,
     update::Site,
-    voice::{Listener, hears, speech},
+    voice::{Listener, hears, hears_fast, speech},
 };
-use api::{accounts, composer, gateway, projects, providers, threads};
-use egui::{Key, Modifiers, RawInput, ViewportId, accesskit::Role, vec2};
+use api::{accounts, composer, gateway, projects, providers, speech::Engine, threads};
+use egui::{Event, ImeEvent, Key, Modifiers, RawInput, ViewportId, accesskit::Role, vec2};
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use std::{
@@ -38,6 +38,12 @@ impl Window<'_> {
         self.see("Finish dictation");
     }
 
+    /// The same after what is in the box.
+    fn dictate_anew(&mut self, listener: &Listener, words: &str) {
+        listener.says(words);
+        self.dictate();
+    }
+
     /// The panel takes all of the page, and the box with it.
     fn covers(&mut self) {
         self.click("Maximize the panel");
@@ -47,8 +53,8 @@ impl Window<'_> {
 }
 
 #[test]
-fn a_page_over_the_box_ends_it_and_the_words_are_there() {
-    if !hears("spoken::a_page_over_the_box_ends_it_and_the_words_are_there", Some(speech(2))) {
+fn it_goes_on_wherever_the_person_goes() {
+    if !hears("spoken::it_goes_on_wherever_the_person_goes", Some(speech(40))) {
         return;
     }
     let Some(core) = Core::start("over") else { return };
@@ -62,13 +68,178 @@ fn a_page_over_the_box_ends_it_and_the_words_are_there() {
     // Another conversation has its own box, where nothing of it is written.
     window.click("The shed");
     window.see("Worked for");
-    window.until("the end of it", |window| window.query_by_label("Dictate").is_some());
+    window.see("Finish dictation");
+    window.see("Written in The bikes");
+    // Nobody gives it up by a key that means something else there.
+    window.key(Modifiers::NONE, Key::Escape);
+    listener.says("What I said there");
+    // A page has no box at all.
+    window.page("Voice");
+    window.see("Written in The bikes");
+    window.see("Finish dictation");
+    window.click("Written in The bikes");
+    window.see("Worked for");
+    window.has_written("What I said there");
+    window.gone("Written in The bikes");
+    window.see("Finish dictation");
+    // It can end where the person is.
+    window.click("The shed");
+    window.see("Written in The bikes");
+    listener.says("All that I said");
+    window.click("Finish dictation");
+    window.see("Dictate");
+    window.gone("Written in The bikes");
     assert_eq!(window.text(), "");
     window.click("The bikes");
-    window.until("the words", |window| {
-        let field = window.query_by_role(Role::MultilineTextInput);
-        field.is_some_and(|field| field.value().as_deref() == Some("What I said"))
+    window.has_written("All that I said");
+    // So does what went wrong with it.
+    window.dictate_anew(&listener, "And then");
+    window.click("The shed");
+    window.see("Written in The bikes");
+    listener.fails();
+    window.click("Finish dictation");
+    window.see("Retry transcription");
+    listener.says("And then more");
+    window.click("Retry transcription");
+    window.see("Dictate");
+    assert_eq!(window.text(), "");
+    window.click("The bikes");
+    window.has_written("All that I said And then more");
+}
+
+#[test]
+fn it_says_anywhere_why_no_words_come_and_ends_with_its_conversation() {
+    if !hears("spoken::it_says_anywhere_why_no_words_come_and_ends_with_its_conversation", Some(speech(60))) {
+        return;
+    }
+    let Some(core) = Core::start("wordless") else { return };
+    let bikes = core.conversation("The bikes", "Hello");
+    core.conversation("The shed", "Hello");
+    let listener = Listener::ready(&core);
+    listener.says("What I said");
+    let mut window = core.window();
+    window.ready();
+    window.dictate();
+    window.click("The shed");
+    window.see("Written in The bikes");
+    listener.fails();
+    window.see("Boite starts it again and keeps listening");
+    window.see("Finish dictation");
+    listener.says("What I said there");
+    window.until("the end of that", |window| window.query_all_by_label_contains("keeps listening").next().is_none());
+    window.see("Finish dictation");
+    core.call::<threads::Remove>(json!({ "threadId": bikes }));
+    window.gone("Written in The bikes");
+    window.gone("Discard recording");
+    window.see("Dictate");
+    assert_eq!(window.text(), "");
+}
+
+#[test]
+fn what_was_said_for_this_machine_goes_to_no_provider_by_itself() {
+    if !hears("spoken::what_was_said_for_this_machine_goes_to_no_provider_by_itself", Some(speech(40))) {
+        return;
+    }
+    let Some(core) = Core::start("provider") else { return };
+    core.conversation("The bikes", "Hello");
+    let listener = Listener::ready(&core);
+    listener.says("What I said");
+    let mut window = core.window();
+    window.ready();
+    window.dictate();
+    // Other settings of the same machine: the end waits to know them, and has all of it.
+    listener.says("All that I said");
+    listener.set(&core, Engine::Local);
+    window.click("Finish dictation");
+    window.see("Dictate");
+    assert_eq!(window.text(), "All that I said");
+    window.dictate_anew(&listener, "And then");
+    listener.set(&core, Engine::Api);
+    window.see("Voice uses an API provider now.");
+    window.see("Retry transcription");
+    window.gone("Finish dictation");
+    assert_eq!(window.text(), "All that I said And then");
+}
+
+#[test]
+fn words_that_come_while_a_letter_is_chosen_are_written_at_the_end() {
+    // It closes by itself after two minutes without a voice, in ten seconds.
+    if !hears_fast("spoken::words_that_come_while_a_letter_is_chosen_are_written_at_the_end", Some(speech(35)), 15) {
+        return;
+    }
+    let Some(core) = Core::start("chosen") else { return };
+    core.conversation("The bikes", "Hello");
+    Listener::ready(&core).counts();
+    let mut window = core.window();
+    window.ready();
+    window.harness.get_by_role(Role::MultilineTextInput).focus();
+    window.harness.step();
+    window.dictate();
+    let heard = |window: &Window| window.text().split(' ').filter_map(|count| count.parse::<u32>().ok()).sum::<u32>();
+    let first = heard(&window);
+    window.harness.event(Event::Ime(ImeEvent::Preedit { text: "d".into(), active_range_chars: None }));
+    window.until("its end", |window| window.query_by_label("Dictate").is_some());
+    assert!(first < 35_000 && heard(&window) >= 35_000, "{first} then {}", window.text());
+}
+
+#[test]
+fn it_ends_with_the_voice_itself_and_with_a_try_of_the_microphone() {
+    if !hears("spoken::it_ends_with_the_voice_itself_and_with_a_try_of_the_microphone", Some(speech(40))) {
+        return;
+    }
+    let Some(core) = Core::start("voiceless") else { return };
+    core.conversation("The bikes", "Hello");
+    let listener = Listener::ready(&core);
+    listener.says("What I said");
+    let mut window = core.window();
+    window.ready();
+    window.dictate();
+    // One microphone is open at a time.
+    window.page("Voice");
+    window.see("Written in The bikes");
+    window.click("Test microphone");
+    window.gone("Written in The bikes");
+    window.see("Speak to check the level");
+    window.click("Stop test");
+    window.click("Back to conversations");
+    window.has_written("What I said");
+    window.dictate_anew(&listener, "And more");
+    window.page("Voice");
+    window.see("Written in The bikes");
+    window.flip("Voice notes and dictation");
+    window.gone("Written in The bikes");
+    window.click("Back to conversations");
+    window.has_written("What I said And more");
+    assert!(window.harness.query_by_label("Dictate").is_none());
+}
+
+#[test]
+fn it_goes_on_for_longer_than_a_model_hears_at_once() {
+    // Four minutes, in twelve seconds.
+    if !hears_fast("spoken::it_goes_on_for_longer_than_a_model_hears_at_once", Some(speech(300)), 20) {
+        return;
+    }
+    let Some(core) = Core::start("long") else { return };
+    core.conversation("The bikes", "Hello");
+    Listener::ready(&core).counts();
+    let mut window = core.window();
+    window.ready();
+    let heard = |window: &Window| window.text().split(' ').filter_map(|count| count.parse::<u32>().ok()).sum::<u32>();
+    let start = Instant::now();
+    window.click("Dictate");
+    window.until("four minutes of it", |window| {
+        let field = window.query_by_role(Role::MultilineTextInput).and_then(|field| field.value());
+        field.is_some_and(|text| text.split(' ').filter_map(|count| count.parse::<u32>().ok()).sum::<u32>() > 240_000)
     });
+    window.click("Finish dictation");
+    let took = start.elapsed().as_millis() * 20;
+    window.see("Dictate");
+    // Each moment was heard for the last time once: no more than what was said, and no piece longer than what the core
+    // takes. A slow computer gives its first words late, and somebody speaks for longer there.
+    let text = window.text();
+    let parts: Vec<u32> = text.split(' ').map(|count| count.parse().unwrap()).collect();
+    assert!(parts.len() > 2 && parts.iter().all(|part| *part <= 120_000), "{text}");
+    assert!((240_000..=took).contains(&heard(&window).into()), "{text} of {took}");
 }
 
 #[test]
@@ -89,7 +260,7 @@ fn a_minimized_window_records_nobody_and_a_name_is_still_written() {
     window.see("Dictate");
     assert_eq!(window.text(), "What I said");
     // The keyboard is where the person had it.
-    window.harness.event(egui::Event::Text("The red bikes".into()));
+    window.harness.event(Event::Text("The red bikes".into()));
     window.harness.step();
     window.key(Modifiers::NONE, Key::Enter);
     window.see("The red bikes");
@@ -146,22 +317,35 @@ fn it_goes_on_over_a_panel_that_covers_the_box() {
 }
 
 #[test]
-fn a_diagram_over_all_of_the_window_ends_it() {
-    if !hears("spoken::a_diagram_over_all_of_the_window_ends_it", Some(speech(20))) {
+fn it_goes_on_under_what_takes_all_of_the_window() {
+    if !hears("spoken::it_goes_on_under_what_takes_all_of_the_window", Some(speech(30))) {
         return;
     }
     let Some(core) = Core::start("enlarged") else { return };
     core.conversation("The map", "```mermaid\nflowchart LR\n  a[Map] --> b[Show]\n```\n\nIt is drawn");
-    Listener::ready(&core).says("What I said");
+    let listener = Listener::ready(&core);
+    listener.says("What I said");
     let mut window = core.window();
     window.click("The map");
     window.see("Retry this answer");
     window.dictate();
     window.click("Enlarge");
+    window.until("the diagram", |window| window.query_by_label("Close").is_some());
+    listener.says("What I said of it");
+    window.has_written("What I said of it");
+    window.see("Discard recording");
+    // Escape is about what is over all else.
+    window.key(Modifiers::NONE, Key::Escape);
+    window.gone("Close");
+    window.see("Finish dictation");
+    window.click("Enlarge");
+    window.until("the diagram", |window| window.query_by_label("Close").is_some());
+    // The pill is above it, and ends it there. The button of the box is under it.
+    window.press("Finish dictation");
     window.gone("Discard recording");
     window.key(Modifiers::NONE, Key::Escape);
     window.see("Dictate");
-    assert_eq!(window.text(), "What I said");
+    assert_eq!(window.text(), "What I said of it");
 }
 
 #[test]
@@ -235,6 +419,71 @@ impl Window<'_> {
         self.harness.step();
         self.key(Modifiers::NONE, Key::Enter);
     }
+}
+
+#[test]
+fn it_goes_on_while_the_person_is_on_another_machine() {
+    if !hears("spoken::it_goes_on_while_the_person_is_on_another_machine", Some(speech(40))) {
+        return;
+    }
+    let Some((core, other, listener)) = attic("away-said") else { return };
+    other.rests(other.conversation("There", "Hello from there"));
+    listener.says("What I said");
+    let mut window = core.window();
+    window.see("There");
+    window.click("Here");
+    window.see("Retry this answer");
+    window.dictate();
+    window.click("There");
+    window.see("Hello from there");
+    window.see("Written in Here");
+    listener.says("What I said from there");
+    // What goes with the page that is open there does nothing to it.
+    window.page("Voice");
+    window.see("Written in Here");
+    window.click("Written in Here");
+    window.has_written("What I said from there");
+    window.gone("Written in Here");
+    window.click("There");
+    window.see("Written in Here");
+    listener.says("All that I said");
+    window.press("Finish dictation");
+    window.gone("Written in Here");
+    assert_eq!(window.text(), "");
+    window.click("Here");
+    window.has_written("All that I said");
+}
+
+#[test]
+fn what_is_said_shows_before_what_waits_on_another_machine() {
+    if !hears("spoken::what_is_said_shows_before_what_waits_on_another_machine", Some(speech(40))) {
+        return;
+    }
+    let Some((core, other, listener)) = attic("both-said") else { return };
+    other.rests(other.conversation("There", "Hello from there"));
+    Listener::ready(&other).says("What I said there");
+    listener.says("What I said");
+    let mut window = core.window();
+    window.see("There");
+    window.click("Here");
+    window.see("Retry this answer");
+    window.dictate();
+    window.click("There");
+    window.see("Written in Here");
+    listener.fails();
+    window.press("Finish dictation");
+    window.see("Retry transcription");
+    window.dictate();
+    window.click("Here");
+    window.see("Written in There");
+    window.gone("Retry transcription");
+    window.press("Finish dictation");
+    window.gone("Written in There");
+    listener.says("All that I said");
+    window.press("Retry transcription");
+    window.has_written("All that I said");
+    window.click("There");
+    window.has_written("What I said there");
 }
 
 #[test]

@@ -723,6 +723,8 @@ export class Store {
   get composerStates() { return this.#ctx.composer.composerStates; }
   get draftEntries() { return this.#ctx.drafts.entries; }
   discardDraft(id: string) { return this.#ctx.drafts.discard(id); }
+  draftInput(id: string) { return this.#ctx.drafts.input(id); }
+  holdDraft(id: string, speaks: boolean) { this.#ctx.drafts.hold(id, speaks); }
   cancelQueuedDraft(id: string) { return this.#ctx.drafts.unqueue(id); }
   get draftsReadable() { return this.#ctx.drafts.readable; }
   flushDrafts() { return this.#ctx.drafts.flush(); }

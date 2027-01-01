@@ -3,7 +3,7 @@ import { parts as nested } from './nested-parts';
 
 /**
  * Components that rows and bars of the first screen hold but do not draw on
- * it: the image viewer, the dictation panel's microphone, a diff, the quota
+ * it: the image viewer, the microphone and its menu, a diff, the quota
  * popup's table and the limits glance, question, secret and council cards, the coordination
  * settings, the updates card, a robot's face and the model picker's popover.
  * Each is its own chunk; the place asks when it mounts
@@ -13,6 +13,7 @@ import { parts as nested } from './nested-parts';
 export const parts = {
   ImageViewer: new LazyComponent(() => import('../components/ImageViewer.svelte')),
   Dictation: new LazyComponent(() => import('../components/Dictation.svelte')),
+  DictationPanel: new LazyComponent(() => import('../components/DictationPanel.svelte')),
   DiffView: new LazyComponent(() => import('../components/DiffView.svelte')),
   QuestionCard: nested.QuestionCard,
   SecretCard: new LazyComponent(() => import('../components/SecretCard.svelte')),

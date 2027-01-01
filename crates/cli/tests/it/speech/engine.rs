@@ -134,6 +134,20 @@ async fn a_model_that_does_not_load_says_so() {
 }
 
 #[tokio::test]
+async fn a_model_that_fails_is_read_again_for_the_next_one() {
+    let shelf = Shelf::new("weary");
+    let core = Core::start(&shelf.folder).await;
+    let now = configure(&core, json!({ "model": "parakeet-v3" })).await.unwrap();
+    for loads in 1..=2 {
+        assert_eq!(heard(&core, dictation(&now, "one")).await, "any 1000");
+        let refused = core.client.call::<Transcribe>(&dictation(&now, "two")).await.unwrap_err().message;
+        assert!(refused.contains("The model failed on this recording"), "{refused}");
+        assert_eq!(shelf.loads("parakeet").len(), loads);
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn whoever_gives_up_keeps_the_model_for_the_next_one() {
     let shelf = Shelf::new("slow");
     let core = Core::start(&shelf.folder).await;

@@ -22,6 +22,8 @@ use web_time::{Duration, Instant};
 
 /// A WAV file that a test has heard in the place of a microphone, at the pace of time.
 const PLAYED: &str = "BOITE_MICROPHONE";
+/// How many times faster, for what takes minutes to say.
+const FASTER: &str = "BOITE_MICROPHONE_PACE";
 const PACE: Duration = Duration::from_millis(20);
 
 /// One microphone is open at a time: the next waits until the last one let go of its device.
@@ -179,9 +181,10 @@ fn play(file: &Path, closed: &Receiver<()>, tell: &Tell) {
         return tell(Err(Trouble::Missing));
     };
     let all = one_voice(&clip.samples, clip.channels);
+    let pace = env::var(FASTER).ok().and_then(|pace| pace.parse().ok()).unwrap_or(1.0);
     let (start, mut said) = (Instant::now(), 0);
     while closed.recv_timeout(PACE) == Err(RecvTimeoutError::Timeout) {
-        let now = (start.elapsed().as_secs_f64() * f64::from(clip.rate)) as usize;
+        let now = (start.elapsed().as_secs_f64() * pace * f64::from(clip.rate)) as usize;
         let samples = (said..now).map(|at| all.get(at).copied().unwrap_or_default()).collect();
         tell(Ok(Piece { rate: clip.rate, samples }));
         said = now;

@@ -106,7 +106,7 @@ impl App {
         from.draft()?;
         // What is being said goes along once it is written.
         if self.composer.spoken(from).is_some_and(Dictation::is_busy) {
-            self.composer.part(&self.link, None);
+            self.composer.part(&self.link);
         }
         let is_said = !self.composer.spoken(from).is_some_and(Dictation::is_busy);
         let written = self.composer.drafts.of(from);

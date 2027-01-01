@@ -2,13 +2,14 @@
 //! listens. No sound is played, and no microphone of the machine is opened.
 
 use super::{Core, Window};
-use api::speech::{Config, Configure, ConfigureParams};
+use api::speech::{Config, Engine};
 #[cfg(unix)]
 use api::{Empty, speech::ReadConfig};
 use egui::accesskit::Role;
 #[cfg(unix)]
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::json;
 #[cfg(windows)]
 use std::path::Path;
 use std::{
@@ -25,12 +26,18 @@ use std::{
     time::Duration,
 };
 
-/// Where the window finds what it hears instead of a microphone.
+/// Where the window finds what it hears instead of a microphone, and how many times faster than it was said.
 const HEARD: &str = "BOITE_MICROPHONE";
+const PACE: &str = "BOITE_MICROPHONE_PACE";
 
 /// The environment names what is heard, and it is that of the whole process: a test runs again in one of its own, where
 /// there is this sound. Says whether this is the one.
 pub fn hears(test: &str, sound: Option<Vec<u8>>) -> bool {
+    hears_fast(test, sound, 1)
+}
+
+/// The same for what takes minutes to say.
+pub fn hears_fast(test: &str, sound: Option<Vec<u8>>, pace: u32) -> bool {
     if env::var_os(HEARD).is_some() {
         return true;
     }
@@ -41,8 +48,8 @@ pub fn hears(test: &str, sound: Option<Vec<u8>>) -> bool {
         fs::write(&file, sound).unwrap();
     }
     let mut again = Command::new(env::current_exe().unwrap());
-    let ended =
-        again.args([test, "--exact", "--nocapture"]).env(HEARD, file).env("BOITE_SPEAKER", "none").output().unwrap();
+    again.args([test, "--exact", "--nocapture"]).env(HEARD, file).env(PACE, pace.to_string());
+    let ended = again.env("BOITE_SPEAKER", "none").output().unwrap();
     fs::remove_dir_all(folder).unwrap();
     let said = String::from_utf8_lossy(&ended.stdout);
     let why = String::from_utf8_lossy(&ended.stderr);
@@ -85,12 +92,20 @@ impl Listener {
 
     pub fn ready(core: &Core) -> Self {
         let listener = Self::of(core);
-        let (executable, model_path) = (listener.file(""), listener.model());
-        let config = Config { executable, model_path, ..Config::default() };
-        let params = ConfigureParams { config, groq_key: None, openrouter_key: None };
-        let status = core.runtime.block_on(core.client.call::<Configure>(&params)).unwrap();
-        assert!(status.ready, "{:?}", status.error);
+        listener.set(core, Engine::Local);
         listener
+    }
+
+    /// Has the core listen with it, or with a provider that nobody asks anything. What is being said goes on meanwhile.
+    pub fn set(&self, core: &Core, engine: Engine) {
+        let (executable, model_path) = (self.file(""), self.model());
+        let config = Config { engine, executable, model_path, ..Config::default() };
+        let mut params = json!(config);
+        if engine == Engine::Api {
+            params["groqKey"] = "nobody".into();
+        }
+        let status = core.runtime.block_on(core.client.raw("speech.configure", &params)).unwrap();
+        assert_eq!(status["ready"], true, "{}", status["error"]);
     }
 
     fn file(&self, kind: &str) -> String {
@@ -104,6 +119,19 @@ impl Listener {
     #[cfg(unix)]
     pub fn says(&self, words: &str) {
         fs::write(self.file(".says"), words).unwrap();
+    }
+
+    /// It fails from here on, as one that ended does.
+    #[cfg(unix)]
+    pub fn fails(&self) {
+        fs::remove_file(self.file(".says")).unwrap();
+    }
+
+    /// It says for how many milliseconds it was spoken to, each time.
+    #[cfg(unix)]
+    pub fn counts(&self) {
+        let count = "#!/bin/sh\nsize=$(wc -c)\necho $(((size - 44) / 32))\n";
+        fs::write(&self.0, count).unwrap();
     }
 
     /// It listens for as long as nobody writes in the pipe.
@@ -204,8 +232,14 @@ fn a_dictation_is_given_up_or_tried_again() {
     window.see("Finish dictation");
     window.key(Modifiers::NONE, Key::Escape);
     window.click("Dictate");
-    // A program that fails takes nothing away: it can listen again to the same recording.
-    window.see("The words no longer come as you speak");
+    // A program that fails is started again while the person goes on.
+    window.see("Boite starts it again and keeps listening");
+    listener.says("What I said first");
+    window.has_written("What I said first");
+    window.until("the end of that", |window| window.query_all_by_label_contains("keeps listening").next().is_none());
+    window.see("Finish dictation");
+    // It takes nothing away at the end either: it can listen again to the same recording.
+    listener.fails();
     window.click("Finish dictation");
     window.click("Retry transcription");
     window.see("Transcribing");

@@ -82,6 +82,8 @@ export class Composer {
     sending: boolean;
     /** Follows this box across navigation and adoption until the first send settles. */
     starting?: Message;
+    /** Somebody speaks in it: a draft they leave stays, though it holds no word yet. */
+    spoken?: boolean;
     /** How many entries at the head of `queued` are going out now: they cannot be removed. */
     outgoing?: number;
     paused: boolean;

@@ -1,7 +1,11 @@
 //! What a dictation asks of the core: to listen to the last seconds while a person speaks, then to all of it. A model
-//! that writes while it hears gets each second once, and the rest at the end.
+//! that writes while it hears gets each second once, and the rest at the end. The core takes two minutes at once: the
+//! beginning of a longer one has its last hearing while the person goes on.
 
-use super::{Dictation, Told};
+use super::{
+    Dictation, Told,
+    tape::{PART, PIECE},
+};
 use crate::{link::Link, store::News};
 use api::{
     Empty, Method, RequestId,
@@ -11,13 +15,26 @@ use api::{
     },
 };
 
+/// From how long on a stream ends at the next pause, and another begins.
+const LONG: usize = PART * 4 / 5;
+
 /// What the core listens to now.
 pub(super) struct Asked {
     pub id: String,
-    pub preview: bool,
-    /// The last of a stream: when it fails, all of the recording is listened to instead.
+    pub hearing: Hearing,
+    /// The last of a stream: when it fails, its recording is listened to instead.
     pub ends_stream: bool,
     pub of: Of,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hearing {
+    /// The words can still change.
+    First,
+    /// The last one of what comes before this sample.
+    Part(usize),
+    /// That of all that is left.
+    Last,
 }
 
 /// What it gives the words of.
@@ -50,17 +67,23 @@ pub(super) fn greet(link: &Link) {
 }
 
 impl Dictation {
-    /// Begins to have it written while it is made, by a model that can.
-    pub(super) fn stream(&mut self, link: &Link) {
-        let Some(core) = self.core.as_ref().filter(|core| core.models.streaming) else { return };
+    /// Whether a model writes it while it is made.
+    fn streams(&self) -> bool {
+        self.core.as_ref().is_some_and(|core| core.models.streaming)
+    }
+
+    /// Begins to have what is left of it written while it is made, by a model that can. Says whether there is one.
+    pub(super) fn stream(&mut self, link: &Link) -> bool {
+        let Some(core) = self.core.as_ref().filter(|core| core.models.streaming) else { return false };
         let (id, revision) = (name(), core.revision.clone());
         let of = id.clone();
         link.try_ask::<StreamStart>(StreamParams { request_id: id.clone(), revision }, |begun| {
             let nothing = |_| Heard { text: String::new(), language: None };
             News::Voice(Told::Words(of, begun.map(nothing).map_err(|problem| problem.message)))
         });
-        self.asked = Some(Asked { id: id.clone(), preview: true, ends_stream: false, of: Of::Stream });
-        self.stream = Some(Stream { id, next: 0, far: 0 });
+        self.asked = Some(Asked { id: id.clone(), hearing: Hearing::First, ends_stream: false, of: Of::Stream });
+        self.stream = Some(Stream { id, next: 0, far: self.understood.rest });
+        true
     }
 
     /// Hands over a piece of it, or the last.
@@ -69,7 +92,7 @@ impl Dictation {
         link: &Link,
         Stream { id, next: sequence, .. }: Stream,
         audio: Option<String>,
-        preview: bool,
+        hearing: Hearing,
     ) {
         let Some(core) = &self.core else { return };
         let params = ChunkParams { request_id: id.clone(), revision: core.revision.clone(), sequence, audio };
@@ -78,57 +101,94 @@ impl Dictation {
             let heard = |Written { text }| Heard { text, language: None };
             News::Voice(Told::Words(of, written.map(heard).map_err(|problem| problem.message)))
         });
-        self.asked = Some(Asked { id, preview, ends_stream: !preview, of: Of::Stream });
+        self.asked = Some(Asked { id, hearing, ends_stream: hearing != Hearing::First, of: Of::Stream });
     }
 
     /// Has what was said since the last time listened to, if anything was.
     pub(super) fn preview(&mut self, link: &Link) -> bool {
-        if self.asked.is_some() || self.quiet.is_some() {
+        if self.asked.is_some() {
             return false;
         }
-        if let Some(stream) = &mut self.stream {
-            let Some((audio, to)) = self.tape.piece(stream.far) else { return false };
-            let piece = Stream { id: stream.id.clone(), ..*stream };
-            (stream.next, stream.far) = (stream.next + 1, to);
-            self.tell::<StreamChunk>(link, piece, Some(audio), true);
+        if let Some(mut stream) = self.stream.take() {
+            let long = stream.far - self.understood.rest;
+            if long >= PART || long >= LONG && self.tape.rests_at(stream.far) {
+                let to = Hearing::Part(stream.far);
+                self.tell::<StreamFinish>(link, stream, None, to);
+                return true;
+            }
+            let piece = Stream { id: stream.id.clone(), ..stream };
+            let heard = self.tape.piece(stream.far);
+            if let Some((_, to)) = heard {
+                (stream.next, stream.far) = (stream.next + 1, to);
+            }
+            self.stream = Some(stream);
+            let Some((audio, _)) = heard else { return false };
+            self.tell::<StreamChunk>(link, piece, Some(audio), Hearing::First);
+        } else if self.streams() {
+            return self.stream(link);
         } else {
             let (from, heard) = (self.understood.from, self.understood.heard);
             let Some((audio, to, cut)) = self.tape.said_since(from, heard, if self.pause() > 1.0 { 12 } else { 4 })
             else {
                 return false;
             };
-            self.ask(link, audio, true, Of::Tape { to, cut });
+            self.ask(link, audio, Hearing::First, Of::Tape { to, cut });
         }
         true
     }
 
-    /// Has all of it listened to, or what is left of it.
+    /// Whether all that the core answered so far is that a stream began: nothing of its words yet.
+    pub(super) fn only_began(&self) -> bool {
+        self.stream.as_ref().is_some_and(|stream| stream.next == 0)
+    }
+
+    /// Whether more was said to a stream than it has got so far.
+    pub(super) fn is_behind(&self) -> bool {
+        self.stream.as_ref().is_some_and(|stream| self.tape.end() > stream.far + PIECE)
+    }
+
+    /// Has a first part of what is left listened to for the last time, once there is this much of it.
+    pub(super) fn part(&mut self, link: &Link, least: usize) -> bool {
+        let rest = self.understood.rest;
+        if self.asked.is_some() || self.stream.is_some() || !self.tape.has_voice_after(rest) {
+            return false;
+        }
+        let Some((audio, to)) = self.tape.part(rest, least, self.understood.cuts()) else { return false };
+        self.ask(link, audio, Hearing::Part(to), self.of());
+        true
+    }
+
+    /// Has all that is left listened to, or the next part of it while it is too long.
     pub(super) fn whole(&mut self, link: &Link, audio: String) {
-        match self.stream.take() {
-            Some(stream) => {
-                let rest = self.tape.rest(stream.far);
-                self.tell::<StreamFinish>(link, stream, rest, false);
-            }
-            None => {
-                // The words of a stream that failed are in the box already: the whole text goes on from those.
-                let streams = self.core.as_ref().is_some_and(|core| core.models.streaming);
-                let of = if streams { Of::Stream } else { Of::Tape { to: 0, cut: false } };
-                self.ask(link, audio, false, of);
-            }
+        let is_long = self.tape.end() - self.understood.rest > PART;
+        if is_long && (self.stream.is_some() && self.preview(link) || self.part(link, PART)) {
+            return;
+        }
+        if let Some(stream) = self.stream.take() {
+            let rest = self.tape.rest(stream.far);
+            self.tell::<StreamFinish>(link, stream, rest, Hearing::Last);
+        } else {
+            self.ask(link, audio, Hearing::Last, self.of());
         }
     }
 
-    fn ask(&mut self, link: &Link, audio: String, preview: bool, of: Of) {
+    /// The words of a stream that failed are in the box already: the whole text goes on from those.
+    fn of(&self) -> Of {
+        if self.streams() { Of::Stream } else { Of::Tape { to: 0, cut: false } }
+    }
+
+    fn ask(&mut self, link: &Link, audio: String, hearing: Hearing, of: Of) {
         let Some(core) = &self.core else { return };
         let id = name();
         let (revision, language) = (core.revision.clone(), self.language.clone());
         let app_language = Some(self.speaks.into());
+        let preview = hearing == Hearing::First;
         let params = TranscribeParams { request_id: id.clone(), revision, audio, preview, language, app_language };
         let name = id.clone();
         link.try_ask::<Transcribe>(params, |answer| {
             News::Voice(Told::Words(name, answer.map_err(|problem| problem.message)))
         });
-        self.asked = Some(Asked { id, preview, ends_stream: false, of });
+        self.asked = Some(Asked { id, hearing, ends_stream: false, of });
     }
 
     /// Has the core stop listening. It says so in its answer to what it was listening to.

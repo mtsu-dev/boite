@@ -9,22 +9,39 @@ import { strings } from '../lib/strings';
 import VoiceNoteChip from './VoiceNoteChip.svelte';
 import type { SpokenBox } from '../lib/spoken-words';
 import Dictation from './Dictation.svelte';
+import DictationElsewhere from './DictationElsewhere.svelte';
+import VoiceInputSettings from './VoiceInputSettings.svelte';
 import { voice } from '../lib/voice-prefs.svelte';
 import { setExperiment } from '../lib/experiments';
+import { chatCovers } from '../lib/keep-screen-on.svelte';
+import { dictations } from '../lib/dictations.svelte';
+import { parts } from '../lib/deferred-parts';
 import { reactive } from '../test/reactive.svelte';
 
-const recorder = vi.hoisted(() => ({ voice: 1, piece: async (_from: number, _heard: number): Promise<{ audio: Uint8Array; to: number; cut: boolean } | null> => null, ended: () => {}, stop: vi.fn(async () => new Uint8Array(3244)), dispose: vi.fn(), fetched: vi.fn() }));
+type Heard = { audio: Uint8Array; to: number } | null;
+const recorder = vi.hoisted(() => ({
+  voice: 1, end: 1, ended: () => {}, finish: vi.fn(async () => {}), stop: vi.fn(async () => new Uint8Array(3244)), dispose: vi.fn(), fetched: vi.fn(),
+  piece: async (_from: number, _heard: number): Promise<Heard & { cut: boolean } | null> => null,
+  part: async (_from: number, _least: number): Promise<Heard> => null,
+}));
 vi.mock('../lib/speech-recorder', () => ({
+  SPEECH_PART_SECONDS: 100,
   SpeechRecorder: class {
     async start(_level: unknown, ended: () => void) { recorder.ended = ended; }
+    finish = recorder.finish;
     stop = recorder.stop;
     dispose = recorder.dispose;
     get voice() { return recorder.voice; }
+    get end() { return recorder.end; }
     piece = (from: number, heard: number) => recorder.piece(from, heard);
-    async takeChunk() { return null; }
+    part = (from: number, least: number) => recorder.part(from, least);
+    chunk = async () => null;
+    after = async () => new Uint8Array(1);
+    rests = () => false;
+    forget() {}
   },
   fetchCaptureScript: recorder.fetched,
-  audioBase64: () => 'AQ==', wavAfter: (_wav: Uint8Array, samples: number) => new Uint8Array([samples / 16000]), microphoneError: (error: Error) => error.message,
+  audioBase64: () => 'AQ==', microphoneError: (error: Error) => error.message,
 }));
 const shell = vi.hoisted(() => ({ linux: false }));
 vi.mock('../lib/shell-platform', async (original) => ({ ...await original<typeof import('../lib/shell-platform')>(), linuxShell: () => shell.linux }));
@@ -36,7 +53,7 @@ const draft = (): SpokenBox => ({
 let mounted: ReturnType<typeof mount> | undefined;
 // The recording's menu floats at the microphone, and jsdom has no ResizeObserver to follow it with.
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); setExperiment('raw-audio', true); });
-afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); hide(false); written.text = ''; recorder.voice = 1; recorder.piece = async () => null; shell.linux = false; voice.setRawAudio(true); setExperiment('raw-audio', false); });
+afterEach(async () => { for (const one of dictations.all) one.cancel(); dictations.covered = false; if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); hide(false); written.text = ''; recorder.voice = recorder.end = 1; recorder.piece = async () => null; recorder.part = async () => null; shell.linux = false; voice.setRawAudio(true); setExperiment('raw-audio', false); });
 
 const phase = () => document.querySelector('[data-testid="dictation"]')?.getAttribute('data-phase');
 const press = (name: string) => { document.querySelector<HTMLButtonElement>(`[data-testid="${name}"]`)!.click(); flushSync(); };
@@ -62,6 +79,9 @@ function dictation(...texts: string[]) {
   flushSync();
   return { asked, onerror };
 }
+/** A core that gives these texts, one after the other. */
+const answers = (...texts: string[]) => vi.fn(async (method: string) =>
+  method === 'speech.status' ? { ready: true, engine: 'local', revision: 'revision', previewIntervalMs: 1500 } : method === 'speech.transcribe' ? { text: texts.shift() ?? '' } : { ok: true });
 const passes = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); flushSync(); };
 
 test('Android hides the page behind its question about the microphone: the dictation begins once it shows again', async () => {
@@ -121,14 +141,14 @@ test('a page left while someone speaks closes the microphone and writes what was
   dictation('Bonjour.');
   press('dictation-start'); await passes(0);
   hide(true); await passes(0);
-  expect(recorder.stop).toHaveBeenCalledOnce();
+  expect(recorder.finish).toHaveBeenCalledOnce();
   expect(written.text).toBe('Bonjour.');
   expect(phase()).toBe('idle');
   hide(false); recorder.voice = 0;
   press('dictation-start'); await passes(0);
   hide(true); await passes(0);
   expect(phase()).toBe('idle');
-  expect(recorder.stop).toHaveBeenCalledOnce();
+  expect(recorder.finish).toHaveBeenCalledOnce();
 });
 
 test('the words are in the box while they are spoken, and the final ones take their place', async () => {
@@ -176,16 +196,191 @@ test('words changed while speaking are kept: the end hears only what comes after
   expect(asked).toHaveLength(3);
 });
 
-test('a hearing that fails says so while the recording goes on, and the end clears it', async () => {
+test('a model that gives no words is started again while the person speaks, and its words come all the same', async () => {
   vi.useFakeTimers();
-  recorder.piece = async () => { throw new Error('rate limited'); };
-  const { onerror } = dictation('All of it.');
+  let works = false, to = 0;
+  recorder.piece = async () => { if (!works) throw new Error('the model ended'); return to++ ? null : { audio: new Uint8Array(1), to, cut: false }; };
+  const { onerror } = dictation('All', 'All of it.');
   press('dictation-start'); await passes(1500);
-  expect(onerror).toHaveBeenLastCalledWith(expect.stringContaining('no longer come as you speak'));
+  // Once is nothing to say: the next hearing has the same words.
+  expect(onerror).not.toHaveBeenCalledWith(expect.stringContaining('the model ended'));
+  await passes(4500);
+  expect(onerror).toHaveBeenLastCalledWith(expect.stringMatching(/starts it again and keeps listening.*the model ended/));
   expect(phase()).toBe('recording');
-  press('dictation-stop'); await passes(0);
+  works = true; await passes(8000);
+  expect(written.text).toBe('All');
   expect(onerror).toHaveBeenLastCalledWith('');
+  press('dictation-stop'); await passes(0);
   expect(written.text).toBe('All of it.');
+});
+
+test('a dictation goes on under a picture and under the settings, where Escape is for what is over it', async () => {
+  await parts.DictationPanel.load();
+  vi.useFakeTimers();
+  const store = reactive({ client: { call: answers('Still here.') }, connection: 'ready', connectionShown: 'ready', owner: true, page: 'chat', rowOf: () => ({ title: 'Boats' }) });
+  mounted = mount(Dictation, { target: document.body, props: { store: store as unknown as Store, box: draft, onbusy: vi.fn(), onerror: vi.fn() } });
+  flushSync();
+  const escape = () => { const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }); document.body.dispatchEvent(event); flushSync(); return event.defaultPrevented; };
+  press('dictation-start'); await passes(0);
+  chatCovers.open++; flushSync();
+  try {
+    expect(escape()).toBe(false);
+    expect(phase()).toBe('recording');
+    // The microphone's button is under the picture: the menu has one.
+    expect(document.querySelector('[data-testid="dictation-finish"]')).not.toBeNull();
+  } finally { chatCovers.open--; flushSync(); }
+  expect(document.querySelector('[data-testid="dictation-finish"]')).toBeNull();
+  const beside = mount(DictationElsewhere, { target: document.body, props: { covered: true, onopen() {} } });
+  store.page = 'settings'; flushSync();
+  expect(escape()).toBe(false);
+  await passes(3000);
+  expect(phase()).toBe('recording');
+  // The message box is hidden with all that hangs from it: the menu stands by itself.
+  expect(document.querySelectorAll('[data-testid="dictation-panel"]').length).toBe(1);
+  press('dictation-finish'); await passes(0);
+  await unmount(beside);
+  expect(written.text).toBe('Still here.');
+  expect(phase()).toBe('idle');
+});
+
+test('a dictation goes on when another conversation opens, whose box says where the words go', async () => {
+  vi.useFakeTimers();
+  let to = 0;
+  recorder.piece = async () => ({ audio: new Uint8Array(1), to: ++to, cut: false });
+  const selected: string[] = [];
+  const store = { client: { call: answers('one', 'one two', 'One, two.') }, connection: 'ready', connectionShown: 'ready', owner: true, page: 'chat',
+    draftInput: () => undefined, rowOf: (id: string) => ({ title: `The ${id}` }), select: async (id: string) => { selected.push(id); } } as unknown as Store;
+  const other = { text: '' };
+  const show = (name: string, box: () => SpokenBox) => mount(Dictation, { target: document.body, props: { store, name, box, onbusy: vi.fn(), onerror: vi.fn() } });
+  mounted = show('bikes', draft); flushSync();
+  press('dictation-start'); await passes(1500);
+  expect(written.text).toBe('one');
+  expect(document.querySelector('[data-testid="dictation-where"]')).toBeNull();
+  await unmount(mounted);
+  mounted = show('boats', () => ({ text: () => other.text, selection: () => ({ start: 0, end: 0 }), write(text) { other.text = text; } })); flushSync();
+  expect(phase()).toBe('idle');
+  expect(document.querySelector('[data-testid="dictation-where"]')?.textContent).toBe('Written in The bikes');
+  await passes(1500);
+  expect([written.text, other.text]).toEqual(['one two', '']);
+  press('dictation-finish'); await passes(0);
+  expect([written.text, other.text]).toEqual(['One, two.', '']);
+  expect(dictations.all).toEqual([]);
+});
+
+test('one microphone: what another box was told is written once somebody speaks here', async () => {
+  vi.useFakeTimers();
+  const store = { client: { call: answers('The first.', 'The second.') }, connection: 'ready', connectionShown: 'ready', owner: true, page: 'chat',
+    draftInput: () => undefined, rowOf: () => undefined } as unknown as Store;
+  const other = { text: '' };
+  const first = mount(Dictation, { target: document.body, props: { store, name: 'bikes', box: draft, onbusy: vi.fn(), onerror: vi.fn() } });
+  flushSync(); press('dictation-start'); await passes(0);
+  await unmount(first);
+  mounted = mount(Dictation, { target: document.body, props: { store, name: 'boats', onbusy: vi.fn(), onerror: vi.fn(),
+    box: () => ({ text: () => other.text, selection: () => ({ start: 0, end: 0 }), write(text) { other.text = text; } }) } });
+  flushSync(); press('dictation-start'); await passes(0);
+  expect([written.text, phase()]).toEqual(['The first.', 'recording']);
+  press('dictation-stop'); await passes(0);
+  expect(other.text).toBe('The second.');
+});
+
+test('the microphone that is open shows before a dictation that failed, and why its words do not come shows with it', async () => {
+  vi.useFakeTimers();
+  let works = false;
+  const call = vi.fn(async (method: string) => {
+    if (method === 'speech.status') return { ready: true, engine: 'local', revision: 'revision', previewIntervalMs: 1500 };
+    if (method === 'speech.transcribe' && !works) throw new Error('the model ended');
+    return method === 'speech.transcribe' ? { text: 'The second.' } : { ok: true };
+  });
+  const store = { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true, page: 'chat', draftInput: () => undefined, rowOf: (id: string) => ({ title: `The ${id}` }) } as unknown as Store;
+  const other = { text: '' };
+  const show = async (name: string, box: () => SpokenBox) => {
+    if (mounted) await unmount(mounted);
+    mounted = mount(Dictation, { target: document.body, props: { store, name, box, onbusy: vi.fn(), onerror: vi.fn() } }); flushSync();
+  };
+  const reason = () => document.querySelector('[data-testid="dictation-panel"] [role="alert"]')?.textContent ?? '';
+  await show('bikes', draft);
+  press('dictation-start'); await passes(0);
+  press('dictation-stop'); await passes(0);
+  expect(phase()).toBe('error');
+  let to = 0;
+  recorder.piece = async () => ({ audio: new Uint8Array(1), to: ++to, cut: false });
+  await show('boats', () => ({ text: () => other.text, selection: () => ({ start: 0, end: 0 }), write(text) { other.text = text; } }));
+  press('dictation-start'); await passes(1500);
+  await show('bikes', draft);
+  expect(phase()).toBe('error');
+  expect(document.querySelector('[data-testid="dictation-where"]')?.textContent).toBe('Written in The boats');
+  await passes(6000);
+  expect(reason()).toMatch(/keeps listening.*the model ended/);
+  works = true; await passes(8000);
+  expect(reason()).toBe('');
+  press('dictation-finish'); await passes(0);
+  expect(other.text).toBe('The second.');
+  // The one that failed has its place again.
+  expect(document.querySelector('[data-testid="dictation-retry"]')).not.toBeNull();
+});
+
+test('what was said for this machine goes to a provider only once the person asks for it', async () => {
+  vi.useFakeTimers();
+  let engine = 'local';
+  const sent: string[] = [], onerror = vi.fn();
+  const call = vi.fn(async (method: string, params: { revision?: string } = {}) => {
+    if (method === 'speech.status') return { ready: true, engine, revision: engine, previewIntervalMs: 1500 };
+    if (method !== 'speech.transcribe') return { ok: true };
+    if (params.revision !== engine) throw new Error('the settings changed');
+    sent.push(engine);
+    return { text: 'All of it.' };
+  });
+  let to = 0;
+  recorder.piece = async () => ({ audio: new Uint8Array(1), to: ++to, cut: false });
+  mounted = mount(Dictation, { target: document.body, props: { store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store, box: draft, onbusy: vi.fn(), onerror } });
+  flushSync();
+  press('dictation-start'); await passes(1500);
+  engine = 'api'; await passes(1500);
+  expect([phase(), sent]).toEqual(['error', ['local']]);
+  expect(onerror).toHaveBeenLastCalledWith(strings.speech.engineLeft);
+  press('dictation-retry'); await passes(0);
+  expect([phase(), sent, written.text]).toEqual(['idle', ['local', 'api'], 'All of it.']);
+});
+
+test('a dictation ends with the voice itself and with a test of the microphone, and what was said is written', async () => {
+  vi.useFakeTimers();
+  dictation('Before the switch.', 'Before the test.');
+  const beside = [mount(DictationElsewhere, { target: document.body, props: { covered: false, onopen() {} } }), mount(VoiceInputSettings, { target: document.body })];
+  flushSync();
+  try {
+    press('dictation-start'); await passes(0);
+    expect(phase()).toBe('recording');
+    voice.setEnabled(false); await passes(0);
+    expect([phase(), written.text]).toEqual(['idle', 'Before the switch.']);
+    voice.setEnabled(true); await passes(0);
+    press('dictation-start'); await passes(0);
+    press('voice-microphone-test'); await passes(0);
+    expect([phase(), written.text]).toEqual(['idle', 'Before the switch. Before the test.']);
+    // Nothing was said: nobody is told that nothing was heard.
+    press('dictation-start'); await passes(0);
+    recorder.voice = 0; voice.setEnabled(false); await passes(0);
+    expect([phase(), dictations.all.length, written.text]).toEqual(['idle', 0, 'Before the switch. Before the test.']);
+  } finally { voice.setEnabled(true); for (const one of beside) await unmount(one); }
+});
+
+test('a dictation ends with the conversation it is written in', async () => {
+  vi.useFakeTimers();
+  let gone = false;
+  mounted = mount(Dictation, { target: document.body, props: {
+    store: { client: { call: answers('lost') }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
+    box: () => ({ ...draft(), gone: () => gone }), onbusy: vi.fn(), onerror: vi.fn(),
+  } });
+  flushSync(); press('dictation-start'); await passes(1500);
+  expect(phase()).toBe('recording');
+  gone = true; await passes(1500);
+  expect(phase()).toBe('idle');
+  expect(recorder.dispose).toHaveBeenCalled();
+  // One whose microphone is closed has as little to be written in.
+  gone = false; recorder.finish.mockRejectedValueOnce(new Error('the sound is lost'));
+  press('dictation-start'); await passes(0); press('dictation-stop'); await passes(0);
+  expect(phase()).toBe('error');
+  gone = true; await passes(1500);
+  expect([phase(), dictations.all.length]).toEqual(['idle', 0]);
 });
 
 test('the capture script is fetched once the page is idle, before any press', () => {
@@ -219,7 +414,7 @@ test('a microphone ending before speech status resolves finishes instead of stic
   expect(document.querySelector('[data-testid="dictation"]')?.getAttribute('data-phase')).toBe('opening');
   recorder.ended(); ready({ ready: true, engine: 'local', revision: 'revision' });
   for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); }
-  expect(recorder.stop).toHaveBeenCalledOnce();
+  expect(recorder.finish).toHaveBeenCalledOnce();
   expect(written.text).toBe('Captured before unplugging.');
   // The model started loading when the recording did; no preview ran, so the final request detects the language.
   expect(call).toHaveBeenCalledWith('speech.warm', {});
@@ -243,6 +438,7 @@ test('a core without the voice engine names the machine to update instead of the
 });
 
 test('cancelling a streaming finalization cancels its request and suppresses the late transcript', async () => {
+  vi.useFakeTimers();
   let finish!: (result: { text: string }) => void;
   const call = vi.fn((method: string) => method === 'speech.status'
     ? Promise.resolve({ ready: true, engine: 'local', streaming: true, revision: 'revision' })
@@ -251,14 +447,10 @@ test('cancelling a streaming finalization cancels its request and suppresses the
     store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
     box: draft, onbusy: vi.fn(), onerror: vi.fn(),
   } });
-  flushSync(); document.querySelector<HTMLButtonElement>('[data-testid="dictation-start"]')!.click();
-  for (let i = 0; i < 25; i++) { await Promise.resolve(); flushSync(); }
-  document.querySelector<HTMLButtonElement>('[data-testid="dictation-stop"]')!.click();
-  for (let i = 0; i < 25; i++) { await Promise.resolve(); flushSync(); }
+  flushSync(); press('dictation-start'); await passes(400);
+  press('dictation-stop'); await passes(0);
   expect(call).toHaveBeenCalledWith('speech.streamFinish', expect.objectContaining({ sequence: 0 }));
-  document.querySelector<HTMLButtonElement>('[data-testid="dictation-cancel"]')!.click();
-  finish({ text: 'Too late.' });
-  for (let i = 0; i < 25; i++) { await Promise.resolve(); flushSync(); }
+  press('dictation-cancel'); finish({ text: 'Too late.' }); await passes(0);
   expect(call).toHaveBeenCalledWith('speech.cancel', expect.objectContaining({ requestId: expect.any(String) }));
   expect(written.text).toBe('');
   expect(document.querySelector('[data-testid="dictation"]')?.getAttribute('data-phase')).toBe('idle');
@@ -313,7 +505,7 @@ test('the Linux app, whose webview grants no microphone, keeps the button off wi
   button.click();
   for (let i = 0; i < 10; i++) { await Promise.resolve(); flushSync(); }
   expect(call).not.toHaveBeenCalled();
-  expect(onerror).not.toHaveBeenCalled();
+  expect(onerror).not.toHaveBeenCalledWith(expect.stringMatching(/./));
   expect(document.querySelector('[data-testid="dictation-panel"]')).toBeNull();
 });
 
@@ -358,7 +550,7 @@ test('a native note attaches only on stop and never starts transcription', async
   const onfiles = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
     store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => undefined } as unknown as Store,
-    choice, onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
+    choice, filesInto: () => onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
   } });
   flushSync();
   await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-mode=note]:enabled')).not.toBeNull(); });
@@ -392,7 +584,7 @@ test('dictation still transcribes when the core has no native format for the mod
   const onfiles = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
     store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
-    choice, onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
+    choice, filesInto: () => onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
   } });
   flushSync();
   await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-mode=dictation]:enabled')).not.toBeNull(); });
@@ -413,7 +605,7 @@ test('with Raw audio off, a model that accepts audio gets dictated text and is n
   const onfiles = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
     store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
-    choice, onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
+    choice, filesInto: () => onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
   } });
   flushSync();
   expect(document.querySelector('[data-mode=dictation]:enabled')).not.toBeNull();
@@ -435,7 +627,7 @@ test('without the Raw audio experiment, a model that accepts audio gets dictated
   const onfiles = vi.fn();
   mounted = mount(Dictation, { target: document.body, props: {
     store: { client: { call }, connection: 'ready', connectionShown: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
-    choice, onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
+    choice, filesInto: () => onfiles, box: draft, onbusy: vi.fn(), onerror: vi.fn(),
   } });
   flushSync();
   expect(document.querySelector('[data-mode=dictation]:enabled')).not.toBeNull();
