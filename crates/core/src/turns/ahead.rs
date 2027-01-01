@@ -147,15 +147,19 @@ fn wanted(thread: &Thread) -> For {
 
 /// The agent of a turn starts while its files are copied. The prompt [waits](super::prepare) for both.
 pub fn expect(app: &'static App, thread: ThreadId) {
-    let starts = app.read(|view| {
-        // It may have been stopped since.
-        Ok(can_start(app, view, view.find(thread)?.as_ref())? && !active(view, thread)?.is_empty())
+    let starts = app.read(|view| can_start(app, view, view.find(thread)?.as_ref()));
+    // It may have been stopped since. A stop that comes after this change takes the word [back](goes).
+    let asks = starts.and_then(|starts| {
+        app.write(|tx| {
+            let asks = starts && !active(tx, thread)?.is_empty();
+            if asks {
+                app.ahead.lock().ask(thread);
+            }
+            Ok(asks)
+        })
     });
-    match starts {
-        Ok(true) => {
-            app.ahead.lock().ask(thread);
-            session::wake(app, thread);
-        }
+    match asks {
+        Ok(true) => session::wake(app, thread),
         Ok(false) => {}
         Err(error) => log!("{thread}: its agent waits for the prompt: {error:?}"),
     }
