@@ -1010,11 +1010,21 @@ on Linux it stops when the WebKitGTK headers are missing
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test                                      # everything
-cargo test -p boite-cli --test it               # the whole program at work
-cargo test -p boite-cli --test it todos::       # one file of those
-cargo test -p boite-cli --test it -- todos::an_agent_claims_a_card_and_a_person_confirms_it --exact
+cargo it                                        # the whole program at work
+cargo it todos::                                # one file of those
+cargo it -- todos::an_agent_claims_a_card_and_a_person_confirms_it --exact
 bun scripts/port/wire.ts                        # what those tests heard, against the contract
 ```
+
+`cargo it` is an alias of `.cargo/config.toml`, and takes what `cargo test` does
+(`--release`, `--locked`, `--no-run`). It builds `boite`, then the tests that play
+it. Those are a package of their own, `crates/it`, which never depends on `core` or
+on `boite-cli`: an edit in the core would then build them again too. Cargo does not
+build the program for a command that names that package alone, such as the button of
+an editor. When a source is newer than the program, such a run stops and says which
+(`it/core/built.rs`). One saved while cargo compiles is older than both, and only the
+next `cargo it` sees it. The program is looked for beside the build of its tests, so
+`build.build-dir` has to stay unset.
 
 A behaviour is tested through the program, on the wire, in
 `crates/cli/tests/it`: a real core on a port of its own, its host, the echo agent
@@ -1211,7 +1221,7 @@ Run what the change touches:
 
 ```sh
 cargo test -p boite-api
-cargo test -p boite-cli --test it <domain>::
+cargo it <domain>::
 bun scripts/port/wire.ts
 bun run --cwd packages/ui test src/lib/fake-client.contract.test.ts src/lib/fake-client.parity.test.ts
 bun run check

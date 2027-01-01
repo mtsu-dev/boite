@@ -40,7 +40,8 @@ bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 | `client` | A connection to a core, for the commands, the app and the tests |
 | `page` | The words between the window and what draws the pages of the web on Linux, and that program, `boite-page` |
 | `app` | A native window: a client drawn by egui, one file a surface. [A Nightly has it](releasing.md#which-window-is-packed), and a Release shows `packages/ui` |
-| `cli` | The program, `boite`, and the tests that run all of it |
+| `cli` | The program, `boite`, and the files of the tests that run all of it |
+| `it` | The package of those tests, without `core`, so that an edit there does not build them again (`cargo it`) |
 
 A crate depends on those above it, never on one below. Logic that needs no
 journal is a crate or a module of its own, tested without the rest.
@@ -1743,7 +1744,7 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
   digest in `core/src/desktop/tool.rs`, in `<data>/tools`. It is brought again once
   one of its files has another size. The tests script it; `desktop_real.rs` takes
   the real one, and runs only when somebody asks: `AGENT_DESKTOP=<archive> cargo
-  test -p boite-cli --test it -- --ignored desktop_real`.
+  it -- --ignored desktop_real`.
 
 ## Dexter pointer
 
@@ -1957,7 +1958,7 @@ Android Studio and Xcode. A device paired with Boite is another thing:
 - The tests bring an `adb` and an `emulator` of their own
   (`cli/tests/it/mobiles/`), shell scripts that keep their state in files.
   Two more, in `real.rs`, take a real emulator and a real simulator, and run only
-  when somebody asks: `cargo test -p boite-cli --test it -- --ignored mobiles::real`.
+  when somebody asks: `cargo it -- --ignored mobiles::real`.
 
 ## What works for somebody else
 

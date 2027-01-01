@@ -723,29 +723,18 @@ version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "blake2",
  "boite-agents",
  "boite-api",
- "boite-browser",
  "boite-client",
  "boite-core",
  "boite-host",
- "bytes",
- "flate2",
  "futures-util",
- "http-body-util",
  "hyper",
- "hyper-util",
- "image",
  "jiff",
  "ring",
- "rmp-serde",
- "rusqlite",
  "serde",
  "serde_json",
  "tokio",
- "yawc",
- "zstd",
 ]
 
 [[package]]
@@ -836,6 +825,34 @@ dependencies = [
  "windows-core",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "boite-it"
+version = "3.0.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "blake2",
+ "boite-api",
+ "boite-browser",
+ "boite-client",
+ "boite-host",
+ "bytes",
+ "flate2",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "image",
+ "ring",
+ "rmp-serde",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "yawc",
+ "zeroize",
+ "zstd",
 ]
 
 [[package]]

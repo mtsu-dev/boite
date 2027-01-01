@@ -7,6 +7,10 @@
 [build]
 jobs = 8
 
+# The tests that play the program, with the program built first: `cargo it todos::` (crates/cli/tests/program.rs).
+[alias]
+it = "test --package boite-cli --package boite-it --test program --test it"
+
 # SQLite without the two that `libsqlite3-sys` always asks for and nobody here uses: FTS5 does the searching.
 [env]
 LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE"

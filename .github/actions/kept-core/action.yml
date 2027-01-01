@@ -20,4 +20,4 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ inputs.path }}
-        key: core-${{ inputs.name }}-${{ hashFiles('crates/**', '!crates/*/tests/**', '!crates/app/**', '!crates/page/**', 'Cargo.*', '.cargo/**', 'package.json', 'packages/contracts/src/**', 'packages/core/src/**', 'packages/core/vendor/**', 'vendor/tinyasr/**', 'packages/ui/src/lib/question-text.cases.json', 'apps/shell/src-tauri/tauri.conf.json', 'apps/shell/scripts/build-core.ts') }}
+        key: core-${{ inputs.name }}-${{ hashFiles('crates/**', '!crates/*/tests/**', '!crates/app/**', '!crates/it/**', '!crates/page/**', 'Cargo.*', '.cargo/**', 'package.json', 'packages/contracts/src/**', 'packages/core/src/**', 'packages/core/vendor/**', 'vendor/tinyasr/**', 'packages/ui/src/lib/question-text.cases.json', 'apps/shell/src-tauri/tauri.conf.json', 'apps/shell/scripts/build-core.ts') }}

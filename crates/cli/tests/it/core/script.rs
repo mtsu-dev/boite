@@ -61,7 +61,7 @@ fn player() -> &'static [u8] {
         let made = process::Command::new("rustc")
             .args(["--edition=2024", "--crate-name=player", "--out-dir"])
             .arg(&folder)
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/core/player.rs"))
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../cli/tests/it/core/player.rs"))
             .env("SHELL_OF_GIT", shell.expect("Git comes with a shell"))
             .status();
         assert!(made.unwrap().success());

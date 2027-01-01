@@ -31,7 +31,7 @@ tests() {
   "$@" -- --exact $named
 }
 
-it=(cargo test --locked --quiet --package boite-cli --test it --no-fail-fast)
+it=(cargo it --locked --quiet --no-fail-fast)
 named=$("${it[@]}" -- --list --format terse | sed -n 's/: test$//p' | sed 's/::.*/::/' | sort | uniq -c)
 mine=$(printf '%s units\n%s\n' "$UNITS" "$named" | sort -k1,1nr -k2 | awk -v part="$part" -v parts="$parts" '
   { least = 1
@@ -48,7 +48,7 @@ if grep -qx units <<< "$mine"; then
     cargo build --locked --quiet --package boite-page --features webkit || code=1
     screen='xvfb-run -a dbus-run-session'
   fi
-  tests '' $screen cargo test --locked --quiet --workspace $(printf -- '--exclude %s ' boite-cli ${APART:-}) --no-fail-fast || code=1
+  tests '' $screen cargo test --locked --quiet --workspace $(printf -- '--exclude %s ' boite-cli boite-it ${APART:-}) --no-fail-fast || code=1
   tests '' cargo test --locked --quiet --package boite-cli --bins --no-fail-fast || code=1
 fi
 modules=$(grep -vx units <<< "$mine" || true)
