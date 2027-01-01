@@ -1036,7 +1036,10 @@ CLI versions are separate pins in `docker/agents/package.json`.
 pi pins an exact `minimatch`, and 1.12.0 names 11.0.13, which has three known
 denial-of-service flaws. The `overrides` of that `package.json` turns this
 exact pin into 11.0.25, the first release without them, or a later 11.x. It
-stops applying when pi changes its pin: drop it then.
+reaches pi's separate modules, which extensions import, and `npm audit`. The
+`pi` command itself runs `dist/bundle`, which carries its own older copy: only
+a new pi release can fix that one. The override stops applying when pi changes
+its pin: drop it then.
 
 The Claude driver loads the SDK's `/core` entry on demand for queries, quota
 reads and protected tools. This entry shares installed dependencies and leaves
