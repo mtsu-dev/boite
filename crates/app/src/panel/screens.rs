@@ -1,0 +1,363 @@
+//! The screen that the agent of this conversation has a program on, a game most often, live. A person watches it, and
+//! takes its mouse and its keyboard. A play is short and the next one is another screen: the surface goes from one to
+//! the next by itself, and keeps the last picture between two.
+
+mod hand;
+mod keys;
+mod view;
+
+pub use hand::is_on_screen;
+pub use keys::Keys;
+
+use super::{Asks, Brought, Pane, Surface, Wish};
+use crate::{
+    app::{Order, View},
+    link::Again,
+    pictures,
+};
+use api::{
+    ThreadId,
+    mobiles::After,
+    screens::{
+        Act, Changed, Film, HandParams, Input, InputParams, List, MOST, Playing, Release, Screen, ScreenId,
+        ScreenParams, Stream, StreamParams, Take,
+    },
+    threads::ThreadParams,
+};
+use client::Told;
+use egui::{ColorImage, TextureHandle, Ui, Vec2, vec2};
+use hand::Hand;
+use std::{collections::HashMap, time::Duration};
+
+/// The largest picture that is read.
+const LARGEST: u32 = 4096;
+/// The core itself waits for a picture. This long after one that did not come it is asked again.
+const AGAIN: Duration = Duration::from_secs(2);
+const BREATH: Duration = Duration::from_millis(50);
+/// How many calls may be on their way: a slow link holds no key back, and is not filled with moves.
+const FLYING: usize = 4;
+/// What the surface is told once there is something to ask the core.
+const DO: &str = "//do";
+
+/// The conversations whose agent had a program on a screen since the window opened, and the programs they have now.
+#[derive(Default)]
+pub struct Played(HashMap<ThreadId, (Vec<ScreenId>, bool)>);
+
+impl Played {
+    /// Whether their panel has a place for it.
+    pub fn has(&self, thread: ThreadId) -> bool {
+        self.0.contains_key(&thread)
+    }
+
+    /// What is there as a person opens a conversation: none of it takes the front.
+    pub fn finds(&mut self, thread: ThreadId, screens: &[Screen]) {
+        if !screens.is_empty() {
+            self.0.entry(thread).or_insert_with(|| (ids(screens), false));
+        }
+    }
+
+    /// What this event brings to the front, if it brings a screen there.
+    pub fn brings(&mut self, told: &Told) -> Option<Brought> {
+        let changed = told.read::<Changed>().ok()?;
+        self.hears(&changed).then_some(Brought { thread: changed.thread_id, surface: Surface::Screen, at: None })
+    }
+
+    /// Whether the panel goes to a program that just began. Only the first one of a conversation has it do so: a play
+    /// lasts a minute and the next one follows, so what the person left or closed since stays as they left it.
+    fn hears(&mut self, changed: &Changed) -> bool {
+        if changed.screens.is_empty() && !self.has(changed.thread_id) {
+            return false;
+        }
+        let (known, came) = self.0.entry(changed.thread_id).or_default();
+        let before = std::mem::replace(known, ids(&changed.screens));
+        !*came && known.iter().any(|id| !before.contains(id)) && !std::mem::replace(came, true)
+    }
+}
+
+fn ids(screens: &[Screen]) -> Vec<ScreenId> {
+    screens.iter().map(|one| one.id.clone()).collect()
+}
+
+#[derive(Default)]
+pub struct Screens {
+    /// Those of the conversation, the oldest first.
+    there: Option<Result<Vec<Screen>, String>>,
+    /// The one in view, unless it is the newest.
+    picked: Option<ScreenId>,
+    /// Another number each time the pictures begin anew.
+    run: u64,
+    /// The next one, which was asked for, and how long it waits before.
+    asked: Option<Again>,
+    wait: Duration,
+    /// The last picture, which stays once its program is over.
+    last: Option<Last>,
+    came: Option<ColorImage>,
+    shown: Option<TextureHandle>,
+    /// Why there is no picture of now.
+    failed: Option<String>,
+    /// Why the last thing was not done.
+    problem: Option<String>,
+    turn: Option<Turn>,
+    takes: bool,
+    /// The keyboard goes to the screen in the next frame.
+    lands: bool,
+    hand: Hand,
+    text: String,
+    deeds: Vec<Deed>,
+}
+
+struct Last {
+    of: ScreenId,
+    title: String,
+    /// In pixels of the screen.
+    size: Vec2,
+    after: After,
+}
+
+/// The mouse and the keyboard while the person has them. They go back once it is let go of, whatever the reason: the tab
+/// was closed or is behind another, or nobody sees the window.
+struct Turn {
+    with: HandParams,
+    gives: Box<dyn Fn(HandParams) + Send>,
+    waiting: Vec<Act>,
+    flying: usize,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        (self.gives)(self.with.clone());
+    }
+}
+
+/// What a person asks of the surface.
+enum Deed {
+    Look(ScreenId),
+    Take,
+    Give,
+    Next,
+    Did(Vec<Act>),
+}
+
+impl Screens {
+    fn does(&mut self, deed: Deed, orders: &mut Vec<Order>) {
+        self.deeds.push(deed);
+        orders.push(Order::Panel(Wish::Flip(DO.into())));
+    }
+
+    fn all(&self) -> &[Screen] {
+        if let Some(Ok(there)) = &self.there { there } else { &[] }
+    }
+
+    fn watched(&self) -> Option<&Screen> {
+        let all = self.all();
+        all.iter().find(|one| Some(&one.id) == self.picked.as_ref()).or_else(|| all.last())
+    }
+
+    /// Whether its picture is that of now.
+    fn is_live(&self) -> bool {
+        let of = self.last.as_ref().map(|last| &last.of);
+        self.failed.is_none() && self.watched().is_some_and(|one| Some(&one.id) == of)
+    }
+
+    fn put(&mut self, there: Result<Vec<Screen>, String>) {
+        let (before, known) = (self.watched().map(|one| one.id.clone()), ids(self.all()));
+        let all = there.as_deref().unwrap_or_default();
+        let has = |turn: &Turn| {
+            let hand = |one: &Screen| one.id == turn.with.screen_id && one.hand.as_ref() == Some(&turn.with.hand);
+            all.iter().any(hand)
+        };
+        if self.turn.as_ref().is_some_and(|turn| !has(turn)) {
+            self.give();
+        }
+        // The next program comes to the front, but never from under the hand of a person.
+        if let Some(begun) = all.iter().rfind(|one| !known.contains(&one.id)).filter(|_| self.turn.is_none()) {
+            self.picked = Some(begun.id.clone());
+        }
+        self.there = Some(there);
+        if before != self.watched().map(|one| one.id.clone()) {
+            self.anew();
+        }
+    }
+
+    fn anew(&mut self) {
+        (self.asked, self.wait, self.run) = (None, Duration::ZERO, self.run + 1);
+        (self.failed, self.problem) = (None, None);
+    }
+
+    /// The person only watches from now on.
+    fn give(&mut self) {
+        (self.turn, self.takes, self.problem) = (None, false, None);
+        (self.hand, self.text) = (Hand::default(), String::new());
+    }
+
+    fn next(&mut self, asks: &Asks) {
+        let Some(screen) = self.watched().filter(|_| self.asked.is_none()) else { return };
+        let (screen_id, title) = (screen.id.clone(), screen.title.clone());
+        let after = self.last.as_ref().filter(|last| last.of == screen_id).map(|last| last.after.clone());
+        let params = StreamParams { thread_id: asks.thread, screen_id: screen_id.clone(), pictures: Some(true), after };
+        let still = |film: &Film| {
+            let goes_on = matches!(film.state, Playing::Starting | Playing::Live);
+            (goes_on && film.chunks.is_empty()).then_some(BREATH)
+        };
+        let run = self.run;
+        let then = asks.heard(move |pane: &mut Self, answer: Result<(Seen, ColorImage), Option<String>>, _| {
+            if pane.run == run {
+                pane.gets(answer, screen_id, title);
+            }
+        });
+        self.asked = Some(asks.link.again::<Stream>((self.wait, params), still, move |answer| {
+            then(answer.map_err(|problem| Some(problem.message)).and_then(seen))
+        }));
+    }
+
+    fn gets(&mut self, answer: Result<(Seen, ColorImage), Option<String>>, of: ScreenId, title: String) {
+        self.asked = None;
+        match answer {
+            Ok(((after, size), image)) => {
+                (self.came, self.last) = (Some(image), Some(Last { of, title, size, after }));
+                (self.failed, self.wait) = (None, Duration::ZERO);
+            }
+            Err(why) => (self.failed, self.wait) = (why, AGAIN),
+        }
+    }
+
+    fn act(&mut self, deed: Deed, asks: &Asks) {
+        match deed {
+            Deed::Look(id) => {
+                self.give();
+                self.picked = Some(id);
+                self.anew();
+            }
+            Deed::Take => self.take(asks),
+            Deed::Give => self.give(),
+            Deed::Next => self.next(asks),
+            Deed::Did(acts) => {
+                let Some(turn) = &mut self.turn else { return };
+                for act in acts {
+                    // Of the moves that wait only the last one matters.
+                    turn.waiting.pop_if(|last| matches!((last, &act), (Act::Move(_), Act::Move(_))));
+                    turn.waiting.push(act);
+                }
+                self.send(asks);
+            }
+        }
+    }
+
+    fn take(&mut self, asks: &Asks) {
+        let Some(screen_id) = self.watched().filter(|_| !self.takes && self.is_live()).map(|one| one.id.clone()) else {
+            return;
+        };
+        (self.takes, self.problem) = (true, None);
+        let params = ScreenParams { thread_id: asks.thread, screen_id };
+        asks.ask::<Self, Take>(params.clone(), move |pane, answer, asks| {
+            pane.takes = false;
+            let ScreenParams { thread_id, screen_id } = params;
+            match answer {
+                Ok(taken) => {
+                    let with = HandParams { thread_id, screen_id, hand: taken.hand };
+                    let gives = Box::new(asks.link.teller::<Release>());
+                    let turn = Turn { with, gives, waiting: Vec::new(), flying: 0 };
+                    // Another program may be in view by now: what was taken goes back.
+                    if pane.watched().is_some_and(|one| one.id == turn.with.screen_id) {
+                        (pane.turn, pane.hand, pane.lands) = (Some(turn), Hand::default(), true);
+                    }
+                }
+                Err(problem) => pane.problem = Some(problem),
+            }
+        });
+    }
+
+    /// Tells the core what was done, in the order it was.
+    fn send(&mut self, asks: &Asks) {
+        let Some(turn) = &mut self.turn else { return };
+        while turn.flying < FLYING && !turn.waiting.is_empty() {
+            let inputs = turn.waiting.drain(..turn.waiting.len().min(MOST)).collect();
+            turn.flying += 1;
+            let with = turn.with.clone();
+            let hand = with.hand.clone();
+            asks.ask::<Self, Input>(InputParams { with, inputs }, move |pane, answer, asks| {
+                let Some(turn) = pane.turn.as_mut().filter(|turn| turn.with.hand == hand) else { return };
+                turn.flying -= 1;
+                if let Err(problem) = answer {
+                    pane.problem = Some(problem);
+                }
+                pane.send(asks);
+            });
+        }
+    }
+}
+
+/// Which picture it is, and how large the screen.
+type Seen = (After, Vec2);
+
+/// The last picture of an answer, read away from the window, or why there is none.
+fn seen(film: Film) -> Result<(Seen, ColorImage), Option<String>> {
+    let (Some(picture), Some(chunk)) = (film.picture, film.chunks.last()) else { return Err(film.reason) };
+    let image = pictures::decode(&chunk.base64, LARGEST).ok_or(None)?;
+    let size = vec2(picture.screen.width as f32, picture.screen.height as f32);
+    Ok(((After { id: picture.id, seq: chunk.seq }, size), image))
+}
+
+impl Pane for Screens {
+    fn ask(&mut self, asks: &Asks) {
+        // A connection that is gone took the mouse and the keyboard with it.
+        self.give();
+        self.anew();
+        asks.ask::<Self, List>(ThreadParams { thread_id: asks.thread }, |pane, shows, _| {
+            pane.put(shows.map(|shows| shows.screens));
+        });
+    }
+
+    fn told(&mut self, told: &Told, asks: &Asks) {
+        if let Ok(changed) = told.read::<Changed>()
+            && changed.thread_id == asks.thread
+        {
+            self.put(Ok(changed.screens));
+        }
+    }
+
+    fn leave(&mut self) {
+        self.give();
+        self.anew();
+    }
+
+    fn flip(&mut self, _: &str, asks: &Asks) {
+        for deed in std::mem::take(&mut self.deeds) {
+            self.act(deed, asks);
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+        self.draw(ui, view, orders);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::Time;
+
+    #[test]
+    fn only_the_first_play_of_a_conversation_comes_to_the_front() {
+        let (mut played, thread, other) = (Played::default(), ThreadId::new(), ThreadId::new());
+        let screen = |id: &str| Screen {
+            id: id.parse().unwrap(),
+            title: "./game".into(),
+            width: 640,
+            height: 360,
+            since: Time(0),
+            hand: None,
+        };
+        let mut hears = |thread_id, ids: &[&str]| {
+            played.hears(&Changed { thread_id, screens: ids.iter().map(|id| screen(id)).collect() })
+        };
+        assert!(!hears(thread, &[]), "nothing plays");
+        assert!(hears(thread, &["a:1"]));
+        assert!(!hears(thread, &["a:1"]) && !hears(thread, &[]) && !hears(thread, &["a:2"]));
+        assert!(played.has(thread) && !played.has(other));
+        // One that was there as the conversation opened stays where it is, whatever happens to it.
+        played.finds(other, &[screen("b:1")]);
+        assert!(!played.hears(&Changed { thread_id: other, screens: vec![screen("b:1")] }));
+        assert!(played.hears(&Changed { thread_id: other, screens: vec![screen("b:2")] }));
+    }
+}

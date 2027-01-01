@@ -21,7 +21,7 @@ use api::{
     projects::{self, Project},
     providers, pulls, questions,
     rules::SomeId,
-    settings,
+    screens, settings,
     steps::{Steps, StepsParams},
     talk, team,
     threads::{self, Open},
@@ -195,6 +195,10 @@ impl App {
         self.team(thread_id);
         self.runs(thread_id);
         self.cut(thread_id);
+        self.link.try_ask::<screens::List>(threads::ThreadParams { thread_id }, move |answer| {
+            // An older core has none.
+            answer.map_or(News::Done, |playing| News::Store(Change::Screens(thread_id, playing.screens)))
+        });
         self.link.try_ask::<pulls::Linked>(pulls::LookParams { thread_id, refresh: false }, move |answer| {
             // There may be no way to ask GitHub.
             answer.map_or(News::Done, |pulls| News::Said(thread_id, Said::Pulls(pulls)))

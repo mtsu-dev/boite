@@ -11,7 +11,7 @@ const LONGEST_COPY: usize = 65_000;
 const MOST_NOTCHES: f64 = 16.0;
 
 /// In pixels of the screen, as a whole screenshot has them.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub x: u32,
     pub y: u32,
