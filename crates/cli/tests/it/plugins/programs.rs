@@ -5,6 +5,8 @@ use crate::core::{runs, soon};
 #[cfg(unix)]
 use crate::internet::Internet;
 use api::plugins::{App, Autostart, Dev, SetEnabled, Uninstall};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 /// Says that it runs in a file beside it, and stays until it is told to fall.
 const SERVICE: &str = "\
@@ -138,5 +140,12 @@ async fn a_service_runs_offline_with_the_bun_of_the_boite_before() {
     let tries = names
         .map(|name| internet.asked(&format!("github.com/oven-sh/bun/releases/download/{release}/{name}.zip")).len());
     assert_eq!(tries.iter().sum::<usize>(), 1, "{tries:?}");
+    core.stop().await;
+
+    // Where nothing answers, it does not wait for the tries of a download, which take half a minute.
+    let since = Instant::now();
+    let core = Core::start_with(&folder, []).await;
+    started(&core, &folder, 3).await;
+    assert!(since.elapsed() < Duration::from_secs(20), "{:?}", since.elapsed());
     core.stop().await;
 }

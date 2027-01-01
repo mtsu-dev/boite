@@ -5,6 +5,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     providers::{Archive, Format, InstallFile, Shelf, bring},
+    web,
 };
 use std::{
     env::{
@@ -14,7 +15,9 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::OnceLock,
+    time::Duration,
 };
+use tokio::time::timeout;
 
 const NAME: &str = "Bun";
 /// The one that `packageManager` in `package.json` names.
@@ -22,6 +25,9 @@ const VERSION: &str = "1.5.0";
 
 /// The one of an earlier Boite that plugins run with until this core ends, as this one's could not be brought.
 static EARLIER: OnceLock<PathBuf> = OnceLock::new();
+
+/// How long its server may take to answer when there is an earlier one.
+const ANSWER: Duration = Duration::from_secs(5);
 
 /// What is published for a machine: its name, digest and size, and the size of the program in it.
 type Published = (&'static str, &'static str, u64, u64);
@@ -105,15 +111,23 @@ pub async fn bun(app: &'static App, heard: impl Fn(f64)) -> Result<PathBuf> {
         files: vec![InstallFile { path: path.clone(), bytes }],
         latest: None,
     };
-    let Err(error) = brought(shelf, archive, heard).await else {
+    let Some(earlier) = earlier(&home, &path) else {
+        brought(shelf, archive, heard).await?;
         return Ok(program);
     };
-    // A machine that is offline after an update goes on with what ran its plugins before it.
-    let Some(earlier) = earlier(&home, &path) else {
-        return Err(error);
+    // A machine that is offline after an update goes on with what ran its plugins before it, without a wait for the
+    // tries of a download.
+    let done = match timeout(ANSWER, web::length(&archive.url)).await {
+        Ok(Ok(_)) => brought(shelf, archive, heard).await,
+        Ok(Err(error)) => Err(error.into()),
+        Err(late) => Err(anyhow::Error::from(late).into()),
     };
-    log!("plugins run with {} for now: {}", earlier.display(), error.problem().message);
-    Ok(EARLIER.get_or_init(|| earlier).clone())
+    let Err(error) = done else {
+        return Ok(program);
+    };
+    log!("plugins run with {} for now: {error:?}", earlier.display());
+    _ = EARLIER.set(earlier.clone());
+    Ok(earlier)
 }
 
 /// Downloads a release, checks it and puts it on the shelf.
