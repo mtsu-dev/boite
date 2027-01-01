@@ -74,6 +74,8 @@ unsafe extern "system" fn hears(
             GOES.store(false, Relaxed);
             DRAWN.store(false, Relaxed);
             if message == WM_EXITSIZEMOVE {
+                // SAFETY: the timer below, or none: the picture that it would ask for is this one.
+                let _ = unsafe { KillTimer(Some(window), HEARS) };
                 let _ = draws();
             }
             passes()
@@ -201,6 +203,8 @@ mod tests {
         draws();
         told(WM_EXITSIZEMOVE);
         assert!(draws() && !goes() && HELD.load(Relaxed) == 0, "it was not drawn once it was let go");
+        rests();
+        assert!(!draws(), "it was drawn twice once it was let go");
         // SAFETY: the window made above.
         unsafe { DestroyWindow(window) }.unwrap();
     }
