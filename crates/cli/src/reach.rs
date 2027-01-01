@@ -140,9 +140,12 @@ pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
 }
 
 /// What a command calls itself. As its owner with nobody at a terminal, it is a script: what it sends says so.
+///
+/// Nothing is asked for an agent: on Windows, to ask whether an input is a terminal waits for whoever reads it, and
+/// `boite mcp` always does. That is why the input comes last for the owner.
 fn name(is_agent: bool) -> &'static str {
-    let is_typed = io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal();
-    if is_agent || is_typed { "cli" } else { "script" }
+    let is_typed = || io::stderr().is_terminal() || io::stdout().is_terminal() || io::stdin().is_terminal();
+    if is_agent || is_typed() { "cli" } else { "script" }
 }
 
 async fn open(url: &str, token: &str, is_agent: bool) -> Result<(Client, Principal)> {
