@@ -118,6 +118,8 @@ test('one request sent twice reads as one request: "Chris asks for a project", "
 
 test('identical copies fold into one quiet line under the text, where and when each arrived, which opens on each copy', async () => {
   lay(2);
+  // The asks are of September 5, 2026: in another year, their date would carry its year after a comma.
+  vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 8, 8, 12));
   await draw('Studio', 'Builder');
   const fold = one<HTMLButtonElement>('activity-contact-copies-fold')!;
   // One line after the text, in words: how many, then each copy's machine and time; no sub-rows yet.
