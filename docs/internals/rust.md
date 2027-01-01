@@ -1451,6 +1451,12 @@ The window is a program of its computer (`app/src/desk/`):
   show again it asks the compositor for a place as a new window does
   (`window/state/presence.rs`). One that starts at sign-in is hidden before its
   first frame, so nobody sees it come and go.
+- On Windows a window that a hand moves or pulls is answered from a loop of the
+  system, on the thread that draws. `vendor/winit` no longer asks for the raw
+  moves of the mouse, each of which had the window drawn again, and takes the
+  place that Windows 11 gives on a screen of another scale: its own had the
+  window go back and forth between the two. While the hand goes, no picture waits
+  for the screen (`dragged.rs`), and a new size is drawn once.
 - A Mac has its menu bar (`menu.rs`). Its **Edit** menu is there only while a page
   of the web has the keyboard, which copies and pastes through it alone; anywhere
   else its keys would be taken from the window. **Quit** has its key at the same

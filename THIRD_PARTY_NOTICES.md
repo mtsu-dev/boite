@@ -333,8 +333,9 @@ Source: https://github.com/rust-windowing/winit at version 0.30.13, by the
 winit contributors and Pierre Krieger, under Apache-2.0, whose text stands
 under another heading of this file.
 
-`vendor/winit` is that crate with a way to hide a window under Wayland, as the
-head of its `Cargo.toml` says, and stands in the place of the one of crates.io
+`vendor/winit` is that crate with a way to hide a window under Wayland and its
+own answer to screens of several scales on Windows, as the head of its
+`Cargo.toml` says, and stands in the place of the one of crates.io
 for the native window. Its licence is beside it (`LICENSE`).
 
 ## Skia

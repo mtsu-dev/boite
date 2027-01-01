@@ -10,6 +10,8 @@ pub mod calm;
 #[cfg(windows)]
 pub mod card;
 pub mod diary;
+#[cfg(windows)]
+pub mod dragged;
 pub mod dropping;
 pub mod failure;
 #[cfg_attr(afar, path = "browser/far.rs")]
