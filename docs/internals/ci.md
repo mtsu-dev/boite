@@ -889,9 +889,9 @@ weighs 0.1 MB less and is as fast. SQLite at 2 would weigh 0.25 MB less, but a
 search goes over every word that is known and took up to 5 % longer. Nothing
 reads the names of the functions, so they are left out: a core dump is read with
 the program of the same commit, built again with
-`CARGO_PROFILE_RELEASE_STRIP=debuginfo`. Cargo 1.100.1 and 1.99.1, which the
-`Dockerfile` names, forget `strip` for a program whose own package has an
-`opt-level` of its own, and leave 10 MB of names in this one. Cargo 1.101.0
+`CARGO_PROFILE_RELEASE_STRIP=debuginfo`. Cargo 1.100.1 and 1.99.1 forget
+`strip` for a program whose own package has an `opt-level` of its own, and
+leave 10 MB of names in this one. Cargo 1.101.0, which the `Dockerfile` names,
 takes them out (seen on 2026-12-24 with a program of two crates, built with
 all three). The table below is of 1.100.1, with the names taken out by `strip`.
 
