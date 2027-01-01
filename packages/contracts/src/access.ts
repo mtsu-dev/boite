@@ -542,6 +542,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   // watching, a screenshot already gives the agent the screen, and the device's clipboard can hold what that person copied.
   ['questions.ask','a question card on its own thread that it does not wait on; the answer comes back as a message. A mochi\'s decision card (decision) only the owner answers, and its Go is good once'],
   ['questions.askAndWait', 'the same card, blocking until it is answered; the agent has the answer there instead of the message'],
+  ['questions.withdraw', 'taking back a card it asked itself on its own thread, while nobody has answered it; it answers nothing, and the conversation says that the agent withdrew it'],
   ['questions.list', 'read pending question cards on its own thread without creating another card; answers remain the user\'s'],
   // Ask returns a ref that lives as long as the user chose on the card (once, the turn, an hour or
   // the conversation); use spends a once ref only when the value reaches its recipient (secrets/store.ts).

@@ -63,9 +63,11 @@ fn say_much(before: &Before, thread: ThreadId) {
     before.db.execute(more, params![MUCH, thread.to_string()]).unwrap();
 }
 
-/// Waits until these have their words, on the list or not.
+/// Waits until these have their words, on the list or not. What says that nothing more of them is to come is written
+/// after the last word: a core that ends in between needs the old journal once more.
 async fn words_of<const N: usize>(folder: &Folder, threads: [ThreadId; N]) {
-    soon("their words come by themselves", async || here(folder, threads) == [(1, 1); N]).await;
+    let are_done = || threads.iter().all(|thread| mark(folder, thread) > 1);
+    soon("their words come by themselves", async || here(folder, threads) == [(1, 1); N] && are_done()).await;
 }
 
 async fn restore(core: &Core, thread: ThreadId) {

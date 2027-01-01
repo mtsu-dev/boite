@@ -10,11 +10,11 @@ use crate::{
     team, threads, turns,
 };
 use api::{
-    MessageId, QuestionId, ThreadId, Time, TurnId,
+    DONE, Done, MessageId, QuestionId, ThreadId, Time, TurnId,
     mails::AccessAsk,
     messages::{Head, MessageState, Part, Role},
     mochi_settings,
-    questions::{AskAnswer, AskParams, Asked, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
+    questions::{AskAnswer, AskParams, Asked, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption, SkipParams},
     settings::SettingAsk,
     threads::Thread,
     turns::Turn,
@@ -73,6 +73,7 @@ pub fn part(asked: &Question, started_at: Option<Time>, finished_at: Option<Time
         allow_text: asked.allow_text,
         multiple: asked.multiple,
         answer: None,
+        withdrawn: None,
         r#async: asked.r#async,
         started_at,
         finished_at,
@@ -185,6 +186,29 @@ pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
     let Some(held) = tx.find::<Held<Question>>(question)? else { return Ok(()) };
     settle(tx, &held, None)?;
     threads::count_asks(tx, held.asked.thread_id)
+}
+
+/// An agent takes back a card that it asked. It knows, so nothing is said to it, and the conversation shows who closed it.
+pub fn withdraw(tx: &mut Tx, asked: SkipParams) -> Result<Done> {
+    let SkipParams { thread_id, question_id: id } = asked;
+    let held = tx.find::<Held<Question>>(id)?.filter(|held| held.asked.thread_id == thread_id);
+    let Some(held) = held else {
+        refuse!({ "questionId": id }, "no question {id} waits in this conversation; boite ask list has those that do");
+    };
+    let Question { r#async, setting, agent_setting, model_switch, mail_access, decision, .. } = &held.asked;
+    let is_of_mail = mail_access.is_some() || decision.as_ref().is_some_and(|decision| decision.mail.is_some());
+    let is_of_core = setting.is_some() || agent_setting.is_some() || model_switch.is_some() || is_of_mail;
+    if r#async.is_none() || is_of_core || contacts::is_card(tx, id)? {
+        refuse!({ "questionId": id }, "question {id} is not a card of boite ask: only the user closes it");
+    }
+    settle(tx, &held, None)?;
+    messages::edit(tx, held.place, |part| {
+        if let Part::Question { withdrawn, .. } = part {
+            *withdrawn = Some(true);
+        }
+    })?;
+    threads::count_asks(tx, thread_id)?;
+    Ok(DONE)
 }
 
 /// What a card that waits in this conversation asks for.

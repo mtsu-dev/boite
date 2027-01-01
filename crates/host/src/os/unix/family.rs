@@ -3,7 +3,7 @@
 use super::{
     super::{Process as Shown, Usage},
     Group,
-    system::{handed, is_app_of, is_shared, memory, of, prepare, processes, shown},
+    system::{handed, is_app_of, is_shared, memory, now, of, prepare, processes, shown},
 };
 use rustix::{
     io::Errno,
@@ -16,7 +16,7 @@ use std::{
     os::unix::process::CommandExt,
     process,
     ptr::null,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -97,6 +97,8 @@ pub struct Family {
     born: u64,
     /// Those that are to end. One whose parent leaves first is still known by this.
     doomed: Mutex<Vec<Doomed>>,
+    /// When they were first asked to, as the system counts.
+    asked: OnceLock<u64>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,7 +123,7 @@ impl Family {
             prepare(leader);
         }
         let born = of(leader).map_or(0, |process| process.born);
-        Ok((child, Self { leader, born, doomed: Mutex::default() }))
+        Ok((child, Self { leader, born, doomed: Mutex::default(), asked: OnceLock::new() }))
     }
 
     fn doomed(&self) -> MutexGuard<'_, Vec<Doomed>> {
@@ -160,16 +162,17 @@ impl Family {
         self.members(table, &self.doomed(), false).into_iter().chain(apart.into_iter().flatten()).collect()
     }
 
-    /// Sends it to each that has not had it, or only writes down who they are. Says whether there was one.
-    fn tell(&self, signal: Option<Signal>) -> bool {
+    /// Sends it to each that it `is_for` and that has not had it, and writes down who they all are. Says whether there
+    /// was one.
+    fn tell(&self, table: &Table, signal: Option<Signal>, is_for: impl Fn(&Process) -> bool) -> bool {
         let mut doomed = self.doomed();
         let mut is_any = false;
-        for process in self.members(&Table::read(), &doomed, true) {
+        for process in self.members(table, &doomed, true) {
             let at = doomed.iter().position(|one| one.is(&process)).unwrap_or_else(|| {
                 doomed.push(Doomed { pid: process.pid, born: process.born, told: None });
                 doomed.len() - 1
             });
-            if signal.is_some() && doomed[at].told != signal {
+            if signal.is_some() && doomed[at].told != signal && is_for(&process) {
                 // One that ended meanwhile needs nothing more.
                 let _ = signal.map(|signal| kill_process(process.pid, signal));
                 doomed[at].told = signal;
@@ -181,12 +184,23 @@ impl Family {
 
     /// Writes down who is to end with it, before it leaves.
     pub fn note(&self) {
-        self.tell(None);
+        self.tell(&Table::read(), None, |_| true);
     }
 
-    /// Says whether there is anybody to hear it.
+    /// Says whether there is anybody to hear it. Whoever asks again reaches those that were missed, and not what started
+    /// since: that puts something away for one that was asked, as the `rm` of a script does.
     pub fn ask(&self, polite: Signal) -> bool {
-        self.tell(Some(polite));
+        self.ask_these(&Table::read(), polite)
+    }
+
+    fn ask_these(&self, table: &Table, polite: Signal) -> bool {
+        // All that were seen before the first signal was sent had started by then. One that was missed in that very
+        // moment cannot be told from an answer, as Linux counts in hundredths of a second: it has the time of one.
+        let before = self.asked.get().copied();
+        self.tell(table, Some(polite), |process| {
+            self.asked.get_or_init(now);
+            before.is_none_or(|asked| process.born < asked)
+        });
         self.is_there()
     }
 
@@ -203,8 +217,9 @@ impl Family {
     /// Ends what is left of it, at once. All of it stands still first: one that started another just then would leave
     /// it behind.
     pub fn end(&self) {
-        if (0..20).take_while(|_| self.tell(Some(Signal::STOP))).count() > 0 {
-            self.tell(Some(Signal::KILL));
+        let tell = |signal| self.tell(&Table::read(), Some(signal), |_| true);
+        if (0..20).take_while(|_| tell(Signal::STOP)).count() > 0 {
+            tell(Signal::KILL);
         }
         // The system takes a moment for each, and another may be ending them just now.
         let late = Instant::now() + Duration::from_millis(100);
@@ -268,6 +283,42 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{env, process::Stdio};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Whoever cuts a command asks it, then has another thread ask it again and wait.
+    #[tokio::test]
+    async fn what_a_script_starts_to_put_things_away_is_not_cut() {
+        let held = env::temp_dir().join(format!("boite-family-{}", process::id()));
+        let mut command = Command::new("sh");
+        command.args(["-c", "trap 'sh -c \"$AWAY\"; exit' TERM; : > \"$HELD\"; echo; while :; do sleep 0.1; done"]);
+        command.env("AWAY", "echo; sleep 0.3; rm \"$HELD\"").env("HELD", &held).stdout(Stdio::piped());
+        let (mut child, group) = Group::brief(&mut command).unwrap();
+        let mut said = child.stdout.take().unwrap();
+        said.read_u8().await.unwrap();
+        assert!(held.exists() && group.ask());
+        // By now it puts it away.
+        said.read_u8().await.unwrap();
+        group.finish(Duration::from_secs(10), false);
+        assert!(!held.exists(), "what puts it away was ended");
+    }
+
+    /// It started while the system was asked who there is.
+    #[tokio::test]
+    async fn one_that_was_missed_is_asked_the_next_time() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo; read go; sleep 60 & sleep 0.1; echo; wait"]);
+        let (mut child, group) = Group::brief(command.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
+        let (mut input, mut said) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+        said.read_u8().await.unwrap();
+        let before = Table::read();
+        input.write_all(b"\n").await.unwrap();
+        said.read_u8().await.unwrap();
+        group.family.ask_these(&before, Signal::TERM);
+        let since = Instant::now();
+        group.finish(Duration::from_secs(20), false);
+        assert!(since.elapsed() < Duration::from_secs(10), "it was only waited for");
+    }
 
     #[test]
     fn who_has_the_number_of_a_leader_that_is_gone_has_its_own_apps() {
@@ -280,7 +331,7 @@ mod tests {
             dead: false,
         };
         let leader = process(7, 1, 10);
-        let family = Family { leader: leader.pid, born: leader.born, doomed: Mutex::default() };
+        let family = Family { leader: leader.pid, born: leader.born, doomed: Mutex::default(), asked: OnceLock::new() };
         let heir = process(7, 1, 20);
         assert!(family.is_own(&leader, None, || false) && !family.is_own(&heir, Some(&heir), || false));
         for (heir, born, is_own) in

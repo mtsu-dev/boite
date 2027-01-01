@@ -12,6 +12,8 @@ export const strings = {
     heldBack: 'Not yet',
     dismissed: 'Dismissed',
     closed: 'Closed without an answer',
+    /** The mochi took its card back before anyone answered. */
+    withdrawn: 'Withdrawn by the mochi',
     /** A mochi's Mail trigger plan (`boite mochi mail plan`): the core composes it, the app draws it in the user's language. */
     mail: {
       title: 'Set up a Mail trigger',

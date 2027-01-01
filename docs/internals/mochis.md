@@ -1478,7 +1478,9 @@ mochi reads `Go (<id>), once, for exactly the lines of this card.` or
 `Not yet (<id>): nothing goes.` with what follows (`decisionAnswerText`).
 Open cards are in `questions.list` and `boite ask list`. Review calls
 `questions.openPage`: a URL opens as a browser tab, a file or a diff on the
-thread's panel (`panel.requested`).
+thread's panel (`panel.requested`). In the Rust core the mochi that asked may
+take its card back with `boite ask withdraw`, a Mail trigger's plan excepted:
+that is no answer, and it starts no 24-hour hold.
 
 What the core guarantees: who answers, the lines the card showed (kept with
 the answer), one answer per card, the 24-hour hold, who writes the rights,

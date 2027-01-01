@@ -101,6 +101,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<questions::Ask>(cards::ask);
     routes.call::<questions::AskAndWait, _>(wait::ask);
     routes.write_after::<questions::Answer>(given::keep_files, given::answer);
+    routes.write::<questions::Withdraw>(cards::withdraw);
     routes.write::<questions::Skip>(|tx, given| {
         given::named(tx, given.thread_id, given.question_id)?;
         answer(tx, given.question_id, None)

@@ -129,6 +129,7 @@ const COMMANDS: &[Command] = commands! {
     "ask" ask::ask;
     "ask list" ask::list;
     "ask show" ask::show;
+    "ask withdraw" ask::withdraw;
     "show" show::file;
     "diff" show::diff;
     "browse" show::browse;

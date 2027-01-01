@@ -906,6 +906,23 @@ export const SCENARIOS: Record<string, Scenario> = {
     same(turns.map((entry) => entry.id), [turn.id], 'turns after the answer');
     same(messages.filter((entry) => entry.role === 'user').length, 1, 'messages of the person');
   },
+  'questions.withdraw closes a card of its own conversation, which says so': async (env) => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup);
+    const other = await thread(env, setup);
+    await finishedTurn(env, threadId);
+    const { questionId } = await env.call('questions.ask', { threadId, text: 'Which one?', options: ['short', 'long'] });
+    await refusedWith(env.call('questions.withdraw', { threadId: other.id, questionId }), RpcErrorCode.Refused, ['questionId']);
+    same((await env.call('questions.list', { threadId })).length, 1, 'cards after the refusal');
+    await env.call('questions.withdraw', { threadId, questionId });
+    same(await env.call('questions.list', { threadId }), [], 'cards after the withdrawal');
+    const { turns, messages } = await env.call('threads.get', { threadId });
+    const part = messages.flatMap(entry => entry.parts).find(entry => entry.type === 'question' && entry.questionId === questionId);
+    check(part?.type === 'question', 'the card is not in the conversation');
+    same([part.answer, part.withdrawn], [null, true], 'the end of the card');
+    same(turns.length, 1, 'turns after the withdrawal');
+    await refusedWith(env.call('questions.withdraw', { threadId, questionId }), RpcErrorCode.Refused, ['questionId']);
+  },
   'questions.ask refuses a thread with no turn yet': async (env) => {
     const setup = await echo(env);
     const { id: threadId } = await thread(env, setup);
@@ -1454,6 +1471,7 @@ export const SCENARIOS: Record<string, Scenario> = {
  */
 export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: string }> = {
   'questions.askAndWait has the answer, which is no message then': { side: 'core', reason: 'the TypeScript core gets no new method' },
+  'questions.withdraw closes a card of its own conversation, which says so': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'subscriptionProxy.logo refuses by field a logo that no quota names': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'an incident waits for the pull request that fixes it, and an answer of incidents.fix says nothing else': { side: 'core', reason: 'the TypeScript core gets no new method' },
 };

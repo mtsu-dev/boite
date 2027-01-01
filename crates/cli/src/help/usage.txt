@@ -103,7 +103,7 @@ usage: boite <command> [args] [--json]
                                  Title line, then Markdown ("1." steps). --open
                                  <url>: sign-in button. --wait [--timeout <s>] if
                                  nothing can go on
-  ask list|show <id>             read your pending questions, or one
+  ask list|show|withdraw <id>    your open questions; take one back
   ask <title> <line> ... --decide --not-done <text> [--review <what>]
                                  mochi only: a card of exactly what goes. Only the
                                  user answers: Go (once, for those lines) or Not

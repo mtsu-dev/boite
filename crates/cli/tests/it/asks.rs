@@ -236,3 +236,106 @@ async fn a_question_keeps_its_line_breaks() {
     soon("the answer", async || told(&core, &thread).await == [format!("> {TEXT}\n\nRed")]).await;
     core.stop().await;
 }
+
+/// How the conversation shows a question: what it says of its end.
+async fn shown(core: &Core, asked: &Question) -> Value {
+    let messages = json!(core.messages(asked.thread_id).await);
+    let parts = messages.as_array().unwrap().iter().flat_map(|message| message["parts"].as_array().unwrap());
+    parts.clone().find(|part| part["questionId"] == json!(asked.id)).unwrap().clone()
+}
+
+#[tokio::test]
+async fn an_agent_takes_its_own_question_back() {
+    let folder = Folder::new();
+    let (mut core, thread) = open(&folder).await;
+    let other = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/run boite ask Which? Red Blue").await;
+    let question = asked(&mut core).await;
+    core.done(turn.id).await;
+
+    // Nobody does it for another conversation.
+    let withdraw = format!("/run boite ask withdraw {}", question.id);
+    let turn = core.prompt(other.id, &withdraw).await;
+    core.done(turn.id).await;
+    let said = core.last_words(other.id).await;
+    assert!(said.contains(&format!("no question {} waits in this conversation", question.id)), "{said}");
+    assert_eq!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await.len(), 1);
+
+    let turn = core.prompt(thread.id, &withdraw).await;
+    let closed = core.hear::<questions::Answered>(|_| true).await;
+    assert_eq!((closed.question_id, closed.answer.is_none()), (question.id, true), "the card leaves the screens");
+    core.done(turn.id).await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains(&format!("withdrawn: {}", question.id)), "{said}");
+    assert!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await.is_empty());
+    let part = shown(&core, &question).await;
+    assert_eq!((&part["answer"], &part["withdrawn"]), (&Value::Null, &json!(true)), "{part}");
+    assert!(told(&core, &thread).await.is_empty(), "its agent knows");
+
+    // It is gone for good.
+    let turn = core.prompt(thread.id, &withdraw).await;
+    core.done(turn.id).await;
+    assert!(core.last_words(thread.id).await.contains("waits in this conversation"));
+
+    // One that the person closes says nothing of the agent.
+    core.prompt(thread.id, "/run boite ask Where? Here").await;
+    let question = asked(&mut core).await;
+    core.ask::<questions::Skip>(json!({ "threadId": thread.id, "questionId": question.id })).await;
+    assert_eq!(shown(&core, &question).await.get("withdrawn"), None);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_card_about_a_setting_is_not_taken_back() {
+    let folder = Folder::new();
+    let (mut core, thread) = open(&folder).await;
+    let turn = core.prompt(thread.id, "/run boite settings request toolSummaries true --why Calm").await;
+    let question = asked(&mut core).await;
+    core.done(turn.id).await;
+    let turn = core.prompt(thread.id, &format!("/run boite ask withdraw {}", question.id)).await;
+    core.done(turn.id).await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains("is not a card of boite ask"), "{said}");
+    assert_eq!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await.len(), 1);
+    core.stop().await;
+}
+
+/// Its agent is stopped on it, and would wait for ever.
+#[tokio::test]
+async fn a_question_that_an_agent_waits_for_is_not_taken_back() {
+    let folder = Folder::new();
+    let (mut core, thread) = open(&folder).await;
+    let turn = core.prompt(thread.id, "/ask ready?").await;
+    let question = asked(&mut core).await;
+    let asks = json!({ "threadId": thread.id, "questionId": question.id });
+    let refused = core.refused::<questions::Withdraw>(asks).await;
+    assert!(refused.message.contains("is not a card of boite ask"), "{}", refused.message);
+    assert_eq!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await.len(), 1);
+    core.stop_turn(&turn).await;
+    core.stop().await;
+}
+
+/// `ask status qst_...` was a card called "status" on the screen of a person.
+#[tokio::test]
+async fn a_mistyped_action_asks_nobody() {
+    let folder = Folder::new();
+    let (mut core, thread) = open(&folder).await;
+    let id = "qst_cbktffy4478twftcmwxg";
+    for line in [format!("ask status {id}"), format!("ask cancel {id} --wait"), format!("ask close now {id}")] {
+        let turn = core.prompt(thread.id, &format!("/run boite {line}")).await;
+        core.done(turn.id).await;
+        let said = core.last_words(thread.id).await;
+        assert!(said.contains(&format!("boite ask show {id}")), "{line}: {said}");
+        assert!(said.contains(&format!("boite ask withdraw {id}")), "{line}: {said}");
+    }
+    let turn = core.prompt(thread.id, &format!("/run boite ask {id}")).await;
+    core.done(turn.id).await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains(&format!("boite ask show {id}")) && said.contains(&format!("withdraw {id}")), "{said}");
+    assert!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await.is_empty());
+
+    // One word is a question like any other.
+    core.prompt(thread.id, "/run boite ask Ready? Yes No").await;
+    assert_eq!(asked(&mut core).await.text, "Ready?");
+    core.stop().await;
+}

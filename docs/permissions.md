@@ -156,6 +156,8 @@ an agent that never asks for permission can still ask a question.
 - Pick an option, or Answer in writing: the message box below becomes your
   answer, with any photos or files.
 - Skip leaves the question unanswered.
+- An agent can take back a question it asked by mistake or no longer needs: the
+  card goes away, and the conversation says Withdrawn by the agent.
 - A card headed Question does not stop the agent: it keeps working, and goes
   on with a default if you do not answer. Your answer reaches it as a message,
   even after it finished. Several questions asked together all show at once.
