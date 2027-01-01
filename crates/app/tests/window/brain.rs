@@ -4,8 +4,6 @@ use super::Core;
 use api::{Empty, brain};
 use app::App;
 use egui::{Key, Modifiers, accesskit::Role};
-#[cfg(unix)]
-use egui_kittest::kittest::NodeT;
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 use std::fs;
@@ -86,10 +84,7 @@ fn a_person_edits_what_boite_tells_the_agents_and_goes_back() {
     core.stalled(|| {
         window.click("Confirm: Reset all");
         // Another change would start from the edits that are on their way out.
-        window.until("one that waits", |window| {
-            let reset = window.query_by_role_and_label(Role::Button, "Reset");
-            reset.is_some_and(|reset| reset.accesskit_node().is_disabled())
-        });
+        window.until("one that waits", |window| super::hands::is_greyed(window, "Reset"));
     });
     #[cfg(not(unix))]
     window.reach("Confirm: Reset all");

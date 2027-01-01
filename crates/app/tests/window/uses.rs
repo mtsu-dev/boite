@@ -1,6 +1,6 @@
 //! What a mochi may use, and the domains of one that was made of others.
 
-use super::{Core, Window};
+use crate::{Core, Window, hands::is_greyed};
 use api::{MochiId, domains, mcp, merges::Merge};
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -133,8 +133,8 @@ fn a_domain_is_changed_on_its_card_and_what_is_typed_is_never_lost() {
         "agentId": ops, "notebook": now.entry.notebook, "expectedRevision": now.revision, "name": "Garden",
         "role": "The garden.", "instructions": now.instructions, "rules": now.rules,
     }));
-    window.reach("Save");
     window.see("Its notebook changed since this card read it");
+    assert!(is_greyed(&window.harness, "Save"));
     let typed = |window: &Window| {
         let field = window.harness.query_by_role_and_label(Role::MultilineTextInput, "Rules of this domain");
         field.and_then(|field| egui_kittest::kittest::NodeT::accesskit_node(&field).value())

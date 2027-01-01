@@ -6,10 +6,21 @@ use super::{STUCK, Window};
 use app::App;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role, pos2, vec2};
 use egui_kittest::{
-    Harness,
-    kittest::{self, Queryable},
+    Harness, Node,
+    kittest::{self, NodeT, Queryable},
 };
 use std::time::{Duration, Instant};
+
+/// Where this is, once it can be pressed: a button is greyed while the core does what it was asked just before, and a
+/// click on it then does nothing.
+pub(super) fn ready(found: Node) -> Option<Rect> {
+    (!found.accesskit_node().is_disabled()).then(|| found.rect())
+}
+
+/// Whether this button is there and cannot be pressed.
+pub(super) fn is_greyed(window: &Harness<App>, name: &str) -> bool {
+    window.query_by_role_and_label(Role::Button, name).is_some_and(|button| ready(button).is_none())
+}
 
 #[cfg(unix)]
 impl Core {
@@ -123,10 +134,10 @@ impl Window<'_> {
         self.harness.step();
     }
 
-    /// Clicks the one thing of this kind with this name.
+    /// Clicks the one thing of this kind with this name, once it can be.
     #[track_caller]
     pub(super) fn take(&mut self, kind: Role, name: &str) {
-        self.hit(name, |window| window.query_by_role_and_label(kind, name).map(|it| it.rect()));
+        self.hit(name, |window| window.query_by_role_and_label(kind, name).and_then(ready));
     }
 
     #[track_caller]
@@ -134,11 +145,11 @@ impl Window<'_> {
         self.take(Role::Button, name);
     }
 
-    /// Clicks the last button that says this among other things.
+    /// Clicks the last button that says this among other things, once it can be.
     #[track_caller]
     pub(super) fn press(&mut self, text: &str) {
         let says = || kittest::By::new().role(Role::Button).label_contains(text);
-        self.hit(text, |window| window.query_all(says()).last().map(|button| button.rect()));
+        self.hit(text, |window| window.query_all(says()).last().and_then(ready));
     }
 
     /// Clicks what is at this place once it stays there: the news of the core can move it away from the pointer, and

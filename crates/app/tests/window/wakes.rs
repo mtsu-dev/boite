@@ -1,6 +1,9 @@
 //! What wakes a mochi from outside, as a person sets it.
 
-use super::{Core, Window};
+use crate::{
+    Core, Window,
+    hands::{is_greyed, ready},
+};
 use api::{
     mails::Access,
     mcp::Standing,
@@ -72,7 +75,7 @@ impl Window<'_> {
         self.until(name, |window| window.query_by_role_and_label(role, name).is_some());
         self.harness.get_by_role_and_label(role, name).scroll_to_me();
         self.harness.run_steps(30);
-        self.hit(name, |window| window.query_by_role_and_label(role, name).map(|found| found.rect()));
+        self.hit(name, |window| window.query_by_role_and_label(role, name).and_then(ready));
     }
 
     fn sets_up(&mut self) {
@@ -94,10 +97,8 @@ impl Window<'_> {
 
     /// Presses the button of the mailbox, once it can be. Its server has the same further down, among the connectors.
     fn first(&mut self, name: &str) {
-        let first = |window: &Harness<App>| {
-            let found = window.query_all_by_role_and_label(Role::Button, name).next();
-            found.filter(|found| !found.accesskit_node().is_disabled()).map(|found| found.rect())
-        };
+        let first =
+            |window: &Harness<App>| window.query_all_by_role_and_label(Role::Button, name).next().and_then(ready);
         self.until(name, |window| first(window).is_some());
         self.harness.query_all_by_role_and_label(Role::Button, name).next().unwrap().scroll_to_me();
         self.harness.run_steps(30);
@@ -171,7 +172,7 @@ fn a_file_that_changes_wakes_a_mochi() {
     window.fill("Paths or globs, separated by commas", "notes/*.{md,txt}, README.md");
     window.fill("Group changes for (ms)", "5");
     // The core takes no less than 50: until then it cannot be saved.
-    window.reach("Save");
+    window.until("no way to save it", |window| is_greyed(window, "Save"));
     window.fill("Group changes for (ms)", "50");
     assert!(core.triggers().is_empty());
     window.reach("Save");

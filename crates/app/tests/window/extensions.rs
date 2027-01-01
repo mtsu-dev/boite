@@ -6,7 +6,7 @@ use api::{
     plugins::{self, Plugin},
 };
 use egui::{Key, Modifiers, accesskit::Role, vec2};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -148,7 +148,6 @@ fn a_person_sets_what_an_extension_declares() {
     window.click("Install");
     window.click("Allow");
     window.until("it is there", |window| window.query_by_role_and_label(Role::Switch, "GREETER").is_some());
-    window.until("it can be set", |window| !window.get_by_label("Settings of GREETER").accesskit_node().is_disabled());
     window.click("Settings of GREETER");
     window.flip("Greet loudly");
     window.until("the switch kept", |_| core.holds("greeter", "loud", &json!(true)));
@@ -202,6 +201,7 @@ fn a_person_sets_what_an_extension_declares() {
 #[cfg(unix)]
 #[test]
 fn a_person_starts_and_stops_the_program_of_an_extension() {
+    use super::hands::ready;
     use api::plugins::{AppStatus, Dev};
     use std::os::unix::fs::PermissionsExt;
     let started = Core::among("service", 0, |folder| {
@@ -248,7 +248,7 @@ fn a_person_starts_and_stops_the_program_of_an_extension() {
     // It is in the folder of its author: there is nothing to uninstall.
     assert!(!window.is_named(Role::Button, "Uninstall"));
     window.until("it can be asked again", |window| {
-        window.query_by_role_and_label(Role::Button, "Restart").is_some_and(|it| !it.accesskit_node().is_disabled())
+        window.query_by_role_and_label(Role::Button, "Restart").and_then(ready).is_some()
     });
 }
 
