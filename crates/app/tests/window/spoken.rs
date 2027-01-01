@@ -218,6 +218,10 @@ fn attic(name: &str) -> Option<(Core, Core, Listener)> {
 
 impl Window<'_> {
     fn begins(&mut self) {
+        // Before the projects are there, it would begin in none of them.
+        self.until("the other machine", |window| {
+            ["Cellar", "No conversations"].iter().any(|name| window.query_all_by_label_contains(name).next().is_some())
+        });
         self.click("New conversation");
         self.see("Project: site");
     }
@@ -262,7 +266,7 @@ fn a_draft_that_waits_for_it_goes_once_it_is_given_up() {
     listener.says_nothing_yet();
     let mut window = core.window();
     window.begins();
-    window.write("Look at this");
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("Look at this");
     window.click("Dictate");
     window.see("Finish dictation");
     let start = Instant::now();
