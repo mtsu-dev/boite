@@ -82,6 +82,7 @@
     besides = 0,
     folded = false,
     permission = null,
+    byScript = false,
     carded = false,
     toggled = $bindable(null),
     showAll = $bindable(false),
@@ -120,6 +121,8 @@
     folded?: boolean;
     /** What the user answered when the agent asked to make this call (or `unanswered`: Boite closed first), null when it did not ask. */
     permission?: Verdict | null;
+    /** The `boite` command gave that answer with nobody at a terminal. */
+    byScript?: boolean;
     /** The turn's error card says this call's stop and exit code: its line marks nothing. */
     carded?: boolean;
     /** The user opened (true) or closed (false) the body, null until they do: a long run keeps it while the row is away. */
@@ -277,7 +280,7 @@
     onclick={() => { if (!shown) { attempted = false; loadError = null; } toggled = !shown; }}
   >
     <span class="glyph"><Glyph size={15} strokeWidth={1.75} /></span>
-    <span class="line ui-label" class:mono={!compact && line.mono} class:live={status === 'running' && !away && !now} title={diffs[0]?.path ?? line.title}>{label}</span>
+    <span class="line ui-label" class:wraps={byScript} class:mono={!compact && line.mono} class:live={status === 'running' && !away && !now} title={diffs[0]?.path ?? line.title}>{label}</span>
     {#if counts.added > 0 || counts.removed > 0}
       <span class="counts" data-testid="tool-diff-counts"><ChangeCount added={counts.added} removed={counts.removed} /></span>
     {/if}
@@ -292,9 +295,9 @@
     {/if}
     {#if besides}<span class="took ui-label" data-testid="tool-besides">{fill(strings.chat.toolBesides, { count: String(besides) })}</span>{/if}
     {#if permission}
-      {@const verdict = verdictSaid(permission)}
+      {@const verdict = verdictSaid(permission, byScript)}
       <span class="verdict" class:denied={permission === 'deny'} class:unanswered={permission === 'unanswered'} data-testid="tool-permission" data-decision={permission} title={verdict} aria-label={verdict}>
-        {#if permission === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if permission === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(permission)}</span>
+        {#if permission === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if permission === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(permission, byScript)}</span>
       </span>
     {/if}
     {#if status === 'running'}
@@ -430,6 +433,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--step-size, var(--text-sm));
+  }
+
+  /* A phone has no room beside the longer verdict of a script: the words go on below. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .line.wraps { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   }
 
   /* A command is set in the code face, a step smaller so it sits on the same line height. */

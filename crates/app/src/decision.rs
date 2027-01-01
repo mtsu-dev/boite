@@ -8,7 +8,7 @@ use crate::{
     words::Words,
 };
 use api::{
-    messages::{Decision, Tool},
+    messages::{Decision, Part, Tool},
     permissions::Permission,
     steps::Deed,
 };
@@ -30,28 +30,43 @@ const PREPARES: [&str; 6] = ["add", "status", "diff", "log", "fetch", "show"];
 const ROOTS: [&str; 12] =
     ["src", "lib", "app", "apps", "packages", "test", "tests", "docs", "scripts", "crates", "assets", "public"];
 
-/// How what was asked for a call ended, the gravest first.
+/// How what was asked for a call ended, the gravest first, and of two alike the one that a script decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verdict {
+    DeniedByScript,
     Denied,
     /// The turn ended before the person said anything.
     Unanswered,
+    AllowedByScript,
     Allowed,
 }
 
 impl Verdict {
-    pub fn of(decision: Option<Decision>, unanswered: Option<bool>) -> Option<Self> {
-        Some(match decision? {
+    /// What was decided of a permission, once it was.
+    pub fn of(part: &Part) -> Option<Self> {
+        let Part::Permission { decision, unanswered, by_script, .. } = part else { return None };
+        let is_script = *by_script == Some(true);
+        Some(match (*decision)? {
+            Decision::Allow if is_script => Self::AllowedByScript,
             Decision::Allow => Self::Allowed,
-            Decision::Deny if unanswered == Some(true) => Self::Unanswered,
+            Decision::Deny if *unanswered == Some(true) => Self::Unanswered,
+            Decision::Deny if is_script => Self::DeniedByScript,
             Decision::Deny => Self::Denied,
         })
+    }
+
+    pub const fn is_yes(self) -> bool {
+        matches!(self, Self::Allowed | Self::AllowedByScript)
     }
 
     pub const fn look(self, theme: &Theme) -> (char, Text, Color32) {
         match self {
             Self::Allowed => (icon::ALLOWED, Text("Allowed", "Autorisé"), theme.success),
+            Self::AllowedByScript => {
+                (icon::ALLOWED, Text("Allowed by a script", "Autorisé par un script"), theme.success)
+            }
             Self::Denied => (icon::DENIED, DENIED, theme.danger),
+            Self::DeniedByScript => (icon::DENIED, Text("Denied by a script", "Refusé par un script"), theme.danger),
             Self::Unanswered => (icon::SHIELD_ASKS, Text("Not answered", "Sans réponse"), theme.muted),
         }
     }
@@ -60,7 +75,9 @@ impl Verdict {
     pub const fn receipt(self) -> Text {
         match self {
             Self::Allowed => Text("Allowed: {}", "Autorisé\u{a0}: {}"),
+            Self::AllowedByScript => Text("Allowed by a script: {}", "Autorisé par un script\u{a0}: {}"),
             Self::Denied => Text("Denied: {}", "Refusé\u{a0}: {}"),
+            Self::DeniedByScript => Text("Denied by a script: {}", "Refusé par un script\u{a0}: {}"),
             Self::Unanswered => Text("Not answered: {}", "Sans réponse\u{a0}: {}"),
         }
     }
@@ -215,6 +232,17 @@ mod tests {
         ] {
             assert_eq!(command(words, line), says, "{line}");
         }
+    }
+
+    /// The line of a run says the gravest of its answers, as in a browser.
+    #[test]
+    fn a_run_tells_what_a_script_decided_of_it() {
+        for (by_script, by_person) in
+            [(Verdict::DeniedByScript, Verdict::Denied), (Verdict::AllowedByScript, Verdict::Allowed)]
+        {
+            assert!(by_script < by_person);
+        }
+        assert!(Verdict::Denied < Verdict::AllowedByScript);
     }
 
     #[test]

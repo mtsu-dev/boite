@@ -3,6 +3,7 @@
 
 use super::{Person, letters::Desk, meet, relay::list};
 use crate::{
+    commands::boite,
     core::{holds, words},
     group::AsItIs,
 };
@@ -122,6 +123,13 @@ impl Side {
         self.core().ask::<questions::Answer>(asked).await;
     }
 
+    /// The command says yes to a card with nobody at a terminal.
+    pub fn refuses_a_script(&self, card: &questions::Question, yes: &str) {
+        let words = ["answer", &self.operator.to_string(), &card.id.to_string(), yes];
+        let refused = boite(&self.person.folder, &words).unwrap_err();
+        assert!(refused.contains("a script does not approve this card"), "{refused}");
+    }
+
     pub async fn trust(&self, other: &Self) {
         self.core().ask::<AsItIs<Update>>(json!({ "coreId": other.id, "trusted": true })).await;
     }
@@ -199,6 +207,9 @@ async fn find_somebody(host: Person, guest: Person) {
     let card = ada.card().await;
     holds(&card.text, &["Bob asks: Which blue is it?", "may write to each other.\nIt has the paint"]);
     assert_eq!(ada.request(pending("in")).await["stage"], "owner");
+    if !ada.person.is_shipped {
+        ada.refuses_a_script(&card, "accept");
+    }
     ada.answer(&card, "accept").await;
 
     // Both agents hear of each other, and write to each other from there on.

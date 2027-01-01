@@ -2,6 +2,7 @@
 
 use super::{decide, row, said, said_in};
 use crate::{
+    commands::boite,
     core::{Core, Folder, commands, holds, soon, words},
     mochis::born_beside,
     team::spawn,
@@ -123,6 +124,27 @@ async fn a_subagent_told_to_go_on_waits_for_no_end_of_a_turn() {
     assert_eq!(turn.execution.model.as_deref(), Some("large"));
     let told = core.messages(child).await.iter().map(|message| words(&message.parts)).collect::<String>();
     holds(&told, &["Continue your task from where your last turn stopped (it ended stopped)"]);
+    core.stop().await;
+}
+
+/// The command may say no to the card of a change with nobody at a terminal, never yes.
+#[tokio::test]
+async fn a_script_lets_no_agent_change_its_model() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    said(&mut core, id, &commands(["thread model lister/large"])).await;
+    let card = card(&mut core, id).await;
+    let answer = |word: &str| boite(&folder, &["answer", &id.to_string(), &card.id.to_string(), word]);
+    for yes in ["once", "allow"] {
+        let refused = answer(yes).unwrap_err();
+        assert!(refused.contains("a script does not approve this card"), "{yes}: {refused}");
+    }
+    assert_eq!(core.ask::<List>(json!({ "threadId": id })).await.len(), 1, "it still waits for the owner");
+    answer("refuse").unwrap();
+    let given = core.hear::<Answered>(|event| event.question_id == card.id).await.answer.unwrap();
+    assert_eq!((given.option_ids, given.by_script), (vec!["refuse".to_string()], Some(true)));
+    assert_ne!(row(&core, id).await["model"], "large");
     core.stop().await;
 }
 

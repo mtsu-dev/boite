@@ -64,14 +64,14 @@ pub(super) fn found(message: &Message, run: &[usize], goes: bool) -> Vec<Found> 
     let parts = &message.parts;
     let mut asked = HashMap::new();
     for at in run {
-        let Part::Permission { tool_name, decision, unanswered, .. } = &parts[*at] else {
+        let Part::Permission { tool_name, .. } = &parts[*at] else {
             continue;
         };
         let fits = |call: &&usize| {
             matches!(&parts[**call], Part::Tool(tool) if tool.name == *tool_name) && !asked.contains_key(*call)
         };
         let call = run.iter().filter(|call| *call < at).rfind(fits).or_else(|| run.iter().find(fits));
-        asked.insert(*call.unwrap_or(at), Verdict::of(*decision, *unanswered));
+        asked.insert(*call.unwrap_or(at), Verdict::of(&parts[*at]));
     }
     let step = |at: &usize| {
         let verdict = asked.get(at).copied();
@@ -235,7 +235,7 @@ impl<'a> Step<'a> {
 
     /// Why it did not work, unless what was decided of it says so.
     fn wrong(&self, line: &mut Line, set: &Setter) {
-        let is_told = !self.verdict.is_none_or(|verdict| verdict == Verdict::Allowed);
+        let is_told = !self.verdict.is_none_or(Verdict::is_yes);
         let Some(call) = self.call().filter(|_| self.failed() && !is_told) else { return };
         let why = match (call.status, call.exit_code) {
             (ToolStatus::Denied, _) => set.words.say(DENIED).into(),
