@@ -300,6 +300,21 @@ async fn a_card_about_a_setting_is_not_taken_back() {
     core.stop().await;
 }
 
+/// Its agent is stopped on it, and would wait for ever.
+#[tokio::test]
+async fn a_question_that_an_agent_waits_for_is_not_taken_back() {
+    let folder = Folder::new();
+    let (mut core, thread) = open(&folder).await;
+    let turn = core.prompt(thread.id, "/ask ready?").await;
+    let question = asked(&mut core).await;
+    let asks = json!({ "threadId": thread.id, "questionId": question.id });
+    let refused = core.refused::<questions::Withdraw>(asks).await;
+    assert!(refused.message.contains("is not a card of boite ask"), "{}", refused.message);
+    assert_eq!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await.len(), 1);
+    core.stop_turn(&turn).await;
+    core.stop().await;
+}
+
 /// `ask status qst_...` was a card called "status" on the screen of a person.
 #[tokio::test]
 async fn a_mistyped_action_asks_nobody() {
@@ -313,6 +328,10 @@ async fn a_mistyped_action_asks_nobody() {
         assert!(said.contains(&format!("boite ask show {id}")), "{line}: {said}");
         assert!(said.contains(&format!("boite ask withdraw {id}")), "{line}: {said}");
     }
+    let turn = core.prompt(thread.id, &format!("/run boite ask {id}")).await;
+    core.done(turn.id).await;
+    let said = core.last_words(thread.id).await;
+    assert!(said.contains(&format!("boite ask show {id}")) && said.contains(&format!("withdraw {id}")), "{said}");
     assert!(core.ask::<questions::List>(json!({ "threadId": thread.id })).await.is_empty());
 
     // One word is a question like any other.

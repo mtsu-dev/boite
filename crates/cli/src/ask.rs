@@ -25,6 +25,12 @@ pub async fn ask(boite: Boite) -> Result<Said> {
              question, boite ask withdraw {id} takes it back"
         );
     }
+    if options.is_empty() && text.starts_with("qst_") && !text.contains(char::is_whitespace) {
+        usage!(
+            "ask {text} would be a card called {text:?}, and nobody was asked: boite ask show {text} reads that \
+             question, boite ask withdraw {text} takes it back"
+        );
+    }
     // The card of a decision has none, not even a no.
     let multiple = boite.args.has("--multiple").then_some(true).into();
     let open = boite.args.text("--open").map(Into::into);
