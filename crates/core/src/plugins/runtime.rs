@@ -3,7 +3,7 @@
 
 use crate::{
     App,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     providers::{Archive, Format, InstallFile, Shelf, bring},
 };
 use std::{
@@ -12,12 +12,16 @@ use std::{
         consts::{ARCH, OS},
     },
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 const NAME: &str = "Bun";
 /// The one that `packageManager` in `package.json` names.
 const VERSION: &str = "1.5.0";
+
+/// The one of an earlier Boite that plugins run with until this core ends, as this one's could not be brought.
+static EARLIER: OnceLock<PathBuf> = OnceLock::new();
 
 /// What is published for a machine: its name, digest and size, and the size of the program in it.
 type Published = (&'static str, &'static str, u64, u64);
@@ -81,15 +85,15 @@ pub async fn bun(app: &'static App, heard: impl Fn(f64)) -> Result<PathBuf> {
     };
     let home = home(app);
     let _alone = app.repositories.lock(home.clone()).await;
-    let shelf = Shelf::at(home);
+    let shelf = Shelf::at(home.clone());
     let path = format!("{name}/bun{}", env::consts::EXE_SUFFIX);
     let program = shelf.folder(VERSION).join(&path);
     // A release has its name once it is whole. One that lost its program since is brought again.
     if program.is_file() {
         return Ok(program);
     }
-    if shelf.folder(VERSION).exists() {
-        fs::remove_dir_all(shelf.folder(VERSION))?;
+    if let Some(earlier) = EARLIER.get().filter(|earlier| earlier.is_file()) {
+        return Ok(earlier.clone());
     }
     let archive = Archive {
         version: VERSION.into(),
@@ -98,19 +102,42 @@ pub async fn bun(app: &'static App, heard: impl Fn(f64)) -> Result<PathBuf> {
         url: format!("https://github.com/oven-sh/bun/releases/download/bun-v{VERSION}/{name}.zip"),
         sha256: sha256.into(),
         archive_bytes,
-        files: vec![InstallFile { path, bytes }],
+        files: vec![InstallFile { path: path.clone(), bytes }],
         latest: None,
     };
+    let Err(error) = brought(shelf, archive, heard).await else {
+        return Ok(program);
+    };
+    // A machine that is offline after an update goes on with what ran its plugins before it.
+    let Some(earlier) = earlier(&home, &path) else {
+        return Err(error);
+    };
+    log!("plugins run with {} for now: {}", earlier.display(), error.problem().message);
+    Ok(EARLIER.get_or_init(|| earlier).clone())
+}
+
+/// Downloads a release, checks it and puts it on the shelf.
+async fn brought(shelf: Shelf, archive: Archive, heard: impl Fn(f64)) -> Result<()> {
+    if shelf.folder(VERSION).exists() {
+        fs::remove_dir_all(shelf.folder(VERSION))?;
+    }
     let part = shelf.part(&archive)?;
     bring::check_room(NAME, &archive, &part)?;
-    let download = bring::download(NAME, &archive, &part, |came| heard(came as f64 / archive_bytes as f64));
+    let download = bring::download(NAME, &archive, &part, |came| heard(came as f64 / archive.archive_bytes as f64));
     if let Err(error) = download.await {
         let why = error.problem().message;
         return Err(Error::Unavailable(format!("{NAME}, which this plugin runs with, could not be downloaded: {why}")));
     }
     bring::check(&archive, &part).await?;
-    bring::shelve(shelf, archive, &part).await?;
-    Ok(program)
+    bring::shelve(shelf, archive, &part).await
+}
+
+/// The last one that was brought here under another version. What is hidden was left half unpacked.
+fn earlier(home: &Path, path: &str) -> Option<PathBuf> {
+    let whole = fs::read_dir(home).ok()?.flatten().filter(|one| !one.file_name().as_encoded_bytes().starts_with(b"."));
+    let all = whole.map(|version| version.path().join(path));
+    all.filter(|program| program.is_file())
+        .max_by_key(|program| fs::metadata(program).and_then(|is| is.modified()).ok())
 }
 
 fn home(app: &'static App) -> PathBuf {

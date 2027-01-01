@@ -183,7 +183,9 @@ first plugin that needs one has Boite download the release it is developed
 with, about 80 MB from GitHub, check its SHA-256 and keep it in
 `<data folder>/tools/bun` for every such plugin. An install waits for it. A
 plugin that was there before gets it the first time it runs, and does not run
-until the machine reached GitHub once.
+until the machine reached GitHub once. When an update of Boite brings another
+Bun and it cannot be downloaded, plugins run with the one from before until the
+core starts again.
 
 ### Permissions
 
