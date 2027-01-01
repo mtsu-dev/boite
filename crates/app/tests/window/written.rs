@@ -188,7 +188,7 @@ fn what_is_typed_comes_back_with_its_conversation() {
     window.see("Something else");
     window.hover("Write with me");
     window.click("Conversation actions");
-    window.press("Delete");
+    window.click("Delete");
     window.press("Delete \"Write with me\"");
     window.see("Deleted \"Write with me\". Restore it from");
     window.click("Undo");
