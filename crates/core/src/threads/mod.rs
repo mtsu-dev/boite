@@ -33,7 +33,7 @@ use crate::{
     messages, mochis, moves,
     router::Routes,
     snooze,
-    store::{Db, Document, Row, Tx, View},
+    store::{Db, Document, Kept, Row, Tx, View},
     stub, team, titles, turns, windows,
 };
 use api::{
@@ -63,6 +63,14 @@ impl Row for Thread {
 
     fn id(&self) -> ThreadId {
         self.id
+    }
+
+    fn kept(id: &ThreadId, by: &Kept) -> Option<Self> {
+        by.find(*id)
+    }
+
+    fn keep(&self, by: &Kept) {
+        by.put(self);
     }
 
     fn written(&self, json: String, tx: &mut Tx) {

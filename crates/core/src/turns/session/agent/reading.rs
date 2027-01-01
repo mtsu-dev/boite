@@ -96,7 +96,8 @@ impl Agent {
         // How a turn ends says whether they stay. The others come with the line that names them.
         let now = if ends { Vec::new() } else { take(&mut pictures) };
         self.run.pictures = pictures;
-        self.commit(|run, codec, tx| {
+        self.run.leaves_by = ends.then(host::outbound);
+        let done = self.commit(|run, codec, tx| {
             if let Some(turn) = run.turn.filter(|_| !ends) {
                 answers::show(tx, thread, turn, now)?;
             }
@@ -105,7 +106,10 @@ impl Agent {
                 run.is_heard(tx)?;
             }
             Ok(out)
-        })?;
+        });
+        // They are of this end alone, even when it could not be saved.
+        self.run.leaves_by = None;
+        done?;
         // What waited for its word is for it now, or for another one. Or it waits for ours, or for what is added.
         let is_sure = was_unsure && self.codec.is_fit().is_some();
         if is_sure || self.codec.stands().is_some() || self.codec.is_between() { self.hand_over() } else { Ok(()) }

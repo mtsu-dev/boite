@@ -90,6 +90,11 @@ nothing does if it fails:
 The core can stop between 3 and 4. An effect therefore never carries the only
 copy of what has to be done: it wakes something that reads the journal.
 
+A change keeps the conversations that it read or wrote until it is over
+(`store/kept.rs`), for its parts ask for the same one again and again. So the row
+of a conversation is written with `tx.put`, `tx.edit` or `tx.remove`, never with an
+`UPDATE` of its own: a debug build stops at the next one that reads it.
+
 An event names its `Audience`: everybody, those who have a conversation open,
 those who watch one thing. The same value is the key a client watches
 (`Tx::watch`), so a new kind of audience is one variant and no new list. What an

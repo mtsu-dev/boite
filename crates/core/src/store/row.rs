@@ -1,6 +1,6 @@
 //! Records: a table each, a JSON document a row.
 
-use super::Tx;
+use super::{Kept, Tx};
 use crate::error::Result;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{fmt::Display, iter::repeat_n};
@@ -22,6 +22,13 @@ pub trait Row: Serialize + DeserializeOwned {
         json.extend(repeat_n(' ', json.len().next_multiple_of(Self::ROOM.max(1)) - json.len()));
         Ok(json)
     }
+
+    /// The one that the change under way has, for a row that it asks for again and again.
+    fn kept(_id: &Self::Id, _by: &Kept) -> Option<Self> {
+        None
+    }
+
+    fn keep(&self, _by: &Kept) {}
 
     /// Tells the clients about the row that was just written, whose JSON is `json`. Whoever changes a row has
     /// nothing else to remember.
