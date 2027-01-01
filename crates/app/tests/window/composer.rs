@@ -1,7 +1,7 @@
 //! What a person does with the box they write in.
 
 use super::{Core, Window};
-use api::{Time, settings};
+use api::{Time, messages::Part, settings};
 use app::App;
 use egui::{DroppedFile, Event, ImeEvent, Key, Modifiers, accesskit::Role};
 use egui_kittest::{
@@ -50,11 +50,16 @@ fn a_person_changes_what_waits_and_what_was_written_stays() {
 fn what_is_sent_to_an_agent_at_work_waits_until_it_reads_it() {
     let Some(core) = Core::start("unread") else { return };
     // A call is over, and the next one runs for long.
-    core.conversation("A long one", "[tool:1] Then\n[tool:600000]");
+    let thread = core.conversation("A long one", "[tool:1] Then\n[tool:600000]");
     let mut window = core.window();
     window.click("A long one");
     window.see("Stop");
-    window.see("Then");
+    // What is sent between the two is read there.
+    window.until("the long call", |_| {
+        let open = core.does::<api::threads::Get>(json!({ "threadId": thread })).read().unwrap();
+        let answer = open.shown.messages.last().unwrap().read().unwrap();
+        answer.parts.iter().filter(|part| matches!(part.read(), Ok(Part::Tool(_)))).count() == 2
+    });
     window.write("First of all");
     window.see("Edit this waiting message: First of all");
     window.write("Then this");

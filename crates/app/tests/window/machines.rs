@@ -60,7 +60,8 @@ impl Core {
     /// Starts again where it was.
     pub(super) fn returns(&mut self) {
         let port = self.address.rsplit(':').next().unwrap();
-        self.child = run(&program().unwrap(), &self.folder, port, 0, Vec::new());
+        let child = run(&program().unwrap(), &self.folder, port, 0, Vec::new());
+        self.child = child.unwrap_or_else(|said| panic!("it did not come back:\n{said}"));
         (self.address, self.token) = opens_at(&self.folder);
         let at = format!("http://{}", self.address);
         self.client = self.runtime.block_on(Client::connect(&at, &self.token, "test")).unwrap().0;
