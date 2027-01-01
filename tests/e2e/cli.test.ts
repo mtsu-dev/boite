@@ -54,7 +54,7 @@ function boite(...args: string[]): { code: number; out: string; err: string } {
     stderr: 'pipe',
     windowsHide: true,
   });
-  return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() };
+  return { code: run.exitCode ?? -1, out: run.stdout.toString(), err: run.stderr.toString() };
 }
 
 async function capture(name: string): Promise<void> {
