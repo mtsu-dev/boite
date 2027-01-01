@@ -183,8 +183,12 @@ test('a dictation goes on under a picture, in the settings and in another conver
     expect(await page.evaluate<string>(`${box}.value`)).not.toContain('Please add a test');
     // A page of an answer that takes the whole screen opens after the menu, in the same layer.
     // No core serves that page here: one that only says it is up takes its place.
-    const up = `data:text/html,${encodeURIComponent('<script>parent.postMessage({ boiteView: 1, type: "ready" }, "*")</script>')}`;
-    await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.readArtifact = async () => ({ ok: true, value: { url: ${JSON.stringify(up)} } }); return store.open('t-diagrams'); })()`);
+    await page.evaluate(`(() => {
+      const { store } = globalThis.__boiteTest;
+      const url = 'data:text/html,' + encodeURIComponent('<script>parent.postMessage({ boiteView: 1, type: "ready" }, "*")</script>');
+      store.readArtifact = async () => ({ ok: true, value: { url } });
+      return store.open('t-diagrams');
+    })()`);
     await page.evaluate(`globalThis.__boiteTest.store.openThread.messages.at(-1).parts.push({ type: 'artifact', id: 'pendulum', name: 'pendulum.html', mimeType: 'text/html', bytes: 64, view: { title: 'Pendulum', height: 240 } })`);
     await page.waitFor(`document.querySelector('${id('inline-view')}')`);
     await page.evaluate(`document.querySelector('${id('inline-view')}').scrollIntoView({ block: 'center' })`);
