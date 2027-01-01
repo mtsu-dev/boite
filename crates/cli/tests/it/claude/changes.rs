@@ -121,6 +121,43 @@ async fn none_comes_after_a_stop_for_whoever_only_reads() {
     core.stop().await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn none_comes_for_a_turn_that_is_stopped_as_its_agent_is_asked_for() {
+    let (folder, mut core, thread) = played(":", "").await;
+    look(&core, Some(thread.id), false).await;
+    ready(&folder, thread.id).await;
+    // Whoever looks whether git still puts files in the folder reads this, and waits for as long as it is held.
+    let own = folder.path().join("own");
+    let (next, locked) = (own.join("next"), own.join("locked"));
+    fs::create_dir(&own).unwrap();
+    fs::write(std::path::Path::new(&thread.cwd).join(".git"), format!("gitdir: {}", own.display())).unwrap();
+    let close = || {
+        assert!(std::process::Command::new("mkfifo").arg(&next).status().unwrap().success());
+        fs::rename(&next, &locked).unwrap();
+    };
+    let held = async || {
+        let locked = locked.clone();
+        let opens = host::task::spawn_blocking(move || fs::OpenOptions::new().write(true).open(locked));
+        opens.await.unwrap().unwrap()
+    };
+    close();
+    let turn = core.prompt(thread.id, "work").await;
+    // The first look is for the folder of the turn, and the next one for its agent.
+    let first = held().await;
+    close();
+    drop(first);
+    let second = held().await;
+    fs::remove_file(&locked).unwrap();
+
+    core.stop_turn(&turn).await;
+    none(&folder, thread.id).await;
+    // That look goes on, for a turn that is over by now.
+    drop(second);
+    none(&folder, thread.id).await;
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn an_effort_that_it_refuses_is_for_another_process() {
     let (folder, mut core, thread) = played(":", "").await;
