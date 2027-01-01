@@ -43,7 +43,7 @@ test('the words come at the caret, each hearing in the place of the one before',
     expect(state.steps).toEqual([before]);
     words.discard();
     expect(state.text).toBe(before);
-    expect(state.steps).toEqual([before, then.replace('|', '')]);
+    expect(state.steps).toEqual([before, then.replaceAll('|', '')]);
   }
 });
 
