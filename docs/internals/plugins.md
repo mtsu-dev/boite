@@ -597,7 +597,8 @@ The core refuses a schema 2 manifest past any of these:
 ### Schema 1 desktop apps
 
 A schema 1 manifest loads unchanged. Its desktop app keeps the owner token in
-`BOITE_TOKEN` and reaches everything the owner can ([Desktop apps](#desktop-apps),
+`BOITE_TOKEN` and reaches everything the owner can, except that it only denies a
+[root command](root-requests.md#the-card) ([Desktop apps](#desktop-apps),
 [Security model](#security-model)); it gets neither `BOITE_PLUGIN_DATA` nor a
 permission check. A desktop app moved to schema 2 gets the plugin's token
 instead, held to the permissions the owner granted.

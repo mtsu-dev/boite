@@ -143,8 +143,9 @@ the time limit.
 - Allow once runs that command once. There is no Always allow.
 - In the app, you allow it on its card only. The bar above the composer, the
   Activity row and the Enter key can deny it or open it, never allow it.
-- No mode answers it, No limits included, and no plugin, nor a script that runs
-  with no terminal. You can also type `boite allow` in a terminal.
+- No mode answers it, No limits included. A plugin, or a script that runs with
+  no terminal, can deny it, never allow it. You can also type `boite allow` in a
+  terminal.
 - Nothing runs if you deny it or BoiteOS stops waiting (ten minutes by default).
 
 How it works: [BoiteOS root requests](internals/root-requests.md).

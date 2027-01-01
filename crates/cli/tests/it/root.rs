@@ -3,6 +3,7 @@
 use crate::{
     commands::boite,
     core::{Core, Folder, PATIENCE},
+    devices::paired_as,
     plugins::{answerer, as_plugin, bun},
 };
 use api::{
@@ -11,6 +12,7 @@ use api::{
     permissions::{Answer, AnswerParams, List, Permission, Requested, Resolved},
     threads::{AboutParams, Archive},
 };
+use client::Client;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -97,10 +99,12 @@ async fn a_command_waits_for_its_person_whatever_the_mode() {
     let third = system.asks_in(&mut core, "r8", thread, "/etc").await;
     script("deny", &third).unwrap();
     assert_eq!(system.hears().await, json!({ "answer": { "id": "r8", "allow": false } }));
-    // Nor does a plugin, though it answers in place of its person. One of the first schema has their token.
+    // Nor does a plugin, though it answers in place of its person. One of the first schema has their token, and one
+    // can be given that of a device.
     let (plugin, _events) = answerer(&folder, &core).await;
     let (older, _heard) = as_plugin(&core, &core.token).await.unwrap();
-    for plugin in [&plugin, &older] {
+    let (far, _told) = paired_as(&core, "plugin").await;
+    for plugin in [&plugin, &older, &far] {
         let told = plugin.call::<Answer>(&once(&first, Decision::Allow)).await.unwrap_err().message;
         assert!(told.contains("a plugin does not allow a root command"), "{told}");
     }
@@ -108,8 +112,17 @@ async fn a_command_waits_for_its_person_whatever_the_mode() {
     let fourth = system.asks_in(&mut core, "r9", thread, "/etc").await;
     plugin.call::<Answer>(&once(&fourth, Decision::Deny)).await.unwrap();
     assert_eq!(system.hears().await, json!({ "answer": { "id": "r9", "allow": false } }));
-    for (asked, id, decision) in [(&first, "r1", Decision::Allow), (&second, "r3", Decision::Deny)] {
-        core.call::<Answer>(once(asked, decision)).await;
+    // Its person does, on a phone and in the app of this machine.
+    let (phone, _seen) = paired_as(&core, "pwa").await;
+    let (desktop, _, _shown) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
+    let fifth = system.asks_in(&mut core, "r10", thread, "/etc").await;
+    let answers = [
+        (&phone, &first, "r1", Decision::Allow),
+        (&desktop, &fifth, "r10", Decision::Allow),
+        (&desktop, &second, "r3", Decision::Deny),
+    ];
+    for (person, asked, id, decision) in answers {
+        person.call::<Answer>(&once(asked, decision)).await.unwrap();
         let allow = decision == Decision::Allow;
         assert_eq!(system.hears().await, json!({ "answer": { "id": id, "allow": allow } }));
     }

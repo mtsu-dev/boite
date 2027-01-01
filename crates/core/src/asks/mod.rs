@@ -91,7 +91,7 @@ pub fn routes(routes: &mut Routes) {
             return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
         }
         if held.is_root && given.decision == Decision::Allow {
-            // One of the first schema has the token of the owner, and only its hello tells.
+            // One that has the token of the owner or of a device is known by its hello alone.
             let is_plugin = matches!(tx.caller, Caller::Plugin(_))
                 || tx.client.is_some_and(|client| tx.app.hub.lock().is_of_plugin(client));
             if is_plugin || origin::is_doubtful(tx) {

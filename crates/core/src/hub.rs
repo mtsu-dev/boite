@@ -71,6 +71,8 @@ struct Client {
     accepts: Vec<String>,
     /// It hears of every conversation and opens none: that is what plugins were always told.
     is_plugin: bool,
+    /// It names itself a plugin, whoever it speaks for.
+    says_plugin: bool,
     /// Goes with it, which tells whoever works for it.
     here: watch::Sender<()>,
 }
@@ -200,22 +202,24 @@ impl State {
             overheard,
             accepts,
             is_plugin,
+            says_plugin: false,
             here,
         };
         self.clients.insert(self.joined, client);
         (self.joined, outgoing)
     }
 
-    /// A program that says it is a plugin, with the token of the owner.
+    /// A program that says it is a plugin. With the token of the owner, it is told what plugins are.
     pub fn is_plugin(&mut self, client: ClientId) {
         if let Some(client) = self.clients.get_mut(&client) {
-            client.is_plugin = true;
+            client.says_plugin = true;
+            client.is_plugin |= client.caller == Caller::Owner;
         }
     }
 
-    /// Whether a plugin speaks there, with a token of its own or that of the owner.
+    /// Whether a plugin speaks there, with a token of its own, that of the owner or that of a device.
     pub fn is_of_plugin(&self, client: ClientId) -> bool {
-        self.clients.get(&client).is_some_and(|client| client.is_plugin)
+        self.clients.get(&client).is_some_and(|client| client.is_plugin || client.says_plugin)
     }
 
     pub fn has_clients(&self) -> bool {
