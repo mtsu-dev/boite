@@ -1,13 +1,17 @@
 //! A conversation that is compacted while it goes on: it takes a copy that its agent compacted meanwhile.
 
 use super::turns;
-use crate::core::{Core, Folder, holds, soon};
+use crate::{
+    core::{Core, Folder, holds, soon},
+    team::{alone, spawn},
+};
 use api::{
     ThreadId,
     messages::{Message, Part, Role, Trigger},
+    threads::Archive,
     turns::{Operation, Turn},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 async fn begin(folder: &Folder, more: &[(&str, &str)]) -> (Core, ThreadId) {
     let core = Core::start_with(folder, more.iter().map(|(name, value)| (*name, value.to_string()))).await;
@@ -85,4 +89,70 @@ async fn a_conversation_whose_copies_fail_is_compacted_in_a_turn() {
     core.stop().await;
     let log = std::fs::read_to_string(folder.data().join("logs/core.ndjson")).unwrap();
     assert_eq!(log.matches("Background compaction dropped: It keeps all of it.").count(), 2, "{log}");
+}
+
+#[tokio::test]
+async fn a_copy_begins_late_and_its_log_says_what_became_of_it() {
+    let folder = Folder::new();
+    let (mut core, thread) = begin(&folder, &[]).await;
+    let other = core.thread(&folder).await.id;
+    core.turn(thread, "/context 66000\nblue widgets").await;
+    core.turn(thread, "/context 70000\nsome more").await;
+    let before = core.row(thread).await;
+    core.turn(thread, "/context 90000\nred ones").await;
+    moved(&core, thread, before.session_generation + 1).await;
+    core.turn(other, "/context 70000\nnobody goes on here").await;
+    let log = || std::fs::read_to_string(folder.data().join("logs/core.ndjson")).unwrap();
+    soon("both copies are made", async || log().matches("background-compaction.made").count() == 2).await;
+    core.stop().await;
+
+    let log = log();
+    let lines = log.lines().filter(|line| !line.is_empty());
+    let all = lines.map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let all = all.filter_map(|line| {
+        let event = line["event"].as_str()?.strip_prefix("background-compaction.")?.to_string();
+        Some((event, line["threadId"] == json!(thread), line["data"].clone()))
+    });
+    let all = all.collect::<Vec<_>>();
+    let of = |name: &str, is_first: bool| {
+        let mut them = all.iter().filter(|(event, first, _)| event == name && *first == is_first);
+        let one = them.next().unwrap_or_else(|| panic!("no {name} in {all:?}")).2.clone();
+        assert!(them.next().is_none(), "{name} is said once: {all:?}");
+        one
+    };
+    for is_first in [true, false] {
+        let made = of("made", is_first);
+        assert_eq!((&made["from"], &made["after"]), (&json!(70_000), &json!(300)), "at 66000 of 80000 it is too early");
+    }
+    assert_eq!(of("taken", true)["from"], json!(70_000));
+    let unused = of("unused", false);
+    assert_eq!((&unused["reason"], &unused["made"]), (&json!("the core ended"), &json!(true)));
+    assert_eq!(all.len(), 4, "{all:?}");
+}
+
+#[tokio::test]
+async fn a_child_that_is_put_away_leaves_no_copy() {
+    let folder = Folder::new();
+    let core = alone(&folder).await;
+    core.set(json!({ "autoCompact": { "tokens": 80_000, "moments": [] }, "backgroundCompaction": true })).await;
+    let parent = core.thread(&folder).await.id;
+    // Near the limit and not at it: nothing but its end has the copy go.
+    let child = spawn(&core, parent, "/context 70000\nall done").await;
+    soon("its parent has its result", async || core.row(child).await.archived).await;
+    let log = || std::fs::read_to_string(folder.data().join("logs/core.ndjson")).unwrap();
+    soon("its copy goes with it", async || log().contains("went unused: its work is done")).await;
+    core.stop().await;
+    assert_eq!(log().matches("background-compaction.unused").count(), 1, "it is said once");
+}
+
+#[tokio::test]
+async fn a_conversation_that_is_archived_leaves_no_copy() {
+    let folder = Folder::new();
+    let (mut core, thread) = begin(&folder, &[]).await;
+    core.turn(thread, "/context 70000\nthat is all").await;
+    let log = || std::fs::read_to_string(folder.data().join("logs/core.ndjson")).unwrap();
+    soon("a copy is made", async || log().contains("background-compaction.made")).await;
+    core.ask::<Archive>(json!({ "threadId": thread })).await;
+    soon("its copy goes with it", async || log().contains("went unused: the conversation was put away")).await;
+    core.stop().await;
 }

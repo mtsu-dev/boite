@@ -265,9 +265,8 @@ context-control request is local and makes no provider token-count call.
 before the cache lapses, from its own floor (below). A mochi's own thread takes that moment even when it is
 not selected, from the same floor ([A mochi's cold wake](#a-mochis-cold-wake)). Without a limit, the optional `turn-end` and
 `background` moments compact at each selected moment. With one, they apply
-once the context nears it, from the size where a
-[background copy](#background-compaction) would start: 80% of the limit and at
-least 64 000 tokens (`nearLimit` in `threads/background-compact.ts`). Below
+once the context nears it: from 80% of the limit and at
+least 64 000 tokens (`near` in `crates/core/src/turns/compact.rs`). Below
 that size they wait; at the limit itself, the limit compacts as above, whatever
 the moments. A limit of 200 000 with `background` selected compacts from
 160 000 tokens at the first answer that leaves a command or a monitor running,
@@ -619,8 +618,8 @@ works with the `autoCompact` rule above and does nothing without one. Like
 `deviceStream`, the common switch stays on its machine.
 
 The copy is OpenCode 2's background compaction, ported
-(`threads/background-compact.ts`). Once the context passes 80% of the limit
-(and at least 64 000 tokens, `nearLimit`) while still below it, the core forks
+(`threads/background-compact.ts`). Once the context passes 85% of the limit
+(and at least 64 000 tokens, `starts` in `crates/core/src/turns/copies.rs`) while still below it, the core forks
 the thread's native session at that point and runs `/compact` on the fork,
 outside the thread. The thread stays free: the turn, the user and its agents
 keep working on the original session meanwhile. The fork point is a step
@@ -659,6 +658,13 @@ start of a step:
 - `null` instead, whenever the copy failed, ran out of time or no longer
   matches: the driver goes on, and its own blocking compaction handles the
   limit.
+
+The core's log says what became of each copy, with the size it started from:
+`background-compaction.made` and `.dropped` (how long it took and what it used,
+which no turn counts), then `.taken`, or `.unused` with the reason. `.cut` has
+what one used that was let go before it was made.
+A conversation that is archived, or a subagent that is put away once its parent
+read its result, lets its copy go, ready or not.
 
 A thread's first turn names its session only once it ends: a copy started in
 that turn names it on the thread at once, so the copy and the turn's result
@@ -723,7 +729,8 @@ at a selected `turn-end` or `background` moment near it, when:
   was rewound, archived or compacted, or its context shrank because the agent
   compacted by itself;
 - the copy's summary plus what the thread added since the copy started would
-  not land below 80% of the limit, where the next copy would start (`fits`),
+  not land below 80% of the limit, short of where the next copy would start
+  (`has_room` in `crates/core/src/turns/copies.rs`),
   or the thread grew by the whole limit while the copy still ran; a summary of
   unknown size keeps a fixed bound, 30 000 tokens or a quarter of the limit.
   A copy that finishes too large counts as a failure (below), and the thread
