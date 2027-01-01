@@ -35,7 +35,7 @@ export function spokenBox(host: EditingHost): SpokenBox {
     write(text, selection, step) {
       const draft = state(), at = box();
       noteTyping(store, key);
-      if (step) { closeDraftUndo(key); checkpoint(draft); first = lastStep(draft); } else foldInto(draft, first);
+      if (step) { closeDraftUndo(key); checkpoint(draft); first = lastStep(draft); } else if (first) foldInto(draft, first);
       store.editComposerText(key, text);
       draft.selection = selection;
       settled(draft);

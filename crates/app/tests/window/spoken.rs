@@ -205,6 +205,37 @@ fn it_goes_on_in_the_conversation_that_was_just_created() {
     assert_eq!(window.text(), "What I say");
 }
 
+#[test]
+fn it_ends_before_the_draft_goes_to_another_machine() {
+    if !hears("spoken::it_ends_before_the_draft_goes_to_another_machine", Some(speech(20))) {
+        return;
+    }
+    let (Some(core), Some(other)) = (Core::start("handed-said"), Core::paced("handed-said-other", 0)) else { return };
+    core.joins(&other);
+    core.calls(&other, "Attic");
+    core.rests(core.conversation("Here", "Hello from here"));
+    other.quiet("Cellar", 0);
+    let listener = Listener::ready(&core);
+    listener.says("What I said");
+    let mut window = core.window();
+    window.click("New conversation");
+    window.see("Project: site");
+    window.dictate();
+    // The words are the person's from here on, and the rest of what is said follows them.
+    window.at_the_box();
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.has_written("What I sai What I said");
+    listener.says("");
+    window.click("Project: site");
+    window.until("the machines", |window| window.query_by_role(Role::TextInput).is_some());
+    window.harness.run_steps(2);
+    window.harness.get_by_role(Role::TextInput).type_text("attic cellar");
+    window.harness.step();
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("Project: Cellar");
+    window.has_written("What I sai What I said");
+}
+
 /// The proxy of the subscriptions says that the model of this agent hears. Nothing was said in its conversation.
 fn listens(core: &Core, site: &Site) {
     let models = json!({ "data": [{ "id": "gpt-6", "input_modalities": ["text", "audio"] }] });

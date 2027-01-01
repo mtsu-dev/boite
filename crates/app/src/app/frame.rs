@@ -265,7 +265,11 @@ impl App {
         if self.looked.is_some() || self.large.is_some() {
             self.composer.cover(&self.link);
         }
-        self.composer.tend(&ctx, &self.link, self.shown);
+        if self.composer.tend(&ctx, &self.link, self.shown) {
+            // The draft that waited for it goes now.
+            self.hand_on();
+            ctx.request_repaint();
+        }
         self.after_beside(&ctx);
         self.store.typed.tend(&ctx).into_iter().for_each(|why| self.store.problems.say(why));
         if let Some(private) = self.left.take() {

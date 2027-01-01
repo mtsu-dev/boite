@@ -62,9 +62,8 @@ move, so that an arrow never starts a download.
 2. Speak. Your words are written in the message box as you say them, where the
    caret was, and are corrected as more is heard. What you had selected gives
    its place to them.
-3. Press the same button again (Finish dictation). The text is heard once more
-   as a whole and the words take their final form. You send the message
-   yourself.
+3. Press the same button again (Finish dictation). The words take their final
+   form. You send the message yourself.
 
 - You can type around the words while you speak. If you change one of them, all
   those written so far stay as you left them, and what you say next follows.

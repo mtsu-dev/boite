@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { SpokenWords, spokenBox, type SpokenBox } from './spoken-words';
 import type { EditingHost } from './composer-editing';
-import { recordEdit, undoStep } from './composer-history';
+import { recordEdit, redoStep, undoStep } from './composer-history';
 import type { ComposerState } from './composer-queue';
 
 /** A box with `|` at the caret, or around what is selected. */
@@ -119,6 +119,16 @@ test('a box emptied meanwhile takes only what is said next', () => {
   expect(state.text).toBe('');
   words.write('and more');
   expect(state.text).toBe('and more');
+});
+
+test('a dictation that says nothing leaves what was undone to be redone', () => {
+  const state = { text: 'See [Image 1]', attachments: [] } as unknown as ComposerState;
+  const store = { composerStates: { one: state }, editComposerText: (_key: string, text: string) => { state.text = text; } };
+  recordEdit(state, 'big', undefined); state.text += ' now';
+  state.text = undoStep(state)!.text;
+  state.selection = { start: 4, end: 13 };
+  new SpokenWords(spokenBox({ store, key: 'one', state, box: undefined, moved() {} } as unknown as EditingHost)).discard();
+  expect([state.selection, redoStep(state)?.text]).toEqual([{ start: 13, end: 13 }, 'See [Image 1] now']);
 });
 
 test('one undo takes the dictation back, with what was typed while it went on', () => {
