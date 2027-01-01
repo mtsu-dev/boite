@@ -89,6 +89,9 @@ pub enum Part {
         decision: Option<Decision>,
         #[serde(default, skip_serializing_if = "none")]
         unanswered: Option<bool>,
+        /// The command decided it with nobody at a terminal.
+        #[serde(default, skip_serializing_if = "none")]
+        by_script: Option<bool>,
         #[serde(default, skip_serializing_if = "none")]
         started_at: Option<Time>,
         #[serde(default, skip_serializing_if = "none")]

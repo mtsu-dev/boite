@@ -1,7 +1,7 @@
 //! Several mochis that become one, what that one keeps of each, and how they come back.
 
 use crate::{
-    core::{Core, Folder, write},
+    core::{Core, Folder, soon, write},
     mochis::{born, count, routine, snapshot, until},
     mochis_triggers::{made, send},
     team::alone,
@@ -13,7 +13,9 @@ use api::{
     mochis::{Changed, Configure, Entrust, GetBrain, GetConfig, Profile, PutOnDesk, Save, Snapshot, Standing},
     moves,
     notebooks::{ListItems, Recall, Write},
+    panel_apps::Create,
     questions::Ask,
+    settings::Set,
     triggers::Outcome,
 };
 use serde_json::{Value, json};
@@ -118,6 +120,8 @@ async fn mochis_become_one_that_does_what_they_did_and_come_back_as_they_were() 
     core.ask::<Entrust>(json!({ "agentId": docs, "threadId": given.id, "objective": "Keep it tidy" })).await;
     let hook = made(&core, docs, json!({ "kind": "webhook" }), json!({})).await;
     let secret = format!("X-Boite-Secret: {}", hook.secret.unwrap());
+    core.ask::<Set>(json!({ "panelApps": true })).await;
+    core.ask::<Create>(json!({ "threadId": was, "name": "Ink", "mission": "Count it", "html": "3" })).await;
     let before = snapshot(&core).await;
 
     let plan = planned(&core, &[ops, docs]).await;
@@ -148,6 +152,13 @@ async fn mochis_become_one_that_does_what_they_did_and_come_back_as_they_were() 
     assert!(shown.watches.iter().any(|watch| watch.agent_id == id && watch.thread_id == seen.id));
     let kept = shown.entrusted.iter().find(|entrusted| entrusted.thread_id == given.id).unwrap();
     assert_eq!((kept.agent_id, kept.objective.as_str()), (id, "Keep it tidy"));
+
+    let told = async || {
+        json!(core.messages(merged.thread_id).await)
+            .to_string()
+            .contains("make again here (`boite app help`): Ink (Ops).")
+    };
+    soon("it is told which pages stay behind", told).await;
 
     let path = brain(&core, id).await;
     let read = |name: &str| fs::read_to_string(path.join(name)).unwrap();

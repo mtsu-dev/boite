@@ -36,6 +36,8 @@ pub const ACCEPT: &str = "accept";
 pub const REFUSE: &str = "refuse";
 pub const OPEN: &str = "yes";
 pub const LEAVE: &str = "no";
+/// Those that say yes.
+pub const APPROVALS: [&str; 2] = [ACCEPT, OPEN];
 
 /// What an open card is about, by the name of its question.
 pub type Cards = BTreeMap<String, Card>;

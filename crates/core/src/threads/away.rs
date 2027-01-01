@@ -100,6 +100,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             council::stop_round(tx, id, "The thread that started it was archived.")?;
             agent::outdated(tx, id)?;
             turns::stop_all(tx, id)?;
+            turns::forget_copy(tx, id, "the conversation was put away");
             asks::close_all(tx, id)?;
             turns::review(tx, id);
             close_all(tx, id)?;
@@ -128,6 +129,7 @@ pub fn finish(tx: &mut Tx, child: &Thread) -> Result<()> {
         worktrees::hasten(tx)?;
     }
     counted(tx, &child);
+    turns::forget_copy(tx, id, "its work is done");
     turns::review(tx, id);
     agent::outdated(tx, id)?;
     close_all(tx, id)

@@ -74,6 +74,7 @@ impl Own {
                 tool_name: asked.tool_name.clone(),
                 decision: None,
                 unanswered: None,
+                by_script: None,
                 started_at: Some(now),
                 finished_at: None,
             };

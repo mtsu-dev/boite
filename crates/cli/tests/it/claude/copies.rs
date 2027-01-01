@@ -12,7 +12,7 @@ use api::{
     turns::{Turn, TurnStatus},
     workflows::{self, StepStatus},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{fs, time::Duration};
 use tokio::time::sleep;
 
@@ -48,6 +48,10 @@ async fn it_goes_on_in_a_copy_that_has_what_was_said_since() {
     })
     .await;
     assert_ne!(scene.core.row(thread).await.session_id, before.session_id);
+    let log = fs::read_to_string(scene.folder.data().join("logs/core.ndjson")).unwrap();
+    let made = log.lines().find(|line| line.contains("background-compaction.made")).expect("its log tells of it");
+    let made = serde_json::from_str::<Value>(made).unwrap();
+    assert_eq!(made["data"]["outputTokens"], 50, "no turn has what the summary used: {made}");
     let last = scene.core.messages(thread).await.pop().unwrap();
     assert_eq!(last.head.role, Role::System);
     let parts = scene.parts().await;

@@ -1,5 +1,6 @@
 //! The pages that agents make for a person and keep: a clock, a score, a list to tick. Each is one of a conversation,
-//! whose agent alone writes it; a pinned one is seen from all the conversations of its project.
+//! whose agent alone writes it; a pinned one is seen from all the conversations of its project. That of a mochi is in no
+//! project, so nobody else sees what it keeps.
 //!
 //! Two may write at once, so each change says what it was made from, and what is older is refused.
 
@@ -18,7 +19,7 @@ use crate::{
     store::{Db, Tx},
 };
 use api::{
-    PanelAppId, PanelSourceId, ProjectId, ThreadId,
+    PanelAppId, PanelSourceId, ThreadId,
     panel_apps::{
         Allow, Ask, AskParams, Change, Changed, Create, CreateParams, List, Open, PanelApp, Pin, PinParams, Read,
         ReadParams, Remove, RemoveParams, Removed, Restore, RestoreParams, Revoke, Save, SaveParams, Scope, Source,
@@ -29,6 +30,7 @@ use api::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 const LONGEST_NAME: usize = 80;
 const LONGEST_MISSION: usize = 240;
@@ -60,6 +62,9 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<Pin, _>(|ctx, PinParams { at, pinned }| {
         at_work(ctx, at.thread_id, move |desk| {
             let app = Summary { pinned, ..desk.find(at)? };
+            if app.project_id.is_none() {
+                refuse!("pinned: expected an app of a project, where other conversations can show it");
+            }
             put(desk.tx, &app, Change::Update)?;
             Ok(app)
         })
@@ -87,7 +92,6 @@ pub fn routes(routes: &mut Routes) {
 struct Desk<'a, 'b> {
     tx: &'a mut Tx<'b>,
     thread: Thread,
-    project: ProjectId,
     shown: Vec<Summary>,
 }
 
@@ -101,15 +105,15 @@ async fn at_work<T>(ctx: Ctx, thread: ThreadId, work: impl FnOnce(&mut Desk) -> 
             refuse!("Panel apps are off in Settings > Experiments");
         }
         let thread = tx.get::<Thread>(thread)?;
-        let Some(project) = project(tx, &thread)? else {
-            refuse!("threadId: expected an active project conversation");
-        };
+        if !is_at_work(tx, &thread)? {
+            refuse!("threadId: expected an active conversation");
+        }
         let mut shown = all(tx)?;
         shown.retain(|app| {
-            app.project_id == project
+            app.project_id == thread.project_id
                 && (app.thread_id == thread.id || !is_agent && app.pinned && is_there(tx, app).unwrap_or(false))
         });
-        work(&mut Desk { tx, thread, project, shown })
+        work(&mut Desk { tx, thread, shown })
     })?;
     ctx.app.panel_apps.ring();
     Ok(done)
@@ -133,21 +137,32 @@ impl Desk<'_, '_> {
     }
 }
 
-/// Its project, while neither is put away.
-fn project(db: &Db, thread: &Thread) -> Result<Option<ProjectId>> {
-    let Some(id) = thread.project_id.filter(|_| !thread.archived) else { return Ok(None) };
-    Ok(db.find::<Project>(id)?.filter(|project| project.archived != Some(true)).map(|project| project.id))
+/// Whether neither it nor its project is put away.
+fn is_at_work(db: &Db, thread: &Thread) -> Result<bool> {
+    let Some(project) = thread.project_id.filter(|_| !thread.archived) else { return Ok(!thread.archived) };
+    Ok(db.find::<Project>(project)?.is_some_and(|project| project.archived != Some(true)))
+}
+
+/// Where the files are that its apps may show: in its project, or where it works when it has none.
+fn folder(db: &Db, thread: &Thread) -> Result<Option<PathBuf>> {
+    let Some(project) = thread.project_id else { return Ok(Some(PathBuf::from(&thread.cwd))) };
+    Ok(db.find::<Project>(project)?.map(|project| PathBuf::from(project.path)))
 }
 
 /// Whether the conversation that keeps it is still at work.
 fn is_there(db: &Db, app: &Summary) -> Result<bool> {
     let Some(thread) = db.find::<Thread>(app.thread_id)? else { return Ok(false) };
-    Ok(project(db, &thread)? == Some(app.project_id))
+    Ok(thread.project_id == app.project_id && is_at_work(db, &thread)?)
 }
 
 fn all(db: &Db) -> Result<Vec<Summary>> {
     let rows = db.all("SELECT data FROM panel_apps ORDER BY rowid", [], |row| row.get::<_, String>(0))?;
     Ok(rows.iter().map(|row| serde_json::from_str(row)).collect::<Result<_, _>>()?)
+}
+
+/// What those of one conversation are called.
+pub fn names(db: &Db, thread: ThreadId) -> Result<Vec<String>> {
+    db.all("SELECT data ->> '$.name' FROM panel_apps WHERE thread = ?1 ORDER BY rowid", [thread], |row| row.get(0))
 }
 
 fn part<T: DeserializeOwned + Default>(db: &Db, column: &str, app: PanelAppId) -> Result<T> {
@@ -229,13 +244,13 @@ fn state(app: &App, state: &Value) -> Result<String> {
     Ok(text)
 }
 
-fn create(Desk { tx, thread, project, .. }: &mut Desk, asked: CreateParams) -> Result<PanelApp> {
+fn create(Desk { tx, thread, .. }: &mut Desk, asked: CreateParams) -> Result<PanelApp> {
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
     }
     let app = Summary {
         id: PanelAppId::new(),
-        project_id: *project,
+        project_id: thread.project_id,
         thread_id: thread.id,
         name: label(tx.app, "name", &asked.name, LONGEST_NAME)?,
         mission: label(tx.app, "mission", &asked.mission, LONGEST_MISSION)?,
@@ -331,7 +346,7 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<String> {
     let mut guide =
         "Panel apps: `boite app help` explains how to maintain HTML apps in right panel tabs.\n".to_string();
     let mut own = all(db)?;
-    own.retain(|app| app.thread_id == thread.id && Some(app.project_id) == thread.project_id);
+    own.retain(|app| app.thread_id == thread.id && app.project_id == thread.project_id);
     if !own.is_empty() {
         let own: Vec<_> =
             own.iter().map(|app| json!({ "id": app.id, "name": app.name, "mission": app.mission })).collect();

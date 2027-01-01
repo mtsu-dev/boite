@@ -132,6 +132,10 @@ fn stays(words: &Words, machine: &str, seen: &Preview) -> Vec<String> {
         Text("{} conversations on its desk", "{} conversations sur son bureau"),
     ];
     let grants = [Text("1 account grant", "1 accès à un compte"), Text("{} account grants", "{} accès à des comptes")];
+    let apps = [
+        Text("1 app of its panel", "1 application de son panneau"),
+        Text("{} apps of its panel", "{} applications de son panneau"),
+    ];
     let messages = [
         Text("1 message older than the excerpts", "1 message antérieur aux extraits"),
         Text("{} messages older than the excerpts", "{} messages antérieurs aux extraits"),
@@ -147,7 +151,7 @@ fn stays(words: &Words, machine: &str, seen: &Preview) -> Vec<String> {
         .chain(uses)
         .chain(some(words, &[(left.decisions, decisions)]))
         .chain(threads)
-        .chain(some(words, &[(left.grants, grants)]))
+        .chain(some(words, &[(left.grants, grants), (left.apps.unwrap_or(0), apps)]))
         .chain(left.picture.then(|| words.say(picture).into()))
         .chain(some(words, &[(left.messages, messages)]))
         .chain(folder)

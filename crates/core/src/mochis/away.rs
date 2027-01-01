@@ -13,6 +13,7 @@ use crate::{
         Agent,
         parcel::{self, FACTS, Parcel},
     },
+    panel_apps,
     store::{Db, Tx},
     team, threads,
     timers::{self, Timer},
@@ -120,6 +121,7 @@ pub fn left(db: &Db, app: &App, mochi: &Mochi) -> Result<Left> {
         work_folder: worked(app, id, &mut COUNTED.clone()),
         merged: merge::names(db, id)?,
         checks: Some(checks.collect()),
+        apps: Some(panel_apps::names(db, mochi.thread())?.len() as u64),
         ..Left::default()
     })
 }

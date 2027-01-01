@@ -293,6 +293,8 @@ export type MessagePart =
       decision: 'allow' | 'deny' | null;
       /** Boite closed or restarted, or the turn was stopped, with the card open: the agent was told no, the user never answered. */
       unanswered?: true;
+      /** The `boite` command decided it with nobody at a terminal. */
+      byScript?: true;
       /** From when to when the agent waited. Only the core in Rust says it. */
       startedAt?: number;
       finishedAt?: number;

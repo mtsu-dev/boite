@@ -22,7 +22,7 @@ impl Run {
             }
             *pre_tokens = pre_tokens.or(measured);
             self.shortened(tx, *pre_tokens, *post_tokens)?;
-            copies::forget(tx, self.thread);
+            copies::forget(tx, self.thread, "it was compacted otherwise");
             mochis::compacted(tx, self.thread)?;
             guide::compacted(tx, self.thread)?;
         }

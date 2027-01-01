@@ -4,6 +4,7 @@ use crate::{
     commands::boite,
     core::{Core, Folder, commands, holds, soon, write},
     internet::Internet,
+    mochis::born,
     workspace::{add_project, converse},
 };
 use api::{
@@ -15,7 +16,7 @@ use api::{
     threads::{self, Archive, Thread},
     trash,
 };
-use serde_json::{Value, json};
+use serde_json::{Value, from_str, json};
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::{
@@ -137,7 +138,7 @@ async fn a_source_shows_only_once_allowed_and_stays_true() {
         core.ask::<Ask>(with(json!({ "spec": spec }))).await;
     }
     let refused = core.refused::<Ask>(with(json!({ "spec": { "kind": "file", "path": ".env" } }))).await.message;
-    assert_eq!(refused, "spec.path: expected a relative, non-sensitive project file path");
+    assert_eq!(refused, "spec.path: expected a relative path inside the folder, and no sensitive file");
     let all = core.ask::<Read>(with(json!({}))).await.sources;
     assert!(all.len() == 3 && all.iter().all(|one| !one.approved && one.value.is_none()), "{all:?}");
     for one in &all {
@@ -312,5 +313,56 @@ async fn an_agent_keeps_its_apps_with_the_command_line() {
     let said = core.answer(own.id, &commands([&*format!("app remove {id} --version 3")])).await;
     holds(&said, &[&format!("removed {id}")]);
     core.call::<api::accounts::List>(Empty {}).await;
+    core.stop().await;
+}
+
+/// The conversation of a mochi is in no project: what it keeps is its own, and shows the files of its folder.
+#[tokio::test]
+async fn a_mochi_keeps_its_own() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let mut core = start(&folder, &internet).await;
+    let (_, olive) = born(&mut core, &folder, "Olive").await;
+    let (_, basil) = born(&mut core, &folder, "Basil").await;
+    let own = core.row(olive).await;
+    assert_eq!(own.project_id, None);
+    write(own.cwd.as_ref(), "ink.html", "<p>Ink</p>");
+    write(own.cwd.as_ref(), "ink.json", "[7]");
+    let said = core.answer(olive, &commands(["app create Ink ink.html --mission Cartridges", "app list"])).await;
+    assert_eq!(said.matches(" Ink (version 1, stateVersion 1)").count(), 2, "{said}");
+    let id = core.ask::<List>(json!({ "threadId": olive })).await.remove(0).id;
+    let asked = ["ink.json", "../ink.json"].map(|file| format!("app request {id} file {file}"));
+    let said = core.answer(olive, &commands(asked.into_iter().chain([format!("app pin {id}")]))).await;
+    let refused = ["spec.path: expected a relative path inside the folder", "pinned: expected an app of a project"];
+    holds(&said, &[&["awaiting owner approval"], &refused[..]].concat());
+    // Another mochi that knows its name neither reads nor ends it.
+    let said = core.answer(basil, &commands([format!("app read {id}"), format!("app remove {id} --version 1")])).await;
+    assert_eq!(said.matches("id: expected an app accessible from this conversation").count(), 2, "{said}");
+
+    let app = core.ask::<Read>(json!({ "threadId": olive, "id": id })).await;
+    core.ask::<Allow>(of(&own, &app, json!({ "sourceId": app.sources[0].id }))).await;
+    let value = async || core.ask::<Read>(of(&own, &app, json!({}))).await.sources[0].value.clone();
+    soon("the file of its folder is read", async || value().await == Some(json!([7]))).await;
+    assert!(core.ask::<List>(json!({ "threadId": basil })).await.is_empty(), "another mochi has none of them");
+
+    // It keeps it while it is put away, and nobody sees it then.
+    let put_away = |archived: bool| json!({ "threadId": olive, "archived": archived });
+    core.ask::<Archive>(put_away(true)).await;
+    let why = core.refused::<Read>(json!({ "threadId": olive, "id": id })).await.message;
+    assert_eq!(why, "threadId: expected an active conversation");
+    core.ask::<Archive>(put_away(false)).await;
+    assert_eq!(core.ask::<List>(json!({ "threadId": olive })).await.len(), 1);
+
+    // Only the one that keeps it is told of it.
+    core.keep_agents().await;
+    for (thread, is_own) in [(olive, true), (basil, false)] {
+        core.answer(thread, "hello").await;
+        let sql = "SELECT data FROM runs WHERE id = ?1";
+        let run: String = folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap();
+        let run = from_str::<Value>(&run).unwrap();
+        let told = run["session"]["instructions"].as_str().unwrap();
+        assert!(told.contains("`boite app help`") && told.contains("\"mission\":\"Cartridges\"") == is_own, "{told}");
+    }
+    core.ask::<Remove>(of(&own, &app, json!({ "version": 1 }))).await;
+    assert!(core.ask::<List>(json!({ "threadId": olive })).await.is_empty());
     core.stop().await;
 }

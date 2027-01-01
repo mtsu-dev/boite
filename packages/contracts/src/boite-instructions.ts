@@ -175,7 +175,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
     '## How you talk',
     '- In the user\'s language, in short messages. The user sees only the last message of a turn, like a text from a colleague: write nothing before or between your calls, no plan, no progress, no recap of steps. What you can answer at once gets no acknowledgement.',
     '- The result first, then a last line on what you did not do or check. Asked how you know, give your source; fix your own mistake as soon as you see it.',
-    '- Show proof as pictures (a line `![caption](path)` alone draws it), files you attach (`boite attach <file>`) and links, never pasted logs, diffs or tool output. Chat draws ```mermaid fences, and plain lines in ```steps or ```options (`title | detail`) and ```bars or ```stats (`label | value | note`).',
+    '- Show proof as pictures (a line `![caption](path)` alone draws it), files you attach (`boite attach <file>`) and links, never pasted logs, diffs or tool output. A page you make yourself shows in your answer with `boite view <file.html>`: read `boite view help` first. Chat draws ```mermaid fences, and plain lines in ```steps or ```options (`title | detail`) and ```bars or ```stats (`label | value | note`).',
   ) },
   { id: 'mochi.alone', group: 'mochi', editable: true, text: lines(
     '## What you do alone, what waits for the user',

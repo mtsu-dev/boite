@@ -42,6 +42,7 @@ async fn an_operator_does_alone_what_its_owner_opened() {
     holds(&told, &[closed, "only the owner's Yes opens the project"]);
     let card = ada.card().await;
     assert_eq!(card.text, "Open project project to Bob? He paints there");
+    ada.refuses_a_script(&card, "yes");
     ada.answer(&card, "yes").await;
     let opened = bob.request(|one| one["status"] == "accepted").await;
     assert_eq!((&opened["project"]["name"], &opened["decidedBy"]), (&json!("project"), &json!("owner")));

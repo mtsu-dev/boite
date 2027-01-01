@@ -268,6 +268,9 @@ pub struct Left {
     pub checks: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "none")]
     pub remote: Option<u64>,
+    /// The pages that it keeps in its panel.
+    #[serde(default, skip_serializing_if = "none")]
+    pub apps: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

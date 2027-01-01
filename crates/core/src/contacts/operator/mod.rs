@@ -13,7 +13,7 @@ mod touch;
 mod view;
 mod work;
 
-pub use cards::{CARDS, DECLINED, accept, closed, is_card, resume, withdraw};
+pub use cards::{APPROVALS, CARDS, DECLINED, accept, closed, is_card, resume, withdraw};
 pub use chat::{asked as mentioned, catch_up, leaves, part};
 pub use former::{Former, did, take_over};
 pub use hears::{NONE, asked, came, flagged, left, trusted};

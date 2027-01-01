@@ -80,7 +80,7 @@ pub use lan::{doors, is_awaited as is_awaited_near, lets_in};
 pub use link::ROUTE as LINK;
 pub use mail::{is_open, is_outside, kept_out, letter};
 pub use operator::{
-    Former as FormerOperator, catch_up, closed as card_closed, hides, is_card, is_it as is_operator,
+    APPROVALS, Former as FormerOperator, catch_up, closed as card_closed, hides, is_card, is_it as is_operator,
     leaves as operator_leaves, moved as mochi_moved,
 };
 pub use reach::closed;

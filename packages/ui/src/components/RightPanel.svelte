@@ -516,7 +516,7 @@
       <LazyCouncilSalon {store} councilId={active.councilId} threadId={panel.threadId ?? undefined} />
     {:else if active?.kind === 'plugin' && active.tab}
       {#key active.tab}<PluginTabSurface tab={active.tab} threadId={pluginTabsHere ? (store.openThread?.id ?? null) : null} />{/key}
-    {:else if active?.kind === 'app' && active.appId && panelAppEntry && apps?.enabled && store.openThread && active.projectId === store.openThread.projectId}
+    {:else if active?.kind === 'app' && active.appId && panelAppEntry && apps?.enabled && store.openThread && active.projectId === (store.openThread.projectId ?? undefined)}
       {@const id = active.appId}
       {@const threadId = store.openThread.id}
       {#key store}

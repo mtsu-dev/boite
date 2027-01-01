@@ -14,16 +14,16 @@ export function panelAppMethods(ctx: FakeContext): Pick<FakeMethods, keyof Panel
   function project(threadId: string) {
     if (!ctx.settingsInForce().panelApps) throw refusal('Panel apps are off');
     const thread = ctx.thread(threadId);
-    if (!thread.projectId || thread.archived || !ctx.projects.some(p => p.id === thread.projectId && !p.archived)) {
-      throw refusal('threadId: expected an active project conversation');
+    if (thread.archived || (thread.projectId && !ctx.projects.some(p => p.id === thread.projectId && !p.archived))) {
+      throw refusal('threadId: expected an active conversation');
     }
-    return thread.projectId;
+    return thread.projectId ?? undefined;
   }
   function visible(threadId: string) {
     const projectId = project(threadId);
     return [...apps.values()].filter(a => {
       const owner = ctx.threads.get(a.threadId);
-      return owner?.projectId === projectId && !owner.archived && a.projectId === projectId
+      return (owner?.projectId ?? undefined) === projectId && !owner?.archived && a.projectId === projectId
         && (a.threadId === threadId || (a.pinned && ctx.bus.principal !== 'agent'));
     });
   }
@@ -77,6 +77,7 @@ export function panelAppMethods(ctx: FakeContext): Pick<FakeMethods, keyof Panel
     },
     'panelApps.pin': async p => {
       const app = target(p);
+      if (!app.projectId) throw refusal('pinned: expected an app of a project, where other conversations can show it');
       app.pinned = p.pinned;
       return summary(changed(app));
     },

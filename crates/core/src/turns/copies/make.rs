@@ -12,9 +12,9 @@ use crate::{
     turns::{compact, session},
 };
 use agents::{Command, Event, Outcome};
-use api::{ThreadId, accounts::Account, logs::Level, messages::Part, threads::Thread};
-use serde_json::json;
-use std::time::Duration;
+use api::{ThreadId, accounts::Account, logs::Level, messages::Part, threads::Thread, turns::Usage};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use tokio::{
     select,
     sync::oneshot,
@@ -32,32 +32,60 @@ const WRITES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), D
 pub async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwanted: oneshot::Receiver<()>) {
     // A core that ends waits for whoever holds this.
     let _ending = app.ending.subscribe();
-    let (mut agent, mut name) = (None, None);
+    let (mut agent, mut name, mut spent) = (None, None, None);
+    let began = Instant::now();
     let made = select! {
-        made = timeout(PATIENCE, compacted(app, id, &of, &from, &mut agent, &mut name)) => Some(made),
+        made = timeout(PATIENCE, compacted(app, id, &of, &from, (&mut agent, &mut name, &mut spent))) => Some(made),
         _ = unwanted => None,
     };
     // It writes in its file until it is gone, and makes it again if it has to.
     if let Some(agent) = agent {
         for event in agent.over().await {
-            if let Event::Session { id, .. } = event
-                && id != of.session
-            {
-                name = Some(id);
+            match event {
+                Event::Session { id, .. } if id != of.session => name = Some(id),
+                Event::Usage(so_far) => spent = Some(so_far),
+                Event::Late(more) => add(&mut spent, more),
+                _ => {}
             }
         }
     }
     let file = name.and_then(|name| file::of(app, &of, &name));
     let made = match made {
-        None => return file.map_or((), remove),
+        None => {
+            // Why is said where it was let go.
+            if let Some(usage) = spent {
+                let data = json!({ "from": from.full, "seconds": began.elapsed().as_secs() });
+                let message = "A copy was cut short after it used some".into();
+                story::about(
+                    id,
+                    Level::Info,
+                    ("turns", "background-compaction.cut"),
+                    message,
+                    costing(data, Some(usage)),
+                );
+            }
+            return file.map_or((), remove);
+        }
         Some(Ok(Ok(made))) => Ok(Made { file: file.clone(), ..made }),
         Some(Ok(Err(error))) => Err(error.problem().message),
         Some(Err(_)) => Err(format!("it was still running after {} s", PATIENCE.as_secs())),
     };
-    if let Err(why) = &made {
-        let message = format!("Background compaction dropped: {why}");
-        let event = ("turns", "background-compaction.dropped");
-        story::about(id, Level::Info, event, message, json!({ "reason": why }));
+    // No turn has what it used.
+    let seconds = began.elapsed().as_secs();
+    let (event, message, data) = match &made {
+        Ok(made) => (
+            "background-compaction.made",
+            "A copy was compacted in the background".into(),
+            json!({ "from": from.full, "after": made.tokens, "seconds": seconds }),
+        ),
+        Err(why) => (
+            "background-compaction.dropped",
+            format!("Background compaction dropped: {why}"),
+            json!({ "reason": why, "from": from.full, "seconds": seconds }),
+        ),
+    };
+    story::about(id, Level::Info, ("turns", event), message, costing(data, spent));
+    if made.is_err() {
         file.into_iter().for_each(remove);
     }
     {
@@ -79,23 +107,43 @@ pub async fn make(app: &'static App, id: ThreadId, of: Source, from: Point, unwa
     session::ring(app, id);
 }
 
+/// The agent of a copy, the name of its session and what it used, as far as they are known.
+type Seen<'a> = (&'a mut Option<Apart>, &'a mut Option<String>, &'a mut Option<Usage>);
+
+/// What a copy used, among the facts of a line: the log takes none with something inside.
+fn costing(mut facts: Value, spent: Option<Usage>) -> Value {
+    if let Some(Usage { input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, .. }) = spent {
+        facts["inputTokens"] = input_tokens.into();
+        facts["outputTokens"] = output_tokens.into();
+        facts["cacheReadTokens"] = cache_read_tokens.into();
+        facts["cacheWriteTokens"] = cache_write_tokens.into();
+    }
+    facts
+}
+
+fn add(spent: &mut Option<Usage>, more: Usage) {
+    *spent = Some(match spent.take() {
+        Some(before) => before + more,
+        None => more,
+    });
+}
+
 /// Has the agent compact a copy of a session, once its file has all of it.
 async fn compacted(
     app: &'static App,
     id: ThreadId,
     of: &Source,
     from: &Point,
-    agent: &mut Option<Apart>,
-    name: &mut Option<String>,
+    (agent, name, spent): Seen<'_>,
 ) -> Result<Made> {
     let unwritten = |said: &str| UNWRITTEN.iter().any(|words| said.contains(words));
     for wait in WRITES {
-        match attempted(app, id, of, from, agent, name).await {
+        match attempted(app, id, of, from, (&mut *agent, &mut *name, &mut *spent)).await {
             Err(error) if unwritten(&error.problem().message) => sleep(wait).await,
             made => return made,
         }
     }
-    attempted(app, id, of, from, agent, name).await
+    attempted(app, id, of, from, (agent, name, spent)).await
 }
 
 /// Its name is there as soon as it has one.
@@ -104,8 +152,7 @@ async fn attempted(
     id: ThreadId,
     of: &Source,
     from: &Point,
-    agent: &mut Option<Apart>,
-    name: &mut Option<String>,
+    (agent, name, spent): Seen<'_>,
 ) -> Result<Made> {
     let account = app.read(|view| view.get::<Account>(of.account))?;
     let (protocol, mut session, env) = app.write(|tx| session::wanted(app, tx, id))?;
@@ -122,6 +169,8 @@ async fn attempted(
     loop {
         match agent.next().await? {
             Event::Session { id, .. } if id != of.session => *name = Some(id),
+            Event::Usage(so_far) => *spent = Some(so_far),
+            Event::Late(more) => add(spent, more),
             Event::Part(part) => {
                 if let Part::Compaction { post_tokens, .. } = part.0 {
                     compacted = Some(post_tokens);

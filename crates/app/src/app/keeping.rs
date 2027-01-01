@@ -20,10 +20,10 @@ impl App {
     /// Asks which there are for the conversation on screen. Without the experiment they have no tab.
     pub(super) fn ask_apps(&mut self) {
         let Some(thread_id) = self.store.open.as_ref().map(|open| open.thread) else { return };
+        let is_at_work = |id| self.store.project(id).is_some_and(|project| project.archived != Some(true));
+        // One that is over, or whose project is, has none, and the core refuses to look. That of a mochi is in no project.
         let thread = self.store.thread(thread_id).filter(|thread| !thread.archived);
-        let project = thread.and_then(|thread| self.store.project(thread.project_id?));
-        // One that is over, or is in no project at work, has none, and the core refuses to look.
-        let project = project.filter(|project| project.archived != Some(true)).map(|project| project.id);
+        let project = thread.filter(|thread| thread.project_id.is_none_or(is_at_work)).map(|thread| thread.project_id);
         // Those that are here stay under the pointer until the answer.
         self.store.apps.retain(|app| Some(app.project_id) == project && (app.thread_id == thread_id || app.pinned));
         if is_on(&self.store) {
@@ -58,7 +58,7 @@ impl App {
             self.sidebar.kept.panel.close(|_, one| *one == Surface::App(changed.id));
         }
         let open = self.store.open.as_ref().and_then(|open| self.store.thread(open.thread));
-        if changed.change != Change::Data && open.is_some_and(|open| open.project_id == Some(changed.project_id)) {
+        if changed.change != Change::Data && open.is_some_and(|open| open.project_id == changed.project_id) {
             self.ask_apps();
         }
     }
