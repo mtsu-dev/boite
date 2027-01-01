@@ -17,7 +17,7 @@ use std::{
 
 const NAME: &str = "Bun";
 /// The one that `packageManager` in `package.json` names.
-const VERSION: &str = "1.4.5";
+const VERSION: &str = "1.5.0";
 
 /// What is published for a machine: its name, digest and size, and the size of the program in it.
 type Published = (&'static str, &'static str, u64, u64);
@@ -27,39 +27,39 @@ fn published(os: &str, arch: &str) -> Option<Published> {
     Some(match (os, arch) {
         ("linux", "x86_64") => (
             "bun-linux-x64-baseline",
-            "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463",
-            51_336_091,
-            107_394_952,
+            "95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d",
+            79_855_524,
+            159_201_928,
         ),
         ("linux", "aarch64") => (
             "bun-linux-aarch64",
-            "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84",
-            51_133_631,
-            107_405_304,
+            "24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159",
+            76_281_633,
+            142_603_096,
         ),
         ("macos", "x86_64") => (
             "bun-darwin-x64",
-            "a4972e778cce4b6a194d7d289f326aa61576d71d80b7a53e9da2f3739566e5fd",
-            43_473_769,
-            98_251_056,
+            "02fc11bf84ae4fc0ff8b63e744f4e25599a277109e144f65b0e2f491bc9e29d5",
+            72_715_881,
+            150_716_944,
         ),
         ("macos", "aarch64") => (
             "bun-darwin-aarch64",
-            "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
-            39_827_261,
-            88_661_024,
+            "f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67",
+            67_869_248,
+            138_704_976,
         ),
         ("windows", "x86_64") => (
             "bun-windows-x64-baseline",
-            "3c081c73865e7a3453a9d514cc2ba3d699880621bcf67bb17241ff5194cb1d4b",
-            54_438_042,
-            115_378_776,
+            "b6f2774ac46a886adfc51882b1246fb2bc7ea54eda23de045877c09c65990238",
+            81_664_491,
+            162_563_160,
         ),
         ("windows", "aarch64") => (
             "bun-windows-aarch64",
-            "41f57d49c3c6811888d9633c569e40b4eb1f7e92b5e5336e3abd3af03187d77a",
-            49_051_344,
-            100_287_576,
+            "57487677cf4310a3770b6eab8758611cb267a40b50df5f13eefd0bcdff2e42c5",
+            77_585_480,
+            149_105_752,
         ),
         _ => return None,
     })

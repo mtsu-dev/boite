@@ -296,7 +296,8 @@ test('disabling MCP aborts in-flight stdio and HTTP probes before their tool lis
     if (rpc?.method === 'initialize') return Response.json({
       jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: INIT.protocolVersion },
     }, { headers: { 'mcp-session-id': UPSTREAM_SESSION } });
-    return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+    // Never answered: the headers of a stream leave at once since Bun 1.5, and the probe would go on to its tool list.
+    return new Promise<Response>(() => {});
   } });
   try {
     const remote = await client.call('mcp.save', http(upstream.url.href));
