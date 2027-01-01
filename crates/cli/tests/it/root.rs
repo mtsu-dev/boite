@@ -1,6 +1,9 @@
 //! A command that an agent wants run as root, which BoiteOS holds until its person answers.
 
-use crate::core::{Core, Folder, PATIENCE};
+use crate::{
+    commands::boite,
+    core::{Core, Folder, PATIENCE},
+};
 use api::{
     ThreadId,
     messages::{Decision, Role},
@@ -84,6 +87,14 @@ async fn a_command_waits_for_its_person_whatever_the_mode() {
     assert!(about.starts_with("Another account than root can change that folder"), "{about}");
     assert!(about.contains(r"from $'/home/x\u202e',"), "{about}");
     assert_eq!(waiting(&mut core, thread).await, [first.id, second.id]);
+    // A script reads no card: it may only say no.
+    let script = |word: &str, asked: &Permission| boite(&folder, &[word, &thread.to_string(), &asked.id.to_string()]);
+    let told = script("allow", &first).unwrap_err();
+    assert!(told.contains("a script does not allow a root command"), "{told}");
+    assert_eq!(waiting(&mut core, thread).await, [first.id, second.id]);
+    let third = system.asks_in(&mut core, "r8", thread, "/etc").await;
+    script("deny", &third).unwrap();
+    assert_eq!(system.hears().await, json!({ "answer": { "id": "r8", "allow": false } }));
     for (asked, id, decision) in [(&first, "r1", Decision::Allow), (&second, "r3", Decision::Deny)] {
         core.call::<Answer>(once(asked, decision)).await;
         let allow = decision == Decision::Allow;

@@ -90,6 +90,11 @@ pub fn routes(routes: &mut Routes) {
         if given.always && held.is_root {
             return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
         }
+        if held.is_root && given.decision == Decision::Allow && origin::script(tx).is_some() {
+            refuse!(
+                "a script does not allow a root command: only the user does, in Boite or with boite allow in a terminal"
+            );
+        }
         let rule = if given.always { Some(rule(&held.asked, given.scope)?) } else { None };
         grant(tx, &held, given.decision)?;
         if let Some(rule) = rule {
