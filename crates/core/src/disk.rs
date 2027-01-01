@@ -97,6 +97,25 @@ fn but_run_as(before: Permissions, _: &Permissions) -> Permissions {
     before
 }
 
+/// Moves a file or a link, also to another disk.
+pub fn carry(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+            let found = fs::symlink_metadata(from)?;
+            if found.is_symlink() {
+                host::link_file(&fs::read_link(from)?, to)?;
+            } else if found.is_file() {
+                fs::copy(from, to)?;
+                File::open(to)?.set_modified(found.modified()?)?;
+            } else {
+                return Err(error);
+            }
+            fs::remove_file(from)
+        }
+        moved => moved,
+    }
+}
+
 fn part(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{}.part", path.file_name().unwrap_or_default().to_string_lossy()))
 }

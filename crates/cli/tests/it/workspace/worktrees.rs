@@ -7,7 +7,7 @@ use crate::{
 };
 use api::{
     ThreadId, Time,
-    projects::Project,
+    projects::{self, Project},
     providers, questions,
     resources::KillTree,
     threads::{self, Thread},
@@ -16,7 +16,7 @@ use api::{
     worktrees::{self, Action, Item, RemovedBecause, Worktree},
 };
 use serde_json::json;
-use std::{fs, path::Path};
+use std::{fs, path::Path, process::Command};
 
 pub async fn archive(core: &Core, thread: ThreadId) {
     core.ask::<threads::Archive>(json!({ "threadId": thread })).await;
@@ -169,7 +169,7 @@ async fn a_worktree_that_somebody_may_still_need_stays() {
     assert_eq!(still, format!("{busy}, idle for 0 of 3 days"));
 
     let off = json!({ "projectId": project.id, "enabled": false });
-    core.ask::<api::projects::SetAutoRemoveWorktrees>(off).await;
+    core.ask::<projects::SetAutoRemoveWorktrees>(off).await;
     assert!(core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await.items.is_empty());
     let wrong = core.misread::<worktrees::Cleanup>(json!({ "apply": 1 })).await;
     assert_eq!(wrong.message, "storage.cleanup apply must be a boolean");
@@ -616,5 +616,250 @@ async fn others_are_answered_while_folders_are_slow_to_find() {
     let ((seen, whole), longest) = tokio::join!(look, others);
     assert_eq!(seen, 0);
     assert!(longest < whole / 2, "one waited {longest:?} of the {whole:?} that the folders took");
+    core.stop().await;
+}
+
+/// What a core with no patience for its seeds is started with.
+const AT_ONCE: [(&str, &str); 1] = [("BOITE_SEED_PACE", "0")];
+
+/// A core in a folder of a disk that copies folders in one call. Says so where there is none.
+async fn instant(folder: &Folder) -> Option<Core> {
+    let probe = folder.path().join("probe");
+    if let Err(error) = host::subvolume::make(&probe) {
+        eprintln!("NOT RUN: no subvolume can be made in {}: {error}", folder.path().display());
+        return None;
+    }
+    fs::remove_dir(probe).unwrap();
+    Some(Core::start_with(folder, AT_ONCE.map(|(name, value)| (name, value.to_string()))).await)
+}
+
+/// Makes a worktree by git alone, so that the next one is a copy.
+async fn seeded(core: &Core, project: &Project) -> Thread {
+    let first = converse(core, project, json!({ "worktree": {} })).await.unwrap();
+    let seeds = Path::new(&first.cwd).with_file_name(".boite-seed");
+    let is_alone = || fs::read_dir(&seeds).is_ok_and(|all| all.flatten().map(|one| one.file_name()).eq(["ready"]));
+    soon("the seed is ready", async || is_alone()).await;
+    first
+}
+
+fn is_copy(thread: &Thread) -> bool {
+    host::subvolume::id(Path::new(&thread.cwd)).is_ok()
+}
+
+fn store(thread: &Thread) -> std::path::PathBuf {
+    git(Path::new(&thread.cwd), &["rev-parse", "--absolute-git-dir"]).into()
+}
+
+#[tokio::test]
+async fn a_worktree_that_is_a_copy_is_what_git_makes() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, "run.sh", "#!/bin/sh\n");
+    host::make_program(&path.join("run.sh")).unwrap();
+    host::link_file(Path::new("run.sh"), &path.join("link")).unwrap();
+    write(&path, ".gitignore", "node_modules\n.env\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "more"]);
+    write(&path, ".env", "secret");
+    let Some(core) = instant(&folder).await else { return };
+    let project = add_project(&core, &path).await;
+    let first = seeded(&core, &project).await;
+    assert!(!is_copy(&first));
+
+    // The next one starts from a later commit than its seed.
+    write(&path, "src/main.rs", "one\n");
+    write(&path, "src/new.rs", "new\n");
+    git(&path, &["rm", "-q", "old name.txt"]);
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "later"]);
+    let second = converse(&core, &project, json!({ "worktree": {} })).await.unwrap();
+    let cwd = Path::new(&second.cwd);
+    assert!(is_copy(&second), "git made it");
+    assert_eq!(git(cwd, &["rev-parse", "HEAD"]), git(&path, &["rev-parse", "HEAD"]));
+    assert_eq!(git(cwd, &["branch", "--show-current"]), second.branch.clone().unwrap());
+    // Git would read a file again whose time is another one, and this asks for the times alone.
+    assert_eq!(git(cwd, &["diff-files"]), "");
+    assert_eq!(git(cwd, &["status", "--porcelain", "--ignored"]), "");
+    git(cwd, &["fsck", "--no-dangling"]);
+    let plain = folder.path().join("plain");
+    git(&path, &["worktree", "add", "-q", "--detach", plain.to_str().unwrap()]);
+    let all = |folder: &Path| {
+        let mut find = Command::new("find");
+        find.current_dir(folder).args([".", "-name", ".git", "-prune", "-o", "-printf", "%p %y %m %s %l\\n"]);
+        let list = String::from_utf8(find.output().unwrap().stdout).unwrap();
+        let mut list: Vec<_> = list.lines().filter(|line| !line.contains(" d ")).map(String::from).collect();
+        list.sort();
+        list
+    };
+    assert_eq!(all(cwd), all(&plain));
+    assert_eq!(git(cwd, &["ls-files", "--stage"]), git(&plain, &["ls-files", "--stage"]));
+    let now = std::time::SystemTime::now();
+    let age = now.duration_since(fs::metadata(cwd.join("run.sh")).unwrap().modified().unwrap()).unwrap();
+    assert!(age.as_secs() < 60, "a build tool takes its files for old ones: {age:?}");
+    assert!(!store(&second).join("locked").exists());
+    write(cwd, "src/new.rs", "NEW\n");
+    assert_eq!(git(cwd, &["status", "--porcelain"]), "M src/new.rs");
+    git(cwd, &["checkout", "-q", "."]);
+
+    let list = git(&path, &["worktree", "list"]);
+    assert!(!list.contains("seed"), "{list}");
+    assert_eq!(worktrees(&core, &project).await.len(), 2, "and the seed is none");
+    core.stop().await;
+}
+
+/// Puts a package in a folder, as a package manager would.
+fn install(folder: &Path) {
+    write(
+        folder,
+        "node_modules/left/package.json",
+        r#"{ "name": "left", "version": "1.0.0", "dependencies": { "right": "1" } }"#,
+    );
+    write(folder, "node_modules/right/package.json", r#"{ "name": "right", "version": "1.2.0" }"#);
+    write(folder, "node_modules/.cache/built", "by a tool");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    fs::File::open(folder.join("node_modules")).unwrap().set_modified(old).unwrap();
+}
+
+#[tokio::test]
+async fn packages_come_along_when_a_folder_of_the_project_has_just_these() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let lock = |right: &str| {
+        let packages = json!({
+            "": { "dependencies": { "left": "1" } },
+            "node_modules/left": { "version": "1.0.0" },
+            "node_modules/right": { "version": right },
+        });
+        json!({ "lockfileVersion": 3, "packages": packages }).to_string()
+    };
+    write(&path, "package.json", r#"{ "dependencies": { "left": "1" } }"#);
+    write(&path, "package-lock.json", lock("1.2.0"));
+    write(&path, ".gitignore", "node_modules\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "packages"]);
+    install(&path);
+    let Some(core) = instant(&folder).await else { return };
+    let project = add_project(&core, &path).await;
+    seeded(&core, &project).await;
+    let second = converse(&core, &project, json!({ "worktree": {} })).await.unwrap();
+    let packages = Path::new(&second.cwd).join("node_modules");
+    assert!(is_copy(&second) && packages.join("right/package.json").is_file());
+    assert!(!packages.join(".cache").exists(), "what a tool built stays where it is");
+    assert_eq!(git(Path::new(&second.cwd), &["status", "--porcelain"]), "");
+
+    // Others are asked for from here on, and nobody has them.
+    write(&path, "package-lock.json", lock("1.3.0"));
+    git(&path, &["commit", "-q", "-a", "-m", "other packages"]);
+    let third = converse(&core, &project, json!({ "worktree": {} })).await.unwrap();
+    assert!(!is_copy(&third) && !Path::new(&third.cwd).join("node_modules").exists());
+    let seed = Path::new(&third.cwd).with_file_name(".boite-seed").join("ready");
+    soon("the seed has none either", async || seed.is_dir() && !seed.join("node_modules").exists()).await;
+    let fourth = converse(&core, &project, json!({ "worktree": {} })).await.unwrap();
+    assert!(is_copy(&fourth) && !Path::new(&fourth.cwd).join("node_modules").exists());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn git_makes_every_worktree_where_it_does_more_than_write_files() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let Some(core) = instant(&folder).await else { return };
+    let project = add_project(&core, &path).await;
+    seeded(&core, &project).await;
+    let made =
+        async |branch: &str| converse(&core, &project, json!({ "worktree": { "branch": branch } })).await.unwrap();
+    assert!(is_copy(&made("as-it-is").await));
+
+    let hook = path.join(".git/hooks/post-checkout");
+    write(&path, ".git/hooks/post-checkout", "#!/bin/sh\necho ran > hooked\n");
+    host::make_program(&hook).unwrap();
+    let hooked = made("hooked").await;
+    assert_eq!(
+        (is_copy(&hooked), fs::read_to_string(Path::new(&hooked.cwd).join("hooked")).unwrap().trim()),
+        (false, "ran")
+    );
+    fs::remove_file(hook).unwrap();
+
+    git(&path, &["config", "core.autocrlf", "true"]);
+    let ended = made("ended").await;
+    assert_eq!(
+        (is_copy(&ended), fs::read_to_string(Path::new(&ended.cwd).join("src/main.rs")).unwrap()),
+        (false, "one\r\ntwo\r\n".into())
+    );
+    git(&path, &["config", "--unset", "core.autocrlf"]);
+
+    git(&path, &["config", "filter.up.smudge", "tr a-z A-Z"]);
+    write(&path, ".gitattributes", "*.rs filter=up\n");
+    git(&path, &["add", ".gitattributes"]);
+    git(&path, &["commit", "-q", "-m", "a filter"]);
+    let filtered = made("filtered").await;
+    assert_eq!(
+        (is_copy(&filtered), fs::read_to_string(Path::new(&filtered.cwd).join("src/main.rs")).unwrap()),
+        (false, "ONE\nTWO\n".into())
+    );
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn nothing_is_left_of_a_copy_that_git_refuses() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let Some(core) = instant(&folder).await else { return };
+    let project = add_project(&core, &path).await;
+    let first = seeded(&core, &project).await;
+    // A seed that lacks a file is no seed.
+    let seed = Path::new(&first.cwd).with_file_name(".boite-seed").join("ready");
+    host::subvolume::freeze(&seed, false).unwrap();
+    fs::remove_file(seed.join("src/main.rs")).unwrap();
+    let second = converse(&core, &project, json!({ "worktree": { "branch": "second" } })).await.unwrap();
+    assert!(!is_copy(&second) && Path::new(&second.cwd).join("src/main.rs").is_file());
+    assert_eq!(git(Path::new(&second.cwd), &["status", "--porcelain"]), "");
+    let seeds = seed.parent().unwrap();
+    let left =
+        || fs::read_dir(seeds).unwrap().flatten().any(|one| one.file_name().to_string_lossy().starts_with("new-"));
+    assert!(!left());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_copy_goes_as_any_worktree_and_what_came_late_is_kept() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".gitignore", "built\n");
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-q", "-m", "ignore"]);
+    let Some(core) = instant(&folder).await else { return };
+    let project = add_project(&core, &path).await;
+    let first = seeded(&core, &project).await;
+    let [over, dirty, by_hand] =
+        ["over", "dirty", "by hand"].map(|branch| json!({ "worktree": { "branch": branch.replace(' ', "-") } }));
+    let over = converse(&core, &project, over).await.unwrap();
+    let dirty = converse(&core, &project, dirty).await.unwrap();
+    let by_hand = converse(&core, &project, by_hand).await.unwrap();
+    assert!([&over, &dirty, &by_hand].iter().all(|thread| is_copy(thread)));
+    write(Path::new(&over.cwd), "built/deep/file", "a tool makes it again");
+    write(Path::new(&dirty.cwd), "work.txt", "nowhere else");
+    for thread in [&first, &over, &dirty, &by_hand] {
+        archive(&core, thread.id).await;
+    }
+    long_ago(&folder);
+    assert_eq!(weighed(&core, true, &over.cwd).await.action, Action::Remove);
+    assert!(!Path::new(&over.cwd).exists());
+    assert_eq!(fs::read_to_string(Path::new(&dirty.cwd).join("work.txt")).unwrap(), "nowhere else");
+    write(Path::new(&dirty.cwd), "more.txt", "it can still be written in");
+
+    let removal = |thread: &Thread, force| json!({ "projectId": project.id, "path": thread.cwd, "force": force });
+    core.refused::<worktrees::Remove>(removal(&dirty, false)).await;
+    core.ask::<worktrees::Remove>(removal(&by_hand, false)).await;
+    core.ask::<worktrees::Remove>(removal(&dirty, true)).await;
+    assert!(!Path::new(&by_hand.cwd).exists() && !Path::new(&dirty.cwd).exists());
+    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
+    assert_eq!(git(&path, &["show", &format!("{}:work.txt", kept[0].recovery_path)]), "nowhere else");
+    assert_eq!(git(&path, &["worktree", "list"]).lines().count(), 1);
+
+    let seeds = Path::new(&over.cwd).with_file_name(".boite-seed");
+    assert!(seeds.join("ready").is_dir());
+    core.ask::<projects::Remove>(json!({ "projectId": project.id })).await;
+    soon("the seed goes with its project", async || !seeds.exists()).await;
     core.stop().await;
 }

@@ -15,7 +15,7 @@ use crate::{
     secrets,
     store::{Db, Document, Tx},
     telemetry::Fact,
-    threads,
+    threads, worktrees,
 };
 use api::{
     DONE, Done, ProjectId, ThreadId, Time,
@@ -235,6 +235,7 @@ pub fn remove(tx: &mut Tx, ProjectParams { project_id }: ProjectParams) -> Resul
         not_drafts(tx, project_id, "the drafts project cannot be removed: a thread with no folder lands in it")?;
     let open = threads::shelve(tx, project_id)?;
     let path = project.path.clone();
+    worktrees::forget(tx, &project)?;
     Gone(Some(Away { project, open })).put(tx, path)?;
     contacts::closed(tx, project_id)?;
     tx.remove::<Project>(project_id)?;

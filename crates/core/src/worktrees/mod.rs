@@ -12,6 +12,7 @@ mod remote;
 mod removal;
 mod repeated;
 mod scratch;
+mod seed;
 mod undo;
 mod waits;
 
@@ -32,6 +33,7 @@ use crate::{
     settings::settings,
     shared::Shared,
     snapshot::Repository,
+    store::Tx,
     team::Left,
     turns,
 };
@@ -73,6 +75,7 @@ pub struct State {
     asked: Shared<PathBuf, Option<String>>,
     /// What it said a moment ago, for a person who does not wait.
     heard: Shared<PathBuf, Option<String>>,
+    seeds: seed::State,
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -102,6 +105,13 @@ pub async fn gate(app: &'static App, folder: &str) -> OwnedMutexGuard<()> {
     let common = Git::at(folder).ask(["rev-parse", "--path-format=absolute", "--git-common-dir"]).await;
     let common = common.ok().flatten().map_or_else(|| PathBuf::from(folder), PathBuf::from);
     app.repositories.lock(key(&common).join("worktrees")).await
+}
+
+/// A project goes, and with it what is kept ready for its worktrees.
+pub fn forget(tx: &mut Tx, project: &Project) -> Result<()> {
+    let roots = [make::own_root(project), root(tx, project)?];
+    tx.then(move |app| seed::forget(app, roots));
+    Ok(())
 }
 
 /// Whether anything of a conversation runs, or is about to.
@@ -196,6 +206,9 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     if dirty || unmerged {
         keep(app, &project, one, dirty).await?;
     }
+    if !missing {
+        go(one, force).await?;
+    }
     let args = ["worktree", "remove"].into_iter().chain(force.then_some("--force")).chain(["--", &one.path]);
     git.run(args).await.map_err(|error| {
         let problem = error.problem();
@@ -208,6 +221,23 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
         None => false,
     };
     Ok(Removed { ok: true, branch_deleted })
+}
+
+/// Has the folder go in one call before git forgets it, where it can. What git would refuse to remove is left to it.
+async fn go(one: &Listed, force: bool) -> Result<()> {
+    let folder = PathBuf::from(&one.path);
+    let git = Git::at(&folder);
+    let has_modules = undo::store(&folder).is_none_or(|store| store.join("modules").exists());
+    if one.locked.is_some() || has_modules || !emptied::staged(&git).await?.gitlinks.is_empty() {
+        return Ok(());
+    }
+    let Some(still) = seed::Still::of(&folder) else { return Ok(()) };
+    // Files that came since the last look count, and none comes after this one.
+    let left = if force { Leftovers::default() } else { Leftovers::of(&git).await? };
+    if left.changed.is_empty() && left.untracked.is_empty() {
+        still.remove();
+    }
+    Ok(())
 }
 
 /// Another worktree of the repository that sits inside `one`. Git still lists one whose folder somebody deleted: there is

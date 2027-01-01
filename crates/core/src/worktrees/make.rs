@@ -21,6 +21,7 @@ use super::{
     base::commit,
     gate, listed,
     remote::{self, Hurry},
+    seed::{self, Wanted},
     undo::{self, take_back, undo},
 };
 
@@ -98,12 +99,18 @@ pub async fn carry_out(app: &'static App, project: &str, made: &Made) -> Result<
     let git = Git::at(project).of_person().within(CHECKOUT);
     // Another may have been made since, and that one stays.
     refuse_taken(&git, project, &made.branch, Path::new(&made.path)).await?;
-    // As many files at once as the machine has cores, unless the person chose.
-    let is_chosen = git.ask(["config", "--get", "checkout.workers"]).await?.is_some();
-    let workers = if is_chosen { vec![] } else { vec!["-c", "checkout.workers=0"] };
-    let add = ["worktree", "add", "--quiet", "--no-track", "-b", &made.branch, "--", &made.path, &made.start.commit];
-    let added = git.finish(workers.into_iter().chain(add), &[]).await;
+    let (path, commit, branch) = (&*made.path, &*made.start.commit, &*made.branch);
+    let options = ["--no-track", "-b", branch];
+    let wanted = Wanted { project, path, options: &options, what: commit, commit, new: Some(branch) };
+    if seed::add(&git, &wanted).await {
+        seed::grow(app, project, Path::new(path));
+        return Ok(());
+    }
+    let workers = seed::workers(&git).await?;
+    let add = ["worktree", "add", "--quiet"].into_iter().chain(options).chain(["--", path, commit]);
+    let added = git.finish(workers.iter().copied().chain(add), &[]).await;
     if added.as_ref().is_ok_and(|added| added.status.success()) {
+        seed::grow(app, project, Path::new(path));
         return Ok(());
     }
     // A hook of the person can have written something in it.
@@ -395,9 +402,9 @@ pub(super) async fn back(
         return Ok(Some(start));
     }
     // One that outlives its core has nobody to talk to, and would fail as it tries.
-    let mut args = vec!["worktree", "add", "--quiet", "--force"];
+    let (path, mut options) = (&*thread.cwd, vec!["--force"]);
     if known.is_some() {
-        args.extend([&*thread.cwd, branch]);
+        // It is asked for by its name.
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
         let from = match (app.read(|view| contacts::base(view, thread.id))?, from) {
             (Some(commit), _) | (None, From::Commit(commit)) => Some(commit),
@@ -406,22 +413,39 @@ pub(super) async fn back(
         let Some(from) = from else { return Ok(None) };
         let head = start.insert(from);
         will_start(app, thread, head)?;
-        args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
+        options.extend(["--no-track", "-b", branch]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
         // All it had is in the default branch by now.
         let head = start.insert(remote::newest(app, &git, project, None).await?.commit);
         will_start(app, thread, head)?;
-        args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
+        options.extend(["--no-track", "-b", branch]);
     } else {
         return Ok(None);
     }
+    let (what, commit) = match (&known, &start) {
+        (Some(commit), _) => (&**branch, commit),
+        (None, Some(head)) => (&**head, head),
+        (None, None) => return Ok(None),
+    };
     let root = app.read(|view| root(view, project))?;
-    if Path::new(&thread.cwd).starts_with(&root) {
+    if folder.starts_with(&root) {
         hide(project, &root).await?;
     }
-    let mut made = git.ask(&args).await?.is_some();
-    if !made && undo::unlock(&git, branch).await {
-        made = git.ask(args).await?.is_some();
+    let mut made = false;
+    let is_beside = folder.parent() == Some(&root);
+    if is_beside {
+        let new = known.is_none().then_some(&**branch);
+        made = seed::add(&git, &Wanted { project: &project.path, path, options: &options, what, commit, new }).await;
+    }
+    if !made {
+        let args: Vec<_> = ["worktree", "add", "--quiet"].into_iter().chain(options).chain([path, what]).collect();
+        made = git.ask(&args).await?.is_some();
+        if !made && undo::unlock(&git, branch).await {
+            made = git.ask(args).await?.is_some();
+        }
+    }
+    if made && is_beside {
+        seed::grow(app, &project.path, folder);
     }
     Ok(made.then_some(start))
 }

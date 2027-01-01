@@ -266,6 +266,49 @@ executable, a non-repository project or an existing branch is refused by name
 without writing a thread. Git calls appear in the thread's trace. The header
 shows the recorded branch.
 
+#### The seed
+
+On Linux, when the worktrees are on btrfs, a worktree is a snapshot of a copy
+that Boite keeps ready (`crates/core/src/worktrees/seed/`). Anywhere else, and
+after any failure on the way, `git worktree add` makes it as above.
+
+- The seed is the subvolume `.boite-seed/ready` beside the worktrees, one per
+  project and read-only. Where a worktree has its `.git` file, it has a folder
+  with its index and `seed.json`: its commit, a hash of the Git settings its
+  files were written by, and its packages. It is in no list of worktrees.
+- It is made and brought to the default branch's commit 20 s after a worktree
+  was made (`BOITE_SEED_PACE`, in milliseconds, for tests), one project at a
+  time, by programs that run with `nice -n 19`. The first subvolume that cannot
+  be made in a folder ends the matter there until the core starts again.
+- A worktree takes a snapshot, `git read-tree -m -u` writes what its commit has
+  otherwise, and every tracked file is dated one second ago: Cargo and other
+  tools that compare times would take the older ones for built. The times in
+  the index follow, so the first `git status` reads no file. `git worktree add
+  --no-checkout --lock --reason initializing` then registers it, and
+  `renameat2` puts the snapshot in the place of the empty folder. A core that
+  ends before the lock goes leaves what Git would: a part of a worktree, which
+  the next one takes away.
+- Git makes the worktree itself when a `post-checkout` hook exists, with sparse
+  checkouts, `core.worktree`, `extensions.worktreeConfig`, a partial clone or
+  SHA-256 objects, when a tracked file has a `filter` (LFS included), when the
+  settings changed since the seed was made, or when the commit has another
+  `.gitattributes` or another lockfile than the seed.
+- Packages come only from the main checkout or a worktree of the same project
+  whose `bun.lock`, `package-lock.json` or `pnpm-lock.yaml` has the content
+  that the seed's commit has. Every package that a `package.json` asks for, and
+  all they ask for in turn, has to be there in a version the lockfile names,
+  before the copy and after it. The copy shares its data with the original
+  (`cp --reflink=always`). `.cache` and `.vite*` stay out; packages with any other
+  hidden name in `node_modules` that no package manager makes are not taken, nor
+  are those that changed in the last minute. Nothing else that Git ignores is
+  copied, and Boite runs no package manager.
+- It goes with its project, when no worktree was made of it for 14 days, and
+  when the storage setting names another folder. The pass of the
+  [cleanup](#settled-worktree-cleanup) sees to the last two.
+
+A subvolume has a device number of its own: a hard link into a worktree from
+outside fails, and so does a `rename` of a file across its border.
+
 Settings > General > Worktrees offers project storage or an absolute shared
 folder. Phone owners open that card from a project's Manage project menu or
 a settings link; it has no row in the phone's settings list.
@@ -308,6 +351,12 @@ worktree that is only unavailable for now. A manual removal of a missing
 directory drops its registration and then, like any manual removal, its
 branch: `git branch -d` when git sees it merged, `-D` with `force`. The
 automatic one refuses a missing directory.
+
+A worktree that is a snapshot goes in one call, after the same checks: Boite
+makes it read-only, has a last look at what was written since, and removes the
+subvolume if its id is the one noted in `boite-snapshot`, in the folder that Git
+has for that worktree. Without the mount option `user_subvol_rm_allowed`, or
+when that look finds anything, it can be written in again and goes file by file.
 `branchDeleted: false` records when Git keeps the branch.
 Both RPCs trace Git under `worktrees:<projectId>`. The list describes four
 worktrees at once and keeps git's order. Its reads go through the Changes
