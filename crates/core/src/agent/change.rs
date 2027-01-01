@@ -1,7 +1,7 @@
 //! The change of what a conversation runs on, from the moment an agent asked for it.
 //!
 //! It waits for the turns of both ends to be over, and for the owner to approve it on a card in the conversation that
-//! asked. It is the document `model/<target>`: a selection that somebody else makes meanwhile, or a turn that starts,
+//! asked. It is the document `model/<target>`: what somebody else chooses for that one meanwhile, or a turn that starts,
 //! puts an end to it.
 
 use super::{
@@ -26,6 +26,7 @@ use api::{
     turns::{Operation, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::HashMap;
 
 pub const BEYOND: &str = "target: expected a reachable local thread";
@@ -33,7 +34,8 @@ pub const BEYOND: &str = "target: expected a reachable local thread";
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Change {
     source: ThreadId,
-    /// The choices of both ends when it was asked for.
+    /// The choices of both ends when it was asked for. That of the one that asks counts for its trust alone, and is the
+    /// one it has when its owner says yes.
     versions: (u64, u64),
     pub pick: Pick,
     /// Where that runs.
@@ -83,6 +85,16 @@ impl Document for Trust {
 
 fn pending(db: &Db, target: ThreadId) -> Result<Option<Change>> {
     Document::of(db, target)
+}
+
+/// What comes next, once all that could be done of a change is.
+enum Next {
+    /// Nothing: it is made, or it waits.
+    Rests,
+    /// The turn that it stopped or held back goes on.
+    GoesOn,
+    /// It cannot be made any more, for this reason. Whether the turn that it stopped or held back goes on.
+    Dropped(Error, bool),
 }
 
 fn forget(tx: &mut Tx, target: ThreadId) -> Result<()> {
@@ -216,8 +228,8 @@ pub fn change(
 pub fn moved(tx: &mut Tx, thread: ThreadId, starts: bool) -> Result<()> {
     for target in concerned(tx, thread)? {
         // One that waits for no turn minds only what its target starts without it.
-        if pending(tx, target)?.is_some_and(|change| !change.now || starts && target == thread) {
-            give_up(tx, target)?;
+        if let Some(change) = pending(tx, target)?.filter(|change| !change.now || starts && target == thread) {
+            give_up(tx, &change, target, "something else was asked for first")?;
         }
     }
     Ok(())
@@ -232,19 +244,24 @@ pub fn rested(tx: &mut Tx, turn: &Turn) -> Result<bool> {
             // What a turn that failed or was stopped wanted is not wanted any more, nor what waited for it. A subagent
             // has no next turn by itself: its parent may have it go on once it is changed.
             if target != turn.thread_id || tx.get::<Thread>(target)?.parent_thread_id != Some(change.source) {
-                give_up(tx, target)?;
+                give_up(tx, &change, target, "a turn that it waited for failed or was stopped")?;
                 continue;
             }
             change.now = true;
             Some(change).put(tx, target)?;
         }
-        goes_on |= advance(tx, target)?;
+        goes_on |= matches!(advance(tx, target)?, Next::GoesOn | Next::Dropped(_, true));
     }
     Ok(goes_on)
 }
 
-fn give_up(tx: &mut Tx, target: ThreadId) -> Result<()> {
-    let Some(change) = pending(tx, target)? else { return Ok(()) };
+/// What a conversation runs on was chosen anew, or it is put away: see whether its changes still make sense.
+pub fn outdated(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    concerned(tx, thread)?.into_iter().try_for_each(|target| advance(tx, target).map(drop))
+}
+
+fn give_up(tx: &mut Tx, change: &Change, target: ThreadId, why: &str) -> Result<()> {
+    log!(Info, "{target} keeps its model: {why}");
     forget(tx, target)?;
     change.card.filter(|_| !change.approved).map_or(Ok(()), |card| asks::take_back(tx, card))
 }
@@ -266,66 +283,95 @@ pub fn stays(tx: &mut Tx, target: ThreadId) -> Result<()> {
     Some(Change { resumes: None, stopped: None, ..change }).put(tx, target)
 }
 
-/// Does what can be done of a change now: asks for it, stops the turn it does not wait for, or makes it. Whether the
-/// turn it stopped goes on.
-fn advance(tx: &mut Tx, target: ThreadId) -> Result<bool> {
-    let Some(mut change) = pending(tx, target)? else { return Ok(false) };
+/// The account that a change has a conversation run on. Refuses for one that cannot be made any more.
+fn place(tx: &Tx, change: &Change, from: &Thread, to: &Thread) -> Result<Account> {
+    if change.versions.1 != to.selection_version || to.archived || from.archived {
+        refuse!(
+            { "says": "model-late" },
+            "That conversation changed since this was asked for. Keep its current settings. The agent can ask once more."
+        );
+    }
+    if is_beyond(tx, from.id, to)? {
+        refuse!(
+            { "says": "model-beyond" },
+            "The agent that asked does not reach that conversation any more. Keep its current settings."
+        );
+    }
+    let is_there = |account: &Account| tx.app.providers.available().iter().any(|known| known.id == account.provider_id);
+    let account = tx.find::<Account>(change.account)?.filter(|account| is_connected(account) && is_there(account));
+    let Some(account) = account else {
+        refuse!(
+            { "says": "model-account" },
+            "The account of that model was signed out or removed, or its provider is turned off. See Settings, \
+             Providers, or keep the current settings."
+        );
+    };
+    if drafts::waits(tx, to.id)? {
+        refuse!(
+            { "says": "model-draft" },
+            "A message waits to be sent in that conversation. Remove it first, or keep the current settings."
+        );
+    }
+    if !mochis::may_run(tx, to.id, &account, change.pick.model.clone())? {
+        refuse!({ "says": "model-mochi" }, "The settings of this mochi do not allow that model. Keep the current ones.");
+    }
+    Ok(account)
+}
+
+/// Does what can be done of a change now: asks for it, stops the turn it does not wait for, or makes it.
+fn advance(tx: &mut Tx, target: ThreadId) -> Result<Next> {
+    let Some(mut change) = pending(tx, target)? else { return Ok(Next::Rests) };
     let (Some(from), Some(to)) = (tx.find::<Thread>(change.source)?, tx.find::<Thread>(target)?) else {
-        return forget(tx, target).map(|()| false);
+        return forget(tx, target).map(|()| Next::Rests);
     };
     let turn = running(tx, target)?;
     if change.stopped.is_some() && turn.is_some() {
         // Whatever becomes of the change, that turn is over first.
-        return Ok(false);
+        return Ok(Next::Rests);
     }
-    if change.versions != (from.selection_version, to.selection_version) || to.archived || from.archived {
-        return drop_it(tx, &change, target);
-    }
-    if is_beyond(tx, from.id, &to)? {
-        return drop_it(tx, &change, target);
-    }
-    // Its account may have been signed out or taken away since, or its provider turned off.
-    let is_there = |account: &Account| tx.app.providers.available().iter().any(|known| known.id == account.provider_id);
-    let account = tx.find::<Account>(change.account)?.filter(|account| is_connected(account) && is_there(account));
-    let Some(account) = account else { return drop_it(tx, &change, target) };
-    if drafts::waits(tx, target)? || !mochis::may_run(tx, target, &account, change.pick.model.clone())? {
-        return drop_it(tx, &change, target);
-    }
+    let account = match place(tx, &change, &from, &to) {
+        Ok(account) => account,
+        Err(why) => return drop_it(tx, &change, target, why),
+    };
     let own = running(tx, change.source)?;
     if !change.now && (turn.is_some() || own.is_some()) {
-        return Ok(false);
+        return Ok(Next::Rests);
     }
     let (moves, warm) = (account.id != to.account_id, card::is_warm(tx, &to));
     if !change.approved {
         if change.card.is_some() {
-            return Ok(false);
+            return Ok(Next::Rests);
         }
         let trust = Trust::of(tx, target)?;
-        let known = trust.version == change.versions.1 && trust.sources.get(&from.id) == Some(&change.versions.0);
+        let known = trust.version == change.versions.1 && trust.sources.get(&from.id) == Some(&from.selection_version);
         if !known || moves || warm || card::slows(&to, &change.pick) {
             change.warned = warm && !moves;
             change.card = Some(card::draw(tx, (&from, &to), &account, &change, turn.is_some())?);
-            return Some(change).put(tx, target).map(|()| false);
+            return Some(change).put(tx, target).map(|()| Next::Rests);
         }
     }
     match turn {
         // Somebody else said something that runs first, or already stops it: it is theirs to have it go on. A word that
         // keeps a cache is soon over.
         Some(turn) if turn.status == TurnStatus::Queued || turns::is_ping(&turn) || turns::is_stopping(tx, target)? => {
-            Some(change).put(tx, target).map(|()| false)
+            Some(change).put(tx, target).map(|()| Next::Rests)
         }
         Some(turn) => {
             change.stopped = Some(turn.id);
             Some(change).put(tx, target)?;
-            turns::interrupt(tx, &turn).map(|()| false)
+            turns::interrupt(tx, &turn).map(|()| Next::Rests)
         }
-        // It got long since its owner answered, who was not told what that costs.
-        None if warm && !moves && !change.warned => drop_it(tx, &change, target),
+        // Its owner was not told what that costs.
+        None if warm && !moves && !change.warned => {
+            let why = "That conversation got long since this was asked for, and this change has all of it read again. \
+                       Keep its current settings. The agent can ask once more.";
+            drop_it(tx, &change, target, Error::Because(why.into(), json!({ "says": "model-long" })))
+        }
         None => apply(tx, &to, change),
     }
 }
 
-fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
+fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<Next> {
     let target = to.id;
     forget(tx, target)?;
     if change.is_made(to) {
@@ -350,6 +396,7 @@ fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
             trust.sources.entry(target).and_modify(|version| *version = thread.selection_version);
             trust.put(tx, target)?;
         }
+        outdated(tx, target)?;
         return let_go(tx, &change, target, true);
     }
     // Whoever was trusted was so on the account it leaves.
@@ -365,32 +412,31 @@ fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
         speed: Some(speed),
         permission_mode: None,
     };
-    let is_made = match threads::update(tx, moves) {
-        Err(Error::Internal(error)) => return Err(Error::Internal(error)),
+    match threads::update(tx, moves) {
         // The new agent cannot do what the conversation is set to.
-        Err(error) => {
-            log!("{target} stays on its account: {}", error.problem().message);
-            false
-        }
-        Ok(_) => true,
-    };
-    let_go(tx, &change, target, is_made)
+        Err(why) => drop_it(tx, &change, target, why),
+        Ok(_) => let_go(tx, &change, target, true),
+    }
 }
 
 /// A change that does not happen after all.
-fn drop_it(tx: &mut Tx, change: &Change, target: ThreadId) -> Result<bool> {
-    give_up(tx, target)?;
-    let_go(tx, change, target, false)
+fn drop_it(tx: &mut Tx, change: &Change, target: ThreadId, why: Error) -> Result<Next> {
+    if let Error::Internal(_) = why {
+        return Err(why);
+    }
+    give_up(tx, change, target, &why.problem().message)?;
+    let goes_on = matches!(let_go(tx, change, target, false)?, Next::GoesOn);
+    Ok(Next::Dropped(why, goes_on))
 }
 
 /// The turn that a change stopped or held back goes on, on what the conversation runs on now.
-fn let_go(tx: &mut Tx, change: &Change, target: ThreadId, is_made: bool) -> Result<bool> {
-    let Some(thread) = tx.find::<Thread>(target)?.filter(|thread| !thread.archived) else { return Ok(false) };
+fn let_go(tx: &mut Tx, change: &Change, target: ThreadId, is_made: bool) -> Result<Next> {
+    let Some(thread) = tx.find::<Thread>(target)?.filter(|thread| !thread.archived) else { return Ok(Next::Rests) };
     if let Some(why) = &change.resumes {
-        return team::take_up(tx, &thread, why).map(|()| true);
+        return team::take_up(tx, &thread, why).map(|()| Next::GoesOn);
     }
     if change.stopped.is_none() {
-        return Ok(false);
+        return Ok(Next::Rests);
     }
     let Pick { model, effort, .. } = picked(&thread);
     let (model, effort) = (model.as_deref().unwrap_or("default"), effort.as_deref().unwrap_or("default"));
@@ -404,7 +450,7 @@ fn let_go(tx: &mut Tx, change: &Change, target: ThreadId, is_made: bool) -> Resu
         "Your parent {done}. Continue your task from where it stopped: check what is already done before redoing \
          anything, then finish and end with your result."
     );
-    turns::go_on(tx, target, Operation::Delegation, text, "Model switched by its parent").map(|()| true)
+    turns::go_on(tx, target, Operation::Delegation, text, "Model switched by its parent").map(|()| Next::GoesOn)
 }
 
 /// The owner answered the card of a change.
@@ -415,8 +461,14 @@ pub fn answered(tx: &mut Tx, card: &Question, answer: Option<QuestionAnswer>) ->
         match chosen.as_deref() {
             Some(choice @ ("once" | "allow")) => {
                 (change.approved, change.trusted) = (true, choice == "allow");
+                if let Some(from) = tx.find::<Thread>(change.source)? {
+                    change.versions.0 = from.selection_version;
+                }
                 Some(change).put(tx, target)?;
-                advance(tx, target)?;
+                // A yes that comes to nothing is not kept: whoever said it hears why, and may answer something else.
+                if let Next::Dropped(why, _) = advance(tx, target)? {
+                    return Err(why);
+                }
             }
             _ => {
                 forget(tx, target)?;
@@ -432,8 +484,10 @@ pub fn distrust(app: &'static App) -> Result<()> {
     app.write(|tx| Trust::ids(tx)?.into_iter().try_for_each(|target| Trust::forget(tx, target)))
 }
 
-/// A conversation is put away: what was allowed to it, or about it, is not once it comes back.
+/// A conversation is deleted: nobody is asked about it any more, and what was allowed to it, or about it, is not once
+/// it comes back.
 pub fn put_away(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    outdated(tx, thread)?;
     Trust::forget(tx, thread)?;
     for target in Trust::ids(tx)? {
         let mut trust = Trust::of(tx, target)?;

@@ -398,6 +398,17 @@ export const fr: Translation = {
     'resume-late': "Cette conversation a continué depuis. Il n'y a plus rien à reprendre.",
     'choice-changed':
       'Le compte ou le modèle de cette conversation vient de changer. Vérifiez-les, puis choisissez à nouveau.',
+    'model-beyond': "L'agent qui l'a demandé n'a plus accès à cette conversation. Gardez ses réglages actuels.",
+    'model-account':
+      'Le compte de ce modèle est déconnecté ou supprimé, ou son fournisseur est désactivé. Voyez Réglages, Fournisseurs, ou gardez les réglages actuels.',
+    'model-draft':
+      "Un message attend d'être envoyé dans cette conversation. Retirez-le d'abord, ou gardez les réglages actuels.",
+    'model-mochi': "Les réglages de ce mochi n'autorisent pas ce modèle. Gardez les réglages actuels.",
+    'model-long':
+      "Cette conversation s'est allongée depuis la demande, et ce changement la fait relire en entier. Gardez ses réglages actuels. L'agent peut redemander.",
+    'model-late': "Cette conversation a changé depuis la demande. Gardez ses réglages actuels. L'agent peut redemander.",
+    'context-tools':
+      "Les outils de cette conversation portent les noms que leur donne {from}. Commencez-en une autre pour {name}.",
     'session-gone': 'La session enregistrée ne peut plus continuer. Vérifiez à nouveau le changement de compte.',
     'account-gone': "Le compte de cette conversation a été supprimé. Choisissez-en d'abord un autre.",
     'team-paused':

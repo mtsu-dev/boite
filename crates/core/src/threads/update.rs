@@ -2,7 +2,7 @@
 
 use super::{Slash, row, selection};
 use crate::{
-    App,
+    App, agent,
     asks::always,
     context,
     error::{Result, refuse},
@@ -65,6 +65,7 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     }
     if has_moved {
         turns::chosen(tx, &before, &thread)?;
+        agent::outdated(tx, thread.id)?;
     }
     let thread = tx.get::<Thread>(thread.id)?;
     row(tx, &thread)

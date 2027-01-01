@@ -6,6 +6,7 @@ use super::{
     triggers,
 };
 use crate::{
+    agent,
     error::Result,
     import::{Kind, Since},
     moves,
@@ -160,6 +161,9 @@ fn follow(tx: &mut Tx, mochi: &Mochi, before: &Draft) -> Result<()> {
         }
     }
     tx.put(&thread)?;
+    if thread.selection_version != here.selection_version {
+        agent::outdated(tx, thread.id)?;
+    }
     if own.status != Standing::Active {
         pass::halt(tx, Some(mochi.profile.id))?;
     }
