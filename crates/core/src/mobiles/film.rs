@@ -2,40 +2,39 @@
 //! starts with the first of them, and ends a few seconds after the last one asked for more.
 
 mod making;
-mod reel;
 
 use super::{All, Device, Target, films, ready, scrcpy, sdk};
 use crate::{
     App,
     error::{Result, refuse},
+    reel::Roll,
     router::Ctx,
 };
 use api::{
     ThreadId,
     mobiles::{
-        self, Act, After, ClipboardParams, Copied, Copy, MobileId, Platform, Playing, Point, SIZES, StreamParams, Touch,
+        self, Act, ClipboardParams, Copied, Copy, MobileId, Platform, Playing, Point, SIZES, StreamParams, Touch,
     },
 };
 use parking_lot::Mutex;
-use reel::{End, Reel, held};
 use scrcpy::{COPIED, Said, Spot, copied, copy, key, scroll, text, touch};
 use std::{
     collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
 };
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, oneshot},
     time::{sleep, timeout},
 };
 
 /// The longest sides that are filmed. Between two of them, a client gets the larger.
 const FILMED: [u32; 7] = [480, 720, 1024, 1280, 1600, 1920, 2560];
 const USUAL: u32 = 1280;
-/// How long a request waits for something new, and for a film to start.
-const NEWS: Duration = Duration::from_secs(1);
-const OPENING: Duration = Duration::from_secs(3);
-/// How long it has to answer.
+/// How long a device has to answer.
 const REPLY: Duration = Duration::from_secs(3);
 /// How long a failure is told before the next request tries again.
 const SULKS: Duration = Duration::from_secs(15);
@@ -46,12 +45,12 @@ pub struct Film {
     name: String,
     /// The longest side.
     side: u32,
-    reel: watch::Sender<Reel>,
-    /// What scrcpy is told.
+    roll: Roll,
+    /// scrcpy listens.
+    is_connected: AtomicBool,
+    /// What it is told.
     tells: mpsc::UnboundedSender<Vec<u8>>,
     waits: Mutex<Waits>,
-    /// Until when somebody waits for more, or did.
-    asked: Mutex<Instant>,
 }
 
 /// Who waits for the device to answer.
@@ -86,8 +85,8 @@ pub async fn play(ctx: Ctx, asked: StreamParams) -> Result<mobiles::Film> {
     }
     let mut film = current(ctx.app, asked.thread_id, &target, side)?;
     loop {
-        film.wait(asked.after.as_ref()).await;
-        let reel = film.reel.borrow();
+        film.roll.wait(asked.after.as_ref()).await;
+        let reel = film.roll.reel.borrow();
         let Some(end) = &reel.end else {
             let Some(picture) = reel.picture() else { return told(Playing::Starting, None) };
             let news = reel.news(asked.after.as_ref()).cloned().collect();
@@ -120,7 +119,7 @@ fn current(app: &'static App, thread: ThreadId, target: &Target, side: u32) -> R
         );
     };
     if let Some(film) = &device.film {
-        let reel = film.reel.borrow();
+        let reel = film.roll.reel.borrow();
         let stays = match &reel.end {
             Some(end) => end.why.is_some() && end.at.elapsed() < SULKS,
             None => side <= film.side || reel.picture().is_none(),
@@ -134,10 +133,10 @@ fn current(app: &'static App, thread: ThreadId, target: &Target, side: u32) -> R
     let film = Arc::new(Film {
         name: target.mobile.name.clone(),
         side,
-        reel: watch::Sender::default(),
+        roll: Roll::default(),
+        is_connected: AtomicBool::default(),
         tells,
         waits: Mutex::default(),
-        asked: Mutex::new(Instant::now()),
     });
     device.film = Some(film.clone());
     host::task::spawn(film.clone().keep(app, target.serial.clone(), told));
@@ -168,34 +167,10 @@ impl Film {
         self.end(None);
     }
 
-    /// Only the first end counts.
     fn end(&self, why: Option<String>) {
-        self.reel.send_if_modified(|reel| {
-            let is_first = reel.end.is_none();
-            if is_first {
-                reel.end = Some(End { at: Instant::now(), why });
-            }
-            is_first
-        });
+        self.roll.end(why);
         // Nobody answers those who wait.
         *self.waits.lock() = Waits::default();
-    }
-
-    /// Waits for something that is not told yet.
-    async fn wait(&self, after: Option<&After>) {
-        let mut reel = self.reel.subscribe();
-        let is_playing = reel.borrow().picture().is_some();
-        let is_new = |reel: &Reel| match after {
-            _ if reel.end.is_some() => true,
-            Some(after) if is_playing => after.id != reel.id || reel.news(Some(after)).next().is_some(),
-            _ => reel.picture().is_some(),
-        };
-        let limit = if is_playing { NEWS } else { OPENING };
-        {
-            let mut asked = self.asked.lock();
-            *asked = (*asked).max(Instant::now() + limit);
-        }
-        drop(timeout(limit, async { drop(reel.wait_for(is_new).await) }).await);
     }
 
     fn hear(&self, said: Said) {
@@ -216,7 +191,7 @@ impl Film {
     }
 
     fn tell(&self, message: Vec<u8>) -> Result<()> {
-        if self.reel.borrow().end.is_some() || self.tells.send(message).is_err() {
+        if self.roll.reel.borrow().end.is_some() || self.tells.send(message).is_err() {
             refuse!("the live stream of {} ended", self.name);
         }
         Ok(())
@@ -224,11 +199,10 @@ impl Film {
 
     /// From a pixel of the screen to one of the film.
     fn spot(&self, at: Point) -> Result<Spot> {
-        let reel = self.reel.borrow();
-        let (true, None, Some(size), Some(screen)) = (reel.is_connected, &reel.end, reel.size, reel.screen) else {
+        let (is_connected, reel) = (self.is_connected.load(Relaxed), self.roll.reel.borrow());
+        let (true, None, Some(size), Some(screen)) = (is_connected, &reel.end, reel.size, reel.screen) else {
             refuse!("the live stream of this device is not running");
         };
-        let screen = held(screen, size);
         let scaled = |at: u32, screen: u32, film: u32| {
             let at = f64::from(at) * f64::from(film) / f64::from(screen.max(1));
             (at.round() as u32).min(film.saturating_sub(1))
