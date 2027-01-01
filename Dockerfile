@@ -30,7 +30,7 @@ RUN bun run build:ui
 
 # The core that package.json names (`boite.core`, scripts/ci/core-kind.ts), laid
 # out under /out as the image has it.
-FROM rust:1.99.1-slim-trixie@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7 AS core
+FROM rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS core
 WORKDIR /app
 COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=build /app /app
