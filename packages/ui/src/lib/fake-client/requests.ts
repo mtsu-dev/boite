@@ -122,6 +122,9 @@ export async function askQuestion(ctx: FakeContext, thread: Thread, turn: Turn, 
   ctx.touch(thread);
 }
 
+/** The questions their own agent took back (`questions.withdraw`). */
+const withdrawn = new WeakSet<QuestionRequest>();
+
 /** The answer written into the part, then the event, whichever path answered. */
 export function settleQuestion(
   ctx: FakeContext,
@@ -132,7 +135,8 @@ export function settleQuestion(
   answer: QuestionAnswer | null
 ): void {
   const stored = message.parts[partIndex];
-  if (stored && stored.type === 'question') stored.answer = answer;
+  const ended = { answer, ...(withdrawn.has(request) ? { withdrawn: true } : {}) };
+  if (stored && stored.type === 'question') Object.assign(stored, ended);
   ctx.emitToThread(thread.id, 'message.part', {
     threadId: thread.id,
     messageId: message.id,
@@ -150,7 +154,7 @@ export function settleQuestion(
       ...(request.open === undefined ? {} : { open: request.open }),
       ...(request.decision === undefined ? {} : { decision: request.decision }),
       ...(request.mailAccess === undefined ? {} : { mailAccess: request.mailAccess }),
-      answer
+      ...ended
     }
   });
   ctx.emit('question.answered', { questionId: request.id, threadId: thread.id, answer });
@@ -492,6 +496,17 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the question belongs to another thread', data: { ...params, expected: pending.request.threadId } });
       }
       ctx.pendingQuestions.delete(params.questionId);
+      settledDecision(ctx, pending.request, null);
+      pending.resolve(null);
+      return { ok: true };
+    },
+    'questions.withdraw': async ({ threadId, questionId }) => {
+      const pending = ctx.pendingQuestions.get(questionId);
+      if (!pending || pending.request.threadId !== threadId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `no question ${questionId} waits in this conversation; boite ask list has those that do`, data: { questionId } });
+      const { async: aside, setting, agentSetting, modelSwitch, mailAccess } = pending.request;
+      if (aside !== true || setting || agentSetting || modelSwitch || mailAccess) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `question ${questionId} is not a card of boite ask: only the user closes it`, data: { questionId } });
+      ctx.pendingQuestions.delete(questionId);
+      withdrawn.add(pending.request);
       settledDecision(ctx, pending.request, null);
       pending.resolve(null);
       return { ok: true };

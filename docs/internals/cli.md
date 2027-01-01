@@ -627,6 +627,7 @@ boite journal-check [table rowid] [--limit <n>]
 boite ask <question> [option ...] [--multiple] [--open <url>] [--wait [--timeout <seconds>]]
 boite ask <title> <line> ... --decide --not-done <text> [--review <what>]
 boite ask list|show <question-id>
+boite ask withdraw <question-id>
 boite secret list
 boite secret ask <NAME> --why <reason> [--placeholder <example>] [--timeout <minutes>]
 boite secret write <ref> --env-file <path> --key <VAR> [--allow-unignored]
@@ -1061,7 +1062,13 @@ or claimed cards, with the count in the refusal; the user's adds have no limit.
 thread does not turn `waiting` and the card stays open after the turn ends.
 `ask list` lists the calling thread's pending questions without creating a
 card, like `questions <thread-id>` for that same thread, and `ask show <id>`
-reads one of them. `ask help` shows usage.
+reads one of them. `ask withdraw <id>` takes back one the thread asked itself
+and nobody has answered: the card leaves every screen, the conversation shows
+that the agent withdrew it, and the agent is sent nothing. A card about a
+setting, a model or a mailbox is refused: only the user closes it. A one-word
+title beside an option that is a question id (`ask status qst_...`) is a
+mistyped action: it is refused with these two commands and asks nobody.
+`ask help` shows usage.
 A core restart keeps it too: an open card is read back from the journal at
 startup, for as long as events are kept (30 days).
 Each extra argument is an option label; with none the question takes free

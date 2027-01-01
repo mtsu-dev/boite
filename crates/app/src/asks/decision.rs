@@ -20,6 +20,7 @@ const GOES: Text = Text("Exactly what goes:", "Voilà exactement ce qui part\u{a
 const UNDONE: Text = Text("Not done: {}", "Pas fait\u{a0}: {}");
 const LATER: Text = Text("Not yet", "Pas encore");
 const CLOSED: Text = Text("Closed without an answer", "Fermée sans réponse");
+const WITHDRAWN: Text = Text("Withdrawn by the mochi", "Retirée par le mochi");
 
 const MAILBOX: Text = Text("Connect your mailbox", "Connecter votre boîte mail");
 const READS: Text = Text(
@@ -71,7 +72,7 @@ fn said(words: &Words, title: &str, decision: &DecisionAsk) -> (String, Vec<Stri
 
 /// What a question that is over leaves in the conversation, and what its card said. Nothing while it waits.
 pub fn receipt(words: &Words, part: &Part) -> Option<(String, Option<String>)> {
-    let Part::Question { text, answer: Some(answer), decision, mail_access, .. } = part else {
+    let Part::Question { text, answer: Some(answer), withdrawn, decision, mail_access, .. } = part else {
         return None;
     };
     let first = |answer: &QuestionAnswer| answer.option_ids.first().map_or(String::new(), Clone::clone);
@@ -79,6 +80,7 @@ pub fn receipt(words: &Words, part: &Part) -> Option<(String, Option<String>)> {
     let known = decision.as_ref().and_then(|decision| serde_json::from_value::<DecisionAsk>(decision.clone()).ok());
     if let Some(decision) = known {
         let verdict = match outcome.as_deref() {
+            None if *withdrawn == Some(true) => WITHDRAWN,
             None => CLOSED,
             Some("go") => Text("Go given", "Feu vert donné"),
             Some("later") => LATER,

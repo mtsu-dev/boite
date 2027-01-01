@@ -24,6 +24,7 @@ use egui::{
 };
 use std::sync::Arc;
 
+const WITHDRAWN: Text = Text("Withdrawn by the agent: {}", "Retirée par l'agent\u{a0}: {}");
 const ANSWERED: Text = Text("You answered: {}", "Vous avez répondu\u{a0}: {}");
 /// The answer to one that the agent did not wait for is a message of the person, further down.
 const ASKED: Text = Text("Asked you: {}", "Vous a demandé\u{a0}: {}");
@@ -106,9 +107,10 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
         }
         return Some(sheet);
     }
-    let Part::Question { text, options, answer: Some(answer), r#async, .. } = part else { return None };
+    let Part::Question { text, options, answer: Some(answer), withdrawn, r#async, .. } = part else { return None };
     let Some(answer) = answer else {
-        let said = words.fill(Verdict::Unanswered.receipt(), told::head(text));
+        let says = if *withdrawn == Some(true) { WITHDRAWN } else { Verdict::Unanswered.receipt() };
+        let said = words.fill(says, told::head(text));
         return Some(row(set, sign, line(set, [(&said, theme.muted), ("", theme.muted)], width - LEFT)));
     };
     let given = given(answer, |id| options.iter().find(|one| one.id == *id).map_or(id, |one| &one.label).into());

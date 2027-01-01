@@ -10,13 +10,21 @@ use crate::{
 use anyhow::{Context, Result};
 use api::{
     panel::Surface,
-    questions::{Ask, AskAndWait, AskAndWaitParams, AskParams, DecisionAsk, List, Question, WaitState},
+    questions::{
+        Ask, AskAndWait, AskAndWaitParams, AskParams, DecisionAsk, List, Question, SkipParams, WaitState, Withdraw,
+    },
     threads::AboutParams,
 };
 
 pub async fn ask(boite: Boite) -> Result<Said> {
     let (thread_id, text) = (boite.thread()?, boite.word(0, "a question")?.to_string());
     let options = boite.args.words[1..].to_vec();
+    if let (1, Some(id)) = (text.split_whitespace().count(), options.iter().find(|option| option.starts_with("qst_"))) {
+        usage!(
+            "ask {text} {id} would be a card called {text:?}, and nobody was asked: boite ask show {id} reads that \
+             question, boite ask withdraw {id} takes it back"
+        );
+    }
     // The card of a decision has none, not even a no.
     let multiple = boite.args.has("--multiple").then_some(true).into();
     let open = boite.args.text("--open").map(Into::into);
@@ -37,7 +45,8 @@ pub async fn ask(boite: Boite) -> Result<Said> {
         return wait(&boite, asked, seconds).await;
     }
     let asked = boite.call::<Ask>(asked).await?;
-    Said::new([format!("asked: {}", asked.question_id), next.into()], &asked)
+    let id = asked.question_id;
+    Said::new([format!("asked: {id}"), next.into(), format!("boite ask withdraw {id} takes it back.")], &asked)
 }
 
 /// Asks, and prints what the person answers in that time.
@@ -108,6 +117,15 @@ pub async fn show(boite: Boite) -> Result<Said> {
     let question = found
         .with_context(|| format!("no question {id} waits in this conversation; boite ask list has those that do"))?;
     Said::new(lines(&question, None), &question)
+}
+
+pub async fn withdraw(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let id = boite.word(0, "a question id (boite ask list has them)")?;
+    let missing = || format!("no question {id} waits in this conversation; boite ask list has those that do");
+    let (thread_id, question_id) = (boite.thread()?, id.parse().ok().with_context(missing)?);
+    let done = boite.call::<Withdraw>(SkipParams { thread_id, question_id }).await?;
+    Said::new([format!("withdrawn: {id}")], &done)
 }
 
 pub fn lines(question: &Question, machine: Option<&String>) -> Vec<String> {

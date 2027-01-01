@@ -21,6 +21,7 @@
     text,
     decision,
     answer,
+    withdrawn = false,
     pending,
     docked = false,
     respond
@@ -33,6 +34,8 @@
     text: string;
     decision: DecisionAsk;
     answer: QuestionAnswer | null;
+    /** The mochi took it back before anyone answered. */
+    withdrawn?: boolean;
     /** False on a card that closed without an answer. */
     pending: boolean;
     /** Drawn inside the dock above the composer, whose own row names it: no frame, no heading. */
@@ -55,7 +58,7 @@
 
   function verdict(given: QuestionAnswer | null): string {
     const outcome = given?.optionIds[0];
-    if (given === null) return words.closed;
+    if (given === null) return withdrawn ? words.withdrawn : words.closed;
     return outcome === 'go' ? words.went : outcome === 'later' ? words.heldBack : words.dismissed;
   }
 </script>

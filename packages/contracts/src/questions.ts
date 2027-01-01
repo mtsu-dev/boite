@@ -248,6 +248,16 @@ export interface QuestionsRpcMethods {
     result: { ok: true };
   };
   /**
+   * The agent takes back a card it asked with `questions.ask` on its own
+   * thread (`boite ask withdraw`), while nobody has answered it. The card
+   * closes as a skipped one does, and its part says `withdrawn`. A card about
+   * a setting, a model or a mailbox stays the user's to close.
+   */
+  'questions.withdraw': {
+    params: { threadId: ThreadId; questionId: RequestId };
+    result: { ok: true };
+  };
+  /**
    * An asynchronous question from the agent of a thread (`boite ask`): the card
    * is drawn in the running turn, the agent keeps working, and the answer
    * reaches it later as a steer or as the next prompt. `options` are labels;

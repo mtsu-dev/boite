@@ -310,6 +310,8 @@ export type MessagePart =
       allowText: boolean;
       multiple: boolean;
       answer?: QuestionAnswer | null;
+      /** Beside a null `answer`: the agent took its question back (`questions.withdraw`). Only the core in Rust says it. */
+      withdrawn?: boolean;
       /** Asked without stopping: see `QuestionRequest.async`. */
       async?: boolean;
       /** From when to when the agent waited, when it did. Only the core in Rust says it. */

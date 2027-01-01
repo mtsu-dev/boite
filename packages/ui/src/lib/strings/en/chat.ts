@@ -402,6 +402,8 @@ export const strings = {
     questionAnswered: 'You answered: {answer}',
     /** A question skipped or dropped with its turn: one line in the run, never the card again. */
     questionCancelled: 'Not answered: {question}',
+    /** The same line for a question its own agent took back. */
+    questionWithdrawn: 'Withdrawn by the agent: {question}',
     questionMore: 'Show {count} more options',
     questionMoreOne: 'Show 1 more option',
     /** Once the list scrolled down, the line counts the choices over its edge. */
