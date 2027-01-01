@@ -37,6 +37,7 @@
   import ChangesSurface from './ChangesSurface.svelte';
   import Deferred from './Deferred.svelte';
   import DeviceSurface from './DeviceSurface.svelte';
+  import ScreenSurface from './ScreenSurface.svelte';
   import WindowSurface from './WindowSurface.svelte';
   import FileSurface from './FileSurface.svelte';
   import FilesSurface from './FilesSurface.svelte';
@@ -209,7 +210,7 @@
       return;
     }
     const key = event.key.toLowerCase();
-    const card = offeredCards().find((one) => one.key.toLowerCase() === key);
+    const card = offeredCards(panel.threadId ?? undefined).find((one) => one.key.toLowerCase() === key);
     if (!card) return;
     event.preventDefault();
     launch(card.kind);
@@ -502,6 +503,10 @@
       {#if store.openThread}
         {#key store.threadKey(store.openThread.id)}<DeviceSurface {store} threadId={store.openThread.id} />{/key}
       {/if}
+    {:else if active?.kind === 'screen'}
+      {#if store.openThread}
+        {#key store.threadKey(store.openThread.id)}<ScreenSurface {store} threadId={store.openThread.id} />{/key}
+      {/if}
     {:else if active?.kind === 'window'}
       {#if store.openThread}
         {#key store.threadKey(store.openThread.id)}<WindowSurface {store} threadId={store.openThread.id} />{/key}
@@ -530,7 +535,8 @@
         apps={apps?.items ?? []}
         onapp={apps?.open}
         onlaunch={launch}
-        onmenu={(event, kind) => controlMenu(event, store, `panel.${kind}` as ControlId)}
+        threadKey={panel.threadId ?? undefined}
+        onmenu={(event, kind) => { if (kind !== 'screen') controlMenu(event, store, `panel.${kind}` as ControlId); }}
         oncustomize={customizePanels}
       />
     {/if}

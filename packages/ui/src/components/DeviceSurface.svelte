@@ -8,7 +8,7 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { localDefault } from '../lib/machine-names';
-  import { FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay } from '../lib/remote-browser-view';
+  import { FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, screenPoint } from '../lib/remote-browser-view';
   import { liveViews, machineName } from '../lib/live-view.svelte';
   import { SnapshotFeed } from '../lib/snapshot-feed';
   /**
@@ -318,13 +318,7 @@
 
   /** Where a pointer is on the live stream, in the screen's pixels; `clamp` keeps a drag that left the picture at its edge. */
   function streamPoint(event: MouseEvent, clamp: boolean): { x: number; y: number } | null {
-    const current = stream, box = canvas?.getBoundingClientRect();
-    if (!current || !box || !(box.width > 0 && box.height > 0)) return null;
-    const scale = Math.min(box.width / current.width, box.height / current.height), width = current.width * scale, height = current.height * scale;
-    const x = (event.clientX - box.left - (box.width - width) / 2) / width, y = (event.clientY - box.top - (box.height - height) / 2) / height;
-    if (!clamp && !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return null;
-    const fit = (n: number, size: number) => Math.round(Math.max(0, Math.min(1, n)) * (size - 1));
-    return { x: fit(x, current.screen.width), y: fit(y, current.screen.height) };
+    return stream && canvas ? screenPoint(canvas.getBoundingClientRect(), stream, event, clamp) : null;
   }
   /** A finger on the stream: down, its moves and up reach the device as they happen, so a drag is a real drag. */
   function touchDown(event: PointerEvent) {

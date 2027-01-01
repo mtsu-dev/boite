@@ -14,7 +14,7 @@ export const CUSTOMIZE = 'customize';
 
 /** The full list's groups, in order. A kind no group names joins the last. */
 const GROUPS: { name: () => string; ids: string[] }[] = [
-  { name: () => strings.rightPanel.groups.work, ids: ['changes', 'files', 'design', 'agent-browser', 'device'] },
+  { name: () => strings.rightPanel.groups.work, ids: ['changes', 'files', 'design', 'agent-browser', 'device', 'screen'] },
   { name: () => strings.rightPanel.groups.agents, ids: ['desk', 'agents', 'messages'] },
   { name: () => strings.rightPanel.groups.tools, ids: ['tasks', 'incidents', 'trace'] }
 ];
@@ -80,6 +80,7 @@ const ROLES: Record<string, () => string> = {
   design: () => strings.rightPanel.roles.design,
   'agent-browser': () => strings.rightPanel.roles.browser,
   device: () => strings.rightPanel.roles.device,
+  screen: () => strings.rightPanel.roles.screen,
   desk: () => strings.rightPanel.roles.desk,
   agents: () => strings.rightPanel.roles.agents,
   messages: () => strings.rightPanel.roles.messages,
@@ -113,7 +114,7 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
   const showing = 'showing' in options ? options.showing : store.panelOpen ? store.panel.active?.kind : undefined;
   const plain = !!thread && !thread.councilId;
   const terminalKey = store.keyLabel('terminal');
-  const kinds: SurfaceKind[] = [...(thread?.agentSessionId ? ['desk' as const] : []), ...offeredCards().map((card) => card.kind)];
+  const kinds: SurfaceKind[] = [...(thread?.agentSessionId ? ['desk' as const] : []), ...offeredCards(thread ? store.threadKey(thread.id) : undefined).map((card) => card.kind)];
   const rows = new Map<string, MenuItem>();
   for (const kind of kinds) {
     rows.set(kind, {

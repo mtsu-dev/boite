@@ -12,6 +12,7 @@ beforeEach(() => { localStorage.clear(); work.load(); work.showPreset('developer
 const thread = (patch: Partial<ThreadSummary> = {}) => ({ id: 't1', title: 'Port', cwd: '/w', projectId: 'p1', parentThreadId: null, agentSessionId: null, archived: false, incognito: false, pinned: false, status: 'idle', ...patch } as ThreadSummary);
 const stub = (patch: Record<string, unknown> = {}) => ({
   owner: true,
+  threadKey: (id: string) => id,
   panelOpen: true,
   panel: { active: { kind: 'files' } },
   keyLabel: () => 'Ctrl+J',

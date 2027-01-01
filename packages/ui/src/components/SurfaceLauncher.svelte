@@ -8,6 +8,7 @@
 
   /** The empty panel: one card per kind of surface, each with the letter that opens it. */
   let {
+    threadKey,
     available,
     apps,
     onapp,
@@ -15,6 +16,8 @@
     onmenu,
     oncustomize
   }: {
+    /** The conversation the panel belongs to. */
+    threadKey?: string;
     available: (kind: SurfaceKind) => boolean;
     apps: PanelAppSummary[];
     onapp?: (id: string) => void;
@@ -25,7 +28,7 @@
     oncustomize: () => void;
   } = $props();
   // A kind this client cannot open has no card: no line under a card to say why.
-  let cards = $derived(offeredCards().filter((card) => available(card.kind)));
+  let cards = $derived(offeredCards(threadKey).filter((card) => available(card.kind)));
 </script>
 
 <div class="launcher" data-testid="panel-launcher">

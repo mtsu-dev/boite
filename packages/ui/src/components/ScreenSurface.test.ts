@@ -1,0 +1,202 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { FakeClient } from '../lib/fake-client';
+import { setLocaleSetting } from '../lib/i18n.svelte';
+import { rightPanel } from '../lib/right-panel.svelte';
+import { resetScreens, watchScreens } from '../lib/screen-watch';
+import { Store } from '../lib/store.svelte';
+import { offeredCards } from '../lib/surface-labels';
+import ScreenSurface from './ScreenSurface.svelte';
+
+let app: ReturnType<typeof mount> | undefined, client: FakeClient, store: Store;
+const thread = 't-trace', game = './game --seed 4';
+const settle = async (ms = 0) => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } if (ms) { await vi.advanceTimersByTimeAsync(ms); await settle(); } };
+const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`[data-testid=screen-${id}]`);
+const text = (id: string) => $(id)?.textContent?.replace(/\s+/g, ' ').trim();
+const click = async (id: string) => { const to = $(id)!; to.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); to.click(); await settle(); };
+const key = (type: 'keydown' | 'keyup', code: string, more: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent(type, { code, key: code === 'Escape' ? code : 'x', bubbles: true, cancelable: true, ...more });
+  document.body.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+const pointer = (type: string, clientX: number, clientY: number, buttons: number, to = $('view')!) =>
+  to.dispatchEvent(new PointerEvent(type, { clientX, clientY, buttons, pointerId: 1, isPrimary: true, bubbles: true }));
+const keyboard = (query: string) => ({ matches: query.startsWith('not all'), addEventListener() {}, removeEventListener() {} });
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D);
+  // The screen is 720 by 1600: a fourth of it in a box as tall, with a band of 60 on each side.
+  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 300, height: 400, right: 300, bottom: 400, x: 0, y: 0, toJSON: () => ({}) });
+  vi.stubGlobal('matchMedia', keyboard);
+  vi.stubGlobal('EncodedVideoChunk', class {});
+  vi.stubGlobal('VideoDecoder', class {
+    static isConfigSupported = async () => ({ supported: true });
+    state = 'unconfigured'; decodeQueueSize = 0;
+    constructor(private init: { output(frame: unknown): void }) {}
+    configure() { this.state = 'configured'; }
+    reset() { this.state = 'unconfigured'; }
+    close() { this.state = 'closed'; }
+    decode() { this.init.output({ displayWidth: 72, displayHeight: 160, close() {} }); }
+  });
+  resetScreens();
+  client = new FakeClient({ delayMs: 0 }); store = new Store(); store.attach(client); await store.connect();
+  await client.call('threads.subscribe', { threadId: thread });
+});
+afterEach(async () => {
+  if (app) await unmount(app); app = undefined;
+  store?.detach(); client?.close(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
+  await setLocaleSetting('en'); document.body.innerHTML = ''; localStorage.clear();
+});
+const show = async () => { app = mount(ScreenSurface, { target: document.body, props: { store, threadId: thread } }); await settle(); };
+
+test('the panel waits, shows a play by itself, keeps its last picture once it is over and goes to the next one', async () => {
+  await show();
+  expect(text('note')).toContain('As soon as the agent starts a game');
+  expect($('take')).toBeNull();
+  const first = client.play(thread, game);
+  await settle(200);
+  expect(text('state')).toBe('You are watching');
+  expect($('note')).toBeNull();
+  expect($('view')!.hidden).toBe(false);
+  first.end(); await settle();
+  expect(text('note')).toBe(`${game} is over. The next one shows here by itself.`);
+  expect($('view')!.classList.contains('stale')).toBe(true);
+  expect($('state')).toBeNull();
+  const calls = vi.spyOn(client, 'call');
+  await settle(2000);
+  expect(calls).not.toHaveBeenCalled();
+  const second = client.play(thread, './other');
+  await settle(200);
+  expect($('note')).toBeNull();
+  expect(calls).toHaveBeenCalledWith('screens.stream', expect.objectContaining({ screenId: second.id }));
+
+  // A play that runs beside it comes forward, with a tab for each.
+  const third = client.play(thread, './third'); await settle(200);
+  expect([...document.querySelectorAll('[data-testid=screen-tab]')].map((tab) => [tab.textContent?.trim(), tab.getAttribute('aria-selected')])).toEqual([['./other', 'false'], ['./third', 'true']]);
+  // One whose picture cannot be made says why, then shows once it can.
+  third.fail('its film stopped.'); await settle(1500);
+  expect(text('note')).toBe('The screen does not show: its film stopped. Boite tries again by itself.');
+  expect($<HTMLButtonElement>('take')!.disabled).toBe(true);
+  third.fail(null); await settle(9000);
+  expect($('note')).toBeNull();
+});
+
+test('nothing done reaches the screen before the person takes control, and everything does until they give it back', async () => {
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  pointer('pointerdown', 150, 200, 1); pointer('pointerup', 150, 200, 0);
+  expect(key('keydown', 'KeyW')).toBe(false);
+  await settle(100);
+  expect(play.inputs).toEqual([]);
+
+  await click('take');
+  expect(text('state')).toBe('You have control');
+  expect(text('hint')).toContain('Press Escape twice');
+  const sent = async () => { await settle(50); return (play.inputs as unknown[]).splice(0); };
+  // Keys go down and up as they are held, those of the app included, and repeat nothing.
+  const heard = vi.fn(); window.addEventListener('keydown', heard);
+  for (const [type, code, more] of [['keydown', 'KeyW', {}], ['keydown', 'KeyW', { repeat: true }], ['keydown', 'ControlLeft', {}], ['keydown', 'KeyK', { ctrlKey: true }], ['keyup', 'KeyW', {}], ['keydown', 'Escape', {}]] as const) expect(key(type, code, more)).toBe(true);
+  expect(heard).not.toHaveBeenCalled();
+  window.removeEventListener('keydown', heard);
+  expect(await sent()).toEqual([['w', true], ['Control_L', true], ['k', true], ['w', false], ['Escape', true]].map(([name, down]) => ({ kind: 'key', key: name, down })));
+
+  // A right click and a drag out of the picture, whose bands are not the screen.
+  pointer('pointermove', 10, 200, 0);
+  pointer('pointerdown', 150, 200, 2); pointer('pointerup', 150, 200, 0);
+  pointer('pointerdown', 60, 0, 1); pointer('pointermove', 900, 900, 1);
+  expect(await sent()).toEqual([
+    { kind: 'button', button: 3, down: true, x: 360, y: 800 }, { kind: 'button', button: 3, down: false, x: 360, y: 800 },
+    { kind: 'button', button: 1, down: true, x: 0, y: 0 }, { kind: 'move', x: 719, y: 1599 },
+  ]);
+  const wheel = new WheelEvent('wheel', { deltaY: 200, clientX: 150, clientY: 200, ctrlKey: true, bubbles: true, cancelable: true });
+  $('view')!.dispatchEvent(wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(await sent()).toEqual([{ kind: 'scroll', x: 360, y: 800, dx: 0, dy: 2 }]);
+
+  // Another window takes the focus: nothing stays down, and the person still has control.
+  window.dispatchEvent(new Event('blur'));
+  expect(await sent()).toEqual([...['Control_L', 'k', 'Escape'].map((name) => ({ kind: 'key', key: name, down: false })), { kind: 'button', button: 1, down: false, x: 360, y: 800 }]);
+  expect(text('state')).toBe('You have control');
+  // A click elsewhere gives the keys back to the app, one on the screen brings them back.
+  document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await settle();
+  expect(text('hint')).toBe('Click the screen to type in it again.');
+  expect(key('keydown', 'KeyW')).toBe(false);
+  pointer('pointerdown', 150, 200, 1); pointer('pointerup', 150, 200, 0); await settle();
+  expect(key('keydown', 'KeyW')).toBe(true);
+  await sent();
+
+  const calls = vi.spyOn(client, 'call');
+  key('keydown', 'Escape'); key('keyup', 'Escape'); key('keydown', 'Escape'); await settle();
+  expect(calls).toHaveBeenCalledWith('screens.release', { threadId: thread, screenId: play.id, hand: expect.any(String) });
+  expect(text('state')).toBe('You are watching');
+  expect(key('keydown', 'KeyW')).toBe(false);
+});
+
+test('control is lost to somebody else, to a long rest and to the end of the play, and closing the panel gives it back', async () => {
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  await click('take');
+  await client.call('screens.take', { threadId: thread, screenId: play.id }); await settle();
+  expect(text('state')).toBe('Controlled from another device');
+  expect($('hint')).toBeNull();
+  await click('take');
+  expect(text('state')).toBe('You have control');
+  play.rest(); await settle();
+  expect(text('state')).toBe('You are watching');
+  await click('take');
+  // Another play does not come from under the hand.
+  const other = client.play(thread, './other'); await settle(200);
+  expect(text('state')).toBe('You have control');
+  play.end(); await settle(200);
+  expect(text('state')).toBe('You are watching');
+  await click('take');
+  const calls = vi.spyOn(client, 'call');
+  await unmount(app!); app = undefined; await settle();
+  expect(calls).toHaveBeenCalledWith('screens.release', { threadId: thread, screenId: other.id, hand: expect.any(String) });
+  calls.mockClear(); await settle(3000);
+  expect(calls).not.toHaveBeenCalled();
+});
+
+test('on a phone a finger is the mouse, its keys are held and its text field writes', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  await setLocaleSetting('fr');
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  expect(text('state')).toBe('Vous regardez');
+  expect($('text')).toBeNull();
+  await click('take');
+  expect(text('state')).toBe('Vous avez la main');
+  pointer('pointerdown', 150, 200, 1); pointer('pointermove', 180, 200, 1); pointer('pointercancel', 180, 200, 0);
+  pointer('pointerdown', 0, 0, 1, $('key-Left')!); await settle(500);
+  const held = [...play.inputs];
+  pointer('pointerup', 0, 0, 0, $('key-Left')!);
+  const field = $<HTMLInputElement>('text')!;
+  field.value = 'Léa'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await settle(50);
+  expect(held).toEqual([
+    { kind: 'button', button: 1, down: true, x: 360, y: 800 }, { kind: 'move', x: 479, y: 800 }, { kind: 'button', button: 1, down: false, x: 479, y: 800 },
+    { kind: 'key', key: 'Left', down: true },
+  ]);
+  expect(play.inputs.slice(4)).toEqual([{ kind: 'key', key: 'Left', down: false }, { kind: 'text', text: 'Léa' }, { kind: 'key', key: 'Return', down: true }, { kind: 'key', key: 'Return', down: false }]);
+  expect(field.value).toBe('');
+});
+
+test('the first play of a conversation brings the Screen tab forward, and the next ones leave the panel as it is', async () => {
+  const panel = rightPanel.for(store.threadKey(thread));
+  const here = () => panel.surfaces.filter((surface) => surface.kind === 'screen').length;
+  // A play already there when the conversation opens only offers its panel.
+  const early = client.play(thread, game);
+  let stop = watchScreens(store, thread); await settle();
+  expect([panel.isOpen, here()]).toEqual([false, 0]);
+  expect(offeredCards(store.threadKey(thread))[0]).toEqual({ kind: 'screen', key: 'S' });
+  expect(offeredCards('t-bench').some((card) => card.kind === 'screen')).toBe(false);
+  early.end(); await settle();
+  client.play(thread, game).end(); await settle();
+  expect([panel.isOpen, panel.active?.kind, here()]).toEqual([true, 'screen', 1]);
+  panel.hide();
+  client.play(thread, game); await settle();
+  expect([panel.isOpen, here()]).toEqual([false, 1]);
+  stop();
+});

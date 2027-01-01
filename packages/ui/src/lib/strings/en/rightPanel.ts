@@ -33,6 +33,7 @@ export const strings = {
       removeBody: 'This deletes the app, all its versions, saved state and data sources for everyone who sees it.'
     },
     device: 'Device',
+    screen: 'Screen',
     window: 'Window',
     ownerOnly: "Only in the owner's app",
     /** A tab an agent opened behind the one the person was writing in. */
@@ -55,6 +56,7 @@ export const strings = {
       coordination: 'Let other agents find and message this conversation',
       changes: 'What this conversation changed in the code, file by file', files: "Browse and read the project's files",
       browser: 'The web page this conversation and its agent look at', device: 'A phone or emulator screen the agent drives',
+      screen: 'The game or program the agent runs now, live',
       desk: "This mochi's work now, its routines and its memory", agents: 'The helper agents this conversation started',
       terminal: "A command line in the project's folder", customize: 'Choose which panels this list offers'
     },

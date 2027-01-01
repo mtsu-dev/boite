@@ -34,6 +34,7 @@ export const fr: Translation = {
       removeBody: 'Cette action supprime l\'application, toutes ses versions, son état enregistré et ses sources de données pour tous ceux qui la voient.'
     },
     device: 'Appareil',
+    screen: 'Écran',
     window: 'Fenêtre',
     ownerOnly: "Seulement dans l'application du propriétaire",
     /** A tab an agent opened behind the one the person was writing in. */
@@ -52,6 +53,7 @@ export const fr: Translation = {
       coordination: "Laisser d'autres agents trouver cette conversation et lui écrire",
       changes: 'Ce que cette conversation a changé dans le code, fichier par fichier', files: 'Parcourir et lire les fichiers du projet',
       browser: 'La page web que regardent cette conversation et son agent', device: "Un écran de téléphone ou d'émulateur que l'agent pilote",
+      screen: "Le jeu ou le programme que l'agent lance, en direct",
       desk: 'Le travail en cours de ce mochi, ses routines et sa mémoire', agents: "Les agents d'aide que cette conversation a lancés",
       terminal: 'Une ligne de commande dans le dossier du projet', customize: 'Choisir les panneaux que cette liste propose'
     },
