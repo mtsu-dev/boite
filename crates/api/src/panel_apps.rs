@@ -46,7 +46,8 @@ pub enum Change {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changed {
-    pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "none")]
+    pub project_id: Option<ProjectId>,
     pub thread_id: ThreadId,
     pub id: PanelAppId,
     pub change: Change,
@@ -56,7 +57,9 @@ pub struct Changed {
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub id: PanelAppId,
-    pub project_id: ProjectId,
+    /// None for that of a mochi or of its subagent, whose conversation is in no project.
+    #[serde(default, skip_serializing_if = "none")]
+    pub project_id: Option<ProjectId>,
     /// The conversation whose agent keeps it.
     pub thread_id: ThreadId,
     pub name: String,
@@ -80,7 +83,7 @@ pub struct PanelApp {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum SourceSpec {
-    /// A file of the project.
+    /// A file of the project, or of the folder a mochi works in.
     File { path: String },
     /// JSON that anybody can read.
     Https { url: String },

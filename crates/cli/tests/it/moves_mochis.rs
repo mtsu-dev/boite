@@ -12,7 +12,10 @@ use api::{
     mochis::{Changed, GetBrain, Status},
     moves,
     notebooks::ListTidies,
-    routines, threads, turns,
+    panel_apps::Create,
+    routines,
+    settings::Set,
+    threads, turns,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -199,8 +202,11 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     let face = near.folder.path().join("face.png");
     fs::write(&face, [&b"\x89PNG\r\n\x1a\n"[..], &[7; 200_000]].concat()).unwrap();
     near.core.turn(thread, &format!("/run boite settings mochi picture {}", face.display())).await;
+    // So does what it keeps in its panel.
+    near.core.ask::<Set>(json!({ "panelApps": true })).await;
+    near.core.ask::<Create>(json!({ "threadId": thread, "name": "Ink", "mission": "Count it", "html": "3" })).await;
     let shown = near.core.ask::<moves::PreviewMochi>(there.clone()).await;
-    assert_eq!((shown.left.picture, shown.problem), (true, None));
+    assert_eq!((shown.left.picture, shown.left.apps, shown.problem), (true, Some(1), None));
     let busy = near.core.prompt(thread, "/ask Which paper?").await.id;
     let why = near.core.refused::<moves::MoveMochi>(there.clone()).await;
     assert!(why.message.contains("Ada has a turn running"), "{}", why.message);
@@ -221,7 +227,8 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     assert!(mailboxes.is_empty(), "its person agrees anew there: {mailboxes:?}");
     let told = told(&mut far, moved["thread"]["threadId"].as_str().unwrap().parse().unwrap()).await;
     assert!(
-        told.contains("1 mailbox, 1 decision card and your picture") && told.contains("Set up again here"),
+        told.contains("1 mailbox, 1 decision card, 1 panel app (make again here what you still need) and your picture")
+            && told.contains("Set up again here"),
         "{told}"
     );
 }

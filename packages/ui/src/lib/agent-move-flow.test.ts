@@ -79,7 +79,7 @@ test('the move dialog counts the whole brain that goes, and says in one line wha
   const move = strings.agents.move, parts = move.brain, left = move.left;
   let preview: AgentMovePreview = {
     brain: { files: 12, bytes: 48 * 1024, notebooks: 3, skills: 1, openItems: 4, runs: 2, others: 1 }, plain: false,
-    left: { triggers: 2, mailboxes: 1, connectors: 3, decisions: 1, threads: 3, grants: 1, picture: true, merged: ['Ada', 'Bea'], messages: 12 }, problem: null,
+    left: { triggers: 2, mailboxes: 1, connectors: 3, decisions: 1, threads: 3, grants: 1, apps: 2, picture: true, merged: ['Ada', 'Bea'], messages: 12 }, problem: null,
   };
   const call = counting(first.client, () => preview);
 
@@ -88,7 +88,7 @@ test('the move dialog counts the whole brain that goes, and says in one line wha
     fill(move.whole, { ...names, brain: [parts.memory, fill(parts.notebooksMany, { count: '3' }), parts.skillsOne, fill(parts.openMany, { count: '4' }), fill(parts.runsMany, { count: '2' }), parts.othersOne].join(', '), size: bytes(48 * 1024) }),
     fill(move.stays, { items: [
       fill(left.removedMail, { items: listNames([fill(left.triggersMany, { count: '2' }), left.mailboxesOne]) }), fill(left.connectorsMany, { count: '3', machine: 'Second' }),
-      left.decisionsOne, fill(left.threadsMany, { count: '3' }), left.grantsOne, left.picture, fill(left.messagesMany, { count: '12' }),
+      left.decisionsOne, fill(left.threadsMany, { count: '3' }), left.grantsOne, fill(left.appsMany, { count: '2' }), left.picture, fill(left.messagesMany, { count: '12' }),
     ].join(', ') }),
     fill(move.merged, { ...names, names: listNames(['Ada', 'Bea']) }),
     fill(move.recall, names),

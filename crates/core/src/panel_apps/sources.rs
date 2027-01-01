@@ -1,4 +1,4 @@
-//! What a panel app may show: a file of its project, JSON that anybody can read, or how its conversation is doing.
+//! What a panel app may show: a file of its project or of its mochi, JSON that anybody can read, or how its conversation is doing.
 //!
 //! The owner allows one by reading its name, so the name is all there is to it: no link leads elsewhere, no address
 //! carries a secret or stays on this network, and what looks like a secret never reaches the page. When something is
@@ -13,7 +13,6 @@ use api::{
     ThreadId,
     panel_apps::{SourceSpec, Work},
     policy::Rule,
-    projects::Project,
     threads::Thread,
 };
 use host::task::spawn_blocking;
@@ -39,7 +38,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 pub fn check(spec: SourceSpec) -> Result<SourceSpec> {
     match spec {
         SourceSpec::File { path } if !is_plain(&path) => {
-            refuse!("spec.path: expected a relative, non-sensitive project file path")
+            refuse!("spec.path: expected a relative path inside the folder, and no sensitive file")
         }
         SourceSpec::Https { url } => match address(&url) {
             Some(url) => Ok(SourceSpec::Https { url }),
@@ -142,10 +141,10 @@ pub async fn read(app: &'static App, thread: ThreadId, spec: &SourceSpec) -> Opt
             updated_at: thread.updated_at,
         })),
         SourceSpec::File { path } => {
-            let folder = db.find::<Project>(thread.project_id?).ok()??.path;
+            let folder = super::folder(&db, &thread).ok()??;
             let is_json = path.to_ascii_lowercase().ends_with(".json");
             check_text(app, &path)?;
-            let bytes = spawn_blocking(move || file(Path::new(&folder), &path)).await.ok()??;
+            let bytes = spawn_blocking(move || file(&folder, &path)).await.ok()??;
             decode(app, bytes, is_json)
         }
         SourceSpec::Https { url } => {

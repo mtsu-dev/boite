@@ -1430,7 +1430,8 @@ How a plugin is written is in [plugins](plugins.md). What the core does for one 
 A Douane on this machine is that plugin. `gateway/local.rs` keeps the address of the settings right and makes one key
 for Boite, `gateway/hand.rs` moves logins into it: a client hears what could move and what happened, never a value.
 
-A page of the panel (`panel_apps/`) belongs to the conversation of the agent that keeps it. Each change names the
+A page of the panel (`panel_apps/`) belongs to the conversation of the agent that keeps it, in a project or, for a
+mochi, in none. Each change names the
 version it was made from. `Live` reads its sources while a page may show: files every five seconds, addresses every
 minute, conversations as they change. No source is read before a person allowed that very one.
 

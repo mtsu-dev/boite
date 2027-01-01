@@ -1429,6 +1429,8 @@ Read first and use the returned `version` and `stateVersion`. If a write
 conflicts, read again and reconcile. An update accepts `--name` and
 `--mission`. Restoring copies just the earlier HTML to a new version.
 Only the owner can allow a source in [the panel](panel.md#panel-apps).
+In the conversation of a mochi a `file` is one of its work folder, and `pin`
+is refused: no other conversation could show the app.
 
 ## Design canvas
 

@@ -33,7 +33,9 @@ the default, Escape cancels a drag. The size is saved once, when the drag ends.
 ## Panel apps
 
 `panel-apps` is a Nightly machine experiment, off by default. A tab stores
-an app id and project id in the machine and conversation layout. The owning
+an app id and project id in the machine and conversation layout. The
+conversation of a mochi is in no project, and neither are its apps: they open
+there alone, cannot be pinned, and read files in the folder it works in. The owning
 Store asks for summaries and loads code only for the selected app. The core
 emits `panelApps.changed` with ids and a change kind. An open targets the
 viewing conversation. Pinned apps share state within a project. Agent tokens

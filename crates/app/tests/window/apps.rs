@@ -7,6 +7,7 @@ use super::{
 };
 use api::{
     ThreadId,
+    mochis::Get,
     panel_apps::{Ask, Create, List, PanelApp, Read, Update},
 };
 use app::App;
@@ -178,6 +179,31 @@ fn a_conversation_that_is_over_is_not_asked_for_its_apps() {
     core.puts_app(other);
     // What the core refused before that was told by now.
     window.until("its tab", |window| tab(window, "Gift list"));
-    let refused = window.harness.query_all_by_label_contains("expected an active project conversation").count();
+    let refused = window.harness.query_all_by_label_contains("expected an active conversation").count();
     assert_eq!(refused, 0);
+}
+
+/// The conversation of a mochi is in no project: its app comes there too, without what is said of a project.
+#[test]
+fn an_app_of_a_mochi_comes_beside_its_conversation() {
+    let Some(core) = Core::paced("panel-app-mochi", 0) else { return };
+    core.mochi("Olive", None);
+    core.mochis_rest();
+    let thread = core.call::<Get>(json!({})).sessions[0].thread_id;
+    core.set(json!({ "panelApps": true }));
+    let mut window = core.window();
+    window.press("Olive, Done");
+    window.see("Actions of Olive");
+    let app = core.puts_app(thread);
+    window.until("its tab", |window| tab(window, "Gift list"));
+    core.app_wants(thread, &app, json!({ "kind": "file", "path": "gifts.json" }));
+    window.details(PENDING);
+    window.see("File of this conversation");
+    window.see("Delete app");
+    assert!(window.harness.query_by_label("Pin to project").is_none());
+    // The list of the surfaces has it once its tab is closed.
+    window.click("Close Gift list");
+    window.until("the end of its tab", |window| !tab(window, "Gift list"));
+    window.finds("who gets WHICH");
+    window.until("its tab again", |window| tab(window, "Gift list"));
 }

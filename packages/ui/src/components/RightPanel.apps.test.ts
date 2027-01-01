@@ -228,3 +228,32 @@ test('a pinned app on a paired phone uses the viewing thread and has no manageme
   expect(store.panel.active?.kind).toBe('files');
   expect(rightPanel.for(store.threadKey(target.threadId)).surfaces.some(tab => tab.appId === target.id)).toBe(true);
 });
+
+test('a mochi, whose conversation is in no project, has its own app, its tab and no pin', async () => {
+  store.detach();
+  client.close();
+  client = new FakeClient({ delayMs: 0, agentsDemo: true });
+  store.attach(client);
+  await store.connect();
+  await client.call('settings.set', { panelApps: true });
+  const { profiles } = await client.call('agents.snapshot', {});
+  const thread = { id: (await client.call('agents.open', { agentId: profiles[0]!.id })).threadId };
+  await store.open(thread.id);
+  store.panel.closeAll();
+  await show();
+  const app = await create('Ink', thread.id);
+  await settle();
+  expect(app.projectId).toBeUndefined();
+  expect(store.panel.active?.appId).toBe(app.id);
+  // The tab of another launch of this page is the same.
+  expect(new RightPanelStore().for(store.threadKey(thread.id)).active?.appId).toBe(app.id);
+  await client.call('panelApps.request', { threadId: thread.id, id: app.id, spec: { kind: 'file', path: 'ink.json' } });
+  await settle();
+  await click('panel-app-details');
+  expect(query('[data-testid=panel-app-info]')?.textContent).toContain('File of this conversation');
+  expect(query('[data-testid=panel-app-pin]')).toBeNull();
+  await expect(client.call('panelApps.pin', { threadId: thread.id, id: app.id, pinned: true })).rejects.toThrow('project');
+  store.panel.closeAll();
+  await settle();
+  expect(query(`[data-app-id="${app.id}"]`)).not.toBeNull();
+});

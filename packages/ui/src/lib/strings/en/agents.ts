@@ -117,7 +117,7 @@ export const strings = {
       reset: 'Reset',
       resetHint: 'Back to how Boite ships it: a new conversation, memory and routines cleared, name, robot, model, effort and settings back to defaults.',
       resetTitle: 'Reset "{name}"?',
-      resetBody: 'It starts a new conversation and the old one is archived. Its memory and routines are cleared, and its name, robot, model, effort and settings (daily budget, auto memory, subagents) go back to their defaults.',
+      resetBody: 'It starts a new conversation and the old one is archived, with the apps of its panel. Its memory and routines are cleared, and its name, robot, model, effort and settings (daily budget, auto memory, subagents) go back to their defaults.',
       /** Archiving a copy the group does not use: what happens to what it serves. */
       spareBody: 'This copy is not the group\'s Contacts mochi. Its contacts and the requests waiting for it go to the group\'s own first; it stays if one cannot move yet. Type its current name exactly to confirm.',
       /** The name each built-in mochi gets, in this language. */
@@ -196,6 +196,7 @@ export const strings = {
         decisionsOne: '1 decision card', decisionsMany: '{count} decision cards',
         threadsOne: '1 conversation on its desk', threadsMany: '{count} conversations on its desk',
         grantsOne: '1 account grant', grantsMany: '{count} account grants',
+        appsOne: '1 app of its panel', appsMany: '{count} apps of its panel',
         picture: 'its picture (too large to travel)',
         messagesOne: '1 message older than the excerpts', messagesMany: '{count} messages older than the excerpts',
         /** The folder its thread ran in, which stays here: `{files}` and `{size}` from `workFolder`. */
