@@ -1,6 +1,7 @@
 /**
  * The app as it is installed today, updated to a new package with a life in it: what a release does on every machine
- * of its channel. Then the new package over itself while a turn is at work, and the old one over the new one.
+ * of its channel. Then the new package over itself while a turn is at work, and the old one over the new one, unless
+ * the new one gave the journal a form that the old one refuses. release-candidate.yml runs it before every Release.
  *
  *     gh release download v2.2.0-nightly.20261223.1 --pattern '*_amd64.deb' --dir from
  *     gh run download <run> --name desktop-bundle-linux-x64 --dir to
@@ -11,6 +12,7 @@
  * a shell under test has none, and it takes no file that the key of the releases did not sign. So its step is done
  * here as `updater.rs` and its plugin do it, without the signature.
  */
+import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -48,8 +50,15 @@ let step = '';
 const seconds = (since: number): string => `${((performance.now() - since) / 1000).toFixed(1)} s`;
 const say = (mark: string, what: string, detail: string): void => console.log(`${mark.padEnd(6)} ${step} | ${what}: ${detail}`);
 
+/** What could not be known here, and says nothing of the app. */
+class Unknown extends Error {}
+
 async function check(what: string, work: () => Promise<string>): Promise<void> {
-  await work().then(detail => say('ok', what, detail), (error: Error) => { failed += 1; say('FAILS', what, error.message); });
+  await work().then(detail => say('ok', what, detail), (error: Error) => {
+    if (error instanceof Unknown) return say('note', what, error.message);
+    failed += 1;
+    say('FAILS', what, error.message);
+  });
 }
 
 /** What holds the agents of a core, and may be no child of the core that runs. */
@@ -77,10 +86,10 @@ async function family({ shellPid, core }: Running): Promise<Map<number, string>>
   return commands;
 }
 
-/** What the shells wrote under this name, a line each. */
-function lines(event: string): { message: string; data: Record<string, unknown> }[] {
+/** What the shells wrote under these names, a line each. */
+function lines(...events: string[]): { message: string; data: Record<string, unknown> }[] {
   const log = join(app.data, 'logs', 'shell.0.ndjson');
-  const all = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(line => line.includes(`"${event}"`) && line.endsWith('}')) : [];
+  const all = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(line => events.some(event => line.includes(`"${event}"`)) && line.endsWith('}')) : [];
   return all.map(line => JSON.parse(line) as { message: string; data: Record<string, unknown> });
 }
 const logged = (event: string): Record<string, unknown>[] => lines(event).map(({ data }) => data);
@@ -167,7 +176,7 @@ async function update(before: Running, file: string): Promise<Running> {
   const byItself = place.startsItself && await startedBy(known);
   const visible = shown && file === to ? { BOITE_SHELL_HIDDEN: undefined } : {};
   const shell = byItself ? null : app.launch(place.program, { ...changes, ...visible, BOITE_RESTARTED_AFTER_UPDATE: '1' });
-  if (place.startsItself && !byItself) say('note', 'the restart', 'the installer started no shell on this machine, so it was started here');
+  if (place.startsItself && !byItself) await check('the restart', async () => { throw new Error('The installer started no app: a person would have to, and it was started here for what follows'); });
   const now = await answers(shell, before.core.pid);
   say('ok', 'the time it took', `${seconds(asked)} without a core: it ended after ${ended}, the package was replaced in ${replaced}, ${now.version} answers ${seconds(started)} after that`);
   await seenNow();
@@ -176,9 +185,8 @@ async function update(before: Running, file: string): Promise<Running> {
 
 /** The installer said it is done: has it started the app? */
 async function startedBy(known: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (const deadline = Date.now() + app.seconds * 1000; Date.now() < deadline; await Bun.sleep(100)) {
     if (shells().length > known) return true;
-    await Bun.sleep(100);
   }
   return false;
 }
@@ -187,6 +195,12 @@ async function startedBy(known: number): Promise<boolean> {
 function journal(): string {
   const files = ['journal.db', 'journal.db-wal'].map(name => join(app.data, name)).filter(existsSync).map(file => readFileSync(file));
   return files.filter(({ length }) => length > 0).map(file => `${createHash('sha256').update(file).digest('hex').slice(0, 16)} (${file.length} bytes)`).join(' + ');
+}
+
+/** The form of the journal of the Rust core: a core refuses one that is above its own, and each release may raise it. */
+function form(): number {
+  const journal = new Database(join(app.data, 'boite.db'), { readonly: true });
+  try { return journal.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version; } finally { journal.close(); }
 }
 
 /** Whether it is still that process: Windows soon gives a number to another one. */
@@ -218,8 +232,14 @@ async function environmentOfUser(set: boolean): Promise<void> {
   }
 }
 
+/** What the updater reads, in this order (`updater/release.rs`). */
+const FEED = 'https://raw.githubusercontent.com/mtsu-dev/boite/refs/heads/desktop-feed-stable/latest.json', RELEASES = 'https://api.github.com/repos/mtsu-dev/boite/releases/latest';
+const answersHere = (address: string): Promise<boolean> => fetch(address, { signal: AbortSignal.timeout(10_000) }).then(({ ok }) => ok, () => false);
+/** Each time that the updater gave up: GitHub's rate limit alone has a time to wait with it. */
+const refusals = () => lines('shell.update.failed', 'shell.update.limited').filter(({ data }) => 'phase' in data || 'waitSeconds' in data);
+
 /** What the updater of the app that runs found. No release of a core whose journal the new one has left may be offered: one of the same core may. */
-async function offered(currentVersion: string, refusals: number): Promise<string> {
+async function offered(currentVersion: string, known: number): Promise<string> {
   const began = Date.now(), fine = ['blocked', 'current', ...(isSame ? ['available'] : [])];
   // It asks GitHub several things in a row, each of which may take 45 seconds before it gives up.
   for (const deadline = Date.now() + 240_000; Date.now() < deadline; await Bun.sleep(200)) {
@@ -227,8 +247,12 @@ async function offered(currentVersion: string, refusals: number): Promise<string
     if (found && fine.includes(String(found.phase))) return `${String(found.phase)} ${String(found.version)}, after ${Math.round((Date.now() - began) / 1000)} s`;
     if (found) throw new Error(`It is ${String(found.phase)}: ${String(found.version)}`);
     // It asks again after six hours only.
-    const refused = lines('shell.update.failed').slice(refusals).at(-1);
-    if (refused) throw new Error(`Its feed did not answer, which says nothing of the app: ${String(refused.message)}`);
+    const refused = refusals().slice(known).at(-1);
+    if (!refused) continue;
+    // An updater that reads no feed never updates again: it is the app's fault, unless GitHub answers nobody here. Only
+    // one that did not find the feed meets a rate limit that stops it.
+    const answers = await answersHere(FEED) && ('waitSeconds' in refused.data || await answersHere(RELEASES));
+    throw answers ? new Error(`${refused.message}, and GitHub answers this machine`) : new Unknown(`GitHub did not answer it: ${refused.message}`);
   }
   throw new Error(`It found no answer in four minutes: ${JSON.stringify(logged('shell.update.phase'))}`);
 }
@@ -238,14 +262,15 @@ interface First { running: Running; work: ThreadId; alone: ThreadId; keeper: Map
 async function theNewOne(life: Life, before: Running): Promise<First> {
   const door = join(app.directory, 'first'), alone = await life.busy(door, false), work = await life.busy(door), words = life.words;
   step = 'the new one over the one of today';
-  const refusals = lines('shell.update.failed').length;
+  const known = refusals().length;
   const [old, keeper] = parted(await family(before)), running = await update(before, to);
   await check('another core took over', async () => {
     if (!existsSync(join(app.data, 'boite.db'))) throw new Error('It has no journal of its own');
     if (running.version === before.version) throw new Error(`It is ${before.version} as before: the package replaced nothing, or the two have one version`);
     return `${(await family(running)).get(running.core.pid)}, version ${running.version} after ${before.version}`;
   });
-  if (shown) await check(isSame ? 'its updater has an answer' : 'no release of the old core is offered to it', () => offered(running.version, refusals));
+  if (shown) await check(isSame ? 'its updater has an answer' : 'no release of the old core is offered to it', () => offered(running.version, known));
+  else say('note', 'its updater', 'nobody asked it: a hidden window has none, and only Linux has a screen of its own here');
   await life.goesOn(check, running.core, words);
   writeFileSync(door, '');
   await check(`the turn that was ${isSame ? 'at work' : 'cut'}, and the prompt behind it`, () => life.settles(work));
@@ -303,11 +328,13 @@ try {
   running = await answers(app.launch(place.program, changes));
   const { version } = running;
   isSame = existsSync(join(app.data, 'boite.db'));
+  const reads = isSame ? form() : Infinity;
   say('ok', 'it is installed', `${version} answers after ${seconds(launched)}`);
   const life = await Life.begin(app.directory, running.core), today = life.words;
   const first = await theNewOne(life, running);
   running = await overItself(life, first);
-  running = await theOldOne(life, running, today, first, version);
+  if (isSame && form() > reads) say('note', 'the way back', `there is none: the journal has form ${form()}, and ${version} reads up to ${reads}`);
+  else running = await theOldOne(life, running, today, first, version);
 } catch (error) {
   failed += 1;
   say('FAILS', 'the check itself', error instanceof Error ? error.stack ?? error.message : String(error));

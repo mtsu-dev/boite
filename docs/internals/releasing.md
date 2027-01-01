@@ -29,7 +29,8 @@ not compile again. The end-to-end suite refuses missing or stale artifacts.
 `rust`, the program of `crates/` ([the Rust core](rust.md)): that is what the
 desktop app, the server archives, the server image and Boite Server on Android
 hold. The other word is `ts`, the core of `packages/core`, kept as the way back.
-Going back is writing `ts` there. The scripts ask
+Going back is writing `ts` there, and taking the jobs `update` and `updated` out of
+`release-candidate.yml`, which expect the Rust core. The scripts ask
 `scripts/ci/core-kind.ts`; `apps/shell/src-tauri/build.rs` and the `core` stage
 of the `Dockerfile` read the same word. The shell and the installers ask nobody:
 they look at what lies beside them, so one shell starts either core.
@@ -201,9 +202,11 @@ notification, provider-login and older-OS checks.
 `scripts/ci/desktop-upgrade.ts` takes two packages of one kind, the last release
 and a new one, on a machine of a workflow. It installs the first, has a life in it
 (conversations, a mochi, a paired device, a secret, a turn at work), updates it to
-the second as the shell's updater does, updates that one over itself and goes back.
+the second as the shell's updater does, updates that one over itself and goes back,
+unless the second gave the journal a form that the first refuses.
 After each step everything is there and works, and no process of the old core is
-left. No workflow runs it yet, and the signature of the update is not checked by it.
+left. Every [release candidate](#the-release-candidate) runs it on the seven packages
+that update themselves. It does not check the signature of the update.
 
 Three more do this for a server, from the last release to a new one, to a newer one
 and back, each on a machine of a workflow and by the words of its page:
@@ -418,6 +421,14 @@ commit at once:
   platform with `sign-updates` on: the Release feature cut of
   `scripts/ci/feature-cut.ts` on what was packaged, and the desktop packages
   built with the shipped profile, signed and notarized.
+- `update` installs the Release below this one as it is published, on a machine
+  for each package that updates itself, and updates it to this candidate with
+  `scripts/ci/desktop-upgrade.ts`: conversations, mochis, secrets and paired
+  devices stay, and a turn at work is taken up. One that fails, or does not run,
+  holds the Release back. No nightly runs it. A final version starts from the last
+  final one, never from its own betas. The updater's own download is not tried:
+  `version` checks that the apps of that Release trust the key of this one, and only
+  Linux, where the window shows, asks the new app whether its updater works.
 - `image` tests the two server images and pushes them by digest only.
 
 Its packages and digests stay 30 days. A newer push to the branch cancels the

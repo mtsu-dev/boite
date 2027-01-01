@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { SCHEMA_VERSION } from '../../packages/core/src/journal/schema.ts';
 import { RUST_CORE, rustJournal } from './core-kind.ts';
-import { TARGETS, journalSchema, releaseFiles, updaterManifest } from './updater-manifest';
+import { TARGETS, journalSchema, releaseFiles, targetOf, updaterManifest } from './updater-manifest';
 
 const version = '2.0.0-nightly.20260922.1';
 const names = [
@@ -32,6 +34,13 @@ test('manifest binds every platform payload to the exact immutable release tag',
   // A server moved off Nightly installs only a release whose core keeps its channel (packages/core/src/server-update.ts).
   expect(result.server_channel).toBe(true);
   expect(() => journalSchema('export const SCHEMA_VERSION = next;')).toThrow('SCHEMA_VERSION');
+});
+
+test('a release candidate updates the last Release to each package that a desktop app updates itself with', () => {
+  const candidate = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/release-candidate.yml'), 'utf8')) as
+    { jobs: { update: { strategy: { matrix: { include: { file: string }[] } } } } };
+  const tried = candidate.jobs.update.strategy.matrix.include.map(({ file }) => targetOf(`Boite${file.replaceAll('*', '')}`));
+  expect(tried.sort()).toEqual(TARGETS.map(([target]) => target).filter((target) => !target.endsWith('-server')).sort());
 });
 
 test('unsigned, incomplete or ambiguous release inputs cannot produce a manifest', () => {

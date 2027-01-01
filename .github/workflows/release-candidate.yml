@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.previous.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,12 +48,25 @@ jobs:
       - name: Require every UI sentence in every language
         run: bun scripts/ci/translations.ts --release
 
-      - name: List published releases for the candidate
-        if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
-        continue-on-error: true
+      # Not the newest one: a fix of an older line comes out after a newer Release.
+      - name: Find the Release that this one follows
+        id: previous
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          for wait in 5 30 0; do
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json" && break
+            sleep $wait
+          done
+          previous=$(bun -e 'import { releaseRange } from "./scripts/ci/changelog.ts"; console.log(releaseRange(process.env.RELEASE_TAG, process.argv.at(-1)).previous ?? "")' "$RUNNER_TEMP/released.json")
+          echo "$RELEASE_TAG follows ${previous:?no published Release is below it}"
+          echo "tag=$previous" >> "$GITHUB_OUTPUT"
+          # The packages are checked against the key of this tree, and an app knows only that of its own.
+          key() { jq -er .plugins.updater.pubkey; }
+          if [ "$(git show "$previous:apps/shell/src-tauri/tauri.conf.json" | key)" != "$(key < apps/shell/src-tauri/tauri.conf.json)" ]; then
+            echo "::error::The apps of $previous trust another updater key than this one: each would refuse the update"; exit 1
+          fi
       - name: Write the English version note
         if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
         continue-on-error: true
@@ -91,6 +105,90 @@ jobs:
       # pull request's body; a called job needs each grant to start.
       actions: read
       pull-requests: read
+
+  # What every computer does the day a Release is out: the last one, as it is
+  # published, updates to this candidate with conversations in it and a turn at work.
+  update:
+    name: Update from the last Release (${{ matrix.package }})
+    needs: [version, verify]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: Windows x64, os: windows-2025, artifact: windows-installer, file: '*_x64-setup.exe' }
+          - { package: Linux x64 deb, os: ubuntu-24.04, artifact: desktop-bundle-linux-x64, file: '*_amd64.deb' }
+          - { package: Linux x64 AppImage, os: ubuntu-24.04, artifact: desktop-bundle-linux-x64, file: '*_amd64.AppImage' }
+          - { package: Linux arm64 deb, os: ubuntu-24.04-arm, artifact: desktop-bundle-linux-arm64, file: '*_arm64.deb' }
+          - { package: Linux arm64 AppImage, os: ubuntu-24.04-arm, artifact: desktop-bundle-linux-arm64, file: '*_aarch64.AppImage' }
+          - { package: macOS arm64, os: macos-15, artifact: desktop-bundle-macos-arm64, file: '*_aarch64.app.tar.gz' }
+          - { package: macOS x64, os: macos-15-intel, artifact: desktop-bundle-macos-x64, file: '*_x64.app.tar.gz' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      # As in the Windows core shards: a program starting while this service reads C:
+      # waits for it (docs/internals/ci.md#the-storage-service-of-windows-runners).
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          Set-Service StorSvc -StartupType Disabled
+          Stop-Service StorSvc -Force
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install what the window needs
+        if: runner.os == 'Linux'
+        env:
+          BOITE_APT_SECONDS: 540
+        run: bash scripts/ci/ubuntu-apt.sh xvfb dbus-x11 xdg-utils imagemagick libfuse2t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libasound2t64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ matrix.artifact }}
+          path: to
+      - name: Download the last Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
+          PACKAGE: ${{ matrix.file }}
+        run: |
+          for wait in 5 30 0; do
+            gh release download "$PREVIOUS" --pattern "$PACKAGE" --dir from --clobber && exit
+            sleep $wait
+          done
+          exit 1
+      - name: Update the last Release
+        env:
+          PACKAGE: ${{ matrix.file }}
+          SEEN: ${{ runner.temp }}/seen
+          BOITE_SMOKE_STARTUP_SECONDS: 90
+        run: |
+          screen=()
+          if [ "$RUNNER_OS" = Linux ]; then screen=(dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24'); fi
+          "${screen[@]}" bun scripts/ci/desktop-upgrade.ts --from from/* --to "$(find to -name "$PACKAGE")" --captures "$SEEN"
+      - uses: ./.github/actions/upload-artifact
+        # A job that runs out of its time is cancelled.
+        if: failure() || cancelled()
+        with:
+          name: update-captures-${{ matrix.package }}
+          path: ${{ runner.temp }}/seen
+
+  # A skipped job fails nothing, and the draft asks only whether this run passed.
+  updated:
+    name: Every package updated from the last Release
+    needs: update
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.update.result }}
+        run: |
+          echo "Update from the last Release, every package: $RESULT"
+          [ "$RESULT" = success ]
 
   # The Rust core has its tests in a workflow of its own, which ci.yml does not run.
   rust:
