@@ -16,7 +16,7 @@ use std::{
     path::PathBuf,
     ptr::{from_mut, null_mut},
     sync::LazyLock,
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 
 /// How the core hears of the processes of an agent, in the words of the contract and in ours.
@@ -53,6 +53,11 @@ pub fn of(pid: Pid) -> Option<Process> {
         born: about.pbi_start_tvsec * 1_000_000 + about.pbi_start_tvusec,
         dead: about.pbi_status == SZOMB,
     })
+}
+
+/// What a program that starts now would have as its `born`.
+pub fn now() -> u64 {
+    UNIX_EPOCH.elapsed().map_or(0, |since| since.as_micros() as u64)
 }
 
 /// How this run of a program is told from a later one that was given its number.

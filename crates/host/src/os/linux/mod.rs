@@ -31,7 +31,10 @@ use super::{
     Process as Shown,
     unix::family::{Process, SHARED},
 };
-use rustix::process::{Pid, WaitOptions, getpid, set_child_subreaper, waitpid};
+use rustix::{
+    process::{Pid, WaitOptions, getpid, set_child_subreaper, waitpid},
+    time::{ClockId, clock_gettime},
+};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -192,6 +195,12 @@ pub fn of(pid: Pid) -> Option<Process> {
 pub fn start_key() -> Option<String> {
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     Some(format!("{}:{}", boot.trim(), of(getpid())?.born))
+}
+
+/// What a program that starts now would have as its `born`.
+pub fn now() -> u64 {
+    let now = clock_gettime(ClockId::Boottime);
+    now.tv_sec.cast_unsigned() * 100 + now.tv_nsec.cast_unsigned() / 10_000_000
 }
 
 /// `42 (name) S 1 42 ...`, where the name may hold anything, spaces and parentheses included.
