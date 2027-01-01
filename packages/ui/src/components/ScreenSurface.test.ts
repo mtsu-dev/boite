@@ -134,6 +134,21 @@ test('nothing done reaches the screen before the person takes control, and every
   expect(key('keydown', 'KeyW')).toBe(false);
 });
 
+test('a click on the screen takes the keyboard from the field the person wrote in', async () => {
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  await click('take');
+  const field = document.body.appendChild(document.createElement('textarea'));
+  field.focus(); field.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await settle();
+  expect(text('hint')).toBe('Click the screen to type in it again.');
+  const press = () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
+  press(); pointer('pointerdown', 150, 200, 1); pointer('pointerup', 150, 200, 0); await settle(50);
+  (play.inputs as unknown[]).length = 0;
+  expect(document.activeElement).toBe($('view'));
+  press(); await settle(50);
+  expect(play.inputs).toEqual([{ kind: 'key', key: 'w', down: true }]);
+});
+
 test('control is lost to somebody else, to a long rest and to the end of the play, and closing the panel gives it back', async () => {
   await show();
   const play = client.play(thread, game); await settle(200);

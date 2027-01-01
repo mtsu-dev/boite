@@ -499,17 +499,10 @@
       {#key `${panel.threadId}\n${active.id}`}
         <FileSurface {store} surface={active} {panel} />
       {/key}
-    {:else if active?.kind === 'device'}
+    {:else if active?.kind === 'device' || active?.kind === 'screen' || active?.kind === 'window'}
+      {@const Live = { device: DeviceSurface, screen: ScreenSurface, window: WindowSurface }[active.kind]}
       {#if store.openThread}
-        {#key store.threadKey(store.openThread.id)}<DeviceSurface {store} threadId={store.openThread.id} />{/key}
-      {/if}
-    {:else if active?.kind === 'screen'}
-      {#if store.openThread}
-        {#key store.threadKey(store.openThread.id)}<ScreenSurface {store} threadId={store.openThread.id} />{/key}
-      {/if}
-    {:else if active?.kind === 'window'}
-      {#if store.openThread}
-        {#key store.threadKey(store.openThread.id)}<WindowSurface {store} threadId={store.openThread.id} />{/key}
+        {#key store.threadKey(store.openThread.id)}<Live {store} threadId={store.openThread.id} />{/key}
       {/if}
     {:else if active?.kind === 'tasks'}
       <TasksSurface {store} />

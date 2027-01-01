@@ -126,7 +126,11 @@
     if (!hand || !canvas || !shown || !event.isPrimary) return;
     const at = screenPoint(canvas.getBoundingClientRect(), shown.picture, event, hand.pressed);
     if (!at) return;
-    if (event.type === 'pointerdown' && event.currentTarget instanceof Element) event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (event.type === 'pointerdown') {
+      surface?.setPointerCapture?.(event.pointerId);
+      // Its mousedown moves no focus, and a field that kept it would keep the keys too.
+      surface?.focus({ preventScroll: true });
+    }
     hand.point(at, event.type === 'pointercancel' ? 0 : event.buttons);
   }
   /** A notch is 100 pixels or 3 lines of the browser's wheel. */
@@ -242,15 +246,19 @@
       {#if desk}<small data-testid="screen-hint">{typing ? strings.screenPanel.desk : strings.screenPanel.away}</small>
       {:else}
         <div class="keys">
-          <button type="button" class="ui-chip" data-testid="screen-key-Escape" onpointerdown={(event) => { event.currentTarget.setPointerCapture?.(event.pointerId); hand?.key('Escape', true); }}
-            onpointerup={() => hand?.key('Escape', false)} onpointercancel={() => hand?.key('Escape', false)}><span class="ui-label">{strings.screenPanel.escape}</span></button>
-          {@render held('space', strings.screenPanel.space, Space)}
-          {@render held('Return', strings.devicePanel.enter, CornerDownLeft)}
-          {@render held('BackSpace', strings.devicePanel.backspace, Delete)}
-          {@render held('Left', strings.screenPanel.left, ArrowLeft)}
-          {@render held('Up', strings.screenPanel.up, ArrowUp)}
-          {@render held('Down', strings.screenPanel.down, ArrowDown)}
-          {@render held('Right', strings.screenPanel.right, ArrowRight)}
+          <div>
+            <button type="button" class="ui-chip" data-testid="screen-key-Escape" onpointerdown={(event) => { event.currentTarget.setPointerCapture?.(event.pointerId); hand?.key('Escape', true); }}
+              onpointerup={() => hand?.key('Escape', false)} onpointercancel={() => hand?.key('Escape', false)}><span class="ui-label">{strings.screenPanel.escape}</span></button>
+            {@render held('space', strings.screenPanel.space, Space)}
+            {@render held('Return', strings.devicePanel.enter, CornerDownLeft)}
+            {@render held('BackSpace', strings.devicePanel.backspace, Delete)}
+          </div>
+          <div>
+            {@render held('Left', strings.screenPanel.left, ArrowLeft)}
+            {@render held('Up', strings.screenPanel.up, ArrowUp)}
+            {@render held('Down', strings.screenPanel.down, ArrowDown)}
+            {@render held('Right', strings.screenPanel.right, ArrowRight)}
+          </div>
         </div>
         <form onsubmit={(event) => { event.preventDefault(); sendText(false); }}>
           <input bind:value={text} data-testid="screen-text" maxlength={SCREEN_TEXT_MAX} enterkeyhint="send" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label={strings.devicePanel.text} placeholder={strings.devicePanel.text} onkeydown={textKey} />
@@ -289,10 +297,12 @@
   .note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; pointer-events: none; }
   .note p { margin: 0; max-width: 340px; display: grid; justify-items: center; gap: 10px; color: var(--color-foreground); overflow-wrap: anywhere; max-height: 100%; overflow: hidden; }
   footer { padding: 10px 16px max(12px, env(safe-area-inset-bottom)); display: grid; gap: 8px; }
-  .keys { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .keys .ui-chip { min-height: var(--control); min-width: var(--control); justify-content: center; touch-action: none; -webkit-user-select: none; user-select: none; }
+  /* One line of eight where there is room, else the arrows have a line of their own. */
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .keys > div { flex: 1 1 220px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .keys .ui-chip { min-height: var(--control); min-width: 0; padding-inline: 4px; justify-content: center; touch-action: none; -webkit-user-select: none; user-select: none; }
   form { display: flex; gap: 8px; } input { min-width: 0; flex: 1; font-size: 16px; min-height: var(--control); }
   small { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .tabs, .bar, footer { padding-inline: 12px; } }
-  @media (pointer: coarse) { .bar button, .keys .ui-chip, form .ui-chip, .tabs .ui-chip, input { min-height: var(--touch-target); } .keys .ui-chip, form .ui-chip { min-width: var(--touch-target); } }
+  @media (pointer: coarse) { .bar button, .keys .ui-chip, form .ui-chip, .tabs .ui-chip, input { min-height: var(--touch-target); } form .ui-chip { min-width: var(--touch-target); } }
 </style>
