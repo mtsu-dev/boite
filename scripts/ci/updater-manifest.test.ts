@@ -39,7 +39,7 @@ test('manifest binds every platform payload to the exact immutable release tag',
 test('a release candidate updates the last Release to each package that a desktop app updates itself with', () => {
   const candidate = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/release-candidate.yml'), 'utf8')) as
     { jobs: { update: { strategy: { matrix: { include: { file: string }[] } } } } };
-  const tried = candidate.jobs.update.strategy.matrix.include.map(({ file }) => targetOf(`Boite${file.replace('*', '')}`));
+  const tried = candidate.jobs.update.strategy.matrix.include.map(({ file }) => targetOf(`Boite${file.replaceAll('*', '')}`));
   expect(tried.sort()).toEqual(TARGETS.map(([target]) => target).filter((target) => !target.endsWith('-server')).sort());
 });
 

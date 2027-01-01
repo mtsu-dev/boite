@@ -333,7 +333,7 @@ try {
   const life = await Life.begin(app.directory, running.core), today = life.words;
   const first = await theNewOne(life, running);
   running = await overItself(life, first);
-  if (form() > reads) say('note', 'the way back', `there is none: the journal has form ${form()}, and ${version} reads up to ${reads}`);
+  if (isSame && form() > reads) say('note', 'the way back', `there is none: the journal has form ${form()}, and ${version} reads up to ${reads}`);
   else running = await theOldOne(life, running, today, first, version);
 } catch (error) {
   failed += 1;
