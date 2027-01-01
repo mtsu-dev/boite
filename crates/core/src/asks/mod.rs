@@ -90,9 +90,9 @@ pub fn routes(routes: &mut Routes) {
         if given.always && held.is_root {
             return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
         }
-        if held.is_root && given.decision == Decision::Allow && origin::script(tx).is_some() {
+        if held.is_root && given.decision == Decision::Allow && origin::is_doubtful(tx) {
             refuse!(
-                "a script does not allow a root command: only the user does, in Boite or with boite allow in a terminal"
+                "a script does not allow a root command: allow it on its card in Boite, or with boite allow in a terminal"
             );
         }
         let rule = if given.always { Some(rule(&held.asked, given.scope)?) } else { None };
@@ -389,7 +389,7 @@ fn told(
     let held = tx.get::<Held<Question>>(question)?;
     let typed = given.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
     let from = origin::script(tx);
-    if let (Some(answer), Some(_)) = (&given, &from) {
+    if let Some(answer) = given.as_ref().filter(|_| origin::is_doubtful(tx)) {
         let yes = approvals(tx, &held.asked)?;
         if answer.option_ids.iter().any(|id| yes.contains(&id.as_str())) {
             refuse!(
