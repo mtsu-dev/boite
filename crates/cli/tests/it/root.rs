@@ -3,7 +3,7 @@
 use crate::{
     commands::boite,
     core::{Core, Folder, PATIENCE},
-    plugins::{answerer, bun},
+    plugins::{answerer, as_plugin, bun},
 };
 use api::{
     ThreadId,
@@ -97,10 +97,13 @@ async fn a_command_waits_for_its_person_whatever_the_mode() {
     let third = system.asks_in(&mut core, "r8", thread, "/etc").await;
     script("deny", &third).unwrap();
     assert_eq!(system.hears().await, json!({ "answer": { "id": "r8", "allow": false } }));
-    // Nor does a plugin, though it answers in place of its person.
+    // Nor does a plugin, though it answers in place of its person. One of the first schema has their token.
     let (plugin, _events) = answerer(&folder, &core).await;
-    let told = plugin.call::<Answer>(&once(&first, Decision::Allow)).await.unwrap_err().message;
-    assert!(told.contains("a plugin does not allow a root command"), "{told}");
+    let (older, _heard) = as_plugin(&core, &core.token).await.unwrap();
+    for plugin in [&plugin, &older] {
+        let told = plugin.call::<Answer>(&once(&first, Decision::Allow)).await.unwrap_err().message;
+        assert!(told.contains("a plugin does not allow a root command"), "{told}");
+    }
     assert_eq!(waiting(&mut core, thread).await, [first.id, second.id]);
     let fourth = system.asks_in(&mut core, "r9", thread, "/etc").await;
     plugin.call::<Answer>(&once(&fourth, Decision::Deny)).await.unwrap();

@@ -91,11 +91,11 @@ pub fn routes(routes: &mut Routes) {
             return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
         }
         if held.is_root && given.decision == Decision::Allow {
-            let who = match tx.caller {
-                Caller::Plugin(_) => Some("plugin"),
-                _ => origin::is_doubtful(tx).then_some("script"),
-            };
-            if let Some(who) = who {
+            // One of the first schema has the token of the owner, and only its hello tells.
+            let is_plugin = matches!(tx.caller, Caller::Plugin(_))
+                || tx.client.is_some_and(|client| tx.app.hub.lock().is_of_plugin(client));
+            if is_plugin || origin::is_doubtful(tx) {
+                let who = if is_plugin { "plugin" } else { "script" };
                 refuse!(
                     "a {who} does not allow a root command: allow it on its card in Boite, or with boite allow in a \
                      terminal"

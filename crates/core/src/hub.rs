@@ -213,6 +213,11 @@ impl State {
         }
     }
 
+    /// Whether a plugin speaks there, with a token of its own or that of the owner.
+    pub fn is_of_plugin(&self, client: ClientId) -> bool {
+        self.clients.get(&client).is_some_and(|client| client.is_plugin)
+    }
+
     pub fn has_clients(&self) -> bool {
         !self.clients.is_empty()
     }

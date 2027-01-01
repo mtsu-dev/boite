@@ -93,7 +93,7 @@ pub async fn row(core: &Core, id: &str) -> Option<Value> {
 }
 
 /// Speaks to the core as a program of a plugin does.
-async fn as_plugin(core: &Core, token: &str) -> Result<(Client, Events), String> {
+pub async fn as_plugin(core: &Core, token: &str) -> Result<(Client, Events), String> {
     let joined = Client::connect(&core.url, token, "plugin").await.map_err(|error| format!("{error:#}"))?;
     Ok((joined.0, joined.2))
 }

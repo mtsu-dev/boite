@@ -58,7 +58,9 @@ shell line, the argv, the folder, the time limit and the BoiteOS thread.
   refused and the card keeps waiting, while `boite deny` works
   ([a script is not the owner](cli.md#a-script-is-not-the-owner)). The owner
   can type `boite allow` in a terminal.
-- Nor does a plugin, `questions.write` included: it may only deny.
+- Nor does a plugin, `questions.write` included: it may only deny. A schema 1
+  desktop app holds the owner token, so there the name `plugin` in its `hello`
+  decides.
 - No permission mode answers it, No limits included: a mode change leaves it
   waiting.
 - A council member, a pass run apart and a conversation that runs no tool
