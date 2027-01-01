@@ -492,6 +492,23 @@ the summary with its time, and the tests listed are those seen before. Bun
 gives no list of open handles and no stack of a test that awaits: its
 inspector answers only when the JavaScript thread is free.
 
+### A program killed on a Mac
+
+When a Mac part of the Core tests fails, `scripts/ci/mac-crash-logs.sh` keeps
+what macOS wrote of the programs that died during it, for 7 days, as the
+artifact `mac-crash-logs-<job>-<attempt>` of the run (`core-macos-x64-1`). A
+green part runs none of it, and neither of its two steps can change the result
+of the part.
+
+| Kept | What it says |
+| --- | --- |
+| `reports/` | The crash reports, whose `termination` names the cause. 50 at most, 4 MB each |
+| `system.log` | When each Chrome ended (`termination reported`), and what macOS refused or killed for its signature or its memory. 8 MB at most |
+
+macOS keeps no trace of a `SIGKILL` that another program sent: a Chrome that
+ends in `system.log` with neither a report nor a line of the kernel at that
+time was killed that way.
+
 ### Pull request runs
 
 A pull request, draft or ready, runs `pr` mode: the plan, the repository
