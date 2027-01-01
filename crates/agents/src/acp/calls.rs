@@ -3,7 +3,7 @@
 use super::{Acp, Agent, State, antigravity};
 use crate::{
     About, Ask, Event, Out, Reply,
-    command::LATER,
+    command::{BY_SCRIPT, LATER},
     read::{list, string, text, words},
     rpc::answer,
 };
@@ -249,7 +249,11 @@ impl Acp {
         let Some(Asking { id, options, call, is_question }) = self.asks.remove(ask) else { return };
         if is_question {
             let told = match reply {
-                Reply::Answered(told) => json!({ "optionIds": told.option_ids, "text": told.text }),
+                // The bridge knows whether a model reads it, or a program that takes it as it is.
+                Reply::Answered(told) => {
+                    let note = (told.by_script == Some(true)).then_some(BY_SCRIPT);
+                    json!({ "optionIds": told.option_ids, "text": told.text, "note": note })
+                }
                 Reply::Later => json!({ "optionIds": [], "text": LATER }),
                 Reply::Allow { .. } | Reply::Deny | Reply::Skipped => Value::Null,
             };

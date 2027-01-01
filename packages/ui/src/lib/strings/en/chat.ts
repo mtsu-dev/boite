@@ -34,6 +34,7 @@ export const strings = {
       branch: 'Branch',
       exported: 'Exported',
       user: 'User',
+      script: 'Script',
       assistant: 'Assistant',
       system: 'System',
       thinking: 'Thinking',
@@ -94,6 +95,7 @@ export const strings = {
     findListLabel: 'Matches in this conversation',
     findListMore: '{count} more: narrow the search to see them',
     findAuthor: { user: 'You', assistant: 'Agent', system: 'Boite' },
+    findScript: 'Script',
     /** The cross, and Escape: the search is given up and the reader goes back where they were reading. */
     findCancel: 'Close and go back to where you were (Escape)',
     finishedAt: 'done {time}',
@@ -269,6 +271,8 @@ export const strings = {
     startedByAgent: 'Started by the agent of {title} in {project}',
     /** Above the first prompt of a thread another agent started: the prompt is that agent's, not the user's. */
     promptFromAgent: 'Sent by the agent of',
+    /** Above a prompt that the `boite` command sent with nobody at a terminal. */
+    promptFromScript: 'Sent by a script',
     /** A line of the starting thread's timeline: its agent started another thread. */
     agentStartedThread: 'The agent started {title} in {project}',
     openLinkedThread: 'Open this conversation',
@@ -400,6 +404,7 @@ export const strings = {
     questionPickOrType: 'Pick an option or type your answer',
     questionTypeFirst: 'Type your answer first',
     questionAnswered: 'You answered: {answer}',
+    questionAnsweredByScript: 'A script answered: {answer}',
     /** A question skipped or dropped with its turn: one line in the run, never the card again. */
     questionCancelled: 'Not answered: {question}',
     /** The same line for a question its own agent took back. */

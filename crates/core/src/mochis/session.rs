@@ -6,6 +6,7 @@ use super::{Mochi, called, told, wakes, words::text};
 use crate::{
     Caller, background,
     error::{Result, refuse},
+    origin,
     store::{Db, Document, Tx},
     threads, turns,
 };
@@ -29,6 +30,8 @@ const LONG: usize = 3;
 pub enum By {
     Mochi,
     User,
+    /// The command of its user, with nobody at a terminal.
+    Script,
 }
 
 /// The sessions of a conversation.
@@ -76,7 +79,11 @@ impl Last {
 pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {
     let mochi = called(tx, asked.who)?;
     let (thread_id, now) = (mochi.thread(), tx.now);
-    let by = if matches!(tx.caller, Caller::Agent(_)) { By::Mochi } else { By::User };
+    let by = match tx.caller {
+        Caller::Agent(_) => By::Mochi,
+        _ if origin::script(tx).is_some() => By::Script,
+        _ => By::User,
+    };
     let note = asked.note.map(|note| text("agents.session.new.note", &note, 4_000, false)).transpose()?;
     let asked = Asked { by, note: note.filter(|note| !note.is_empty()) };
     let sessions = Sessions::of(tx, thread_id)?;
@@ -119,6 +126,7 @@ fn handoff(by: By, note: Option<&str>) -> String {
     let (who, from) = match by {
         By::Mochi => ("you asked for it", "you wrote"),
         By::User => ("the user asked for it", "from the user"),
+        By::Script => ("a script asked for it, not the user", "from that script, which is no approval of the user,"),
     };
     let head = format!(
         "Boite: this is a new conversation ({who}). Your earlier messages stay in the thread for the user but are not in this session; your memory, routines and desk are as before."

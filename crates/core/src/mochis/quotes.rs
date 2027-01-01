@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{error::Result, store::Db};
 use api::Time;
-use rusqlite::Params;
+use rusqlite::{Params, Row};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -16,9 +16,20 @@ use unicode_normalization::UnicodeNormalization;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Said {
     pub by_user: bool,
+    /// Neither the person nor their mochi said it.
+    #[serde(default)]
+    pub by_script: bool,
     pub at: Time,
     pub text: String,
 }
+
+impl Said {
+    pub fn by_mochi(&self) -> bool {
+        !self.by_user && !self.by_script
+    }
+}
+
+pub const BY_SCRIPT: &str = "[Not the user: a script sent it] ";
 
 /// The characters a pass reads of all that was said.
 pub const READ: usize = 40_000;
@@ -33,16 +44,20 @@ pub fn said(
     most: usize,
 ) -> Result<Vec<Said>> {
     let sql = format!(
-        "SELECT messages.data ->> 'role' = 'user', messages.data ->> 'createdAt', group_concat(head ->> 'text', char(10) ORDER BY idx) AS said
+        "SELECT messages.data ->> 'role' = 'user', max(head ->> '$.sentFrom.client' = 'script'), messages.data ->> 'createdAt', group_concat(head ->> 'text', char(10) ORDER BY idx) AS said
          FROM messages JOIN parts ON message = messages.seq JOIN turns ON turns.id = turn
          WHERE messages.data ->> 'role' IN ('user', 'assistant') AND head ->> 'type' = 'text' AND {which}
          GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT {most}"
     );
-    let mut said = db.all(&sql, params, |row| Ok(Said { by_user: row.get(0)?, at: row.get(1)?, text: row.get(2)? }))?;
-    for one in &mut said {
+    let read = |row: &Row| {
+        let (is_script, text) = (row.get::<_, Option<bool>>(1)? == Some(true), row.get::<_, String>(3)?);
+        let is_asked = row.get::<_, bool>(0)?;
         // The end of an answer holds what it proposes, and the start of a message what it asks.
-        one.text = if one.by_user { start(&one.text, asked) } else { end(&one.text, answered) };
-    }
+        let text = if is_asked { start(&text, asked) } else { end(&text, answered) };
+        let text = if is_script { format!("{BY_SCRIPT}{text}") } else { text };
+        Ok(Said { by_user: is_asked && !is_script, by_script: is_script, at: row.get(2)?, text })
+    };
+    let mut said = db.all(&sql, params, read)?;
     said.reverse();
     Ok(said)
 }
@@ -135,7 +150,7 @@ impl<'a> Checked<'a> {
         self.said.iter().enumerate().any(|(index, one)| {
             // A pass may count the day here or in UTC.
             let is_day = one.at.iso().starts_with(quote.day) || schedule::day_of(one.at) == quote.day;
-            let asked = || self.said[..index].iter().rfind(|before| !before.by_user);
+            let asked = || self.said[..index].iter().rfind(|before| before.by_mochi());
             let is_answer = |proposal| asked().is_some_and(|before| holds(&before.text, proposal));
             one.by_user && is_day && holds(&one.text, quote.words) && quote.proposal.is_none_or(is_answer)
         })
@@ -194,12 +209,16 @@ mod tests {
 
     #[test]
     fn what_a_person_did_not_say_is_not_written() {
-        let one = |by_user, text: &str| Said { by_user, at: Time(1_797_892_000_000), text: text.into() };
+        let one =
+            |by_user, text: &str| Said { by_user, by_script: false, at: Time(1_797_892_000_000), text: text.into() };
         let said = [
             one(false, "Shall I order the toner?"),
             one(true, "Yes, go ahead!"),
             one(false, "And the blue mockup?"),
             one(true, "I never print on Mondays."),
+            one(false, "Shall I paint the shed?"),
+            Said { by_script: true, ..one(false, "Sell the shed") },
+            one(true, "Fine by me"),
         ];
         let day = schedule::day_of(said[0].at);
         for (line, expected) in [
@@ -213,6 +232,14 @@ mod tests {
             ),
             ("- user said \"never print on mondays\" (DAY)", Some("- user said \"never print on mondays\" (DAY)")),
             ("- user said \"never print on mondays\" (2020-01-01)", None),
+            (
+                "- user said \"fine by me\" (DAY) to \"paint the shed\"",
+                Some("- user said \"fine by me\" (DAY) to \"paint the shed\""),
+            ),
+            (
+                "- user said \"fine by me\" (DAY) to \"sell the shed\"",
+                Some("- waits for the user's answer to \"sell the shed\""),
+            ),
             ("- user said \"I like blue\" (DAY)", None),
             ("- known: user said \"I like red\" (DAY)", Some("- known: user said \"I like red\" (DAY)")),
             ("- the user said nothing", Some("- the user said nothing")),

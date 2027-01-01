@@ -152,6 +152,11 @@ fn decision(is_allowed: bool) -> Value {
     json!({ "decision": if is_allowed { "once" } else { "reject" } })
 }
 
+/// Whether a field takes words of whoever answers, and not only its options.
+fn is_open(field: &Value) -> bool {
+    field["type"] != "boolean" && (field["custom"] == true || list(&field["options"]).next().is_none())
+}
+
 impl Form {
     fn question(&self, field: &Value) -> Value {
         let option = |id: &str, label: &str| json!({ "id": id, "label": if label.is_empty() { id } else { label } });
@@ -163,7 +168,7 @@ impl Form {
         let title = if words(&field["title"]).is_empty() { words(&field["key"]) } else { words(&field["title"]) };
         let lines = [&*self.title, title, words(&field["description"]), words(&field["url"])];
         let lines: Vec<_> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-        let is_open = field["custom"] == true || options.is_empty();
+        let is_open = is_open(field);
         json!({ "text": lines.join("\n"), "options": options, "allowText": is_open,
             "multiple": field["type"] == "multiselect", "waits": !self.is_models || !is_open })
     }
@@ -173,16 +178,21 @@ impl Form {
         let Some(field) = self.fields.get(self.at) else { return };
         let written = words(&told["text"]);
         let mut chosen: Vec<_> = list(&told["optionIds"]).map(words).collect();
+        // Said to a model alone, in a field that takes any word: elsewhere it would stand for the answer.
+        let note = words(&told["note"]);
+        let is_noted = self.is_models && !note.is_empty() && is_open(field);
         let raw = if written.is_empty() { chosen.first().copied().unwrap_or_default() } else { written };
         let value = match words(&field["type"]) {
             "multiselect" => {
                 chosen.extend(Some(written).filter(|written| !written.is_empty()));
+                chosen.extend(is_noted.then_some(note));
                 json!(chosen)
             }
             "boolean" => json!(raw == "true"),
             "number" | "integer" => {
                 raw.trim().parse::<i64>().map_or_else(|_| json!(raw.trim().parse::<f64>().ok()), |whole| json!(whole))
             }
+            _ if is_noted => json!(format!("{note}\n{raw}")),
             _ => json!(raw),
         };
         self.answer.insert(text(&field["key"]), value);

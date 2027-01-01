@@ -367,6 +367,7 @@ export const fr: Translation = {
       afterTurn: 'Après ce tour',
       marker: 'Nouvelle session',
       byYou: 'demandée par vous',
+      byScript: 'demandée par un script',
       byMochi: 'demandée par {name}',
       byTheMochi: 'demandée par le mochi',
       note: 'Note de passation'

@@ -35,7 +35,11 @@ pub fn prompt(mochi: &Mochi, said: &[Said], shelf: &Shelf, at_night: bool) -> Re
         parts.push(followed::data(&open::items(&folder::file(&list)?)));
     }
     let line = |one: &Said| {
-        let role = if one.by_user { "user" } else { "assistant" };
+        let role = match one {
+            Said { by_user: true, .. } => "user",
+            Said { by_script: true, .. } => "script",
+            _ => "assistant",
+        };
         json!({ "role": role, "at": schedule::minute(one.at), "text": one.text })
     };
     parts.push(format!(

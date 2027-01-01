@@ -33,7 +33,7 @@ use api::{
         Loop, SetActivity,
     },
     composer::Choice,
-    messages::Attachment,
+    messages::{Attachment, SentFrom},
     threads::{BackgroundKind, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -84,6 +84,14 @@ fn written_for(kind: ActivityKind, thread: ThreadId) -> String {
     }
 }
 
+/// The script that set it, if one did: each of its turns says so.
+fn set_by(kind: ActivityKind, thread: ThreadId) -> String {
+    match kind {
+        ActivityKind::Goal => format!("goal-from/{thread}"),
+        ActivityKind::Loop => format!("loop-from/{thread}"),
+    }
+}
+
 /// How far its goal was when it was last set going.
 fn since(thread: ThreadId) -> String {
     format!("goal-since/{thread}")
@@ -129,7 +137,9 @@ fn start(tx: &mut Tx, thread: &Thread, mut now: Activity, kind: ActivityKind) ->
     let iteration = now.course(kind).map_or(1, |course| course.iterations + 1);
     let attachments = tx.document::<Vec<Attachment>>(&files(kind, thread.id))?;
     let choice = tx.document::<Option<Choice>>(&written_for(kind, thread.id))?;
-    let turn = match turns::go_on_alone(tx, thread, ActivityTurn { kind, iteration }, said, attachments, choice) {
+    let from = tx.document::<Option<SentFrom>>(&set_by(kind, thread.id))?;
+    let own = ActivityTurn { kind, iteration };
+    let turn = match turns::go_on_alone(tx, thread, own, said, attachments, choice, from) {
         Ok(turn) => turn,
         // Its agent is not there any more, or cannot run.
         Err(error) => {

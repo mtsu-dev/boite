@@ -1,7 +1,14 @@
 //! The app a person writes in. Each prompt keeps it, and the agent is told when it changes: "this screen" is not the
 //! same one on a phone.
 
-use crate::{Caller, error::Result, guide, plugins, server::machine_name, store::Tx};
+use crate::{
+    Caller,
+    error::Result,
+    guide, messages, plugins,
+    server::machine_name,
+    store::{Db, Tx},
+};
+use agents::BY_SCRIPT;
 use api::{
     composer::Value,
     core::Named,
@@ -14,9 +21,15 @@ use serde_json::json;
 /// The longest name of a device.
 const LONGEST: usize = 64;
 
-/// What a client says of itself in its hello. Only an app of Boite's counts: a command or a test says nothing of where
-/// the person is.
+/// The name of the command where nobody is at a terminal. It has the rights of the person, and is not them.
+const SCRIPT: &str = "script";
+
+/// What a client says of itself in its hello. Only an app of Boite's and a script count: a command that a person types
+/// says nothing of where they are.
 pub fn of(caller: Caller, client: &Named, near: bool) -> Option<SentFrom> {
+    if client.name == SCRIPT && !caller.is_agent() {
+        return Some(SentFrom { client: SCRIPT.into(), device: None, language: None });
+    }
     let is_app = matches!(&*client.name, "shell" | "pwa") && !caller.is_agent();
     let said = client.device.as_deref().map(|device| device.replace(char::is_control, "").trim().to_string());
     let named = said.filter(|device| (1..=LONGEST).contains(&device.chars().count()));
@@ -29,6 +42,35 @@ pub fn here(tx: &Tx) -> Option<SentFrom> {
     let client = tx.client?;
     tx.app.apps.lock().used(client);
     tx.app.hub.lock().origin(client)?.clone()
+}
+
+pub fn is_script(from: &SentFrom) -> bool {
+    from.client == SCRIPT
+}
+
+/// The script that writes now, if one does.
+pub fn script(tx: &Tx) -> Option<SentFrom> {
+    here(tx).filter(is_script)
+}
+
+/// The script that sent a message, if one did.
+pub fn script_of(db: &Db, message: i64) -> Result<Option<SentFrom>> {
+    let sql = "SELECT head -> 'sentFrom' FROM parts WHERE message = ?1 AND idx = 0";
+    let from = db.one::<Option<String>>(sql, [message])?.flatten();
+    Ok(from.map(|from| serde_json::from_str::<SentFrom>(&from)).transpose()?.filter(is_script))
+}
+
+/// What an agent is told of words that came from there: each time that a script sent them, whatever it heard before.
+/// Nothing goes ahead of a command, so that it follows what one is given to read.
+pub fn told(from: Option<&SentFrom>, text: String) -> String {
+    match from {
+        Some(from) if is_script(from) => {}
+        _ => return text,
+    }
+    if !messages::is_command(&text) {
+        return format!("{BY_SCRIPT}\n{text}");
+    }
+    if text.split_whitespace().nth(1).is_some() { format!("{text}\n{BY_SCRIPT}") } else { text }
 }
 
 /// Says on the prompts that wait where each was first sent from. No client says it for another.
@@ -64,7 +106,8 @@ pub fn note(tx: &Tx, thread: &Thread, message: i64, is_new: bool) -> Result<Stri
         )?;
         Ok(found.map(|from| serde_json::from_str(&from)).transpose()?)
     };
-    let Some(from) = read("=")?.filter(|_| guide::is_told(tx, thread).unwrap_or(true)) else {
+    let Some(from) = read("=")?.filter(|from| !is_script(from)).filter(|_| guide::is_told(tx, thread).unwrap_or(true))
+    else {
         return Ok(String::new());
     };
     if !is_new && read("<")?.as_ref() == Some(&from) {

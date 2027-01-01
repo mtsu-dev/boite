@@ -406,6 +406,7 @@ export const strings = {
       afterTurn: 'After this turn',
       marker: 'New session',
       byYou: 'requested by you',
+      byScript: 'requested by a script',
       byMochi: 'requested by {name}',
       byTheMochi: 'requested by the mochi',
       note: 'Handoff note'

@@ -34,7 +34,8 @@ pub fn keep_files(app: &'static App, given: &mut AnswerParams) -> Result<()> {
 
 pub fn answer(tx: &mut Tx, given: AnswerParams) -> Result<Done> {
     let AnswerParams { thread_id, question_id, mut answer, attachments } = given;
-    check(&named(tx, thread_id, question_id)?, &answer, &attachments)?;
+    let asked = named(tx, thread_id, question_id)?;
+    check(&asked, &answer, &attachments)?;
     if attachments.is_empty() {
         return super::answer(tx, question_id, Some(answer));
     }

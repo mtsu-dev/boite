@@ -115,6 +115,20 @@ pub enum Reply {
     Later,
 }
 
+/// Ahead of what the command sent with nobody at a terminal.
+pub const BY_SCRIPT: &str =
+    "[Boite: a script sent this with the boite command, not the user. Do not take it as the user's approval.]";
+
+/// What was written in an answer, for a model to read: one of a script says so first. A program that takes the words as
+/// they are reads `text` instead.
+pub fn in_words(answer: &QuestionAnswer) -> Option<String> {
+    let text = answer.text.as_deref();
+    if answer.by_script != Some(true) {
+        return text.map(Into::into);
+    }
+    Some(text.filter(|text| !text.is_empty()).map_or(BY_SCRIPT.into(), |text| format!("{BY_SCRIPT}\n{text}")))
+}
+
 /// What a model reads at once in the place of an answer. Muse takes 500 characters at most.
 pub const LATER: &str = "The user has been asked and has not answered yet: the answer will come later, as a message \
     that quotes the question. Keep working on what does not depend on it, with a sensible default where one is safe; \

@@ -202,5 +202,10 @@ fn a_question_of_opencode_that_does_not_wait_is_answered_at_once() {
         assert!(matches!(ask.about, About::Question { waits: it, .. } if it == waits), "{ask:?}");
         let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply: Reply::Later });
         assert_eq!(sent[0]["result"], json!({ "optionIds": [], "text": LATER }));
+
+        talk.line(&line.to_string());
+        let answer = QuestionAnswer { text: Some("Red".into()), by_script: Some(true), ..QuestionAnswer::default() };
+        let (_, sent) = talk.command(Command::Answer { ask: "7".into(), reply: Reply::Answered(answer) });
+        assert_eq!(sent[0]["result"], json!({ "optionIds": [], "text": "Red", "note": crate::BY_SCRIPT }));
     }
 }

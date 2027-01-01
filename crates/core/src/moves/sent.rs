@@ -11,7 +11,7 @@ use crate::{
     App, agent, drafts,
     error::{Error, Result, refuse},
     group::{self, Member, ask},
-    messages, mochis,
+    messages, mochis, origin,
     router::Ctx,
     store::{Db, Tx},
     team, threads, worktrees,
@@ -272,6 +272,8 @@ pub fn history(db: &Db, thread: ThreadId) -> Result<History> {
         if text.is_empty() {
             continue;
         }
+        // Only the words go along, so they say themselves that a script sent them.
+        let text = origin::told(origin::script_of(db, *seq)?.as_ref(), text);
         let (length, weight) = (offer::length(&text), serde_json::to_string(&text)?.len() + 100);
         if messages.len() == offer::MESSAGES || length > characters || weight > bytes {
             let omitted = (all.len() - count) as u64;

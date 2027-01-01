@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 const WITHDRAWN: Text = Text("Withdrawn by the agent: {}", "Retirée par l'agent\u{a0}: {}");
 const ANSWERED: Text = Text("You answered: {}", "Vous avez répondu\u{a0}: {}");
+const BY_SCRIPT: Text = Text("A script answered: {}", "Un script a répondu\u{a0}: {}");
 /// The answer to one that the agent did not wait for is a message of the person, further down.
 const ASKED: Text = Text("Asked you: {}", "Vous a demandé\u{a0}: {}");
 const FILES: Text = Text("Files given: {}", "Fichiers joints\u{a0}: {}");
@@ -118,10 +119,11 @@ pub(super) fn question(scene: &Scene, message: &Message, index: usize, width: f3
     let files = (!files.is_empty()).then(|| words.fill(FILES, files));
     let fold = Fold::Step((message.head.id, index));
     let open = scene.folds.contains(&fold);
+    let answered = if answer.by_script == Some(true) { BY_SCRIPT } else { ANSWERED };
     let (says, short) = match (r#async, given.is_empty()) {
         (Some(true), _) if is_told(scene.open, text) => (ASKED, told::head(text)),
-        (_, true) => (ANSWERED, files.clone().unwrap_or_default()),
-        (_, false) => (ANSWERED, given.clone()),
+        (_, true) => (answered, files.clone().unwrap_or_default()),
+        (_, false) => (answered, given.clone()),
     };
     let whole = words.fill(says, &short);
     let said = line(set, [(&words.fill(says, ""), theme.muted), (&short, theme.foreground)], width - LEFT - 28.0);
@@ -177,8 +179,28 @@ fn given(answer: &QuestionAnswer, label: impl Fn(&String) -> String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::said::talk::{Talk, text};
+    use crate::said::talk::{Talk, painted, text};
     use serde_json::json;
+
+    #[test]
+    fn what_a_script_sent_says_so() {
+        let said = |client: &str| {
+            let sent = json!({ "type": "text", "text": "Hello", "sentFrom": { "client": client, "device": null } });
+            let open = Talk::default().turn("a", None, &json!({})).says("a", "user", 0, &[sent]).open();
+            painted(&open, |scene| super::super::asked(scene, &open.messages[0]))
+        };
+        assert!(said("script").iter().any(|line| line == "Sent by a script"), "{:?}", said("script"));
+        assert!(!said("shell").iter().any(|line| line == "Sent by a script"));
+    }
+
+    #[test]
+    fn what_a_script_answered_says_so() {
+        let card = json!({ "type": "question", "questionId": api::QuestionId::new(), "text": "Now?", "options": [],
+            "allowText": true, "multiple": false, "answer": { "optionIds": [], "text": "Yes", "byScript": true } });
+        let open = Talk::default().turn("a", None, &json!({})).says("a", "assistant", 0, &[card]).open();
+        let said = crate::said::talk::told(&open, &[]);
+        assert!(said.iter().any(|line| line.contains("A script answered: ")), "{said:?}");
+    }
 
     #[test]
     fn what_a_person_quotes_is_theirs() {

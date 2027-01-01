@@ -21,6 +21,7 @@ fn asks(tx: &Tx, message: i64, turn: TurnId, is_new: bool) -> Result<(String, Ve
         text = goals::told(own, &text);
     }
     text = expanded(tx, head.thread_id, text)?;
+    text = origin::told(origin::script_of(tx, message)?.as_ref(), text);
     if !is_command(&text) {
         text = crate::moves::note(tx, message)? + &origin::note(tx, &tx.get(head.thread_id)?, message, is_new)? + &text;
     }

@@ -68,6 +68,7 @@ impl Pi {
         let mut told = json!({ "type": "extension_ui_response", "id": ask });
         match dialog.kind {
             Kind::Confirm => told["confirmed"] = json!(chosen.is_some_and(|chosen| chosen == "yes")),
+            // The extension takes it as it is, so nothing goes ahead of it: the card alone says that a script gave it.
             Kind::Words => told["value"] = json!(answer.text.unwrap_or_default()),
             Kind::Select(choices) => {
                 let choice = chosen.and_then(|chosen| chosen.parse::<usize>().ok()).and_then(|at| choices.get(at));

@@ -17,13 +17,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{
     env, fs,
-    io::ErrorKind,
+    io::{self, ErrorKind, IsTerminal as _},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
 };
 
 /// The token of a core on another machine. It is not an option: a list of processes shows those.
 const TOKEN: &str = "BOITE_TOKEN";
+
+/// The name of a command that nobody typed, which the core keeps on what it sends.
+pub const SCRIPT: &str = "script";
 
 /// The families that speak for a conversation. Without one, that is said before any core is looked for.
 const OF_A_CONVERSATION: &[&str] = &[
@@ -103,7 +106,7 @@ fn may_run(called: &str) -> Result<()> {
 /// Another connection for the same agent, which its end can close while the first goes on.
 pub async fn again() -> Result<Client> {
     let url = given(names::URL).context("no core")?;
-    Ok(open(&url, &token().context("no token")?).await?.0)
+    Ok(open(&url, &token().context("no token")?, true).await?.0)
 }
 
 pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
@@ -120,7 +123,7 @@ pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
         if args.has("--core") {
             bail!("this CLI speaks for thread {own} on its own core; --core is for a terminal");
         }
-        let (client, principal) = open(&url, &token).await?;
+        let (client, principal) = open(&url, &token, true).await?;
         return Ok(Reach { client, principal, is_agent: true, thread: Some(read(own)?) });
     }
     let thread = asked.or(own).map(read).transpose()?;
@@ -135,12 +138,21 @@ pub async fn reach(args: &Args, called: &str) -> Result<Reach> {
         bail!("{}", no_thread(args, called));
     }
     let (url, token) = elsewhere.map_or_else(|| near(args), Ok)?;
-    let (client, principal) = open(&url, &token).await?;
+    let (client, principal) = open(&url, &token, false).await?;
     Ok(Reach { client, principal, is_agent: false, thread })
 }
 
-async fn open(url: &str, token: &str) -> Result<(Client, Principal)> {
-    let named = Named { name: "cli".into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
+/// What a command calls itself. As its owner with nobody at a terminal, it is a script: what it sends says so.
+///
+/// Nothing is asked for an agent: on Windows, to ask whether an input is a terminal waits for whoever reads it, and
+/// `boite mcp` always does. That is why the input comes last for the owner.
+fn name(is_agent: bool) -> &'static str {
+    let is_typed = || io::stderr().is_terminal() || io::stdout().is_terminal() || io::stdin().is_terminal();
+    if is_agent || is_typed() { "cli" } else { SCRIPT }
+}
+
+async fn open(url: &str, token: &str, is_agent: bool) -> Result<(Client, Principal)> {
+    let named = Named { name: name(is_agent).into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
     let hello = Hello {
         token: Some(token.into()),
         grant: None,

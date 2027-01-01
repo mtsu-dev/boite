@@ -5,7 +5,7 @@
 use super::{Asked, Muse, State};
 use crate::{
     About, Ask, Event, Out, Reply,
-    command::LATER,
+    command::{LATER, in_words},
     read::{list, options, question, string, text},
 };
 use api::threads::{PermissionMode, Phase};
@@ -163,6 +163,10 @@ fn edited(params: &Value) -> Option<String> {
     string(&subject["path"]).filter(|_| writes && !is_guarded)
 }
 
+/// The most characters that Muse takes in an answer. With more, it takes none of them.
+const LONGEST: usize = 500;
+const CUT: &str = " [cut]";
+
 /// What the person answered to one question, if anything.
 fn said(name: &str, multiple: bool, reply: Reply) -> Option<Value> {
     let answer = match reply {
@@ -176,8 +180,11 @@ fn said(name: &str, multiple: bool, reply: Reply) -> Option<Value> {
         Some(first) => said["selectedLabel"] = json!(first),
         None => {}
     }
-    if let Some(text) = answer.text.filter(|text| !text.trim().is_empty()) {
-        said["freeText"] = json!(text.trim());
+    if let Some(text) = in_words(&answer).filter(|text| !text.trim().is_empty()) {
+        // What says that a script wrote it leaves less room for its words.
+        let is_over = answer.by_script == Some(true) && text.trim().chars().count() > LONGEST;
+        let cut = || text.trim().chars().take(LONGEST - CUT.len()).chain(CUT.chars()).collect();
+        said["freeText"] = json!(if is_over { cut() } else { text.trim().to_string() });
     }
     Some(said)
 }

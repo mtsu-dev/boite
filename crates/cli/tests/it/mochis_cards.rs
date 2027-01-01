@@ -1,6 +1,7 @@
 //! What a mochi asks to change of itself, what it does in the projects, and what its person gives it.
 
 use crate::{
+    commands::boite,
     core::{Core, Folder, commands, sh, soon, words},
     devices::Phone,
     mochis::{born, count, missed, routine, settle, snapshot, until},
@@ -420,6 +421,9 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
         let words = json!({ "threadId": thread, "questionId": card.id, "optionIds": options, "text": text });
         assert!(core.refused::<Answer>(words).await.message.contains("takes no free text"));
     }
+
+    let refused = boite(&folder, &["answer", &thread.to_string(), &card.id.to_string(), "go"]).unwrap_err();
+    assert!(refused.contains("a script gives no Go"), "{refused}");
 
     // The same waits for a day after a Not yet. What changed may be asked, and a Go lets it propose to do it alone.
     choose(&core, thread, card.id, "later").await;

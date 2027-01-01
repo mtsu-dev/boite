@@ -57,13 +57,13 @@ impl Document for Last {
 /// An answer was seen: it is read now, or after the pass that runs.
 pub fn after(tx: &mut Tx, mochi: &Mochi, turn: TurnId) -> Result<()> {
     let mut said = quotes::said(tx, "turn = ?1", [turn], READ, MOST)?;
-    let Some(answer) = said.iter().find(|one| !one.by_user) else { return Ok(()) };
+    let Some(answer) = said.iter().find(|one| one.by_mochi()) else { return Ok(()) };
     if mochi.config().auto_memory == Some(false) {
         return Ok(());
     }
-    if said.iter().all(|one| !one.by_user) {
+    if said.iter().all(Said::by_mochi) {
         let text = format!("[Not the user: Boite woke it with] {}", start(&messages::prompt_of(tx, turn)?.0, READ.0));
-        said.insert(0, Said { by_user: false, at: answer.at, text });
+        said.insert(0, Said { by_user: false, by_script: false, at: answer.at, text });
     }
     let Unread(mut unread) = Unread::of(tx, mochi.thread())?;
     if unread.is_empty() {

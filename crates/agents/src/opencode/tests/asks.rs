@@ -105,3 +105,33 @@ fn only_a_question_of_its_model_does_not_wait() {
         assert_eq!(scene.said().remove(0)["params"]["waits"], waits, "{kind} {session} {field}");
     }
 }
+
+/// A form that a program reads takes the answer as it is.
+#[test]
+fn only_a_model_reads_that_a_script_answered() {
+    let options = json!([{ "value": "a", "label": "A" }]);
+    let fields = json!([
+        { "key": "open", "type": "string", "custom": true, "options": options },
+        { "key": "closed", "type": "string", "options": options },
+        { "key": "many", "type": "multiselect", "custom": true, "options": options },
+        { "key": "sure", "type": "boolean" },
+        { "key": "times", "type": "integer" },
+    ]);
+    let expected = [
+        ("question", json!({ "open": "NOTE\na", "closed": "a", "many": ["a", "NOTE"], "sure": true, "times": 3 })),
+        ("mcp-elicitation", json!({ "open": "a", "closed": "a", "many": ["a"], "sure": true, "times": 3 })),
+    ];
+    for (kind, expected) in expected {
+        let mut scene = Scene::open();
+        let form = json!({ "id": "form_1", "sessionID": "ses_1", "metadata": { "kind": kind }, "fields": fields });
+        scene.event("form.created", json!({ "form": form }));
+        for id in ["a", "a", "a", "true", "3"] {
+            let number = scene.said().remove(0)["id"].clone();
+            let line =
+                json!({ "id": number, "result": { "optionIds": [id], "text": null, "note": "NOTE" } }).to_string();
+            scene.does(|bridge, steps| bridge.line(&line, steps));
+        }
+        let body = scene.told("/api/session/ses_1/form/form_1/reply", Value::Null).unwrap();
+        assert_eq!(body["answer"], expected, "{kind}");
+    }
+}
