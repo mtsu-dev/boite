@@ -184,9 +184,13 @@ pub fn waits(db: &Db, reader: ThreadId) -> Result<bool> {
     Ok(db.one::<i64>("SELECT 1 FROM letters WHERE reader = ?1 AND status = 'received' LIMIT 1", [reader])?.is_some())
 }
 
-/// Whether a letter that a conversation wrote (`sender`) or gets (`reader`) is not read yet, as far as one can say.
+/// Whether a letter that a conversation wrote (`sender`) or gets (`reader`) is not read yet, as far as one can say. That
+/// it was at work is no result: who wrote that does not stay for it.
 pub fn is_awaited(db: &Db, end: &str, thread: ThreadId) -> Result<bool> {
-    let open = format!("SELECT 1 FROM letters WHERE {end} = ?1 AND status IN ('received', 'uncertain') LIMIT 1");
+    let open = format!(
+        "SELECT 1 FROM letters WHERE {end} = ?1 AND status IN ('received', 'uncertain')
+                                 AND NOT (sender = ?1 AND id LIKE 'progress:%') LIMIT 1"
+    );
     Ok(db.one::<i64>(&open, [thread])?.is_some())
 }
 

@@ -2,7 +2,7 @@
 
 use super::{Far, far};
 use crate::{
-    core::{Core, Folder, words},
+    core::{Core, Folder, commands, words, write},
     group::AsItIs,
     team::alone,
 };
@@ -203,4 +203,19 @@ async fn a_step_goes_on_there_while_this_machine_is_away() {
     assert_eq!(told, 1, "{read:?}");
     assert!(!read[0].contains("boite workflow output"), "it cannot return it from there: {}", read[0]);
     assert_eq!(it.near.ask::<team::Get>(json!({ "threadId": it.parent })).await.agents.len(), 0);
+}
+
+#[tokio::test]
+async fn an_agent_hears_that_a_step_there_works_for_long() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let task = "/compact\n/say half of it is there\n/compact\n/ask go on?";
+    let plan = json!({ "name": "Long", "steps": [{ "id": "dig", "machine": it.machine[..8], "task": task }] });
+    write(folders[0].path(), "project/plan.json", plan.to_string());
+    it.near.turn(it.parent, &commands(["workflow run plan.json"])).await;
+    it.woken("its context summed up 2 times").await;
+    it.question().await;
+    answer(&it.far, "yes").await;
+    it.woken("Boite workflow done").await;
 }

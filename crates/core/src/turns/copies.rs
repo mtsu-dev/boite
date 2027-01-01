@@ -25,6 +25,7 @@ use crate::{
     providers::codex,
     settings::{compaction, limit, settings},
     store::Tx,
+    team,
 };
 use agents::{Command, Prompt, Protocol, Stand};
 use api::{
@@ -376,6 +377,7 @@ fn swap(
     let part =
         Part::Compaction { trigger: Trigger::Auto, pre_tokens, post_tokens, summary: None, background: Some(true) };
     messages::publish(tx, head, &[part])?;
+    team::summed_up(tx, id, turn)?;
     // The process of the session it leaves ends.
     session::review(tx, id);
     let data = json!({ "tokens": full, "after": made.tokens, "whole": is_whole, "inTurn": entry.is_some() });

@@ -1,6 +1,6 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, awaits_its_work, changed, is_child, is_held, may_wake, paused, post, view};
+use super::{Given, Left, Parent, awaits_its_work, changed, is_child, is_held, long, may_wake, paused, post, view};
 use crate::{
     App, asks, background, contacts, council, drafts,
     error::{Result, log},
@@ -48,6 +48,7 @@ fn how(operation: Option<Operation>, status: TurnStatus, again: bool, leaves: bo
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
     let Some(parent) = Parent::of(tx, &thread)? else { return Ok(()) };
+    long::outdated(tx, thread.id, Some(turn.id))?;
     // It gave way to a message of a person, and what comes of that is the result.
     let Execution { queued_input_session: told, queued_input_interrupted: failed, .. } = &turn.execution;
     if (told.is_some() || *failed == Some(true)) && !turns::is_free(tx, thread.id)? {

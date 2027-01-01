@@ -1,11 +1,12 @@
 //! Plans that an agent makes and changes from its terminal.
 
-use super::{start, states, told, when};
-use crate::core::{Core, Folder, commands, write};
+use super::{control, start, states, told, when};
+use crate::core::{Core, Folder, commands, holds, write};
 use api::{
     ThreadId,
+    questions::Asked,
     turns::Finished,
-    workflows::{self, StepStatus},
+    workflows::{self, RunStatus, StepStatus},
 };
 use serde_json::{Value, json};
 
@@ -142,5 +143,59 @@ async fn a_plan_is_read_with_its_mark_and_from_a_pipe() {
     write(folder.path(), "project/piped", "boite workflow check - < plan.json");
     let said = core.answer(thread, "/run boite workflow check plan.json\n/run sh piped").await;
     assert_eq!(said.matches("plan: valid\ncolumn 1: one\n").count(), 2, "{said}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_milestone_tells_its_agent_while_the_run_goes_on() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let plan = json!({ "name": "Ship", "steps": [
+        { "id": "v0", "task": "/say it opens", "milestone": true },
+        { "id": "v1", "after": ["v0"], "task": "/ask which color?" },
+    ] });
+    std::fs::write(folder.path().join("project/plan.json"), plan.to_string()).unwrap();
+    typed(&mut core, thread, &["run plan.json".into()]).await;
+    let run = core.ask::<workflows::List>(json!({ "threadId": thread })).await.remove(0);
+    let asked = core.hear::<Asked>(|event| event.0.text == "which color?").await.0;
+    when(&mut core, &run, |run| !run.checkpoints_noticed.is_empty()).await;
+    core.rests(thread).await;
+    let news = told(&core, thread).await;
+    assert_eq!(news[0].0, "Workflow \"Ship\": v0 delivered");
+    holds(&news[0].1, &["the run goes on without waiting for you", "it opens", "\"running\":[\"v1\"]"]);
+    core.reply(&asked, "red").await;
+    when(&mut core, &run, |run| run.delivered).await;
+    core.rests(thread).await;
+    let news = told(&core, thread).await;
+    assert_eq!(
+        news.iter().map(|one| &*one.0).collect::<Vec<_>>(),
+        ["Workflow \"Ship\": v0 delivered", "Workflow \"Ship\" finished"]
+    );
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_milestone_that_the_end_of_its_run_told_is_no_news_after_a_retry() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let plan = json!({ "name": "Ship", "steps": [
+        { "id": "v0", "task": "/say it opens", "milestone": true },
+        { "id": "v1", "after": ["v0"], "task": "/fail no paint" },
+    ] });
+    write(folder.path(), "project/plan.json", plan.to_string());
+    core.prompt(thread, &format!("{}\n/ask ready?", commands(["workflow run plan.json"]))).await;
+    let asked = core.hear::<Asked>(|event| event.0.text == "ready?").await.0;
+    let run = core.ask::<workflows::List>(json!({ "threadId": thread })).await.remove(0);
+    when(&mut core, &run, |run| run.status == RunStatus::Failed).await;
+    core.reply(&asked, "yes").await;
+    when(&mut core, &run, |run| run.delivered).await;
+    core.rests(thread).await;
+    control(&core, &run, "retry", Some("v1")).await;
+    when(&mut core, &run, |run| run.delivered).await;
+    core.rests(thread).await;
+    let news = told(&core, thread).await;
+    assert_eq!(news.iter().map(|one| &*one.0).collect::<Vec<_>>(), ["Workflow \"Ship\" failed"; 2]);
     core.stop().await;
 }

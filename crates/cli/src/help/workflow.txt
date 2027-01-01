@@ -42,6 +42,8 @@ Fields of a step:
             "boolean", "any", [shape], or { "key": shape }
   checkpoint optional: true holds the steps after it once it ends, and the
             run's end, until you continue; you are woken with its result
+  milestone optional: true wakes you with its result once it ends, while the
+            steps after it go on: for each usable version of a long job
   worktree  optional: true runs the step in a git worktree of its own,
             branched from your HEAD; the summary names its branch to merge
   machine   optional: another machine of the group (as delegate spawn --machine);

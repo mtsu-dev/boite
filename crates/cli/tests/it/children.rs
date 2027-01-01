@@ -18,6 +18,11 @@ use api::{
 use serde_json::json;
 use std::{fs, path::Path};
 
+/// As if the core had left before it put a conversation away.
+const OPEN: &str =
+    "UPDATE threads SET data = json_remove(json_set(data, '$.archived', json('false')), '$.archivedAt', '$.doneAt')
+    WHERE id = ?1";
+
 async fn team_of(core: &Core, parent: ThreadId) -> Team {
     core.ask::<team::Get>(json!({ "threadId": parent })).await
 }
@@ -68,10 +73,7 @@ async fn a_child_that_the_last_core_left_open_is_put_away_by_the_next() {
     let child = spawn(&core, parent, "the lint is clean").await;
     put_away(&mut core, child).await;
     core.stop().await;
-    let open =
-        "UPDATE threads SET data = json_remove(json_set(data, '$.archived', json('false')), '$.archivedAt', '$.doneAt')
-        WHERE id = ?1";
-    assert_eq!(folder.journal().execute(open, [child.to_string()]).unwrap(), 1);
+    assert_eq!(folder.journal().execute(OPEN, [child.to_string()]).unwrap(), 1);
 
     let core = Core::start(&folder).await;
     soon("the child is put away", async || core.row(child).await.archived).await;
@@ -512,5 +514,95 @@ async fn a_child_does_not_wait_for_work_that_is_gone_as_the_core_starts() {
     let team = team_of(&core, parent).await;
     let told = |child| team.messages.iter().rfind(|letter| letter.from.thread_id.thread() == Some(child)).unwrap();
     assert!(told(cut).text.contains("interrupted"), "{}", told(cut).text);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_parent_looks_at_a_child_that_works_for_long_while_it_goes_on() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "first\n/compact\nhalf of it is there\n/compact\n/allow rest").await;
+    core.subscribe(parent).await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let team = team_of(&core, parent).await;
+    let [told] = &team.messages[..] else { panic!("it is told once: {:?}", team.messages) };
+    assert_eq!((told.checkpoint, told.status), (Some(true), LetterStatus::Delivered));
+    let steers = format!("boite send {child} ");
+    holds(
+        &told.text,
+        &[
+            "still at work after 0 min, its context summed up 2 times",
+            "half of it is there",
+            "its final result follows",
+            &steers,
+        ],
+    );
+    soon("it goes on to what it asks", async || core.row(child).await.status == ThreadStatus::Waiting).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_child_whose_context_was_summed_up_once_disturbs_nobody() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    spawn(&core, parent, "/compact\n/say all done").await;
+    core.hear::<Finished>(|event| event.0.thread_id == parent).await;
+    let team = team_of(&core, parent).await;
+    assert_eq!(team.messages.iter().map(|letter| letter.checkpoint).collect::<Vec<_>>(), [None], "its result alone");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_child_that_ended_is_not_said_to_be_at_work_as_a_copy_takes_its_place() {
+    let folder = Folder::new();
+    let core = alone(&folder).await;
+    let rule = json!({ "autoCompact": { "tokens": 80_000, "moments": [] }, "backgroundCompaction": true });
+    core.set(rule).await;
+    let parent = core.thread(&folder).await.id;
+    // While another one works, its parent has not read its result, and it is not put away.
+    spawn(&core, parent, "/pause 120000").await;
+    let child = spawn(&core, parent, "work\n/compact\nall done\n/context 90000").await;
+    soon("the copy takes its place", async || core.row(child).await.session_id.is_some_and(|id| id.contains('~')))
+        .await;
+    let team = team_of(&core, parent).await;
+    let told = team.messages.iter().map(|letter| (letter.checkpoint, letter.status)).collect::<Vec<_>>();
+    assert_eq!(told, [(None, LetterStatus::Received)], "its result alone");
+    core.stop().await;
+}
+
+/// The turn that its parent began with that was cut, and nobody can say whether it read it.
+#[tokio::test]
+async fn a_child_is_put_away_though_its_parent_may_not_have_read_how_far_it_was() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    let child = spawn(&core, parent, "/compact\n/say half\n/compact\n/pause 1500\n/say all done").await;
+    put_away(&mut core, child).await;
+    core.stop().await;
+    let journal = folder.journal();
+    let cut = "UPDATE letters SET data = json_set(data, '$.status', 'uncertain') WHERE id LIKE 'progress:%'";
+    assert_eq!(journal.execute(cut, []).unwrap(), 1);
+    assert_eq!(journal.execute(OPEN, [child.to_string()]).unwrap(), 1);
+
+    let core = Core::start(&folder).await;
+    soon("the child is put away", async || core.row(child).await.archived).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_was_told_of_a_child_at_work_is_no_news_once_it_ended() {
+    let folder = Folder::new();
+    let core = alone(&folder).await;
+    let parent = core.thread(&folder).await.id;
+    // While another one works, the parent reads what it is told of them together.
+    spawn(&core, parent, "/pause 120000").await;
+    spawn(&core, parent, "/compact\n/say half\n/compact\n/say all done").await;
+    soon("its result", async || team_of(&core, parent).await.messages.iter().any(|one| one.checkpoint.is_none())).await;
+    let team = team_of(&core, parent).await;
+    let mut told = team.messages.iter().map(|letter| (letter.checkpoint, letter.status)).collect::<Vec<_>>();
+    told.sort_by_key(|(checkpoint, _)| checkpoint.is_none());
+    assert_eq!(told, [(Some(true), LetterStatus::Expired), (None, LetterStatus::Received)]);
     core.stop().await;
 }

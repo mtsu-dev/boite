@@ -90,6 +90,9 @@ pub struct Step {
     /// What comes after it waits for the conversation.
     #[serde(default, skip_serializing_if = "is_false")]
     pub checkpoint: bool,
+    /// The conversation reads its result at once, while what comes after it goes on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub milestone: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub worktree: bool,
     #[serde(default, skip_serializing_if = "none")]

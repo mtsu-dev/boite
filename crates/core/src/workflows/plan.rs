@@ -18,7 +18,7 @@ const DEFAULTS: Limits = Limits { max_concurrent: 3, max_steps: 24 };
 const MOST: Limits = Limits { max_concurrent: 8, max_steps: 64 };
 pub const NAME: usize = 80;
 
-const FIELDS: [&str; 17] = [
+const FIELDS: [&str; 18] = [
     "id",
     "task",
     "title",
@@ -28,6 +28,7 @@ const FIELDS: [&str; 17] = [
     "output",
     "repeat",
     "checkpoint",
+    "milestone",
     "model",
     "effort",
     "profile",
@@ -223,6 +224,8 @@ mod tests {
             ),
             (looped(json!({ "worktree": true })), "steps[1].worktree: b runs again in the loop of c"),
             (looped(json!({ "checkpoint": true })), "steps[1].checkpoint: b runs again in the loop of c"),
+            (looped(json!({ "milestone": true })), "steps[1].milestone: b runs again in the loop of c"),
+            (step(json!({ "milestone": true, "checkpoint": true })), "steps[0].milestone: a checkpoint tells its"),
             (looped(json!({ "repeat": { "from": "a", "until": verdict } })), "steps: cycle b -> c -> b"),
             (
                 json!([{ "id": "a", "task": "a" }, { "id": "c", "task": "c", "repeat": { "from": "a", "until": verdict } }]),
