@@ -44,6 +44,7 @@ pub fn on(provider: &Provider, context: Option<ContextMode>, from: &str) -> Resu
     }
     if context.tools.is_some() {
         refuse!(
+            { "says": "context-tools", "from": from, "name": provider.name },
             "context.tools: the tools of this conversation are listed by the names of {from}. Start another one for {}.",
             provider.name
         );

@@ -341,7 +341,7 @@ async fn an_agent_goes_on_with_the_model_of_another_agent() {
     // The account is gone by the time the owner says yes.
     let card = core.hear::<Asked>(|_| true).await.0;
     core.ask::<accounts::Remove>(json!({ "accountId": first })).await;
-    decide(&core, &card, "once").await;
+    models::refuses(&core, &card, "model-account").await;
     assert_eq!(row(&core, id).await["accountId"], own);
 
     // Only one is left, which needs no name.

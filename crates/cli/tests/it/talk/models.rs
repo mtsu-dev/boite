@@ -10,9 +10,9 @@ use api::{
     ThreadId,
     messages::Role,
     providers::{SetEnabled, SetEnabledParams},
-    questions::{Answered, Asked, List, Question},
+    questions::{self, Answered, Asked, List, Question},
     talk, team,
-    threads::Archive,
+    threads::{Archive, Create, Remove},
     turns::{Finished, Started, Turn, TurnStatus},
 };
 use serde_json::json;
@@ -33,6 +33,15 @@ fn lists(folder: &Folder, id: &str, models: &str) {
 
 async fn card(core: &mut Core, thread: ThreadId) -> Question {
     core.hear::<Asked>(|asked| asked.0.thread_id == thread && json!(asked.0)["modelSwitch"] == true).await.0
+}
+
+/// Whoever says yes hears why it comes to nothing, and the card waits for another answer.
+pub async fn refuses(core: &Core, card: &Question, why: &str) {
+    let given = json!({ "threadId": card.thread_id, "questionId": card.id, "optionIds": ["once"] });
+    let problem = core.refused::<questions::Answer>(given).await;
+    assert_eq!(problem.data.unwrap_or_default()["says"], why, "{}", problem.message);
+    assert_eq!(core.ask::<List>(json!({ "threadId": card.thread_id })).await.len(), 1);
+    decide(core, card, "refuse").await;
 }
 
 /// The last turn of a conversation, over or not.
@@ -136,6 +145,114 @@ async fn a_subagent_that_got_long_meanwhile_stays_where_it_is() {
     let told = "stopped your last turn to switch your model, but the switch did not happen: you still run on lister/";
     holds(&core.last_words(child).await, &[told, "Continue your task from where it stopped"]);
     assert_ne!(row(&core, child).await["model"], "large");
+    core.stop().await;
+}
+
+/// Its turn failed meanwhile, so nothing goes on that could say why.
+#[tokio::test]
+async fn a_subagent_at_rest_that_got_long_changes_only_if_it_is_asked_again() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    let child = spawn(&core, id, "/ask how long?\n/context 110000\n/fail no").await;
+    let question = core.hear::<Asked>(|asked| asked.0.thread_id == child).await.0;
+    core.hear::<Finished>(|event| event.0.thread_id == id).await;
+    let wanted = format!("thread model lister/large --thread {child} --now");
+    let first = at_once(&mut core, id, &wanted).await;
+    core.reply(&question, "very").await;
+    core.hear::<Finished>(|event| event.0.thread_id == child && event.0.status == TurnStatus::Error).await;
+    // Its parent hears of that.
+    core.hear::<Finished>(|event| event.0.thread_id == id).await;
+    refuses(&core, &first, "model-long").await;
+    assert_ne!(row(&core, child).await["model"], "large");
+
+    let again = at_once(&mut core, id, &wanted).await;
+    holds(&again.text, &["without its prompt cache"]);
+    decide(&core, &again, "once").await;
+    assert_eq!(row(&core, child).await["model"], "large");
+    core.stop().await;
+}
+
+/// The tools of a conversation are known by the names that its own agent gives them.
+#[tokio::test]
+async fn a_conversation_that_cannot_move_says_so_to_whoever_lets_it() {
+    let folder = Folder::new();
+    lists(&folder, "lister", "small large");
+    let mut core = with_two_models(&folder, "other").await;
+    let beside = core.thread_with(&folder, "lister").await;
+    let asked = json!({ "projectId": beside.project_id, "providerId": "lister", "accountId": beside.account_id,
+        "context": { "tools": ["Read"] }, "subscribe": true });
+    let id = core.ask::<Create>(asked).await.read().unwrap().id;
+    said(&mut core, id, &commands(["thread model other/large"])).await;
+    let card = card(&mut core, id).await;
+    let given = json!({ "threadId": id, "questionId": card.id, "optionIds": ["once"] });
+    let why = core.refused::<questions::Answer>(given).await;
+    assert_eq!(why.data.unwrap_or_default()["says"], "context-tools", "{}", why.message);
+    assert_eq!(row(&core, id).await["providerId"], "lister");
+    decide(&core, &card, "refuse").await;
+    core.stop().await;
+}
+
+/// It does not go on behind the back of whoever said yes to something else.
+#[tokio::test]
+async fn a_subagent_waits_until_its_owner_keeps_what_it_runs_on() {
+    let folder = Folder::new();
+    lists(&folder, "lister", "small large");
+    let mut core = with_two_models(&folder, "other").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    let child = spawn(&core, id, "/pause 60000").await;
+    core.hear::<Started>(|event| event.0.thread_id == child).await;
+    core.ask::<team::StopTeam>(json!({ "threadId": id, "agentId": child })).await;
+    // Its parent hears of it.
+    core.hear::<Finished>(|event| event.0.thread_id == id).await;
+    let lines = [format!("thread model other/large --thread {child}"), format!("delegate resume {child}")];
+    let turn = core.prompt(id, &commands(lines)).await;
+    let card = card(&mut core, id).await;
+    core.finished(turn.id).await;
+    core.ask::<SetEnabled>(json!({ "providerId": "other", "enabled": false })).await;
+    refuses(&core, &card, "model-account").await;
+    let turn = core.hear::<Started>(|event| event.0.thread_id == child).await.0;
+    assert_eq!((&*turn.execution.provider_id, last(&folder, child).id), ("lister", turn.id));
+    core.stop().await;
+}
+
+/// What an agent runs on itself has nothing to do with what it wants for another conversation.
+#[tokio::test]
+async fn a_yes_to_one_card_leaves_the_other_ones() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let [id, other] = [core.thread_with(&folder, "lister").await.id, core.thread_with(&folder, "lister").await.id];
+    let wanted = ["thread model lister/large".to_string(), format!("thread model lister/large --thread {other}")];
+    said(&mut core, id, &commands(wanted)).await;
+    let cards = [card(&mut core, id).await, card(&mut core, id).await];
+    for card in &cards {
+        decide(&core, card, "once").await;
+    }
+    for thread in [id, other] {
+        assert_eq!(row(&core, thread).await["model"], "large");
+    }
+    core.stop().await;
+}
+
+/// Nobody is asked any more about what its owner chose meanwhile, nor about what was put away or deleted.
+#[tokio::test]
+async fn a_card_that_comes_too_late_is_taken_back() {
+    let folder = Folder::new();
+    let mut core = with_two_models(&folder, "lister").await;
+    let id = core.thread_with(&folder, "lister").await.id;
+    for how in ["chosen", "archived", "deleted"] {
+        let other = core.thread_with(&folder, "lister").await.id;
+        said(&mut core, id, &commands([&format!("thread model lister/large --thread {other}")])).await;
+        let card = card(&mut core, id).await;
+        match how {
+            "chosen" => drop(core.change(other, json!({ "model": "small" })).await),
+            "archived" => drop(core.ask::<Archive>(json!({ "threadId": other, "archived": true })).await),
+            _ => drop(core.ask::<Remove>(json!({ "threadId": other })).await),
+        }
+        let told = core.hear::<Answered>(|told| told.question_id == card.id).await;
+        assert!(told.answer.is_none());
+        assert!(core.ask::<List>(json!({ "threadId": id })).await.is_empty(), "{how}");
+    }
     core.stop().await;
 }
 
@@ -269,7 +386,7 @@ async fn a_provider_that_is_turned_off_is_nobodys_choice() {
     said(&mut core, id, &wanted).await;
     let card = card(&mut core, id).await;
     core.call::<SetEnabled>(switch(false)).await;
-    decide(&core, &card, "once").await;
+    refuses(&core, &card, "model-account").await;
     assert_eq!(row(&core, id).await["providerId"], "lister", "it stays where it is");
     core.stop().await;
 }
@@ -308,7 +425,7 @@ async fn another_conversation_changes_only_while_it_may_be_spoken_to() {
     let asked = card(&mut core, id).await;
     let off = json!({ "mode": "off", "resources": "", "remote": false, "paused": false });
     core.ask::<talk::Configure>(json!({ "threadId": other, "config": off })).await;
-    decide(&core, &asked, "once").await;
+    refuses(&core, &asked, "model-beyond").await;
     assert_eq!(row(&core, other).await["model"], "large");
     let told = said(&mut core, id, &(wanted("small") + &commands([format!("thread model --thread {other}")]))).await;
     assert_eq!(told.matches("target: expected a reachable local thread").count(), 2, "{told}");

@@ -386,6 +386,15 @@ export const strings = {
     'compact-empty': 'There is nothing to compact yet. Say something in this conversation first.',
     'resume-late': 'This conversation went on since. There is nothing left to resume.',
     'choice-changed': 'The account or the model of this conversation has just changed. Check them, then choose again.',
+    'model-beyond': 'The agent that asked does not reach that conversation any more. Keep its current settings.',
+    'model-account':
+      'The account of that model was signed out or removed, or its provider is turned off. See Settings, Providers, or keep the current settings.',
+    'model-draft': 'A message waits to be sent in that conversation. Remove it first, or keep the current settings.',
+    'model-mochi': 'The settings of this mochi do not allow that model. Keep the current ones.',
+    'model-long':
+      'That conversation got long since this was asked for, and this change has all of it read again. Keep its current settings. The agent can ask once more.',
+    'model-late': 'That conversation changed since this was asked for. Keep its current settings. The agent can ask once more.',
+    'context-tools': 'The tools of this conversation are listed by the names of {from}. Start another one for {name}.',
     'session-gone': 'The saved session can no longer go on. Check the change of account again.',
     'account-gone': 'The account of this conversation was removed. Choose another one in it first.',
     'team-paused': 'The subagents of this conversation are paused. Resume them in the Subagents tab first.',

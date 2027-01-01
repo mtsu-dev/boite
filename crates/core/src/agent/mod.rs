@@ -10,7 +10,7 @@ mod projects;
 pub mod start;
 mod state;
 
-pub use change::{answered, distrust, holds, moved, put_away, rested, stays};
+pub use change::{answered, distrust, holds, moved, outdated, put_away, rested, stays};
 pub use done::{ended, goes_on, held, read, works_on};
 pub use projects::told;
 pub use start::{

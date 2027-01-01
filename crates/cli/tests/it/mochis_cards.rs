@@ -169,7 +169,8 @@ async fn it_does_in_the_projects_what_its_person_would() {
     assert!(said.contains(&two.to_string()) && !said.contains(&format!("\n{thread}")), "{said}");
     let said = core.answer(thread, &commands([format!("answer {one} {} blue", question.id)])).await;
     assert!(said.contains("answered: "), "{said}");
-    core.hear::<Finished>(|ended| ended.0.thread_id == one).await;
+    // It may have read the answer before the turn that gave it was over.
+    core.rests(one).await;
     let lines = [format!("thread done {one}"), "threads --archived".into(), format!("thread unarchive {one}")];
     let said = core.answer(thread, &commands(lines)).await;
     assert!(said.contains(&format!("{one} idle,done \"The ink\"")), "{said}");

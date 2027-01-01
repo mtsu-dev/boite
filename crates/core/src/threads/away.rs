@@ -98,6 +98,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
             council::stop_round(tx, id, "The thread that started it was archived.")?;
+            agent::outdated(tx, id)?;
             turns::stop_all(tx, id)?;
             asks::close_all(tx, id)?;
             turns::review(tx, id);
@@ -128,6 +129,7 @@ pub fn finish(tx: &mut Tx, child: &Thread) -> Result<()> {
     }
     counted(tx, &child);
     turns::review(tx, id);
+    agent::outdated(tx, id)?;
     close_all(tx, id)
 }
 
