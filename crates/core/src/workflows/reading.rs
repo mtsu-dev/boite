@@ -99,7 +99,10 @@ impl Reading<'_> {
         }
         let output = step.get("output").map(|shape| self::shape(shape, &format!("{at}.output"), 0)).transpose()?;
         let repeat = step.get("repeat").map(|repeat| self.repeat(repeat)).transpose()?;
-        let (worktree, checkpoint) = (flag("worktree")?, flag("checkpoint")?);
+        let (worktree, checkpoint, milestone) = (flag("worktree")?, flag("checkpoint")?, flag("milestone")?);
+        if checkpoint && milestone {
+            wrong!("{at}.milestone: a checkpoint tells its result too, and holds what comes after; keep one of them");
+        }
         let context = optional("context").map(api::from_value).transpose();
         let Ok(context) = context else {
             wrong!("{at}.context: expected a preset name or {{ preset, keep, drop, tools, rules }}")
@@ -134,6 +137,7 @@ impl Reading<'_> {
             output,
             repeat,
             checkpoint,
+            milestone,
             worktree,
             compute,
         };

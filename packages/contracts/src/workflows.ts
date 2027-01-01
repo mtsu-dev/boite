@@ -73,6 +73,12 @@ export interface WorkflowStepPlan {
    */
   checkpoint?: boolean;
   /**
+   * Once the step ends done, the run's conversation reads its result in a turn
+   * of its own, while the steps after it go on. Not with `checkpoint`, and in a
+   * loop only on the step that closes it.
+   */
+  milestone?: boolean;
+  /**
    * Run the step in a git worktree of its own, on a new branch from the
    * conversation's current HEAD, instead of the shared checkout. Uncommitted
    * edits are not copied. The run's summary names the branch to merge.
@@ -238,7 +244,7 @@ export interface WorkflowRun {
    * again after a retry, is told once more. Absent on older runs.
    */
   failuresNoticed?: string[];
-  /** The held checkpoints the root was told about, as `step@finishedAt`. Absent on older runs. */
+  /** The held checkpoints and the milestones the root was told about, as `step@finishedAt`. Absent on older runs. */
   checkpointsNoticed?: string[];
   usage: Usage;
   createdAt: Timestamp;

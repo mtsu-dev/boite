@@ -209,6 +209,13 @@ pub fn whole_answer(db: &Db, turn: TurnId) -> Result<String> {
     Ok(db.one::<Option<String>>(sql, [turn])?.flatten().unwrap_or_default())
 }
 
+/// How often the context was summed up in a turn.
+pub fn compactions(db: &Db, turn: TurnId) -> Result<u32> {
+    let sql = "SELECT count(*) FROM messages JOIN parts ON message = messages.seq
+        WHERE turn = ?1 AND head ->> 'type' = 'compaction'";
+    Ok(db.one::<u32>(sql, [turn])?.unwrap_or_default())
+}
+
 /// Whether an agent said nothing more in its turn after a message.
 pub fn is_last_word(db: &Db, message: MessageId) -> Result<bool> {
     let sql = "SELECT 1 FROM messages AS own JOIN messages AS later ON later.turn = own.turn AND later.seq > own.seq

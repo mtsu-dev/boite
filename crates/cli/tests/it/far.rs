@@ -6,7 +6,7 @@ mod projects;
 mod steps;
 
 use crate::{
-    core::{Core, Folder, PIXEL, holds, repository, slow_look, words},
+    core::{Core, Folder, PIXEL, holds, repository, slow_look, soon, words},
     group::{AsItIs, join},
     team::{alone, only_echo, spawn},
 };
@@ -185,6 +185,39 @@ async fn a_machine_that_did_not_change_yet_has_a_child_here() {
     let folders = [Folder::new(), Folder::new()];
     let Some(shipped) = Core::shipped(&folders[0]).await else { return };
     live(far(shipped, alone(&folders[1]).await, &folders).await).await;
+}
+
+/// One that waits for an answer is still at work, and only the last that is told of that is news.
+#[tokio::test]
+async fn a_parent_reads_last_where_a_child_elsewhere_stands() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    // While another one works, the parent reads what it is told of them together.
+    spawn(&it.near, it.parent, "/pause 120000").await;
+    let child = it.spawn("/compact\n/compact\n/pause 500\n/compact\n/compact\n/pause 500\n/allow rest").await;
+    it.child(child, |child| !child.needs_input.is_empty()).await;
+    let team = it.team().await;
+    let status = |times: &str| {
+        let letters = team["messages"].as_array().unwrap();
+        let told = letters.iter().find(|letter| letter["text"].as_str().unwrap().contains(times));
+        told.unwrap_or_else(|| panic!("nothing of {times} in {letters:?}"))["status"].clone()
+    };
+    assert_eq!([status("summed up 2 times"), status("summed up 4 times")], ["expired", "received"]);
+}
+
+/// Its parent stopped its whole team once: that was about what the child was at then.
+#[tokio::test]
+async fn a_child_elsewhere_that_goes_on_after_a_stop_tells_where_it_stands() {
+    let folders = [Folder::new(), Folder::new()];
+    let it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("/allow rest").await;
+    soon("it works", async || it.far.row(child).await.status == ThreadStatus::Waiting).await;
+    it.near.ask::<AsItIs<team::StopTeam>>(json!({ "threadId": it.parent })).await;
+    soon("it rests", async || it.far.row(child).await.status == ThreadStatus::Idle).await;
+    it.far.prompt(child, "/compact\n/say half\n/compact\n/allow rest").await;
+    soon("its parent is told", async || it.told("summed up 2 times").await == 1).await;
 }
 
 /// Its machine says that its turn is over before it knows what became of the worktree.

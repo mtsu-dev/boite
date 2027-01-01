@@ -59,6 +59,12 @@ names the checkpoint with a Continue button, the checkpoint's card says
 Waiting to continue, and its detail offers Continue too. Steps that do not depend on the checkpoint keep running, and the run
 does not finish while a checkpoint holds it.
 
+A step marked as a milestone holds nothing. Once it ends, the agent that started
+the run reads its result in a new turn and can correct the steps that have not
+started, while the run goes on. It suits a long job delivered in usable
+versions: each version is a milestone, so a wrong direction is seen at the first
+one. A step is a checkpoint or a milestone, not both.
+
 Open a step that has not started to Skip it: it ends skipped and the steps
 after it go on without it. Steps inside a loop keep their plan.
 

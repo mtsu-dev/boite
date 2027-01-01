@@ -43,8 +43,8 @@ use api::{
     threads::Thread,
     turns::{Operation, Turn, TurnStatus},
     workflows::{
-        Changed, Check, Control, Edit, Extend, Get, List, ListTemplates, Output, RemoveTemplate, Run, RunStatus,
-        SaveTemplate, Start, StepStatus,
+        Changed, Check, Control, Edit, Extend, Get, LaunchedBy, List, ListTemplates, Output, RemoveTemplate, Run,
+        RunStatus, SaveTemplate, Start, StepStatus,
     },
 };
 use asked::begun;
@@ -203,6 +203,11 @@ pub fn is_at_work(db: &Db, root: ThreadId) -> Result<bool> {
 pub fn is_paused(db: &Db, child: ThreadId) -> Result<bool> {
     let Some(step) = team::step(db, child)? else { return Ok(false) };
     Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.status == RunStatus::Paused))
+}
+
+/// Whether the agent of a conversation started the run of a step, and not a person.
+pub fn is_of_agent(db: &Db, step: &StepOf) -> Result<bool> {
+    Ok(db.find::<Run>(step.run)?.is_some_and(|run| run.launched_by == LaunchedBy::Agent))
 }
 
 /// The first run that has something to say to a conversation that may hear it.
