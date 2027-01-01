@@ -34,6 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.previous.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,12 +48,17 @@ jobs:
       - name: Require every UI sentence in every language
         run: bun scripts/ci/translations.ts --release
 
-      - name: List published releases for the candidate
-        if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
-        continue-on-error: true
+      # Not the newest one: a fix of an older line comes out after a newer Release.
+      - name: Find the Release that this one follows
+        id: previous
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          previous=$(bun -e 'import { releaseRange } from "./scripts/ci/changelog.ts"; console.log(releaseRange(process.env.RELEASE_TAG, process.argv.at(-1)).previous ?? "")' "$RUNNER_TEMP/released.json")
+          echo "$RELEASE_TAG follows ${previous:?no published Release is below it}"
+          echo "tag=$previous" >> "$GITHUB_OUTPUT"
       - name: Write the English version note
         if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
         continue-on-error: true
@@ -96,7 +102,7 @@ jobs:
   # published, updates to this candidate with conversations in it and a turn at work.
   update:
     name: Update from the last Release (${{ matrix.package }})
-    needs: verify
+    needs: [version, verify]
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +117,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
+      # As in the Windows core shards: a program starting while this service reads C:
+      # waits for it (docs/internals/ci.md#the-storage-service-of-windows-runners).
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          Set-Service StorSvc -StartupType Disabled
+          Stop-Service StorSvc -Force
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -128,20 +144,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
           PACKAGE: ${{ matrix.file }}
           SEEN: ${{ runner.temp }}/seen
           BOITE_SMOKE_STARTUP_SECONDS: 90
         run: |
-          # No tag is the last one that is neither a draft nor a prerelease.
-          gh release download --pattern "$PACKAGE" --dir from
+          gh release download "$PREVIOUS" --pattern "$PACKAGE" --dir from
           screen=()
           if [ "$RUNNER_OS" = Linux ]; then screen=(dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24'); fi
           "${screen[@]}" bun scripts/ci/desktop-upgrade.ts --from from/* --to "$(find to -name "$PACKAGE")" --captures "$SEEN"
       - uses: ./.github/actions/upload-artifact
-        if: failure()
+        # A job that runs out of its time is cancelled.
+        if: failure() || cancelled()
         with:
           name: update-captures-${{ matrix.package }}
           path: ${{ runner.temp }}/seen
+
+  # A skipped job fails nothing, and the draft asks only whether this run passed.
+  updated:
+    name: Every package updated from the last Release
+    needs: update
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.update.result }}
+        run: |
+          echo "Update from the last Release, every package: $RESULT"
+          [ "$RESULT" = success ]
 
   # The Rust core has its tests in a workflow of its own, which ci.yml does not run.
   rust:

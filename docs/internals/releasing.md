@@ -420,11 +420,11 @@ commit at once:
   platform with `sign-updates` on: the Release feature cut of
   `scripts/ci/feature-cut.ts` on what was packaged, and the desktop packages
   built with the shipped profile, signed and notarized.
-- `update` installs the last Release as it is published, on a machine for each
-  package that updates itself, and updates it to this candidate with
+- `update` installs the Release below this one as it is published, on a machine
+  for each package that updates itself, and updates it to this candidate with
   `scripts/ci/desktop-upgrade.ts`: conversations, mochis, secrets and paired
-  devices stay, and a turn at work is taken up. One that fails holds the Release
-  back. No nightly runs it.
+  devices stay, and a turn at work is taken up. One that fails, or does not run,
+  holds the Release back. No nightly runs it.
 - `image` tests the two server images and pushes them by digest only.
 
 Its packages and digests stay 30 days. A newer push to the branch cancels the

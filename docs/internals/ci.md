@@ -990,8 +990,8 @@ tests took over 12 s more than usual between second 540 and 660 of the job, and
 9 in all the rest. It is not always the same test, and some passed their time
 limit: `terminals.run > Stop ends the command` took 30.3 s instead of 0.3 s (run
 51621426855, attempt 2). The Windows core shards, those of the Rust core, the
-native protection jobs and the Windows installer job therefore stop the service
-in their first step.
+native protection jobs, the Windows installer job and the update trial of a
+release candidate therefore stop the service in their first step.
 
 Six fresh runners kept starting pwsh, gcc and Chrome, each emptied from memory
 first (run 51635983095, 2026-12-24). With the service left alone, the slowest
