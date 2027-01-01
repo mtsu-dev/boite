@@ -118,6 +118,19 @@ export function checkpoint(state: ComposerState): void {
   recordEdit(state, 'big', undefined);
 }
 
+/** The newest step to undo back to. */
+export function lastStep(state: ComposerState): ComposerSnapshot | undefined {
+  return histories.get(state)?.undo.at(-1);
+}
+
+/** An app write that grew took the place of every edit since this step: one undo goes back to it. */
+export function foldInto(state: ComposerState, step: ComposerSnapshot | undefined): void {
+  const history = historyOf(state), at = step ? history.undo.lastIndexOf(step) : -1;
+  if (at >= 0) history.undo.length = at + 1;
+  history.redo = [];
+  history.open = null;
+}
+
 /** The text an edit left, read after it settled: typing only extends a step that starts from it. */
 export function settled(state: ComposerState): void {
   historyOf(state).after = state.text;

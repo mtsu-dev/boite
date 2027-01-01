@@ -14,6 +14,14 @@ export function pcmWav(samples: Float32Array): Uint8Array {
   for (let i = 0; i < samples.length; i++) { const sample = Math.max(-1, Math.min(1, samples[i]!)); view.setInt16(44 + i * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true); }
   return bytes;
 }
+/** The same recording without its first samples. */
+export function wavAfter(wav: Uint8Array, samples: number): Uint8Array {
+  const rest = new Uint8Array(Math.max(44, wav.length - samples * 2));
+  rest.set(wav.subarray(0, 44)); rest.set(wav.subarray(44 + samples * 2), 44);
+  const header = new DataView(rest.buffer);
+  header.setUint32(4, rest.length - 8, true); header.setUint32(40, rest.length - 44, true);
+  return rest;
+}
 export function audioBase64(bytes: Uint8Array): string {
   let raw = '';
   for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -38,6 +46,15 @@ export function fetchCaptureScript(): void {
   })();
 }
 
+/** A piece of a recording to be heard before it ends. Times are seconds of the recording. */
+export interface Piece {
+  audio: Uint8Array;
+  /** How far it goes. */
+  to: number;
+  /** More was said after it: it ends where the voice was quietest. */
+  cut: boolean;
+}
+
 export class SpeechRecorder {
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;
@@ -46,11 +63,11 @@ export class SpeechRecorder {
   /** What the composer draws its spectrum from, beside the recording path and never on it. */
   analyser: AnalyserNode | null = null;
   private chunks: Float32Array[] = [];
+  private levels: number[] = [];
   private samples = 0;
   private disposed = false;
-  private heard = false;
-  private lastVoice = 0;
-  private previewedVoice = 0;
+  /** Until when somebody spoke, in seconds: zero while nobody did. */
+  voice = 0;
   private streamed = 0;
   private flush: (() => void) | null = null;
   private deadline: ReturnType<typeof setTimeout> | null = null;
@@ -80,7 +97,8 @@ export class SpeechRecorder {
         let sum = 0;
         for (const sample of chunk) sum += sample * sample;
         const rms = Math.sqrt(sum / chunk.length);
-        if (rms > 0.008) { this.heard = true; this.lastVoice = this.samples; }
+        this.levels.push(rms);
+        if (rms > 0.008) this.voice = this.samples / context.sampleRate;
         level(Math.min(1, rms * 8), this.samples / context.sampleRate);
         if (this.samples >= context.sampleRate * SPEECH_MAX_SECONDS) ended();
       };
@@ -111,16 +129,32 @@ export class SpeechRecorder {
       });
       this.stream?.getTracks().forEach(track => { track.onended = null; if (track.readyState !== 'ended') track.stop(); });
       this.node?.disconnect();
-      if (!this.heard || this.samples < context.sampleRate * 0.2) throw new Error(strings.speech.silence);
+      if (!this.voice || this.samples < context.sampleRate * 0.2) throw new Error(strings.speech.silence);
       return await this.render(0, this.samples, context.sampleRate);
     } finally { this.dispose(); }
   }
-  /** A bounded, provisional window; final decoding still sees the entire recording. */
-  async snapshot(windowSeconds = 12): Promise<Uint8Array | null> {
+  /** What was said from one time on, `most` seconds of it. Nothing when nobody spoke since `heard`. */
+  async piece(from: number, heard: number, most: number): Promise<Piece | null> {
     const context = this.context;
-    if (!context || this.disposed || this.lastVoice <= this.previewedVoice || this.samples < context.sampleRate * 0.4) return null;
-    this.previewedVoice = this.lastVoice;
-    return this.render(Math.max(0, this.samples - Math.floor(context.sampleRate * windowSeconds)), this.samples, context.sampleRate);
+    if (!context || this.disposed || this.voice <= heard) return null;
+    const rate = context.sampleRate, start = Math.round(from * rate), last = start + most * rate;
+    if (this.samples - start < rate * 0.4) return null;
+    const cut = this.samples > last;
+    const end = cut ? this.quietest(last - most * rate / 2, last) : this.samples;
+    return { audio: await this.render(start, end, rate), to: end / rate, cut };
+  }
+  /** Between two samples, where two chunks in a row are the quietest: a cut there goes through no word. */
+  private quietest(from: number, to: number): number {
+    let best = Math.floor(to), least = Infinity, before = Infinity, offset = 0;
+    this.chunks.forEach((chunk, index) => {
+      const level = this.levels[index]!;
+      if (offset >= from && offset + chunk.length <= to) {
+        if (before + level < least) { least = before + level; best = offset; }
+        before = level;
+      }
+      offset += chunk.length;
+    });
+    return best;
   }
   /** Incremental engines receive silence too, to preserve timing and drain their lookahead. */
   async takeChunk(): Promise<Uint8Array | null> {
@@ -158,6 +192,6 @@ export class SpeechRecorder {
     this.analyser?.disconnect(); this.analyser = null;
     if (this.node) this.node.port.onmessage = null;
     if (this.context && this.context.state !== 'closed') void this.context.close().catch(() => {});
-    this.context = null; this.stream = null; this.node = null; this.chunks = []; this.flush?.(); this.flush = null;
+    this.context = null; this.stream = null; this.node = null; this.chunks = []; this.levels = []; this.flush?.(); this.flush = null;
   }
 }

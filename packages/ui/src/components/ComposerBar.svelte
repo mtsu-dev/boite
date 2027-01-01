@@ -28,6 +28,7 @@
   import { machineAway } from '../lib/machine-away';
   import { declineHint } from '../lib/composer-placeholder';
   import { repliesOf } from '../lib/question-reply.svelte';
+  import type { SpokenBox } from '../lib/spoken-words';
   import { fitChipWords } from '../lib/chip-words';
   import { workspace } from '../lib/workspace.svelte';
   import PluginSlotButtons from './PluginSlotButtons.svelte';
@@ -70,8 +71,8 @@
     barHeight = $bindable(),
     onsubmit,
     onfiles,
-    onpreview,
-    ontranscript,
+    onspeecherror,
+    spoken,
     onmention,
     oncommand
   }: {
@@ -104,8 +105,9 @@
     barHeight?: number;
     onsubmit: () => void;
     onfiles: (files: File[]) => void;
-    onpreview: (text: string, status: string, error: boolean) => void;
-    ontranscript: (transcript: string) => void;
+    onspeecherror: (error: string) => void;
+    /** The box a dictation writes in. */
+    spoken: () => SpokenBox;
     /** Starts a file mention or a command in the box; absent where the box has neither. */
     onmention?: () => void;
     oncommand?: () => void;
@@ -449,7 +451,7 @@
     <!-- Not keyed on the model or a question: Dictation asks again when its choice changes, and a remount would drop a note being recorded. -->
     {#key `${key}:${store.draft?.projectId ?? ''}`}
       <Deferred part={parts.Dictation}>
-        {#snippet children(Dictation)}<Dictation {store} choice={answering ? null : choice} {onfiles} onbusy={(busy) => dictating = busy} {onpreview} ontext={ontranscript} />{/snippet}
+        {#snippet children(Dictation)}<Dictation {store} choice={answering ? null : choice} {onfiles} onbusy={(busy) => dictating = busy} onerror={onspeecherror} box={spoken} />{/snippet}
         <!-- The microphone's idle face until its chunk lands (App starts it with the app): same box, same glyph, nothing to press yet. -->
         {#snippet pending()}<span class="dictation-stand-in"><button type="button" class="icon-button" title={strings.speech.start} aria-label={strings.speech.start} disabled><Mic size={16} strokeWidth={1.75} /></button></span>{/snippet}
         <!-- A chunk that failed: the same button says so and asks again. -->

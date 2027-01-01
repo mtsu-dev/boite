@@ -20,7 +20,7 @@ export const fr: Translation = {
     playNote: 'Écouter la note vocale', pauseNote: 'Mettre en pause', playFailed: 'Lecture impossible',
     start: 'Dicter', stop: 'Terminer la dictée', listening: 'Écoute', opening: 'Attente du micro', transcribing: 'Transcription',
     private: 'Sur ce cœur uniquement', cloud: 'Transcrit par votre fournisseur d\'API', retry: 'Relancer la transcription', discard: 'Supprimer l\'enregistrement',
-    live: 'Aperçu en direct', previewFailed: 'Aperçu en direct en pause. Terminez pour transcrire tout l\'enregistrement.',
+    previewFailed: 'Les mots ne s\'écrivent plus pendant que vous parlez. Terminez pour transcrire tout l\'enregistrement.',
     local: 'Local', api: 'API', engine: 'Moteur',
     engineHint: 'Pour la dictée, Local garde le son sur cette machine. API envoie le son à Groq ou OpenRouter avec votre clé. Les notes vocales vont au modèle choisi quand vous envoyez le message.',
     streaming: 'Transcription en direct',
