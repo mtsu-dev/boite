@@ -24,7 +24,7 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSDictionary, NSError, NSNumber, NSString, NSURL};
 use seen::{Pair, Source, seen, whole, within};
-use std::{path::Path, slice, time::Duration};
+use std::{mem, path::Path, slice, time::Duration};
 
 const UNREAD: &str = "macOS cannot read this film.";
 /// Parts of a second that a place in a film is told in.
@@ -56,6 +56,16 @@ struct Film {
     size: [usize; 2],
     reading: Option<(Retained<AVAssetReader>, Retained<AVAssetReaderTrackOutput>)>,
     ahead: Pair<Retained<CMSampleBuffer>>,
+    /// Where the last picture that was read begins.
+    last: Option<CMTime>,
+    /// How many seconds a picture stays on average, and the second where the last one ends.
+    step: f64,
+    until: f64,
+    /// Whether one that is missing may be read again. Once only: in some films a picture stays longer than the others.
+    may_ask: bool,
+    /// The second of a picture that is lost on its way, and whether all of it is.
+    #[cfg(test)]
+    loses: Option<(f64, bool)>,
 }
 
 fn said(error: &NSError) -> String {
@@ -75,6 +85,10 @@ impl Film {
         // SAFETY: these only tell of what was read.
         let (natural, by, seconds) =
             unsafe { (track.naturalSize(), track.preferredTransform(), asset.duration().seconds()) };
+        // SAFETY: as above.
+        let (rate, range) = unsafe { (track.nominalFrameRate(), track.timeRange()) };
+        // SAFETY: these are numbers.
+        let until = unsafe { range.start.seconds() + range.duration.seconds() };
         let is_aside = by.b.abs() > by.a.abs();
         let from_end = if is_aside { [by.b < 0.0, by.c < 0.0] } else { [by.a < 0.0, by.d < 0.0] };
         let mut size = [natural.width, natural.height].map(|side| side.abs().round().max(1.0) as u32);
@@ -84,7 +98,20 @@ impl Film {
         let head = Head { size, seconds: if seconds.is_finite() { seconds.max(0.0) } else { 0.0 } };
         let size = within(size, most.max(1)).map(|side| side as usize);
         let turn = Turn { is_aside, from_end };
-        let mut film = Self { asset, track, turn, size, reading: None, ahead: [None, None] };
+        let mut film = Self {
+            asset,
+            track,
+            turn,
+            size,
+            reading: None,
+            ahead: [None, None],
+            last: None,
+            step: if rate > 0.0 { f64::from(rate).recip() } else { f64::INFINITY },
+            until,
+            may_ask: true,
+            #[cfg(test)]
+            loses: None,
+        };
         film.from(0.0)?;
         film.ahead[0] = film.read()?;
         if film.ahead[0].is_none() {
@@ -139,11 +166,9 @@ impl Turn {
     }
 }
 
-impl Source for Film {
-    type Shot = Retained<CMSampleBuffer>;
-
+impl Film {
     /// One reader reads a film once, from one place on.
-    fn from(&mut self, second: f64) -> Result<(), String> {
+    fn begin(&mut self, start: CMTime) -> Result<(), String> {
         self.end();
         let mut coded = self.size;
         if self.turn.is_aside {
@@ -171,7 +196,6 @@ impl Source for Film {
                 return Err(UNREAD.into());
             }
             reader.addOutput(&gives);
-            let start = CMTime::with_seconds(second, PARTS);
             reader.setTimeRange(CMTimeRange { start, duration: kCMTimePositiveInfinity });
             if !reader.startReading() {
                 return Err(reader.error().map_or_else(|| UNREAD.into(), |error| said(&error)));
@@ -180,28 +204,68 @@ impl Source for Film {
         }
         Ok(())
     }
+}
+
+impl Source for Film {
+    type Shot = Retained<CMSampleBuffer>;
+
+    fn from(&mut self, second: f64) -> Result<(), String> {
+        self.last = None;
+        // SAFETY: it is made of two numbers.
+        self.begin(unsafe { CMTime::with_seconds(second, PARTS) })
+    }
 
     fn read(&mut self) -> Result<Option<(f64, Self::Shot)>, String> {
-        let Some((reader, gives)) = &self.reading else { return Ok(None) };
-        loop {
+        while let Some((reader, gives)) = &self.reading {
             // SAFETY: the reader has begun.
-            let Some(shot) = (unsafe { gives.copyNextSampleBuffer() }) else { break };
+            let Some(shot) = (unsafe { gives.copyNextSampleBuffer() }) else {
+                // SAFETY: these only tell how it ended.
+                let (status, error) = unsafe { (reader.status(), reader.error()) };
+                if status == AVAssetReaderStatus::Failed {
+                    return Err(error.map_or_else(|| UNREAD.into(), |error| said(&error)));
+                }
+                if let Some(last) = self.last
+                    && self.misses_before(self.until)
+                {
+                    self.begin(last)?;
+                    continue;
+                }
+                return Ok(None);
+            };
             // SAFETY: these only tell of what was read.
-            let (at, has) = unsafe { (shot.presentation_time_stamp().seconds(), shot.image_buffer().is_some()) };
-            // Some only mark a place.
-            if has && at.is_finite() {
+            let (start, has, count) =
+                unsafe { (shot.presentation_time_stamp(), shot.image_buffer().is_some(), shot.num_samples()) };
+            // SAFETY: these are numbers.
+            let (at, last) = unsafe { (start.seconds(), self.last.map(|last| last.seconds())) };
+            #[cfg(test)]
+            let has = match self.loses.take_if(|(second, _)| (at - *second).abs() < 0.001) {
+                Some((_, true)) => continue,
+                lost => has && lost.is_none(),
+            };
+            // Some only mark a place, and one that was given comes again when what follows it is read again.
+            if !at.is_finite() || !has && count == 0 || last.is_some_and(|last| at <= last) {
+                continue;
+            }
+            if !has && mem::take(&mut self.may_ask) || self.misses_before(at) {
+                self.begin(self.last.unwrap_or(start))?;
+            } else if has {
+                self.last = Some(start);
                 return Ok(Some((at.max(0.0), shot)));
             }
         }
-        // SAFETY: these only tell how it ended.
-        match unsafe { (reader.status(), reader.error()) } {
-            (AVAssetReaderStatus::Failed, error) => Err(error.map_or_else(|| UNREAD.into(), |error| said(&error))),
-            _ => Ok(None),
-        }
+        Ok(None)
     }
 }
 
 impl Film {
+    /// Whether a picture seems to be missing between the last one and this second, and may still be read again. On a
+    /// machine whose decoder is another one's, one was lost now and then without a word when that stopped for seconds.
+    fn misses_before(&mut self, second: f64) -> bool {
+        // SAFETY: it is a number.
+        let last = self.last.map(|last| unsafe { last.seconds() });
+        last.is_some_and(|last| second - last > self.step * 1.5) && mem::take(&mut self.may_ask)
+    }
+
     fn end(&mut self) {
         if let Some((reader, _)) = self.reading.take() {
             // SAFETY: it has begun, and is asked nothing after this.
@@ -232,5 +296,32 @@ impl Reel for Film {
 impl Drop for Film {
     fn drop(&mut self) {
         self.end();
+    }
+}
+
+#[cfg(test)]
+mod lost {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_picture_that_is_lost_on_its_way_is_read_again() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/films/clip.mp4");
+        let mut wrong = Vec::new();
+        // In the middle, the one after the first, and the last. A reader that goes on for another one begins at the fifth.
+        for (first, second) in [(0, 0.2), (0, 0.04), (0, 2.96), (4, 0.2), (4, 2.96)] {
+            for loses in [None, Some((second, false)), Some((second, true))] {
+                let (_, mut film) = Film::new(&path, 4096).unwrap();
+                film.loses = loses;
+                film.to(f64::from(first) * 0.04).unwrap();
+                let all: Vec<_> = std::iter::from_fn(|| film.next().unwrap()).map(|frame| frame.at).collect();
+                let is_whole = all.len() == 75 - first as usize
+                    && (first..).zip(&all).all(|(nth, at)| (at - f64::from(nth) * 0.04).abs() < 0.001);
+                if !is_whole || film.loses.is_some() || film.may_ask != loses.is_none() {
+                    wrong.push((first, loses, film.may_ask, all));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }
