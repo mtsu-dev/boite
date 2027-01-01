@@ -82,6 +82,7 @@
     besides = 0,
     folded = false,
     permission = null,
+    byScript = false,
     carded = false,
     toggled = $bindable(null),
     showAll = $bindable(false),
@@ -120,6 +121,8 @@
     folded?: boolean;
     /** What the user answered when the agent asked to make this call (or `unanswered`: Boite closed first), null when it did not ask. */
     permission?: Verdict | null;
+    /** The `boite` command gave that answer with nobody at a terminal. */
+    byScript?: boolean;
     /** The turn's error card says this call's stop and exit code: its line marks nothing. */
     carded?: boolean;
     /** The user opened (true) or closed (false) the body, null until they do: a long run keeps it while the row is away. */
@@ -292,9 +295,9 @@
     {/if}
     {#if besides}<span class="took ui-label" data-testid="tool-besides">{fill(strings.chat.toolBesides, { count: String(besides) })}</span>{/if}
     {#if permission}
-      {@const verdict = verdictSaid(permission)}
+      {@const verdict = verdictSaid(permission, byScript)}
       <span class="verdict" class:denied={permission === 'deny'} class:unanswered={permission === 'unanswered'} data-testid="tool-permission" data-decision={permission} title={verdict} aria-label={verdict}>
-        {#if permission === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if permission === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(permission)}</span>
+        {#if permission === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if permission === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(permission, byScript)}</span>
       </span>
     {/if}
     {#if status === 'running'}

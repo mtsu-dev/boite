@@ -21,6 +21,7 @@
     toolName,
     decision,
     unanswered = false,
+    byScript = false,
     request,
     answer,
     asker
@@ -29,6 +30,8 @@
     decision: 'allow' | 'deny' | null;
     /** Boite closed or restarted, or the turn was stopped, with the card open: the agent was told no, the user never answered. */
     unanswered?: boolean;
+    /** The `boite` command decided it with nobody at a terminal. */
+    byScript?: boolean;
     request: PermissionRequest | null;
     /**
      * False, or a promise of false, gives the buttons back: the answer did not reach the core.
@@ -160,7 +163,7 @@
 </div>
 {:else}
 {@const verdict: Verdict = decision === 'deny' && unanswered ? 'unanswered' : decision}
-{@const receipt = verdictReceipt(verdict).split('{subject}')}
+{@const receipt = verdictReceipt(verdict, byScript).split('{subject}')}
 <!-- Unanswered: the agent was told no because the turn ended unanswered, so the shield stays quiet, not red. -->
 <div class="permission resolved" data-testid="permission-card" data-decision={decision} data-unanswered={verdict === 'unanswered' || undefined} data-family={described.family}
   title={verdict === 'unanswered' ? strings.chat.permissionUnanswered : undefined}>
