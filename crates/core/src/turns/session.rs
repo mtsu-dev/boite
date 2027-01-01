@@ -114,7 +114,7 @@ pub fn ring(app: &App, thread: ThreadId) -> bool {
 /// Ends at once whatever works in a conversation that goes away.
 pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     stop_all(tx, thread)?;
-    copies::forget(tx, thread);
+    copies::forget(tx, thread, "the conversation is gone");
     if let Ok(Some(mut run)) = tx.find::<Run>(thread) {
         run.interrupted = true;
         background::cancel(tx, thread, &mut run.background)?;

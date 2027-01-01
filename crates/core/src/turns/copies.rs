@@ -10,7 +10,7 @@ mod file;
 mod make;
 
 use super::{
-    compact::{near, tokens},
+    compact::{WORTH_IT, tokens},
     is_upkeep, last_own, left,
     run::Run,
     session, tell,
@@ -45,8 +45,14 @@ use tokio::sync::oneshot;
 
 /// How many copies may fail in a row before the conversation is only compacted in a turn.
 const TRIES: u32 = 2;
+/// From how much of the limit on a copy is made, in percent. What is said after it comes along word for word: later,
+/// less of that is paid for again, and fewer copies are made that nobody takes. Much later, a turn waits for its copy.
+const START: u64 = 85;
 /// How much may have been said after a copy that nobody knows the size of, in tokens.
 const TAIL: u64 = 30_000;
+/// Why nobody took a copy.
+const CHANGED: &str = "the conversation is not what it was";
+const NO_ROOM: &str = "it could not take the place of the conversation";
 /// What an agent is told that goes on in the middle of a turn, and before it when its copy has all that was said.
 const GO_ON: &str = "Continue the current task.";
 const WHOLE: &str = "Your context was compacted ahead of time: the summary above covers this conversation up to a point, \
@@ -114,11 +120,11 @@ struct Made {
 pub fn consider(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
     let Some(of) = source(tx, &thread)? else {
-        forget(tx, thread.id);
+        forget(tx, thread.id, CHANGED);
         return Ok(());
     };
     let full = tokens(&thread).unwrap_or_default();
-    let is_near = limit(&of.rules).is_some_and(|limit| full >= near(limit));
+    let is_near = limit(&of.rules).is_some_and(|limit| full >= starts(limit));
     let has_one = {
         let mut all = tx.app.copies.known.lock();
         let known = all.entry(thread.id).or_default();
@@ -126,8 +132,11 @@ pub fn consider(tx: &mut Tx, turn: &Turn) -> Result<()> {
         known.full = Some(full);
         // What its person stopped is not to go on out of their sight.
         let is_unwanted = |copy: &mut Copy| turn.status != TurnStatus::Done && copy.made.is_none();
-        drop(known.copy.take_if(is_unwanted));
-        known.copy.is_some()
+        let gone = known.copy.take_if(is_unwanted);
+        let has_one = known.copy.is_some();
+        drop(all);
+        gone.into_iter().for_each(|copy| let_go(thread.id, "the turn did not end well", copy));
+        has_one
     };
     if is_near && !has_one {
         start(tx, &thread, of)?;
@@ -154,7 +163,7 @@ pub fn step(tx: &mut Tx, run: &Run, turn: &Turn, stand: Stand) -> Result<Step> {
         return Ok(Step::GoesOn);
     }
     let Some(of) = source(tx, &thread)? else {
-        forget(tx, thread.id);
+        forget(tx, thread.id, CHANGED);
         return Ok(Step::GoesOn);
     };
     let Some(limit) = limit(&of.rules) else { return Ok(Step::GoesOn) };
@@ -165,12 +174,18 @@ pub fn step(tx: &mut Tx, run: &Run, turn: &Turn, stand: Stand) -> Result<Step> {
     let (step, has_one, gone) = {
         let mut all = tx.app.copies.known.lock();
         let known = all.entry(thread.id).or_default();
-        let has_no_use = |copy: &mut Copy| {
+        let no_use = |copy: &Copy| {
             let made = copy.made.as_ref().filter(|_| is_full);
             let is_large = |made: &Made| !has_room(Some(limit), made.tokens, full.saturating_sub(copy.from.full));
-            is_bound || copy.of != of || full < copy.from.full || made.is_some_and(is_large)
+            match () {
+                () if is_bound => Some("its agent left something running"),
+                () if copy.of != of || full < copy.from.full => Some(CHANGED),
+                () if made.is_some_and(is_large) => Some("too much was said since"),
+                () => None,
+            }
         };
-        let gone = known.copy.take_if(has_no_use);
+        let why = known.copy.as_ref().and_then(no_use);
+        let gone = why.and_then(|why| Some((why, known.copy.take()?)));
         let step = match &mut known.copy {
             Some(copy) if is_full && copy.made.is_some() => {
                 copy.taken = Some((stand.entry.clone(), full));
@@ -181,8 +196,9 @@ pub fn step(tx: &mut Tx, run: &Run, turn: &Turn, stand: Stand) -> Result<Step> {
         };
         (step, known.copy.is_some(), gone)
     };
-    tx.then(move |_| gone.map_or((), let_go));
-    if !has_one && !is_full && full >= near(limit) {
+    let id = thread.id;
+    tx.then(move |_| gone.map_or((), |(why, copy)| let_go(id, why, copy)));
+    if !has_one && !is_full && full >= starts(limit) {
         begin(tx, &thread, of, Point { turn: turn.id, place: run.place(), entry: stand.entry, full });
     }
     Ok(step)
@@ -200,7 +216,10 @@ pub fn go_on(tx: &mut Tx, turn: &Turn) -> Result<()> {
         let swapped =
             taken.map_or(Ok(None), |(entry, full)| swap(tx, &thread, (turn.id, Some(&entry)), full, &copy))?;
         match swapped {
-            None => tx.then(move |_| let_go(copy)),
+            None => {
+                let why = if is_still { NO_ROOM } else { CHANGED };
+                tx.then(move |_| let_go(thread.id, why, copy));
+            }
             Some(is_whole) => {
                 tx.app.copies.known.lock().remove(&thread.id);
                 let since = Since { turn: copy.from.turn, place: copy.from.place };
@@ -259,13 +278,14 @@ pub fn stands_in(tx: &mut Tx, thread: &Thread) -> Result<bool> {
         if is_still {
             tx.app.copies.known.lock().entry(thread.id).or_default().failures += 1;
         }
-        tx.then(move |_| let_go(copy));
+        let (id, why) = (thread.id, if is_still { NO_ROOM } else { CHANGED });
+        tx.then(move |_| let_go(id, why, copy));
     }
     now.map_or(Ok(false), |of| start(tx, thread, of))
 }
 
-/// The conversation was compacted by itself, or is gone.
-pub fn forget(tx: &mut Tx, thread: ThreadId) {
+/// The conversation has no use for a copy any more. One that is being made is not paid for to its end.
+pub fn forget(tx: &mut Tx, thread: ThreadId, why: &'static str) {
     tx.then(move |app| {
         let mut all = app.copies.known.lock();
         let Some(known) = all.get_mut(&thread) else { return };
@@ -276,7 +296,7 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) {
         }
         drop(all);
         if let Some(copy) = copy {
-            let_go(copy);
+            let_go(thread, why, copy);
         }
     });
 }
@@ -284,7 +304,8 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) {
 /// The core ends, and the next one would not know what these are.
 pub fn close(app: &App) {
     let all = take(&mut *app.copies.known.lock());
-    all.into_values().filter_map(|known| known.copy).for_each(let_go);
+    let all = all.into_iter().filter_map(|(id, known)| Some((id, known.copy?)));
+    all.for_each(|(id, copy)| let_go(id, "the core ended", copy));
 }
 
 /// What a copy of the conversation would be of, if there can be one.
@@ -378,7 +399,9 @@ fn swap(
     messages::publish(tx, head, &[part])?;
     // The process of the session it leaves ends.
     session::review(tx, id);
-    let data = json!({ "tokens": full, "after": made.tokens, "whole": is_whole, "inTurn": entry.is_some() });
+    let data = json!({
+        "tokens": full, "from": from.full, "after": made.tokens, "whole": is_whole, "inTurn": entry.is_some()
+    });
     tx.then(move |_| {
         let message = "Went on in a session compacted in the background".into();
         story::about(id, Level::Info, ("turns", "background-compaction.taken"), message, data);
@@ -396,8 +419,16 @@ fn has_room(limit: Option<u64>, copy: Option<u64>, since: u64) -> bool {
     }
 }
 
-/// Nobody takes this copy any more.
-fn let_go(copy: Copy) {
+/// From how full on a conversation has a copy made of it.
+fn starts(limit: u64) -> u64 {
+    WORTH_IT.max(limit / 100 * START)
+}
+
+/// Nobody takes this copy any more. One that is made was paid for all the same.
+fn let_go(id: ThreadId, why: &'static str, copy: Copy) {
+    let data = json!({ "reason": why, "from": copy.from.full, "made": copy.made.is_some() });
+    let message = format!("A background compaction went unused: {why}");
+    story::about(id, Level::Info, ("turns", "background-compaction.unused"), message, data);
     if let Some(file) = copy.made.and_then(|made| made.file) {
         remove(file);
     }
@@ -406,6 +437,11 @@ fn let_go(copy: Copy) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_begins_late_and_not_in_a_short_conversation() {
+        assert_eq!([250_000, 100_000, 60_000].map(starts), [212_500, 85_000, WORTH_IT]);
+    }
 
     #[test]
     fn a_copy_is_worth_taking_while_it_leaves_room() {
