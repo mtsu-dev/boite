@@ -45,7 +45,7 @@ Answer with the summary only.";
 /// What is left of the life of a cache when a conversation is compacted for it.
 pub const MARGIN: Duration = Duration::from_secs(60);
 /// Below this, there is nothing to gain at a moment that is only convenient.
-const WORTH_IT: u64 = 64_000;
+pub const WORTH_IT: u64 = 64_000;
 /// The same just before a cache lapses, unless the settings say otherwise.
 const WORTH_THE_CACHE: u64 = 100_000;
 /// And how long that cache lives at least: a person still reads the answer when a short one lapses.

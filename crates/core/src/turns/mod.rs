@@ -44,7 +44,7 @@ pub use check::{check, check_images, refusal, sees};
 pub use clock::{rest, stand};
 pub use comeback::{Returning, since};
 pub use compact::{MARGIN, due as compact_if_full, in_words, needs_list};
-pub use copies::{Copies, close as close_copies};
+pub use copies::{Copies, close as close_copies, forget as forget_copy};
 pub use ends::{Again, End};
 pub use left::{Saved, Until, begin_anew, can_come_back, moves, session as session_of, take_over as sessions_left};
 pub use limited::{forget_limits, freed, moved};
