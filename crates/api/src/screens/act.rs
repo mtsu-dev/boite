@@ -7,8 +7,8 @@ pub use crate::mobiles::Point;
 /// The furthest pixel, of any screen.
 const FURTHEST: u32 = 16_384;
 const LONGEST_TEXT: usize = 500;
-const LONGEST_KEY: usize = 40;
-const MOST_NOTCHES: f64 = 16.0;
+const LONGEST_KEY: usize = 32;
+const MOST_NOTCHES: i32 = 16;
 
 /// What a mouse or a keyboard does, in pixels of the screen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,8 +26,8 @@ pub enum Act {
     Scroll {
         #[serde(flatten)]
         at: Point,
-        dx: f64,
-        dy: f64,
+        dx: i32,
+        dy: i32,
     },
     /// A key goes down or up by its name in X11: `w`, `Shift_L`, `space`.
     Key {
@@ -43,7 +43,7 @@ impl Act {
     /// Says what is wrong with it, and nothing of what was typed.
     pub fn check(&self) -> Result<(), String> {
         let is_on_screen = |at: &Point| at.x <= FURTHEST && at.y <= FURTHEST;
-        let turns = |notches: &f64| notches.abs() <= MOST_NOTCHES;
+        let turns = |notches: &i32| (-MOST_NOTCHES..=MOST_NOTCHES).contains(notches);
         let (is_right, expected) = match self {
             Self::Move(at) => {
                 (is_on_screen(at), format!("move needs x and y in screen pixels, integers from 0 to {FURTHEST}"))
@@ -53,7 +53,7 @@ impl Act {
                 (is_right, "button needs a button from 1 to 3 and x and y in screen pixels".into())
             }
             Self::Scroll { at, dx, dy } => {
-                let expected = "scroll needs x and y in screen pixels and dx and dy from";
+                let expected = "scroll needs x and y in screen pixels and dx and dy in whole notches, from";
                 let is_right = is_on_screen(at) && turns(dx) && turns(dy);
                 (is_right, format!("{expected} -{MOST_NOTCHES} to {MOST_NOTCHES}"))
             }

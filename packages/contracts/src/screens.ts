@@ -42,7 +42,7 @@ export type AgentScreenInput =
   | { kind: 'move'; x: number; y: number }
   /** 1 is the left button, 2 the middle one, 3 the right one. */
   | { kind: 'button'; button: 1 | 2 | 3; down: boolean; x: number; y: number }
-  /** Wheel notches: positive `dy` shows what is below. */
+  /** Whole wheel notches: positive `dy` shows what is below. */
   | { kind: 'scroll'; x: number; y: number; dx: number; dy: number }
   /** A key goes down or up by its X11 name (`w`, `Shift_L`, `space`) or as one character. */
   | { kind: 'key'; key: string; down: boolean }
@@ -77,7 +77,7 @@ export interface ScreensRpcEvents {
 }
 
 const pixel = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 16384;
-const notches = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= SCREEN_SCROLL_MAX;
+const notches = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= SCREEN_SCROLL_MAX;
 
 /** What is wrong with an input, without a word of what was typed. */
 export function screenInputError(input: AgentScreenInput): string | null {
@@ -87,8 +87,8 @@ export function screenInputError(input: AgentScreenInput): string | null {
     case 'button': return [1, 2, 3].includes(input.button) && typeof input.down === 'boolean' && pixel(input.x) && pixel(input.y)
       ? null : 'button needs a button from 1 to 3 and x and y in screen pixels';
     case 'scroll': return pixel(input.x) && pixel(input.y) && notches(input.dx) && notches(input.dy)
-      ? null : `scroll needs x and y in screen pixels and dx and dy from -${SCREEN_SCROLL_MAX} to ${SCREEN_SCROLL_MAX}`;
-    case 'key': return typeof input.key === 'string' && typeof input.down === 'boolean' && (/^[A-Za-z0-9_]{1,40}$/.test(input.key) || /^\P{Cc}$/u.test(input.key))
+      ? null : `scroll needs x and y in screen pixels and dx and dy in whole notches, from -${SCREEN_SCROLL_MAX} to ${SCREEN_SCROLL_MAX}`;
+    case 'key': return typeof input.key === 'string' && typeof input.down === 'boolean' && (/^[A-Za-z0-9_]{1,32}$/.test(input.key) || /^\P{Cc}$/u.test(input.key))
       ? null : 'key needs the X11 name of a key or one character';
     case 'text': return typeof input.text === 'string' && input.text.length > 0 && input.text.length <= SCREEN_TEXT_MAX && !/\p{Cc}/u.test(input.text)
       ? null : `text must be 1 to ${SCREEN_TEXT_MAX} characters with no control characters`;

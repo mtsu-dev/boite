@@ -210,7 +210,7 @@ async fn whoever_has_the_hand_lets_go_of_every_key_when_it_goes() {
         { "kind": "key", "key": "Shift_L", "down": false },
         { "kind": "button", "button": 3, "down": true, "x": 10, "y": 20 },
         { "kind": "move", "x": 30, "y": 40 },
-        { "kind": "scroll", "x": 30, "y": 40, "dx": 0.0, "dy": 1.0 },
+        { "kind": "scroll", "x": 30, "y": 40, "dx": 0, "dy": 1 },
         { "kind": "text", "text": "swordfish" },
     ]);
     core.ask::<Input>(with(&mine, held.clone())).await;
