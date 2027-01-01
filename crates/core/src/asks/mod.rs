@@ -12,7 +12,7 @@ pub use own::allowed;
 pub use wait::Awaited;
 
 use crate::{
-    agent, contacts,
+    Caller, agent, contacts,
     error::{Error, Result, refuse},
     hub::To,
     messages::{self, Place},
@@ -90,10 +90,17 @@ pub fn routes(routes: &mut Routes) {
         if given.always && held.is_root {
             return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
         }
-        if held.is_root && given.decision == Decision::Allow && origin::is_doubtful(tx) {
-            refuse!(
-                "a script does not allow a root command: allow it on its card in Boite, or with boite allow in a terminal"
-            );
+        if held.is_root && given.decision == Decision::Allow {
+            let who = match tx.caller {
+                Caller::Plugin(_) => Some("plugin"),
+                _ => origin::is_doubtful(tx).then_some("script"),
+            };
+            if let Some(who) = who {
+                refuse!(
+                    "a {who} does not allow a root command: allow it on its card in Boite, or with boite allow in a \
+                     terminal"
+                );
+            }
         }
         let rule = if given.always { Some(rule(&held.asked, given.scope)?) } else { None };
         grant(tx, &held, given.decision)?;

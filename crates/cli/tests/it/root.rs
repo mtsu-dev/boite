@@ -3,6 +3,7 @@
 use crate::{
     commands::boite,
     core::{Core, Folder, PATIENCE},
+    plugins::{answerer, bun},
 };
 use api::{
     ThreadId,
@@ -68,7 +69,8 @@ async fn a_command_waits_for_its_person_whatever_the_mode() {
     // A core that is in a box itself puts its agents in none.
     let env =
         [("BOITEOS_AGENTS_SOCKET", &*socket.to_string_lossy()), ("BOITE_ROOT_REQUESTS", "1"), ("BOITEOS_THREAD", "x")];
-    let mut core = Core::start_with(&folder, env.map(|(name, value)| (name, value.to_string()))).await;
+    let env = env.map(|(name, value)| (name, value.to_string())).into_iter().chain([bun(&folder)]);
+    let mut core = Core::start_with(&folder, env).await;
     let mut system = System::meets(&listener).await;
     let thread = core.thread(&folder).await.id;
     core.turn(thread, "Hello.").await;
@@ -95,6 +97,14 @@ async fn a_command_waits_for_its_person_whatever_the_mode() {
     let third = system.asks_in(&mut core, "r8", thread, "/etc").await;
     script("deny", &third).unwrap();
     assert_eq!(system.hears().await, json!({ "answer": { "id": "r8", "allow": false } }));
+    // Nor does a plugin, though it answers in place of its person.
+    let (plugin, _events) = answerer(&folder, &core).await;
+    let told = plugin.call::<Answer>(&once(&first, Decision::Allow)).await.unwrap_err().message;
+    assert!(told.contains("a plugin does not allow a root command"), "{told}");
+    assert_eq!(waiting(&mut core, thread).await, [first.id, second.id]);
+    let fourth = system.asks_in(&mut core, "r9", thread, "/etc").await;
+    plugin.call::<Answer>(&once(&fourth, Decision::Deny)).await.unwrap();
+    assert_eq!(system.hears().await, json!({ "answer": { "id": "r9", "allow": false } }));
     for (asked, id, decision) in [(&first, "r1", Decision::Allow), (&second, "r3", Decision::Deny)] {
         core.call::<Answer>(once(asked, decision)).await;
         let allow = decision == Decision::Allow;

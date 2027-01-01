@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::{
-    commands::boite,
     core::{commands, holds, sh, soon},
     devices::Phone,
     group::{join, through},
