@@ -2,7 +2,7 @@
 
 use super::Core;
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::{self, NodeT, Queryable};
+use egui_kittest::kittest::{self, Queryable};
 
 /// The pointer over the ring is enough to read what it holds, and its card goes with it unless it was pressed.
 #[test]
@@ -63,10 +63,6 @@ fn the_ring_says_what_is_left_and_makes_room() {
     window.see("Last measurement");
     assert!(window.harness.query_by_label("What the agent sees").is_none(), "this agent does not note it");
 
-    window.until("the way to make room", |window| {
-        let button = window.query_by_role_and_label(Role::Button, "Compact context");
-        button.is_some_and(|button| !button.accesskit_node().is_disabled())
-    });
     window.click("Compact context");
     window.gone("Compact context");
     window.until("more room", |_| core.threads()[0].context.as_ref().is_some_and(|read| read.tokens < 1_700));

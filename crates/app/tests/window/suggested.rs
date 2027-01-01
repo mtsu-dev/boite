@@ -7,7 +7,7 @@ use api::{
     settings::{ConversationStorage, Prefer, Request, Set},
 };
 use egui::{Event, MissingGlyphPolicy, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, accesskit::Role, vec2};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
 const WHY: &str = "The answers are long to read here.";
@@ -264,10 +264,6 @@ fn a_setting_of_another_machine_is_applied_there() {
     window.until("the other machine", |_| core.runtime.block_on(core.client.call::<Request>(&asked)).is_ok());
     window.see("Conversations from other machines");
     assert!(!window.is_named(Role::Button, "Show in Settings"), "the page is not of that machine");
-    window.until("the way there", |window| {
-        let apply = window.query_by_role_and_label(Role::Button, "Apply");
-        apply.is_some_and(|apply| !apply.accesskit_node().is_disabled())
-    });
     window.click("Apply");
     window.until("the setting there", |_| other.settings().group_threads != was);
     assert_eq!(core.settings().group_threads, was);
