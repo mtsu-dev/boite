@@ -64,7 +64,7 @@ export class Dictation {
   private constructor(into: SpokenInto) {
     this.#into = into;
     this.store = into.store; this.of = into.of; this.note = into.note !== null;
-    this.#watch = setInterval(() => { if (into.box.gone?.()) this.cancel(); }, 1000);
+    this.#watch = setInterval(() => this.#over(), 1000);
     const { signal } = this.#deaf;
     document.addEventListener('visibilitychange', () => this.#hidden(), { signal });
     document.addEventListener('compositionupdate', () => { this.#composed = performance.now(); }, { signal });
@@ -120,7 +120,7 @@ export class Dictation {
       if (this.#gone) { recorder.dispose(); return; }
       this.engine = status.engine;
       if (!status.ready) { this.needsSetup = true; throw new Error(store.owner ? strings.speech.setup : strings.speech.ownerSetup); }
-      const write = (said: string, goesOn?: boolean) => this.#gone || (this.phase === 'recording' && performance.now() - this.#composed < 1500) ? null : words.write(said, goesOn);
+      const write = (said: string, goesOn?: boolean) => this.#over() || (this.phase === 'recording' && performance.now() - this.#composed < 1500) ? null : words.write(said, goesOn);
       const hearing = this.#hearing = new SpeechHearing(store, status, recorder, write, cause => {
         if (cause instanceof EngineLeft) void this.finish(cause);
         else if (this.phase === 'recording') this.trouble = cause === null ? '' : `${strings.speech.previewFailed} ${microphoneError(cause)}`;
@@ -140,7 +140,7 @@ export class Dictation {
     try {
       if (recorder instanceof VoiceNote) {
         const file = await recorder.stop();
-        if (this.#gone) return;
+        if (this.#over()) return;
         this.#into.attach([file]);
         this.#close();
         return;
@@ -181,6 +181,12 @@ export class Dictation {
   rest(): void {
     if (this.phase === 'opening' || this.phase === 'recording' && this.#recorder instanceof SpeechRecorder && !this.#recorder.voice) this.cancel();
     else void this.finish();
+  }
+
+  /** Whether it ended, as it does with its conversation: words written after that would bring the box back. */
+  #over(): boolean {
+    if (!this.#gone && this.#into.box.gone?.()) this.cancel();
+    return this.#gone;
   }
 
   /** Ends it all where it is. The words already in the box stay. */

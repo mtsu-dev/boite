@@ -215,8 +215,8 @@ fn it_ends_with_the_voice_itself_and_with_a_try_of_the_microphone() {
 
 #[test]
 fn it_goes_on_for_longer_than_a_model_hears_at_once() {
-    // Four minutes, in twelve seconds.
-    if !hears_fast("spoken::it_goes_on_for_longer_than_a_model_hears_at_once", Some(speech(300)), 20) {
+    // Four minutes and a half, in fourteen seconds. Two minutes without a voice close the microphone after that.
+    if !hears_fast("spoken::it_goes_on_for_longer_than_a_model_hears_at_once", Some(speech(270)), 20) {
         return;
     }
     let Some(core) = Core::start("long") else { return };
@@ -224,22 +224,25 @@ fn it_goes_on_for_longer_than_a_model_hears_at_once() {
     Listener::ready(&core).counts();
     let mut window = core.window();
     window.ready();
-    let heard = |window: &Window| window.text().split(' ').filter_map(|count| count.parse::<u32>().ok()).sum::<u32>();
     let start = Instant::now();
     window.click("Dictate");
-    window.until("four minutes of it", |window| {
-        let field = window.query_by_role(Role::MultilineTextInput).and_then(|field| field.value());
-        field.is_some_and(|text| text.split(' ').filter_map(|count| count.parse::<u32>().ok()).sum::<u32>() > 240_000)
-    });
-    window.click("Finish dictation");
+    window.see("Finish dictation");
+    // One after the other: a computer with much to do plays them slower than that.
+    for parts in [1, 3] {
+        window.until(&format!("the words of {parts} parts"), |window| {
+            let words = window.query_by_role(Role::MultilineTextInput).and_then(|field| field.value());
+            words.is_some_and(|words| words.split_whitespace().count() >= parts)
+        });
+    }
+    window.gone("Finish dictation");
     let took = start.elapsed().as_millis() * 20;
     window.see("Dictate");
     // Each moment was heard for the last time once: no more than what was said, and no piece longer than what the core
-    // takes. A slow computer gives its first words late, and somebody speaks for longer there.
+    // takes.
     let text = window.text();
     let parts: Vec<u32> = text.split(' ').map(|count| count.parse().unwrap()).collect();
     assert!(parts.len() > 2 && parts.iter().all(|part| *part <= 120_000), "{text}");
-    assert!((240_000..=took).contains(&heard(&window).into()), "{text} of {took}");
+    assert!((265_000..=took).contains(&parts.iter().sum::<u32>().into()), "{text} of {took}");
 }
 
 #[test]

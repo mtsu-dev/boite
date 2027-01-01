@@ -39,7 +39,7 @@ export function spokenBox(host: EditingHost): SpokenBox {
   let first: ComposerSnapshot | undefined;
   const box = () => (host.box?.isConnected && (host.shown?.() ?? key) === key && open() ? host.box : undefined);
   return {
-    gone: () => store.connection === 'ready' && !kept() && (draft !== null || !store.rowOf(key)),
+    gone: () => store.whole && !kept() && (draft !== null || !store.rowOf(key)),
     hold(speaks) { if (draft !== null) store.holdDraft(draft, speaks); },
     text: () => state().text,
     selection() {

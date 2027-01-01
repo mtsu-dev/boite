@@ -383,6 +383,22 @@ test('a dictation ends with the conversation it is written in', async () => {
   expect([phase(), dictations.all.length]).toEqual(['idle', 0]);
 });
 
+test('words that come after the conversation is removed do not bring its box back', async () => {
+  vi.useFakeTimers();
+  let gone = false, tell: (answer: { text: string }) => void = () => {};
+  recorder.piece = async () => ({ audio: new Uint8Array(1), to: 1, cut: false });
+  const call = vi.fn((method: string) => method === 'speech.transcribe' ? new Promise(resolve => { tell = resolve; })
+    : Promise.resolve(method === 'speech.status' ? { ready: true, engine: 'local', revision: 'revision', previewIntervalMs: 1500 } : { ok: true }));
+  mounted = mount(Dictation, { target: document.body, props: {
+    store: { client: { call }, connection: 'ready', connectionShown: 'ready', owner: true } as unknown as Store,
+    box: () => ({ ...draft(), gone: () => gone }), onbusy: vi.fn(), onerror: vi.fn(),
+  } });
+  flushSync(); press('dictation-start'); await passes(1600);
+  expect(call).toHaveBeenCalledWith('speech.transcribe', expect.anything());
+  gone = true; tell({ text: 'too late' }); await passes(0);
+  expect([phase(), written.text, dictations.all.length]).toEqual(['idle', '', 0]);
+});
+
 test('the capture script is fetched once the page is idle, before any press', () => {
   vi.useFakeTimers();
   try {

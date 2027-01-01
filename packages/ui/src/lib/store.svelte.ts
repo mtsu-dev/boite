@@ -727,6 +727,8 @@ export class Store {
   holdDraft(id: string, speaks: boolean) { this.#ctx.drafts.hold(id, speaks); }
   cancelQueuedDraft(id: string) { return this.#ctx.drafts.unqueue(id); }
   get draftsReadable() { return this.#ctx.drafts.readable; }
+  /** All its drafts and conversations are here: one that is missing is gone. */
+  get whole() { return this.connection === 'ready' && this.#ctx.drafts.hydrated && this.#ctx.connection.listed === this.client; }
   flushDrafts() { return this.#ctx.drafts.flush(); }
   set composerStates(value) { this.#ctx.composer.composerStates = value; }
 
