@@ -140,6 +140,8 @@ methods! {
     List = "questions.list" (AboutParams) -> Vec<Question>, DEVICE | AGENT;
     Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
     Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
+    /// An agent takes back a card that it asked, while nobody has answered it.
+    Withdraw = "questions.withdraw" (SkipParams) -> Done, AGENT;
     /// Shows the page of a question, or what the card of a decision has a person look at first.
     OpenPage = "questions.openPage" (SkipParams) -> Opened, DEVICE;
 }

@@ -2,7 +2,7 @@
 //! learns why it stopped.
 
 use super::{Core, STUCK, Window, composer::give};
-use api::{Method, ThreadId, branches, turns};
+use api::{Method, ThreadId, branches, questions, turns};
 use app::App;
 use egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, accesskit::Role, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
@@ -251,6 +251,21 @@ fn a_question_offers_its_choices() {
     window.see("Which shape should the echo take?");
     window.click("Skip question");
     window.see("Not answered: Which shape should the echo take?");
+}
+
+#[test]
+fn a_question_that_its_agent_took_back_says_so() {
+    let Some(core) = Core::paced("withdrawn", 0) else { return };
+    let thread = core.conversation("Asks", "Hello");
+    core.rests(thread);
+    let mut window = core.window();
+    window.click("Asks");
+    let card = json!({ "threadId": thread, "text": "status", "options": ["Mistaken"] });
+    let id = core.does::<questions::Ask>(card).question_id;
+    window.see("Mistaken");
+    core.does::<questions::Withdraw>(json!({ "threadId": thread, "questionId": id }));
+    window.see("Withdrawn by the agent: status");
+    window.gone("Mistaken");
 }
 
 #[test]

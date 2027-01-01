@@ -103,6 +103,9 @@ pub enum Part {
         /// Absent while it waits, `null` once skipped.
         #[serde(default, skip_serializing_if = "none", deserialize_with = "crate::rules::some")]
         answer: Option<Option<QuestionAnswer>>,
+        /// Beside an answer that is `null`: its own agent took it back.
+        #[serde(default, skip_serializing_if = "none")]
+        withdrawn: Option<bool>,
         #[serde(default, skip_serializing_if = "none")]
         r#async: Option<bool>,
         /// From when to when the agent waited for it. Absent when it did not.

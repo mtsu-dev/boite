@@ -53,7 +53,7 @@ async function pairedDevice(): Promise<Awaited<ReturnType<typeof connect>>> {
 }
 
 /** What the live core has and this one, kept as the way back, does not get. */
-const RUST_ONLY: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>(['questions.askAndWait', 'incidents.fix', 'subscriptionProxy.logo']);
+const RUST_ONLY: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>(['questions.askAndWait', 'questions.withdraw', 'incidents.fix', 'subscriptionProxy.logo']);
 
 describe('the access gate', () => {
   test('paired phones discover and refresh account models without opening owner settings', async () => {

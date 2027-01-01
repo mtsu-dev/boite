@@ -202,7 +202,9 @@ Owner: `packages/core/src/threads/cards.ts` (permissions and questions),
 `packages/core/src/secrets/store.ts` (secret cards). A card is a pending
 request the driver is parked on (blocking), or an asynchronous question the
 agent asked without stopping, with `boite ask` or its harness's own tool. Card state is memory plus a message part; the
-part is what a reconnecting client redraws.
+part is what a reconnecting client redraws. `boite ask withdraw`
+(`crates/core/src/asks/cards.rs` `withdraw`, the Rust core only) ends the
+second kind as a skip does, and the part keeps `withdrawn`.
 
 Invariants:
 

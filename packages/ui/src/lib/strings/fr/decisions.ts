@@ -13,6 +13,7 @@ export const fr: Translation = {
     heldBack: 'Pas encore',
     dismissed: 'Écartée',
     closed: 'Fermée sans réponse',
+    withdrawn: 'Retirée par le mochi',
     mail: {
       title: 'Installer un déclencheur Mail',
       clientCreate: 'Dans votre compte Google : un projet Google Cloud avec les API Gmail et Gmail MCP activées, et un client OAuth de type « Application Web » pour un agent IA en mode Personnel. Le tout est créé dans le navigateur de Boite, selon les conditions de Google',

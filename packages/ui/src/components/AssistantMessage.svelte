@@ -341,6 +341,7 @@
           text={part.text}
           decision={part.decision}
           answer={part.answer ?? null}
+          withdrawn={part.withdrawn === true}
           pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
           respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
         />
@@ -381,6 +382,7 @@
           multiple={part.multiple}
           async={part.async === true}
           answer={part.answer ?? null}
+          withdrawn={part.withdrawn === true}
           pending={asked !== undefined}
           bind:picked={() => repliesOf(store).picks[part.questionId] ?? [], (ids) => (repliesOf(store).picks[part.questionId] = ids)}
           replying={reply.replying}

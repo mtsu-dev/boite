@@ -26,6 +26,7 @@
     count = 1,
     head,
     answer,
+    withdrawn = false,
     pending,
     picked = $bindable([]),
     drafted = false,
@@ -64,6 +65,8 @@
     /** What the dock adds to the head's end: its fold. */
     head?: Snippet;
     answer: QuestionAnswer | null;
+    /** The agent took it back before anyone answered. */
+    withdrawn?: boolean;
     /** False on a card whose turn ended before anyone answered: nothing to press. */
     pending: boolean;
     /** The options picked, held outside so the composer's Send can take them (`lib/question-reply.svelte.ts`). */
@@ -261,10 +264,10 @@
       </div>
     </div>
   {:else if !pending && !docked}
-    <!-- Skipped, or dropped with its turn: the receipt, one quiet line, never the card again. -->
+    <!-- Skipped, withdrawn by its agent, or dropped with its turn: the receipt, one quiet line, never the card again. -->
     <div class="answered-row cancelled-row">
       <span class="glyph"><MessageCircleQuestionMark size={15} strokeWidth={1.75} /></span>
-      <span class="given ui-label" data-testid="question-cancelled" title={text}>{fill(strings.chat.questionCancelled, { question: told.head })}</span>
+      <span class="given ui-label" data-testid="question-cancelled" title={text}>{fill(withdrawn ? strings.chat.questionWithdrawn : strings.chat.questionCancelled, { question: told.head })}</span>
     </div>
   {:else if !docked && !async && pending}
     <!-- The agent stopped for it: the question is written once, at the top of the composer; here a plain line and a quiet mark. -->

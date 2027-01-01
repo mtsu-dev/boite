@@ -408,6 +408,15 @@ test('a question whose turn ended says so instead of offering a button', () => {
   expect(options()).toHaveLength(0);
 });
 
+test('a question its agent took back says who closed it', () => {
+  running = mount(QuestionCard, {
+    target: document.body,
+    props: { text: 'status', options: OPTIONS, allowText: true, multiple: false, async: true, answer: null, withdrawn: true, pending: false, submit: () => undefined }
+  });
+  flushSync();
+  expect(query('[data-testid=question-cancelled]').textContent).toBe('Withdrawn by the agent: status');
+});
+
 test('a card asked without waiting says so until it is answered', () => {
   running = mount(QuestionCard, {
     target: document.body,

@@ -330,6 +330,7 @@ export const fr: Translation = {
     questionTypeFirst: 'Écrivez d\'abord votre réponse',
     questionAnswered: 'Vous avez répondu : {answer}',
     questionCancelled: 'Sans réponse : {question}',
+    questionWithdrawn: 'Retirée par l\'agent : {question}',
     questionMore: 'Voir {count} autres choix',
     questionMoreOne: 'Voir 1 autre choix',
     questionEarlier: 'Voir {count} choix précédents',
