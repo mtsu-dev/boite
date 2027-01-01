@@ -114,19 +114,31 @@ pub fn changed(tx: &mut Tx, thread: &Thread) {
     let known = tx.app.ahead.lock().ready.get(&thread.id).copied();
     if rests && known.is_some_and(|known| known != Some(wanted(thread))) {
         let thread = thread.id;
-        tx.then(move |app| make_ready(app, thread));
+        // Its agent may have [gone](goes) by then.
+        tx.then(move |app| {
+            if app.ahead.lock().ready.contains_key(&thread) {
+                make_ready(app, thread);
+            }
+        });
     }
 }
 
-/// The agent of a conversation goes, as its person wanted. Another one is made ready once they write again, or now when
-/// they already did.
-pub fn goes(tx: &mut Tx, thread: ThreadId) {
+/// The agent of a conversation goes, as its person wanted, and none comes that was asked for before, but for a prompt
+/// that waits. Another one is made ready once they write again, or now when they already did.
+pub fn goes(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let is_over = active(tx, thread)?.is_empty();
     tx.then(move |app| {
-        app.ahead.lock().ready.remove(&thread);
+        let mut ahead = app.ahead.lock();
+        ahead.ready.remove(&thread);
+        if is_over {
+            ahead.take(thread);
+        }
+        drop(ahead);
         if app.hub.lock().is_written_in(thread) {
             make_ready(app, thread);
         }
     });
+    Ok(())
 }
 
 fn wanted(thread: &Thread) -> For {
@@ -135,7 +147,11 @@ fn wanted(thread: &Thread) -> For {
 
 /// The agent of a turn starts while its files are copied. The prompt [waits](super::prepare) for both.
 pub fn expect(app: &'static App, thread: ThreadId) {
-    match app.read(|view| can_start(app, view, view.find(thread)?.as_ref())) {
+    let starts = app.read(|view| {
+        // It may have been stopped since.
+        Ok(can_start(app, view, view.find(thread)?.as_ref())? && !active(view, thread)?.is_empty())
+    });
+    match starts {
         Ok(true) => {
             app.ahead.lock().ask(thread);
             session::wake(app, thread);
@@ -146,13 +162,13 @@ pub fn expect(app: &'static App, thread: ThreadId) {
 }
 
 /// Takes the word that an agent is to be made ready, for a conversation on a screen or a turn that is still to have it.
-/// One that was stopped as another agent left needs none.
-pub fn is_due(app: &App, db: &Db, thread: ThreadId) -> Result<bool> {
+/// One that was stopped as another agent left needs none, nor does a screen since its person stopped what was there.
+pub fn is_due(app: &App, db: &Db, thread: ThreadId, is_stopped: bool) -> Result<bool> {
     let (is_asked, is_shown) = {
         let mut ahead = app.ahead.lock();
         (ahead.take(thread), ahead.shows(thread))
     };
-    Ok(is_asked && (is_shown || !active(db, thread)?.is_empty()))
+    Ok(is_asked && (is_shown && !is_stopped || !active(db, thread)?.is_empty()))
 }
 
 fn make_ready(app: &'static App, thread: ThreadId) {

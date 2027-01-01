@@ -125,7 +125,7 @@ impl Run {
             background::cancel(tx, self.thread, &mut self.background)?;
             self.jobs.clear();
             self.leaves = Leaves::Stopped;
-            ahead::goes(tx, self.thread);
+            ahead::goes(tx, self.thread)?;
         }
         Ok(is_told)
     }

@@ -26,7 +26,7 @@ use crate::{
         alone::slip_letters,
         copies::{self, Step},
         left, live,
-        run::Run,
+        run::{Leaves, Run},
         work_replaced,
     },
     words,
@@ -111,13 +111,19 @@ impl Agent {
                 format!("SELECT seq, held IS NULL FROM commands WHERE thread = ?1 AND {OPENING} ORDER BY seq");
             let opening = tx.all(&opening, [thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)))?;
             let (first, is_free) = opening.first().copied().unzip();
-            // Whatever comes before a prompt was for an agent that is already gone.
+            // Whatever comes before a prompt was for an agent that is already gone, but for the word of a person who
+            // wanted nothing to go on.
+            let stopped = "SELECT 1 FROM ready WHERE thread = ?1 AND seq < ?2 AND data = ?3";
+            let is_stopped = tx.one::<i64>(stopped, (thread, first.unwrap_or(i64::MAX), LEAVE))?.is_some();
+            if is_stopped {
+                ahead::goes(tx, thread)?;
+            }
             let gone = format!(
                 "DELETE FROM commands
                   WHERE seq IN (SELECT seq FROM ready WHERE thread = ?1 AND seq < ?2 AND NOT {STEER})"
             );
             tx.execute(&gone, (thread, first.unwrap_or(i64::MAX)))?;
-            if !ahead::is_due(app, tx, thread)? && is_free != Some(true) {
+            if !ahead::is_due(app, tx, thread, is_stopped)? && is_free != Some(true) {
                 return Ok(None);
             }
             let about = tx.get::<Thread>(thread)?;
@@ -267,7 +273,7 @@ impl Agent {
             full = full || rests && !accounts::is_usable(tx, &thread)?;
             if rests && codec.is_fit() == Some(false) {
                 full = true;
-                if app.ahead.lock().shows(run.thread) {
+                if run.leaves != Leaves::Stopped && app.ahead.lock().shows(run.thread) {
                     app.ahead.lock().ask(run.thread);
                 }
             }

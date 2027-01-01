@@ -2,6 +2,7 @@
 
 use super::{Scene, bash, scene};
 use crate::{
+    ahead::{look, none, ready},
     core::{Core, Folder, script, sh, soon},
     providers::describe,
     stage::Say,
@@ -49,12 +50,17 @@ while read -r line; do
             [ "$mode $effort" = "default low" ] || finish;;
         *) answer success;;
     esac
-done"#;
+done
+END"#;
 
-async fn played(mode: &str) -> (Folder, Core, Thread) {
+/// One that does this with another mode, and that before it ends.
+async fn played(mode: &str, end: &str) -> (Folder, Core, Thread) {
     let folder = Folder::new();
     let notes = sh(&folder.path().join("notes"));
-    let program = script(&folder.path().join("played"), &PLAYED.replace("NOTES", &notes).replace("MODE", mode));
+    let program = script(
+        &folder.path().join("played"),
+        &PLAYED.replace("NOTES", &notes).replace("MODE", mode).replace("END", end),
+    );
     let levels = ["low", "high"].map(|id| json!({ "id": id, "label": id }));
     let model = json!({ "id": "default", "name": "Default", "effort": { "levels": levels, "default": "low" } });
     let more = json!({ "protocol": "claude-sdk", "models": [model] });
@@ -74,7 +80,7 @@ fn notes(folder: &Folder) -> Vec<String> {
 #[tokio::test]
 async fn a_mode_that_it_does_not_take_is_for_another_process() {
     for mode in ["answer error", ":"] {
-        let (folder, mut core, thread) = played(mode).await;
+        let (folder, mut core, thread) = played(mode, "").await;
         let turn = core.prompt(thread.id, "work").await;
         soon("it works", async || notes(&folder).len() == 2).await;
         core.change(thread.id, json!({ "permissionMode": "acceptEdits" })).await;
@@ -93,8 +99,31 @@ async fn a_mode_that_it_does_not_take_is_for_another_process() {
 }
 
 #[tokio::test]
+async fn none_comes_after_a_stop_for_whoever_only_reads() {
+    let (folder, mut core, thread) = played(":", "sleep 1").await;
+    look(&core, Some(thread.id), false).await;
+    ready(&folder, thread.id).await;
+    let turn = core.prompt(thread.id, "work").await;
+    soon("it works", async || notes(&folder).len() == 2).await;
+    // It did not say yet whether it takes this, and no turn can be given to it until it does.
+    core.change(thread.id, json!({ "permissionMode": "acceptEdits" })).await;
+    soon("it is asked", async || notes(&folder).len() == 3).await;
+    core.stop_turn(&turn).await;
+    none(&folder, thread.id).await;
+    core.change(thread.id, json!({ "permissionMode": "default" })).await;
+    let turn = core.prompt(thread.id, "work").await;
+    soon("the next one works", async || notes(&folder).len() == 6).await;
+    core.stop_turn(&turn).await;
+    // It is still leaving, and this prompt waits for another one.
+    let turn = core.prompt(thread.id, "work").await;
+    core.stop_turn(&turn).await;
+    none(&folder, thread.id).await;
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn an_effort_that_it_refuses_is_for_another_process() {
-    let (folder, mut core, thread) = played(":").await;
+    let (folder, mut core, thread) = played(":", "").await;
     core.change(thread.id, json!({ "permissionMode": "acceptEdits" })).await;
     for effort in ["low", "high"] {
         core.change(thread.id, json!({ "effort": effort })).await;

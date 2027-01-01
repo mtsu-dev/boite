@@ -345,7 +345,7 @@ fn a_person_takes_back_what_they_did() {
     // What was deleted comes back on screen.
     window.hover("Second");
     window.click("Conversation actions");
-    window.press("Delete");
+    window.click("Delete");
     window.press("Delete \"Second\"");
     window.see("Deleted \"Second\". Restore it from");
     window.click("Undo");

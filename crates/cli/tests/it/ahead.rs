@@ -15,7 +15,8 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{path::Path, time::Duration};
+use tokio::time::sleep;
 
 fn shown(thread_id: Option<ThreadId>, is_writing: bool) -> FocusParams {
     let protected_thread_ids = thread_id.filter(|_| is_writing).iter().map(ToString::to_string).collect();
@@ -32,6 +33,13 @@ fn at_work(folder: &Folder, thread: ThreadId) -> Option<Value> {
     let sql = "SELECT max(data) FROM runs WHERE id = ?1";
     let run: Option<String> = folder.journal().query_row(sql, [thread.to_string()], |row| row.get(0)).unwrap();
     run.map(|run| serde_json::from_str::<Value>(&run).unwrap()["child"].clone())
+}
+
+/// A conversation has no agent any more, and gets none by itself.
+pub async fn none(folder: &Folder, thread: ThreadId) {
+    soon("it left", async || at_work(folder, thread).is_none()).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(at_work(folder, thread), None, "another one came after it");
 }
 
 pub async fn ready(folder: &Folder, thread: ThreadId) -> Value {
@@ -133,8 +141,10 @@ async fn another_agent_is_ready_after_a_stop_for_whoever_writes() {
     look(&scene.core, Some(thread), false).await;
     let turn = scene.core.prompt(thread, "two").await;
     scene.core.writes().await;
+    // Nor because of what they chose meanwhile, which the next prompt finds.
+    scene.core.change(thread, json!({ "effort": "high" })).await;
     scene.core.stop_turn(&turn).await;
-    soon("it left", async || at_work(&scene.folder, thread).is_none()).await;
+    none(&scene.folder, thread).await;
     look(&scene.core, Some(thread), true).await;
     let last = ready(&scene.folder, thread).await;
     assert_eq!(scene.core.answer(thread, "three").await, "Three.");
