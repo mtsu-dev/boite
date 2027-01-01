@@ -238,6 +238,22 @@ jobs:
           bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends xvfb libx11-6 libxcomposite1 dbus-daemon dbus-bin at-spi2-core openbox
           xvfb-run -a -s "-screen 0 1280x1024x24" bun test packages/core/test/window-capture-x11.test.ts
           bun test packages/core/test/desktop.test.ts
+      # What macOS says of a program that died, such as a browser killed as it
+      # started (docs/internals/ci.md#a-program-killed-on-a-mac). Only after a failure,
+      # whose result neither step can change.
+      - name: Keep the crash reports of macOS
+        if: failure() && runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: bash scripts/ci/mac-crash-logs.sh "$RUNNER_TEMP/mac-crash-logs"
+      - if: failure() && runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: mac-crash-logs-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-crash-logs
+          retention-days: 7
 
   core-linux-x64-2:
     name: Core tests (Linux x64) 2/2
