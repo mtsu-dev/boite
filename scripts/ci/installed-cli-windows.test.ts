@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { removeDir } from '../../packages/core/src/fs-retry.ts';
+import { removeDirectory } from '../../tests/e2e/lib/cleanup.ts';
 
 /**
  * An agent on Windows runs `boite` from PowerShell or cmd. A `.cmd` file always
@@ -47,7 +47,7 @@ test.skipIf(process.platform !== 'win32' || (!required && !existsSync(launcher))
   } finally {
     // Windows can hold a program for a moment after it ends. This never throws, so an expectation that failed above
     // is still the one reported.
-    removed = await removeDir(directory, console.error);
+    removed = await removeDirectory(directory);
   }
   expect(removed, `${directory} is removed`).toBe(true);
 }, 60_000);
