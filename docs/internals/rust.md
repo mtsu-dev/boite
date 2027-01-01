@@ -1579,10 +1579,12 @@ A conversation shows what `packages/ui` shows of it (`app/src/said/`). A turn at
   stands at the end of its turn, under what the person adds to one at work, and
   its second line holds the tools and the facts that end an answer otherwise.
 
-The panel shows the pages of the agent and the screens of phones as pictures
-(`app/src/panel/browser/`, `app/src/panel/devices/`):
+The panel shows the pages of the agent, the screens of phones and the screen of its
+program on BoiteOS as pictures (`app/src/panel/browser/`, `app/src/panel/devices/`,
+`app/src/panel/screens/`):
 
-- None comes before a person asked for it (`cover.rs`), nor while its surface is
+- None of a page or a phone comes before a person asked for it (`cover.rs`), and
+  none of any while its surface is
   behind another, the panel is folded, it is paused or nobody sees the window:
   `Pane::leave` lets go of them, and `Pane::ask` has them come again.
 - The core sends those of a page when it changes. No event says that the screen
@@ -1590,7 +1592,11 @@ The panel shows the pages of the agent and the screens of phones as pictures
   up to 1.5 s once it stays the same. The link does that (`link/again.rs`), and
   wakes the window only for a new picture.
 - The film of a phone is not drawn, since the window has no decoder of video.
-  It is only asked for when what is typed or copied needs scrcpy.
+  It is only asked for when what is typed or copied needs scrcpy. Of the screen of
+  a program the window asks for pictures, which the core makes ([screens](screens.md)).
+- While a person has that screen's keyboard, a plugin of egui (`screens/keys.rs`)
+  takes the keys out of the frame before any shortcut of the window reads them.
+  `Turn` gives control back as it is dropped, whatever the reason.
 - A video that a person makes of a tab (`browser/takes.rs`) goes on while they
   look elsewhere. It is written among the downloads as it comes, and closing its
   tab ends it first.
@@ -1959,8 +1965,9 @@ Android Studio and Xcode. A device paired with Boite is another thing:
 - A picture goes out once: its name comes from its bytes and its size, and whoever
   has that name is told `unchanged`. Two who look within the same moment share one.
 - The live stream (`film.rs`) is scrcpy, whose server is the file pinned in
-  `scrcpy.rs`. One film serves all who watch a device: `film/reel.rs` keeps what
-  is needed to join it, from the last whole picture on. It ends a few seconds
+  `scrcpy.rs`. One film serves all who watch a device: `core/src/reel.rs`, which the
+  [screens](screens.md) share, keeps what is needed to join it, from the last whole
+  picture on. It ends a few seconds
   after the last question, with the last panel that shows it, or with its setting.
 - An input goes through the film when there is one, and through `adb` otherwise.
   The answer says which, and a phone that did not confirm a copied text never
