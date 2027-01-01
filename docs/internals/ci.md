@@ -737,6 +737,19 @@ On 2026-12-23 `codex.test.ts` took 265 s there, a passing run (51213013799).
 forks and rewinds, with the helpers both files use in `codex-fixture.ts`. Until
 a refresh, each runner splits the old file's seconds by the share of test time
 these tests took in that run (28 to 41 %).
+On 2026-12-31 a slow Intel Mac, at 1.5 times its usual seconds, cut
+`browser-sharing.test.ts` and `delegation-machine.test.ts` at 300 s (job
+164061874773), and `acp-paused-queue.test.ts` had passed in 295 s the day before
+(job 163528274839). Their tests, and those of `acp.test.ts`, run in twelve files
+instead of four. `browser-sharing.test.ts` keeps the viewers, with
+`browser-tab-pages.test.ts`, `browser-desktop-host.test.ts` and
+`browser-recordings.test.ts` beside it. `delegation-machine.test.ts` keeps the
+start and the results of a remote subagent, `delegation-machine-stops.test.ts`
+its Stops and `delegation-machine-resumes.test.ts` what continues it.
+`acp-meter.test.ts` and `acp-controls.test.ts` leave `acp.test.ts` the rest, and
+`acp-paused-children.test.ts` has the paused queue of subagents and workflow
+steps. Until a refresh, each runner splits the old files' seconds by the share
+of test time in run 52953433879.
 
 On 2026-12-16 the Intel Mac
 reached the deadline in `pi.test.ts`, recorded at 198 s there (run 49931743876).

@@ -1521,7 +1521,7 @@ and a viewer's chosen size or reset, which pin it, a `fit` other than `true`
 and a `follow` without it refused, a view's follow that arrives once the agent
 pinned the page, or while the agent's preset is still resizing it, dropped, and
 the agent's `reset-viewport`, which gives the page
-back free at the size the viewer last fitted or followed. `browser-sharing.test.ts` checks that a chosen size stays pinned
+back free at the size the viewer last fitted or followed. `browser-tab-pages.test.ts` checks that a chosen size stays pinned
 across a profile switch. `ws-client.test.ts` checks the binary socket
 that relay opens. In the UI, `RemoteBrowser.test.ts` and `client.test.ts`
 check the canvas, the decode of one picture at a time and the return to
