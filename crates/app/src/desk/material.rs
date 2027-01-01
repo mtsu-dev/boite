@@ -145,7 +145,7 @@ pub fn opens(options: eframe::NativeOptions) -> eframe::NativeOptions {
 }
 
 #[cfg(windows)]
-mod system {
+pub(super) mod system {
     use super::{BACKDROP, Glass, Material, offered};
     use eframe::{NativeOptions, Renderer, egui_wgpu::WgpuSetup, wgpu::Dx12SwapchainKind};
     use windows::Win32::{

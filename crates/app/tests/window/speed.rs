@@ -312,3 +312,34 @@ fn speed_of_what_is_found() {
     println!("open: {} MB", held());
     left_alone(&mut window, Duration::from_secs(20));
 }
+
+/// A window whose edge is pulled, then one that goes to a screen of another scale and back, on a long conversation.
+#[test]
+#[ignore = "a measure, not a check"]
+fn speed_of_another_size() {
+    let Some(core) = Core::paced("speed-size", 0) else { return };
+    let long = core.conversation("The long one", ANSWER);
+    core.rests(long);
+    (1..60).for_each(|_| core.goes_on(long, ANSWER));
+    let mut window = core.window();
+    window.click("The long one");
+    window.see("The hours come from the city");
+    window.wait();
+    for (what, sides) in [("wider and narrower", [6.0, 0.0]), ("higher and lower", [0.0, 6.0])] {
+        let mut taken = Vec::new();
+        for nth in 0..200_u8 {
+            let by = f32::from(nth.min(200 - nth));
+            window.harness.set_size(vec2(1500.0 + sides[0] * by, 900.0 + sides[1] * by));
+            frame(&mut window, &mut taken);
+        }
+        told(what, taken);
+    }
+    let (mut first, mut after) = (Vec::new(), Vec::new());
+    for nth in 0..20_u8 {
+        window.harness.set_pixels_per_point(if nth % 2 == 0 { 1.25 } else { 1.0 });
+        frame(&mut window, &mut first);
+        (0..5).for_each(|_| frame(&mut window, &mut after));
+    }
+    told("the first at another scale", first);
+    told("the next ones", after);
+}

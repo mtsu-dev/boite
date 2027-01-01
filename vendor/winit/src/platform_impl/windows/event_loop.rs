@@ -71,7 +71,7 @@ use crate::event::{
 use crate::event_loop::{ActiveEventLoop as RootAEL, ControlFlow, DeviceEvents, EventLoopClosed};
 use crate::keyboard::ModifiersState;
 use crate::platform::pump_events::PumpStatus;
-use crate::platform_impl::platform::dark_mode::try_theme;
+use crate::platform_impl::platform::dark_mode::{try_theme, WIN10_BUILD_VERSION};
 use crate::platform_impl::platform::dpi::{become_dpi_aware, dpi_to_scale_factor};
 use crate::platform_impl::platform::drop_handler::FileDropHandler;
 use crate::platform_impl::platform::icon::WinCursor;
@@ -205,10 +205,8 @@ impl<T: 'static> EventLoop<T> {
 
         let (user_event_sender, user_event_receiver) = mpsc::channel();
         insert_event_target_window_data(thread_msg_target, runner_shared.clone());
-        raw_input::register_all_mice_and_keyboards_for_raw_input(
-            thread_msg_target,
-            Default::default(),
-        );
+        // Boite: upstream asks for each move of the mouse as the mouse itself tells it, up to 8000 a second. Nothing in
+        // the window reads them, and each had it drawn anew. `listen_device_events` still asks for them.
 
         Ok(EventLoop {
             user_event_sender,
@@ -2306,7 +2304,12 @@ unsafe fn public_window_callback_inner(
             }
 
             let new_outer_rect: RECT;
-            {
+            // Boite: from Windows 11 on, the place that the system gives is taken as it is, after
+            // https://github.com/rust-windowing/winit/pull/4341. Another one, of our own making, may be back on the screen
+            // that the window just left: it then changes its scale again, at each step of the hand.
+            if WIN10_BUILD_VERSION.map_or(true, |build| build >= 22000) {
+                new_outer_rect = suggested_rect;
+            } else {
                 let suggested_ul =
                     (suggested_rect.left + margin_left, suggested_rect.top + margin_top);
 

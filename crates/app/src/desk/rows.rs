@@ -4,11 +4,12 @@
 //! window.
 //!
 //! The room then has a row less than the window, and winit takes both for one height. What it does from the room it
-//! just read loses that row: a change of scale, answered here, and `set_min_inner_size` and `set_max_inner_size` once
-//! the window is there, which nothing calls.
+//! just read loses that row: a change of scale on Windows 10, answered here, and `set_min_inner_size` and
+//! `set_max_inner_size` once the window is there, which nothing calls.
 
 #![expect(unsafe_code, reason = "the room of a window is told by its C interface")]
 
+use super::material::system::build;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -60,7 +61,7 @@ unsafe extern "system" fn hears(
 ) -> LRESULT {
     // SAFETY: what the system said is passed on as it came. With a first number that is not zero, the second of this
     // message is the address of these places for as long as it is answered, and the first of them goes from that of the
-    // window to that of its room.
+    // window to that of its room. With another scale comes the address of the place the window should take.
     unsafe {
         match message {
             WM_NCCALCSIZE if first.0 != 0 => {
@@ -70,15 +71,17 @@ unsafe extern "system" fn hears(
                 (*places).rgrc[0].bottom = (*places).rgrc[0].bottom.min(bottom);
                 said
             }
-            // winit makes the window as high as its room was, on a screen of another scale: a row would go each time.
+            // On Windows 10 winit makes the window as high as its room was, on a screen of another scale: a row would go
+            // each time.
             WM_DPICHANGED => {
                 let (before, room) = sizes(window);
                 // One with a frame misses more, and so does one that is minimized or takes the whole screen.
                 let misses_a_row = before[1] - room[1] == 1;
+                let told = size(*(second.0 as *const RECT));
                 let said = DefSubclassProc(window, message, first, second);
-                let ([width, height], _) = sizes(window);
-                if misses_a_row && [width, height] != before {
-                    let _ = SetWindowPos(window, None, 0, 0, width, height + 1, SWP_NOMOVE | STILL);
+                let (now, _) = sizes(window);
+                if misses_a_row && now != before && now != told && build() < 22000 {
+                    let _ = SetWindowPos(window, None, 0, 0, told[0], told[1], SWP_NOMOVE | STILL);
                 }
                 said
             }
@@ -92,8 +95,11 @@ fn sizes(window: HWND) -> ([i32; 2], [i32; 2]) {
     let (mut all, mut room) = (RECT::default(), RECT::default());
     // SAFETY: each is written to for the time of the call.
     let _ = unsafe { (GetWindowRect(window, &mut all), GetClientRect(window, &mut room)) };
-    let size = |place: RECT| [place.right - place.left, place.bottom - place.top];
     (size(all), size(room))
+}
+
+const fn size(place: RECT) -> [i32; 2] {
+    [place.right - place.left, place.bottom - place.top]
 }
 
 /// How far below the top of a window its room begins, and how far below the bottom it ends.
@@ -133,10 +139,17 @@ mod tests {
         // To a screen of another scale, and back.
         let scaled = |window| {
             [whole * 2, whole].map(|scale| {
-                let place = RECT { left: 0, top: 0, right: 10, bottom: 10 };
-                let (scales, place) = (WPARAM(scale | scale << 16), LPARAM(&raw const place as isize));
-                // SAFETY: the place is read before the call returns.
-                unsafe { SendMessageW(window, WM_DPICHANGED, Some(scales), Some(place)) };
+                let [width, height] = sizes(window).0.map(|side| if scale == whole { side / 2 } else { side * 2 });
+                let place = RECT { left: 60, top: 40, right: 60 + width, bottom: 40 + height };
+                let (scales, given) = (WPARAM(scale | scale << 16), LPARAM(&raw const place as isize));
+                let mut taken = RECT::default();
+                // SAFETY: the place is read before the call returns, and the other is written to for the time of its own.
+                unsafe {
+                    SendMessageW(window, WM_DPICHANGED, Some(scales), Some(given));
+                    GetWindowRect(window, &mut taken).unwrap();
+                }
+                let exact = taken == place || build() < 22000;
+                assert!(exact, "given {place:?}, it took {taken:?}, which may be back on the screen that it left");
                 sizes(window).0[1]
             })
         };
@@ -149,7 +162,7 @@ mod tests {
         keep();
         let _ = ours.request_inner_size(PhysicalSize::new(500, 360));
         assert_eq!((beyond(own), sizes(own)), ([1, 0], ([500, 360], [500, 359])));
-        assert_eq!(scaled(own), [719, 360]);
+        assert_eq!(scaled(own), [720, 360]);
         assert_eq!(scaled(other), before, "one with a frame is left as winit makes it");
     }
 }

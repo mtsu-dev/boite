@@ -36,6 +36,7 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(windows)]
                 {
                     app::desk::rows::keep();
+                    app::desk::dragged::follow();
                     app::desk::card::note(&own.folder, cc);
                 }
                 if let Some(window) = cc.winit_window() {

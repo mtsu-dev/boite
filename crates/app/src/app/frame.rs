@@ -134,6 +134,8 @@ impl App {
 
     fn paints(&mut self, ui: &mut Ui, native: &mut eframe::Frame) {
         let _frame = self.watch.as_ref().map(Watch::frame);
+        #[cfg(windows)]
+        crate::desk::dragged::paces(native);
         home::name(&mut self.store.projects, self.words);
         let ctx = ui.ctx().clone();
         // The system went from light to dark: what is behind the window goes with it.
