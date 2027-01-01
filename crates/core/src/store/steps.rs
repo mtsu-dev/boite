@@ -27,7 +27,7 @@ pub const VERSION: usize = STEPS.len();
 
 /// Brings a journal to the version of `steps`, each in one change with its number. One that somebody lives on first has
 /// its log moved into the file: what [`take_back`] goes back to.
-pub(super) fn migrate(Db(db): &Db, steps: &[&str]) -> anyhow::Result<()> {
+pub(super) fn migrate(Db(db, _): &Db, steps: &[&str]) -> anyhow::Result<()> {
     let version = version(db)?;
     ensure!(
         version <= steps.len(),
