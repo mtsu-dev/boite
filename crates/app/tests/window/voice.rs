@@ -105,6 +105,12 @@ impl Listener {
     pub fn says(&self, words: &str) {
         fs::write(self.file(".says"), words).unwrap();
     }
+
+    /// It listens for as long as nobody writes in the pipe.
+    #[cfg(unix)]
+    pub fn says_nothing_yet(&self) {
+        assert!(Command::new("mkfifo").arg(self.file(".says")).status().unwrap().success());
+    }
 }
 
 impl Window<'_> {

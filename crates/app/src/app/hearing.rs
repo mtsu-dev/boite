@@ -301,10 +301,7 @@ impl App {
                     aside.hear(answer);
                 }
             }
-            News::Voice(told) => {
-                self.composer.listen(ctx, &self.link, told);
-                self.hand_on();
-            }
+            News::Voice(told) => self.composer.listen(ctx, &self.link, told),
             News::Microphones(names) => self.pages.voice.input.names = Some(names),
             News::Fonts(own) => self.store.fonts.wear(ctx, &own),
             News::Presence(heard) => self.own_mut().presence.hear(heard),

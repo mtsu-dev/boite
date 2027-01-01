@@ -410,8 +410,8 @@ impl Composer {
         });
     }
 
-    /// Goes on with it after each frame. Says whether it ended, with nothing left to be written.
-    pub fn tend(&mut self, ctx: &Context, link: &Link, shown: Shown) -> bool {
+    /// Goes on with it after each frame.
+    pub fn tend(&mut self, ctx: &Context, link: &Link, shown: Shown) {
         if shown.draft().is_some() {
             // The first project is there.
             self.follow(Shown::Nothing, shown);
@@ -427,12 +427,12 @@ impl Composer {
         if self.voice.as_ref().is_some_and(|voice| hidden || voice.drawn != ctx.cumulative_pass_nr()) {
             self.cover(link);
         }
-        let Some(voice) = &mut self.voice else { return false };
+        let Some(voice) = &mut self.voice else { return };
         if voice.tend(ctx.input(|input| input.time), link) || self.hand_over(link) {
             ctx.request_repaint();
         }
-        let Some(voice) = self.voice.take_if(|voice| voice.stage == Stage::Over) else { return false };
-        self.ends(ctx, voice.of);
-        true
+        if let Some(voice) = self.voice.take_if(|voice| voice.stage == Stage::Over) {
+            self.ends(ctx, voice.of);
+        }
     }
 }
