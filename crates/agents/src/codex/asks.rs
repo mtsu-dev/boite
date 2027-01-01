@@ -3,8 +3,8 @@
 use super::Codex;
 use crate::{
     About, Ask, Event, Out, Reply,
-    command::LATER,
-    read::{list, options, question, text},
+    command::{LATER, in_words},
+    read::{list, options, question, text, words},
     rpc,
 };
 use api::{Time, threads::PermissionMode};
@@ -93,7 +93,11 @@ impl Codex {
             Wait::Call => json!({ "action": "decline" }),
             Wait::Question(name) => {
                 let said = match reply {
-                    Reply::Answered(answer) => answer.option_ids.into_iter().chain(answer.text).collect(),
+                    Reply::Answered(answer) => {
+                        // What Codex asks by itself is read by no model.
+                        let words = if is_its_own(&name) { answer.text.clone() } else { in_words(&answer) };
+                        answer.option_ids.into_iter().chain(words).collect()
+                    }
                     Reply::Later => vec![LATER.into()],
                     Reply::Allow { .. } | Reply::Deny | Reply::Skipped => vec![],
                 };
@@ -151,11 +155,14 @@ fn takes_a_word(params: &Value) -> bool {
 /// whether to install what a skill needs.
 const ITS_OWN: [&str; 2] = ["mcp_tool_call_approval", "skill_mcp_dependency_install"];
 
+fn is_its_own(question: &str) -> bool {
+    ITS_OWN.iter().any(|name| question.starts_with(name))
+}
+
 /// No message reaches a subagent, and a secret goes to whoever asks for it alone.
 fn card(asked: &Value, is_helper: bool) -> About {
     let options = options(asked);
     let allow_text = asked["isOther"] == true || options.is_empty();
-    let is_its_own = ITS_OWN.iter().any(|name| text(&asked["id"]).starts_with(name));
-    let waits = is_helper || is_its_own || asked["isSecret"] == true;
+    let waits = is_helper || is_its_own(words(&asked["id"])) || asked["isSecret"] == true;
     About::Question { text: question(asked), options, allow_text, multiple: false, waits }
 }

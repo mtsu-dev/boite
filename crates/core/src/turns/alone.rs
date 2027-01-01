@@ -23,7 +23,7 @@ use api::{
     activity::ActivityTurn,
     composer::Choice,
     letters::{Letter, Origin},
-    messages::{Attachment, Head, MessageState, Part, Role, Text, Tool},
+    messages::{Attachment, Head, MessageState, Part, Role, SentFrom, Text, Tool},
     threads::{Thread, Wake},
     turns::{Operation, Turn, TurnStatus},
 };
@@ -80,6 +80,7 @@ pub fn go_on_alone(
     said: String,
     files: Vec<Attachment>,
     choice: Option<Choice>,
+    from: Option<SentFrom>,
 ) -> Result<Turn> {
     let (mut on, is_chosen) = (thread.clone(), choice.is_some());
     choice.map_or(Ok(()), |choice| picked::be_on(tx, &mut on, choice))?;
@@ -93,7 +94,7 @@ pub fn go_on_alone(
     turn.execution.frozen_selection = is_chosen.then_some(true);
     let mut parts = messages::sent(said, files);
     if let Some(Part::Text(text)) = parts.first_mut() {
-        text.activity = Some(own);
+        (text.activity, text.sent_from) = (Some(own), from);
     }
     say(tx, &turn, Role::User, &parts)?;
     queue(tx, &turn)?;

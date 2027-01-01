@@ -13,7 +13,7 @@ use crate::{
 use anyhow::{Result, anyhow};
 use api::{
     Empty, ProjectId, ThreadId, agent, code,
-    messages::{Light, Message, Part, Role},
+    messages::{Light, Message, Part, Role, Text},
     mochis::{self, Watch, WatchState},
     permissions,
     projects::List as Projects,
@@ -245,6 +245,14 @@ fn text(message: &Message) -> String {
     texts.collect::<Vec<_>>().join("\n").trim().into()
 }
 
+/// Who wrote a message: a script that sends one in the name of its owner is named for what it is.
+fn who(message: &Message) -> String {
+    match message.parts.first().map(|part| part.read()) {
+        Some(Ok(Part::Text(Text { sent_from: Some(from), .. }))) if from.client == "script" => from.client,
+        _ => word(&message.head.role),
+    }
+}
+
 pub async fn read(boite: Boite) -> Result<Said> {
     // A page of it is read as a conversation reads another one, so the owner names the one that does.
     let is_page = ["--before", "--entry", "--offset", "--tool"].iter().any(|option| boite.args.has(option));
@@ -252,8 +260,8 @@ pub async fn read(boite: Boite) -> Result<Said> {
         return talk::read(&boite).await;
     }
     let (_, messages) = said(&boite, boite.named_thread()?, boite.args.value("--last")?.unwrap_or(20)).await?;
-    let lines = messages.iter().map(|message| (message.head.role, text(message))).filter(|(_, text)| !text.is_empty());
-    let shown = lines.map(|(role, text)| format!("{}: {text}", word(&role)));
+    let lines = messages.iter().map(|message| (who(message), text(message))).filter(|(_, text)| !text.is_empty());
+    let shown = lines.map(|(who, text)| format!("{who}: {text}"));
     Said::new(shown, &messages)
 }
 

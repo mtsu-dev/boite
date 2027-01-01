@@ -103,6 +103,7 @@ mod resources;
 mod restarts;
 #[cfg(target_os = "linux")]
 mod root;
+mod scripts;
 mod search;
 mod secrets;
 mod settings;

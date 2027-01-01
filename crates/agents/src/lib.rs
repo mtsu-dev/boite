@@ -30,7 +30,7 @@ mod session;
 mod writing;
 
 use api::threads::PermissionMode;
-pub use command::{Attachment, Command, Prompt, Reply, Stand};
+pub use command::{Attachment, BY_SCRIPT, Command, Prompt, Reply, Stand};
 pub use deeds::describe;
 pub use event::{About, Ask, Background, Cached, Event, Failure, Out, Outcome, PartEvent};
 pub use look::{Look, Seen, Step};

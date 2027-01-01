@@ -6,7 +6,7 @@
 use super::{Dsh, State};
 use crate::{
     About, Ask, Event, Out, Reply,
-    command::LATER,
+    command::{LATER, in_words},
     read::{list, options, string, text, words},
     rpc,
 };
@@ -113,7 +113,9 @@ impl Dsh {
             (Wait::Questions { left, answers, .. }, Reply::Answered(answer)) => {
                 let asked = left.remove(0);
                 let mut said = json!({ "id": asked["id"], "selected": answer.option_ids });
-                if let Some(text) = answer.text {
+                // dsh takes a choice with words for a refusal where it asks itself: only the card says whose it is.
+                let is_bare = !asked["intent"].is_null() && answer.text.as_deref().unwrap_or_default().is_empty();
+                if let Some(text) = in_words(&answer).filter(|_| !is_bare) {
                     said["custom"] = json!(text);
                 }
                 answers.push(said);

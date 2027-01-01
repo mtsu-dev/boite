@@ -117,7 +117,7 @@ async fn the_owner_leads_a_conversation_from_a_terminal() {
     let line = format!("{id} idle \"A better name\" project=\"Mine\"");
     assert_eq!(boite(&["threads", "--project", "mine"]).unwrap(), format!("{line} machine=here"));
     let read = boite(&["threads", "read", &id]).unwrap();
-    let last = read.strip_prefix("user: /ask ready?\nassistant: ").unwrap();
+    let last = read.strip_prefix("script: /ask ready?\nassistant: ").unwrap();
     assert!(last.contains("yes"), "{last}");
     assert!(boite(&["thread", "show", &id]).unwrap().ends_with(&format!("\nlast answer: {last}")));
     let nobody = "thr_00000000000000000000";

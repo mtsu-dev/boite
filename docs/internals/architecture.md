@@ -82,8 +82,11 @@ clock, so it is never compared there. `core.lock` carries the same key.
 `hello` also names the client and, optionally, its `device`: the shell sends
 the computer's name, which its own core reported, and the web app sends `phone`
 or `browser`. Only the shell and the web app of the owner or a paired device
-count. A prompt they start with `turns.start` keeps that origin on its text
-part as `sentFrom`, which the UI does not show. Before the prompt the core adds
+count, and the `boite` command when it speaks as the owner with no terminal on
+any of its three streams, which calls itself `script`
+([a script is not the owner](cli.md#a-script-is-not-the-owner)). A prompt keeps
+that origin on its text part as `sentFrom`; the UI shows it for a script only.
+Before a prompt from an app the core adds
 one line telling the agent where it came from, such as `[Boite: the user sent
 this from the Boite desktop app on the computer "office-pc". ...]`. It says
 this when the agent session starts and when the origin differs from the

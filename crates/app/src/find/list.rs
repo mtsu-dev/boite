@@ -3,6 +3,7 @@
 use super::{Bar, Hit, MOST, ROW, read, row_id};
 use crate::{
     app::View,
+    said::is_by_script,
     sheet::{Look, press},
     store::Conversation,
     texts::Text,
@@ -103,6 +104,7 @@ impl Bar {
                 let Some(text) = read(view.store, words, message, hit.part) else { continue };
                 let (lead, word, tail) = excerpt(&text, hit.at, self.needle.len());
                 let who = match message.head.role {
+                    Role::User if is_by_script(message) => Text("Script", "Script"),
                     Role::User => Text("You", "Vous"),
                     Role::Assistant => Text("Agent", "Agent"),
                     Role::System => Text("Boite", "Boite"),

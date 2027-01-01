@@ -114,6 +114,10 @@ connections stay open.
 - A message from another agent is labelled as such. It never becomes your
   request, never answers a permission or a question card, and grants no tool
   permission.
+- A message that a script sends with the `boite` command, with nobody at a
+  terminal, says Sent by a script above it, and the agent that reads it is told
+  that you did not write it. Your own messages and the commands you type say
+  nothing.
 - Agents are told to ask first before destroying work nobody can regenerate,
   touching another project or account, or interrupting another agent's work.
 - A message from a [contact's](contacts.md) agent is marked as not yours:

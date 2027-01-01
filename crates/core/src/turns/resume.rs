@@ -19,6 +19,7 @@ use crate::{
     error::{Result, log, refuse},
     messages,
     mochis::{self, Source},
+    origin,
     store::{Db, Document, Tx},
     talk, tasks, team,
     timers::{self, Timer},
@@ -44,6 +45,9 @@ const START: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(1)
 
 pub const CARRY_ON: &str = "Continue the current task from where it stopped. Verify interrupted work and give your final \
                         answer if finished.";
+
+/// Stands before the words of a person that follow those of a script.
+const BY_USER: &str = "[Boite: the user added this.]";
 
 pub fn after_a_limit() -> String {
     format!("A usage limit interrupted the previous turn. {CARRY_ON}")
@@ -305,13 +309,21 @@ pub fn take_up(tx: &mut Tx, thread: &Thread, cut: &Turn, lead: &str, label: &str
     if again || !messages::answered(tx, cut.id)? {
         let asked = if again { stated(tx, cut)? } else { cut.id };
         let (mut text, mut attachments) = messages::request(tx, asked)?;
+        let mut by_script = origin::script_of(tx, messages::opening(tx, asked)?)?.is_some();
         let mut added = messages::added(tx, asked)?;
         if asked != cut.id {
             added.extend(messages::added(tx, cut.id)?);
         }
         for message in added {
             let (more, files) = messages::said(tx, message)?;
+            let from = origin::script_of(tx, message)?;
+            // After the words of a script, those of a person say whose they are.
+            let is_user = messages::head(tx, message)?.role == Role::User;
+            let is_turned = is_user && from.is_none() && by_script;
+            let more = if is_turned { format!("{BY_USER}\n{more}") } else { origin::told(from.as_ref(), more) };
             text += &format!("\n\n{more}");
+            // Letters say by themselves who wrote them.
+            by_script = if is_user { from.is_some() } else { by_script };
             attachments.extend(files);
         }
         let mut said = messages::sent(text, attachments).into_iter();

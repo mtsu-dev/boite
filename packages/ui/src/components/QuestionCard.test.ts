@@ -351,6 +351,16 @@ test('several options are kept at once when the question takes several', () => {
   expect(sent).toEqual([['long', 'short']]);
 });
 
+test('an answer that a script gave is not said to be yours', () => {
+  const answer: QuestionAnswer = { optionIds: ['short'], byScript: true };
+  running = mount(QuestionCard, {
+    target: document.body,
+    props: { text: 'Which shape?', options: OPTIONS, allowText: true, multiple: false, answer, pending: false, submit: () => undefined }
+  });
+  flushSync();
+  expect(query('[data-testid=question-verdict]').textContent).toBe('A script answered: Short');
+});
+
 test('an answered card folds to one line and asks nothing more', () => {
   const answer: QuestionAnswer = { optionIds: ['short'], text: 'one line please' };
   running = mount(QuestionCard, {

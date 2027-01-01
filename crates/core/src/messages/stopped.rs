@@ -5,7 +5,7 @@ use super::{Place, said};
 use crate::{
     attachments,
     error::Result,
-    moves,
+    moves, origin,
     store::{Db, Tx},
 };
 use api::{
@@ -56,7 +56,7 @@ pub fn recall(
             let at = path.map_or_else(String::new, |path| format!(", at {path}"));
             lines.push(format!("[File: {name}{at}]"));
         }
-        lines.push(moves::note(tx, message)? + &text);
+        lines.push(moves::note(tx, message)? + &origin::told(origin::script_of(tx, message)?.as_ref(), text));
         lines.push("[Earlier interrupted user message]".into());
         lines.reverse();
         entries.push(lines.join("\n"));

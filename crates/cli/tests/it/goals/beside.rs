@@ -2,6 +2,7 @@
 
 use super::{GOAL, REACHED};
 use crate::{
+    commands::boite,
     core::{Core, Folder, PIXEL, words},
     team::spawn,
 };
@@ -71,7 +72,7 @@ async fn a_loop_that_goes_on_leaves_the_count_of_a_goal() {
     core.stop().await;
 }
 
-/// What a loop says was typed before that.
+/// What a loop says was typed before that, and a script is nobody.
 #[tokio::test]
 async fn a_loop_is_no_word_of_whoever_stopped_the_team() {
     let folder = Folder::new();
@@ -84,6 +85,10 @@ async fn a_loop_is_no_word_of_whoever_stopped_the_team() {
     core.comes(|now| now["loop"]["iterations"] == 1 && now["loop"]["nextRunAt"].is_number()).await;
     let held = "the owner stopped this conversation; once they write to it again, you may resume";
     assert!(core.last_words(id).await.contains(held), "{}", core.last_words(id).await);
+    boite(&folder, &["send", &id.to_string(), resume]).unwrap();
+    core.next_end(id).await;
+    let said = core.last_words(id).await;
+    assert!(said.contains("a script sent this") && said.contains(held), "{said}");
     core.turn(id, resume).await;
     assert!(core.last_words(id).await.contains("The team is no longer paused."));
     core.stop().await;

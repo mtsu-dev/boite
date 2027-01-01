@@ -208,7 +208,7 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
             { "says": "activity-references" },
             "Activity commands do not accept page references."
         ),
-        Some(Ok(typed)) => begin(tx, thread_id, typed, attachments, choice(first))?.to_string(),
+        Some(Ok(typed)) => begin(tx, thread_id, typed, attachments, choice(first), from)?.to_string(),
         None => {
             let said = StartParams {
                 thread_id,
@@ -377,12 +377,13 @@ pub fn begin(
     typed: Typed,
     attachments: Vec<Attachment>,
     choice: Option<&Choice>,
+    from: Option<SentFrom>,
 ) -> Result<ThreadId> {
     let (goal, r#loop) = match typed {
         Typed::Goal(goal) => (Some(Some(goal)), None),
         Typed::Loop(it) => (None, Some(Some(it))),
     };
-    goals::set_on(tx, SetActivityParams { thread_id, goal, r#loop, attachments }, choice)?;
+    goals::set_on(tx, SetActivityParams { thread_id, goal, r#loop, attachments }, choice, from)?;
     Ok(thread_id)
 }
 

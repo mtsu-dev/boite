@@ -1,5 +1,5 @@
 import type { AgentCreation } from './agent-create.ts';
-import type { QuestionAnswer, QuestionOption, Settings, ThreadId } from './index.ts';
+import type { QuestionAnswer, QuestionOption, SentFrom, Settings, ThreadId } from './index.ts';
 import { readPluginSource, sameRepository, type PluginSourceInput } from './plugin-source.ts';
 import { EXPERIMENT_IDS, EXPERIMENT_SETTINGS, experimentOfSetting, experimentRefusal, experimentStartRefusal, featureRuns, isExperimentId, isSettingExperiment, listedExperiments, type ExperimentId, type ExperimentalSetting } from './experiments.ts';
 
@@ -229,7 +229,7 @@ export interface SettingReading extends SettingPlace {
 /** `agent.settings`: the app the user last used, then every readable setting. */
 export interface SettingsReading {
   /** The app the user last used: its language and the computer or phone it runs on. Null before any app reported. */
-  app: { language: AppLanguage; device: string | null; client: 'shell' | 'pwa' | null } | null;
+  app: { language: AppLanguage; device: string | null; client: SentFrom['client'] | null } | null;
   settings: SettingReading[];
 }
 

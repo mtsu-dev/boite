@@ -3,7 +3,7 @@
 use super::directory::readable;
 use crate::{
     error::{Result, refuse},
-    messages,
+    messages, origin,
     store::{Db, View},
 };
 use api::{
@@ -169,7 +169,8 @@ fn page(
             last = message;
             let (text, tools) = said(db, message, veil)?;
             if !text.is_empty() || !tools.is_empty() {
-                entries.push(cut(&serde_json::from_str(&head)?, &text, tools, None, ENTRY)?);
+                let entry = cut(&serde_json::from_str(&head)?, &text, tools, None, ENTRY)?;
+                entries.push(signed(db, message, entry)?);
             }
         }
         if is_end {
@@ -193,7 +194,9 @@ fn one(
     let Some((message, head)) = found else { refuse!("entry: {id} is not an entry of this thread") };
     let head = serde_json::from_str::<Head>(&head)?;
     let (text, tools) = said(db, message, veil)?;
-    let Some(tool) = tool else { return cut(&head, &text, tools, Some(offset), ENTRY_PAGE) };
+    let Some(tool) = tool else {
+        return signed(db, message, cut(&head, &text, tools, Some(offset), ENTRY_PAGE)?);
+    };
     let call = messages::parts(db, message)?.into_iter().find_map(|part| match part {
         Part::Tool(call) if call.tool_id == tool => Some(call),
         _ => None,
@@ -219,6 +222,12 @@ fn said(db: &Db, message: i64, veil: fn(String) -> String) -> Result<(String, Ve
     }
     newest(&mut tools, TOOLS);
     Ok((veil(texts.join("\n").trim().into()), tools))
+}
+
+/// What a script sent is not said by the person.
+fn signed(db: &Db, message: i64, mut entry: Entry) -> Result<Entry> {
+    entry.role = origin::script_of(db, message)?.map_or(entry.role, |from| from.client);
+    Ok(entry)
 }
 
 /// As much of a text as fits from a place on, counted as JavaScript counts it.

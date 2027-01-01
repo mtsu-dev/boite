@@ -8,14 +8,14 @@
   /**
    * Where a mochi's new conversation began (`agents.session.new`): the turns
    * above it are no longer in its session, those below start fresh. It says
-   * who asked, the owner or the mochi itself, and folds the handoff note its
+   * who asked, the owner, a script or the mochi itself, and folds the handoff note its
    * first turn was given.
    */
   let { store, threadId, notice }: { store: Store; threadId: string; notice: NewConversationNotice } = $props();
   const labels = $derived(strings.agents.newConversation);
   let open = $state(false);
   const name = $derived(agentDirectory(store).agentOfThread(threadId)?.name ?? null);
-  const by = $derived(notice.by === 'user' ? labels.byYou : name ? fill(labels.byMochi, { name }) : labels.byTheMochi);
+  const by = $derived(notice.by === 'user' ? labels.byYou : notice.by === 'script' ? labels.byScript : name ? fill(labels.byMochi, { name }) : labels.byTheMochi);
   const note = $derived(notice.note?.trim() ?? '');
 </script>
 

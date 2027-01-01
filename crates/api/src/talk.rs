@@ -362,7 +362,7 @@ pub struct Transcript {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub id: String,
-    /// `user`, `assistant` or `system`.
+    /// `user`, `assistant`, `system`, or `script` for what the command sent with nobody at a terminal.
     pub role: String,
     pub at: Time,
     pub text: String,

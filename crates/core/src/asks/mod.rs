@@ -16,7 +16,7 @@ use crate::{
     error::{Error, Result, refuse},
     hub::To,
     messages::{self, Place},
-    mochis, push,
+    mochis, origin, push,
     router::Routes,
     secrets::pastes,
     settings::{self, asked},
@@ -28,7 +28,7 @@ use agents::{About, Ask, Command, Reply};
 use always::Grant;
 use api::{
     Audience, DONE, Done, Event, QuestionId, RequestId, ThreadId, TurnId,
-    messages::{Decision, Part},
+    messages::{Decision, Part, SentFrom},
     panel::Surface,
     permissions::{self, Permission, Requested, Resolved, Scope},
     questions::{self, Answered, Asked, Page, Question, QuestionAnswer, QuestionOption},
@@ -367,6 +367,9 @@ fn told(
 ) -> Result<Done> {
     let held = tx.get::<Held<Question>>(question)?;
     let typed = given.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
+    let from = origin::script(tx);
+    let signed = |answer| QuestionAnswer { by_script: from.is_some().then_some(true), ..answer };
+    let (given, told) = (given.map(signed), told.map(signed));
     settle(tx, &held, given)?;
     if held.asked.model_switch.is_some() {
         agent::answered(tx, &held.asked, told)?;
@@ -382,11 +385,12 @@ fn told(
             Question { mail_access: Some(_), .. } => mochis::mail::accessed(&answer),
             Question { options, .. } => words(options, answer),
         };
-        if words.eq_ignore_ascii_case("go") {
+        // Only a person gives theirs.
+        if words.eq_ignore_ascii_case("go") && from.is_none() {
             mochis::said_go(tx, thread_id)?;
         }
         let is_of_settings = held.asked.is_of_settings();
-        let said = Said { thread_id, question: held.asked.text, words, typed };
+        let said = Said { thread_id, question: held.asked.text, words, typed, from };
         let turn = if wait::is_awaited(tx.app, question) { turns::running(tx, thread_id)? } else { None };
         // A command can outlive its turn, and nobody reads what it prints then.
         if let Some(turn) = turn.filter(|turn| turn.id == held.asked.turn_id) {
@@ -409,16 +413,24 @@ pub struct Said {
     words: String,
     /// What the person wrote of it themselves.
     typed: String,
+    from: Option<SentFrom>,
+}
+
+impl Said {
+    /// What a command that waited for it prints.
+    fn read(self) -> String {
+        origin::told(self.from.as_ref(), self.words)
+    }
 }
 
 /// The agent hears it in its turn, or as the next prompt.
-fn say(tx: &mut Tx, Said { thread_id, question, words, typed }: Said) -> Result<()> {
+fn say(tx: &mut Tx, Said { thread_id, question, words, typed, from }: Said) -> Result<()> {
     let prompt = format!("> {question}\n\n{words}");
     if let Some(turn) = turns::running(tx, thread_id)? {
-        turns::say_in_as(tx, &turn, prompt, &typed, vec![], &[], None)?;
+        turns::say_in_as(tx, &turn, prompt, &typed, vec![], &[], from)?;
     } else {
         let asked = api::from_value(&json!({ "threadId": thread_id, "prompt": prompt }))?;
-        turns::start_with(tx, asked, &typed, None)?;
+        turns::start_with(tx, asked, &typed, from)?;
     }
     Ok(())
 }

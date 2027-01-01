@@ -118,6 +118,9 @@ pub struct QuestionAnswer {
     /// What the setting of a card about one holds now.
     #[serde(default, deserialize_with = "crate::rules::some", skip_serializing_if = "none")]
     pub value: Option<Value>,
+    /// The command gave it with nobody at a terminal. Only the core says so.
+    #[serde(default, skip_serializing_if = "none")]
+    pub by_script: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -38,6 +38,20 @@ test('a prompt a plugin sent in the owner\'s name says which plugin, and the own
   }
 });
 
+test('a prompt that a script sent says so, and one from an app says nothing', async () => {
+  for (const [client, said] of [['script', strings.chat.promptFromScript], ['pwa', undefined]] as const) {
+    const message: Message = {
+      id: 'm-script', threadId: 't-trace', turnId: 'turn-script', role: 'user', state: 'complete', createdAt: 0,
+      parts: [{ type: 'text', text: 'Write the standup', sentFrom: { client, device: null } }],
+    };
+    mounted = mount(UserMessage, { target: document.body, props: { store: new Store(), message, turn: undefined, accepted: true, responded: true } });
+    flushSync();
+    expect(document.querySelector('[data-testid=by-script]')?.textContent).toBe(said);
+    expect(document.querySelector('[data-testid=text-part]')?.textContent).toBe('Write the standup');
+    await unmount(mounted); mounted = undefined;
+  }
+});
+
 test('files and pictures that are gone are named, open nothing and do not come back with an edited prompt', () => {
   const message: Message = {
     id: 'm-gone', threadId: 't-trace', turnId: 'turn-gone', role: 'user', state: 'complete', createdAt: 0,

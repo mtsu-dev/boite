@@ -775,11 +775,11 @@ function outboxRequest(value: unknown): OutboxRequest | undefined {
     ...(raw.sent === true ? { sent: true as const } : {}), ...(start ? { start } : {}) };
 }
 
-/** The app a queued prompt came from as the core stamped it, null for an unidentified one, nothing for a stored value that is neither. */
+/** The app, or the script, a queued prompt came from as the core stamped it, null for an unidentified one, nothing for a stored value that is neither. */
 function sentFrom(value: unknown): SentFrom | null | undefined {
   if (value === null) return null;
   const raw = value as Partial<SentFrom> | undefined;
-  if (!raw || typeof raw !== 'object' || (raw.client !== 'shell' && raw.client !== 'pwa') || (raw.device !== null && typeof raw.device !== 'string')) return undefined;
+  if (!raw || typeof raw !== 'object' || (raw.client !== 'shell' && raw.client !== 'pwa' && raw.client !== 'script') || (raw.device !== null && typeof raw.device !== 'string')) return undefined;
   return { client: raw.client, device: raw.device, ...(APP_LANGUAGES.includes(raw.language as never) ? { language: raw.language } : {}) };
 }
 

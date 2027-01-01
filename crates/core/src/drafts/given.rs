@@ -72,7 +72,8 @@ pub(super) fn give(tx: &mut Tx, thread: ThreadId, mut new: Given) -> Result<()> 
     let mut given = Vec::<Given>::of(tx, thread)?;
     new.mark = -(tx.now.0 * 1000 + given.len() as i64);
     let turn = tx.get::<Turn>(new.turn)?;
-    turns::add_unsaid(tx, &turn, new.prompt.clone(), new.attachments.clone(), &new.references, new.mark)?;
+    let (prompt, files) = (new.prompt.clone(), new.attachments.clone());
+    turns::add_unsaid(tx, &turn, prompt, files, &new.references, new.from.as_ref(), new.mark)?;
     given.push(new);
     given.put(tx, thread)
 }

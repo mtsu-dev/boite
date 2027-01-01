@@ -312,6 +312,21 @@ async fn a_core_ends_beside_one_that_did_not_change_yet() {
 }
 
 #[tokio::test]
+async fn what_a_script_sent_is_not_said_by_its_owner_over_there() {
+    let Some((mut near, far, thread)) = pair(false, false).await else { return };
+    let (script, ..) = client::Client::connect(&near.core.url, &near.core.token, "script").await.unwrap();
+    let asked = json!({ "threadId": thread.id, "prompt": "Sell the shed" });
+    let turn = script.call::<turns::Start>(&serde_json::from_value(asked).unwrap()).await.unwrap();
+    near.core.finished(turn.id).await;
+    leave(&near, &far, thread.id).await;
+    let moved = near.settled(thread.id).await;
+    let there = moved["thread"]["threadId"].as_str().unwrap().parse().unwrap();
+    let said = far.said(there).await;
+    let sold = said.iter().find(|(role, text)| role == "user" && text.ends_with("Sell the shed")).unwrap();
+    assert!(sold.1.starts_with("[Boite: a script sent this"), "{said:?}");
+}
+
+#[tokio::test]
 async fn a_conversation_leaves_once_its_turn_is_over() {
     let (mut near, far, thread) = pair(false, false).await.unwrap();
     let status = |row: &Value| row["machineMove"]["status"].clone();

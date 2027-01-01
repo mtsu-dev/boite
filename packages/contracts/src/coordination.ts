@@ -77,7 +77,8 @@ export function transcriptStretch(text: string, from: number, size: number): { t
 /** One entry of another agent's conversation as `collaboration.read` returns it. */
 export interface AgentTranscriptEntry {
   id: string;
-  role: 'user' | 'assistant' | 'system';
+  /** `script`: a prompt that the `boite` command sent with nobody at a terminal. */
+  role: 'user' | 'assistant' | 'system' | 'script';
   at: Timestamp;
   /**
    * Text only. A page of entries carries the first 500 characters of each;
