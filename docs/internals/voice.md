@@ -1,11 +1,14 @@
 # Voice dictation
 
-The microphone beside Send records a draft, for any agent. Finish inserts the
-transcript after the current text, including text typed while recording. It
-never sends a prompt. Escape or the bin discards the recording. Switching
-conversations, leaving the page or hiding the app cancels microphone capture.
-Recordings last at most two minutes. A failed transcription can be retried
-while the composer remains open; audio stays in memory until retry or cancel.
+The microphone beside Send records a draft, for any agent. The words are
+written in the message box while they are spoken, from the caret on, in the
+place of what was selected, and Finish writes those of the whole recording in
+their place. It never sends a prompt. Escape or the bin discards the recording
+and takes its words out again. Switching conversations or leaving the page ends
+the capture and leaves the words. A page that is hidden while it records
+finishes when somebody spoke, else it cancels. Recordings last at most two
+minutes. A failed transcription can be retried while the composer remains open;
+audio stays in memory until retry or cancel.
 
 The files of the core named below are those of the TypeScript core. The Rust core has
 this in `crates/core/src/speech/` ([dictation](rust.md#dictation)).
@@ -25,8 +28,8 @@ Pressing the microphone opens a small menu at the composer's corner beside it:
 under the composer when the window has room below, above it otherwise. It holds
 a bin that discards the recording, a live spectrum and the elapsed time, and it
 floats over the page, so no control of the composer moves and the menu never
-covers the draft or the live transcript. The microphone itself turns into the
-Finish button, in place. Where the maximized panel covers the composer, the
+covers the draft. The box alone grows with its words. The microphone itself
+turns into the Finish button, in place. Where the maximized panel covers the composer, the
 window draws the menu in the corner of the panel instead, with its own Finish
 button and the reason of a failure. The spectrum reads an analyser beside the recording
 path, never on it, and draws on a canvas: voice bands between 90 Hz and
@@ -35,23 +38,23 @@ transcribes, it shows a slow wave instead; after a failure it rests, with a
 retry button when the audio is kept, else a close button, plus a Voice
 settings button for the owner when the engine is not set up.
 
-With Nemotron Streaming, a compact preview receives new audio every
-400 ms, subject to engine latency. Each sample is uploaded once, including
+With Nemotron Streaming, the decoder receives new audio every 400 ms, subject
+to engine latency. Each sample is uploaded once, including
 silence. Finish waits for the current chunk, sends the remaining audio and
 drains the decoder's lookahead. It does not transcribe the recording again.
-Provisional text replaces the preview and never edits the typed draft.
+Its text grows in the box as it comes.
 
 The Cohere models, Parakeet, TinyASR, Whistle, Whisper and API mode use
 separate preview transcriptions. Whistle refreshes approximately every second
-over the latest four seconds. Cohere Nano, TinyASR, Parakeet and Whisper refresh
+over at most four seconds. Cohere Nano, TinyASR, Parakeet and Whisper refresh
 every 1.5 seconds over at most twelve seconds, Cohere Transcribe every 5
 seconds, since it takes more than three for twelve on four threads, with the
 silence added after them; API mode every 2.5 seconds. Only one request runs at a
 time and silence skips batch previews.
 Finish cancels and drains a batch preview before transcribing the full
 recording. API mode sends these additional requests while recording. A failed
-preview pauses further previews and shows the error; the recording remains
-available for retry.
+preview ends the previews and shows the error under the box; the recording goes
+on and Finish transcribes all of it.
 
 Once a local preview has heard the language, the next previews and the final
 request pass it back, which skips whisper's language detection. A language set
@@ -62,6 +65,28 @@ and Send. The plus button opens image attachments, reasoning, permissions and
 the draft's worktree switch. While recording, the row keeps its controls and
 the menu floats above the composer. Back or Escape closes the options panel
 without losing the draft.
+
+## Words in the box
+
+`lib/spoken-words.ts` and, in the window, `crates/app/src/voice/spoken.rs` keep
+where the words of a dictation are in the text. Each better hearing replaces
+them there, and all of them are one step to undo, with what was typed between
+two of them. What the person writes before or after moves that place along. A
+caret at the end of the words goes along with them; anywhere else it stays
+beside the letters it was with. Once the person changes the words themselves,
+they are theirs: nothing writes over them again, and only what was said after
+them is written, after them. A preview waits while a keyboard composes a letter
+in the box. When `[Image 1]` is selected, the words come after it: its picture
+would go with a message that no longer names it.
+
+Models that hear one recording at a time get the last seconds only. When more
+was said than they take, the recording is cut in the quietest moment of its
+second half, the words before the cut stay as they are until Finish, and the
+next preview begins at the cut (`speech-preview.ts`, `voice/understood.rs`).
+
+On Android the question about the microphone is a screen of the system and hides
+the page. `pageShows` (`lib/microphone.ts`) waits for the page to be back before
+it takes a hidden page for one that was left.
 
 ## Set it up
 

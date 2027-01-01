@@ -1,5 +1,5 @@
-//! Speaking to Boite: what a person says into their microphone is written where their caret is. The core turns the sound
-//! into words, and nothing of it is left once they are there.
+//! Speaking to Boite: what a person says into their microphone is written where their caret is, while they say it. The core
+//! turns the sound into words, and nothing of it is left once they are there.
 
 mod asks;
 mod heard;
@@ -9,19 +9,21 @@ mod note;
 mod pill;
 mod sound;
 mod spectrum;
+mod spoken;
 mod tape;
+mod understood;
 
 pub use heard::{Piece, Trouble};
 pub use microphone::{Microphone, names};
 pub use note::{Ear, NOTE, length};
-pub use pill::{Live, button};
+pub use pill::{Wrong, button};
 pub use sound::loudness;
 
 use crate::{
     app::Shown,
-    composer::{Composer, field, put_caret},
-    drafts::Written,
+    composer::{Composer, field},
     link::Link,
+    numbered,
     store::News,
     words::Words,
 };
@@ -30,10 +32,12 @@ use api::{
     composer::Named,
     speech::{Heard, Status, Warm},
 };
-use asks::{Asked, Stream, greet};
-use egui::{Context, text_edit::TextEditState};
+use asks::{Asked, Of, Stream, greet};
+use egui::Context;
 use spectrum::Spectrum;
+use spoken::Spoken;
 use tape::{Tape, Turning};
+use understood::Understood;
 
 /// What a person does about it.
 #[derive(Clone, Copy, Debug)]
@@ -76,8 +80,10 @@ pub struct Dictation {
     /// The language of the window, for a model that cannot find out which one it hears.
     speaks: &'static str,
     /// What was understood so far, and its language: the next request has not to find it again.
-    said: String,
+    understood: Understood,
     language: Option<String>,
+    /// Where that is in the text of the box.
+    spoken: Spoken,
     spectrum: Spectrum,
     /// The pass that drew it last.
     drawn: u64,
@@ -90,6 +96,8 @@ enum Stage {
     Speaking,
     /// The core listens to all of it, after what it was still listening to.
     Writing,
+    /// Nothing is left to be written.
+    Over,
     Failed(Why),
 }
 
@@ -104,7 +112,12 @@ enum Why {
 }
 
 impl Dictation {
-    fn begin(ctx: &Context, link: &Link, (of, note): (Shown, bool), (microphone, words): (&str, &Words)) -> Self {
+    fn begin(
+        ctx: &Context,
+        link: &Link,
+        (of, note, spoken): (Shown, bool, Spoken),
+        (microphone, words): (&str, &Words),
+    ) -> Self {
         let tape = Tape::default();
         let (to, wake) = (tape.clone(), ctx.clone());
         let hear = move |heard| {
@@ -130,8 +143,9 @@ impl Dictation {
             next: 0.0,
             quiet: None,
             speaks: words.code(),
-            said: String::new(),
+            understood: Understood::default(),
             language: None,
+            spoken,
             spectrum: Spectrum::default(),
             drawn: ctx.cumulative_pass_nr(),
         }
@@ -172,7 +186,12 @@ impl Dictation {
                 return false;
             }
             (Stage::Writing, _) if self.asked.is_none() && self.core.is_some() => {
-                let Some(audio) = self.tape.whole() else {
+                let rest = self.understood.rest;
+                if rest > 0 && !self.tape.has_voice_after(rest) {
+                    self.stage = Stage::Over;
+                    return true;
+                }
+                let Some(audio) = self.tape.whole(rest) else {
                     self.cancel(link);
                     self.fail(Why::Silence);
                     return true;
@@ -208,7 +227,7 @@ impl Dictation {
         match self.stage {
             Stage::Opening | Stage::Speaking if self.tape.has_voice() => self.finish(link),
             Stage::Opening | Stage::Speaking => return false,
-            Stage::Writing => {}
+            Stage::Writing | Stage::Over => {}
             Stage::Failed(_) => return self.keeps(),
         }
         true
@@ -219,8 +238,8 @@ impl Dictation {
         self.stage = Stage::Failed(why);
     }
 
-    /// Gives the words, once they are those of the whole recording.
-    fn hear(&mut self, told: Told) -> Option<String> {
+    /// Gives words to be written and what they are of, and whether they are the last.
+    fn hear(&mut self, link: &Link, told: Told) -> Option<(String, Of, bool)> {
         match told {
             Told::Core(answer) if self.is_busy() && self.core.is_none() => match answer {
                 Ok(core) if core.ready => self.core = Some(core),
@@ -233,16 +252,30 @@ impl Dictation {
                 // The core is done with a stream that failed: the recording is still there as a whole.
                 if answer.is_err() {
                     self.stream = None;
+                    if asked.ends_stream {
+                        return None;
+                    }
                 }
                 match answer {
                     Ok(heard) if asked.preview => {
                         self.language = heard.language.or(self.language.take());
-                        if !heard.text.trim().is_empty() {
-                            self.said = heard.text.trim().into();
+                        if self.stage != Stage::Speaking {
+                            return None;
                         }
+                        let text = heard.text.trim();
+                        let text = match asked.of {
+                            Of::Tape { to, cut } => self.understood.so_far(text, to, cut),
+                            Of::Stream => text.into(),
+                        };
+                        // The words after a cut come with these, so that none leaves the box in between.
+                        let waits = matches!(asked.of, Of::Tape { cut: true, .. }) && self.preview(link);
+                        return (!waits && !text.is_empty()).then_some((text, asked.of, false));
                     }
-                    Ok(heard) if heard.text.trim().is_empty() => self.fail(Why::Silence),
-                    Ok(heard) => return Some(heard.text.trim().into()),
+                    Ok(heard) if heard.text.trim().is_empty() => match self.understood.rest {
+                        0 => self.fail(Why::Silence),
+                        _ => self.stage = Stage::Over,
+                    },
+                    Ok(heard) => return Some((heard.text.trim().into(), asked.of, true)),
                     // The person was done, and this one was given up for it.
                     Err(_) if asked.preview && self.stage == Stage::Writing => {}
                     Err(reason) if asked.preview => self.quiet = Some(reason),
@@ -273,7 +306,16 @@ impl Composer {
                     Some(voice) if voice.of != shown && voice.keeps() => self.recordings.push(voice),
                     voice => voice.into_iter().for_each(|voice| voice.cancel(link)),
                 }
-                self.voice = Some(Dictation::begin(ctx, link, (shown, self.ear.hears() == Some(true)), by));
+                let mut at = self.selected(ctx, shown);
+                let written = self.drafts.of(shown);
+                // The name of a picture stands for its file: the words come after it.
+                if !numbered::tokens(&written.text[at.clone()], written.pictures()).is_empty() {
+                    at.start = at.end;
+                    self.puts(ctx, shown, at.end);
+                }
+                let spoken = Spoken::new(&self.drafts.of(shown).text, at);
+                let of = (shown, self.ear.hears() == Some(true), spoken);
+                self.voice = Some(Dictation::begin(ctx, link, of, by));
             }
             (Wish::Finish, Some(voice)) if voice.stage == Stage::Speaking => voice.finish(link),
             (Wish::Again, Some(voice)) if voice.keeps() => {
@@ -282,12 +324,24 @@ impl Composer {
                     greet(link);
                 }
             }
-            (Wish::Discard, _) => self.hush(link),
+            (Wish::Discard, _) => self.discard(ctx, link),
             _ => {}
         }
     }
 
-    /// Lets go of the microphone and of what was said.
+    /// The person wants none of it: the box is as it was before.
+    fn discard(&mut self, ctx: &Context, link: &Link) {
+        let Some(mut voice) = self.voice.take() else { return };
+        voice.cancel(link);
+        let selected = self.selected(ctx, voice.of);
+        let before = self.drafts.of(voice.of).text.clone();
+        let mut text = before.clone();
+        if let Some(selected) = voice.spoken.discard(&mut text, selected) {
+            self.rewrites(ctx, voice.of, (text, selected), &before);
+        }
+    }
+
+    /// Lets go of the microphone and of what was said. The words that are written stay.
     pub fn hush(&mut self, link: &Link) {
         self.voice.take().into_iter().for_each(|voice| voice.cancel(link));
     }
@@ -306,7 +360,7 @@ impl Composer {
         }
     }
 
-    /// The box became that of the conversation which was just created: what is being said goes on there.
+    /// What is in the box goes to another one, as when its conversation was just created: what is being said goes on there.
     pub fn follow(&mut self, from: Shown, to: Shown) {
         self.voice
             .iter_mut()
@@ -315,21 +369,45 @@ impl Composer {
             .for_each(|voice| voice.of = to);
     }
 
-    /// What the core says about the dictation. The words go where the caret is.
-    pub fn listen(&mut self, ctx: &Context, shown: Shown, told: Told) {
+    /// What the core says about the dictation. Its words go in the box they were said for.
+    pub fn listen(&mut self, ctx: &Context, link: &Link, told: Told) {
         let Some(told) = self.noted(told) else { return };
-        let Some(voice) = &mut self.voice else { return };
-        if let Some(words) = voice.hear(told) {
-            let (of, written) = (voice.of, self.drafts.of(voice.of));
-            self.voice = None;
-            if of == shown {
-                write_down(ctx, written, &words);
-            } else {
-                let all = written.text.chars().count();
-                written.text = placed(&written.text, all, all, &words).0;
-                written.typed(ctx.input(|input| input.time));
-            }
+        let Some(mut voice) = self.voice.take() else { return };
+        let words = voice.hear(link, told);
+        if words.is_some_and(|words| self.write_down(ctx, &mut voice, words)) {
+            self.ends(ctx, voice.of);
+        } else {
+            self.voice = Some(voice);
         }
+    }
+
+    /// Writes what was understood in the place of what was before. Says whether that was the last of it.
+    fn write_down(&mut self, ctx: &Context, voice: &mut Dictation, (text, of, is_last): (String, Of, bool)) -> bool {
+        let Dictation { of: shown, spoken, understood, tape, .. } = voice;
+        if self.composing && !is_last && self.is_here(*shown) {
+            // The letter that the person is choosing would be lost.
+            return false;
+        }
+        let is_written = understood.write(of, &text, |words, joined| {
+            let had = self.selected(ctx, *shown);
+            let mut text = self.drafts.of(*shown).text.clone();
+            let Some(selected) = spoken.write(&mut text, had.clone(), (words, joined)) else { return false };
+            if text != self.drafts.of(*shown).text || selected != had {
+                self.rewrites(ctx, *shown, (text, selected), spoken.before());
+            }
+            true
+        });
+        is_last && (is_written || !tape.has_voice_after(understood.rest))
+    }
+
+    /// The person goes on with the keyboard, unless they are writing somewhere else by now.
+    fn ends(&self, ctx: &Context, of: Shown) {
+        let own = [field(), pill::dictate(), pill::mend()];
+        ctx.memory_mut(|memory| {
+            if self.is_here(of) && memory.focused().is_none_or(|focused| own.contains(&focused)) {
+                memory.request_focus(field());
+            }
+        });
     }
 
     /// Goes on with it after each frame.
@@ -353,51 +431,8 @@ impl Composer {
         if voice.tend(ctx.input(|input| input.time), link) || self.hand_over(link) {
             ctx.request_repaint();
         }
-    }
-}
-
-/// Writes words where the caret is, in the place of what is selected.
-fn write_down(ctx: &Context, written: &mut Written, words: &str) {
-    let all = written.text.chars().count();
-    let state = TextEditState::load(ctx, field()).and_then(|state| state.cursor.char_range());
-    let [from, to] = state.map_or([all, all], |range| range.sorted_cursors().map(|end| end.index.0.min(all)));
-    let (text, caret) = placed(&written.text, from, to, words);
-    written.text = text;
-    written.typed(ctx.input(|input| input.time));
-    put_caret(ctx, caret);
-    // The person may be writing somewhere else by now.
-    let own = [field(), pill::dictate(), pill::mend()];
-    ctx.memory_mut(|memory| {
-        if memory.focused().is_none_or(|focused| own.contains(&focused)) {
-            memory.request_focus(field());
-        }
-    });
-}
-
-/// The text with these words between two of its letters, a space on each side that needs one, and where they end.
-fn placed(text: &str, from: usize, to: usize, words: &str) -> (String, usize) {
-    let byte = |at: usize| text.char_indices().nth(at).map_or(text.len(), |(byte, _)| byte);
-    let (before, after) = (&text[..byte(from)], &text[byte(to)..]);
-    let left = if before.is_empty() || before.ends_with(char::is_whitespace) { "" } else { " " };
-    let right = if after.starts_with(char::is_alphanumeric) { " " } else { "" };
-    ([before, left, words, right, after].concat(), from + left.len() + words.chars().count())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::placed;
-
-    #[test]
-    fn words_go_between_others() {
-        for (text, from, to, all, caret) in [
-            ("", 0, 0, "deux mots", 9),
-            ("Voilà", 5, 5, "Voilà deux mots", 15),
-            ("Voilà ", 6, 6, "Voilà deux mots", 15),
-            ("été, hiver", 3, 3, "été deux mots, hiver", 13),
-            ("un trois", 3, 3, "un deux mots trois", 12),
-            ("un seul mot", 3, 7, "un deux mots mot", 12),
-        ] {
-            assert_eq!(placed(text, from, to, "deux mots"), (all.into(), caret), "in {text:?}");
+        if let Some(voice) = self.voice.take_if(|voice| voice.stage == Stage::Over) {
+            self.ends(ctx, voice.of);
         }
     }
 }

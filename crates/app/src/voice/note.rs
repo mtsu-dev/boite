@@ -84,7 +84,7 @@ impl Composer {
     pub(super) fn hand_over(&mut self, link: &Link) -> bool {
         let is_due = |voice: &&mut Dictation| voice.note && voice.stage == Stage::Writing && voice.asked.is_none();
         let Some(voice) = self.voice.as_mut().filter(is_due) else { return false };
-        let Some(data) = voice.tape.whole() else {
+        let Some(data) = voice.tape.whole(0) else {
             voice.fail(Why::Silence);
             return true;
         };
@@ -111,7 +111,7 @@ impl Composer {
                 match named {
                     Ok(named) => {
                         let written = self.drafts.of(voice.of);
-                        written.files.push(File::note(named, voice.tape.whole().unwrap_or_default()));
+                        written.files.push(File::note(named, voice.tape.whole(0).unwrap_or_default()));
                         written.typed(0.0);
                     }
                     Err(why) => {
@@ -129,7 +129,7 @@ impl Composer {
 impl Dictation {
     fn asks(&mut self) -> String {
         let id = asks::name();
-        self.asked = Some(asks::Asked { id: id.clone(), preview: false });
+        self.asked = Some(asks::Asked { id: id.clone(), preview: false, ends_stream: false, of: asks::Of::Stream });
         id
     }
 }

@@ -27,10 +27,15 @@ impl Window<'_> {
         self.harness.step();
     }
 
-    /// Begins, and says something.
+    /// Begins, and says something, which is then in the box.
     fn dictate(&mut self) {
+        let before = self.text();
         self.click("Dictate");
-        self.see("Live preview");
+        self.until("words", |window| {
+            let field = window.query_by_role(Role::MultilineTextInput);
+            field.and_then(|field| field.value()).is_some_and(|text| text != before)
+        });
+        self.see("Finish dictation");
     }
 
     /// The panel takes all of the page, and the box with it.
@@ -111,7 +116,7 @@ fn it_goes_on_over_a_panel_that_covers_the_box() {
         window.covers();
         assert!(goes_on(&window), "{size} covered");
         window.click("Restore the panel");
-        window.see("Live preview");
+        window.has_written("What I said");
         assert!(goes_on(&window), "{size} restored");
     }
     // It ends where the person is, and the words are in the box.

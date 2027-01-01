@@ -3,7 +3,7 @@
 
 use super::{
     Composer,
-    field::{field, is_undoing, put_caret, selection, undo_to},
+    field::{field, is_undoing, put_caret, select, selection, undo_past, undo_to},
 };
 use crate::{
     app::{Order, Shown},
@@ -17,7 +17,7 @@ use egui::{
     Context, CursorIcon, Event, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, text_edit::TextEditOutput,
     vec2,
 };
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 /// What was copied out of a box, with the pictures that its text names, by their numbers there.
 pub(super) struct Clip {
@@ -51,7 +51,7 @@ impl Composer {
         }
     }
 
-    fn is_here(&self, shown: Shown) -> bool {
+    pub(crate) fn is_here(&self, shown: Shown) -> bool {
         self.had.is_some_and(|(had, _)| had == shown)
     }
 
@@ -61,6 +61,32 @@ impl Composer {
             self.had = Some((shown, self.drafts.of(shown).text.is_empty()));
             put_caret(ctx, letters(&self.drafts.of(shown).text, caret));
         }
+    }
+
+    /// Writes in a box for the person, who may be elsewhere: this is then selected, and an undo goes back to that text, which
+    /// is the one there now or an earlier one.
+    pub(crate) fn rewrites(
+        &mut self,
+        ctx: &Context,
+        shown: Shown,
+        (text, selected): (String, Range<usize>),
+        back: &str,
+    ) {
+        let (is_here, caret) = (self.is_here(shown), self.selected(ctx, shown).end);
+        let written = self.drafts.of(shown);
+        let before = mem::replace(&mut written.text, text);
+        written.typed(ctx.input(|input| input.time));
+        if !is_here {
+            return;
+        }
+        if before == back {
+            undo_to(ctx, Some((letters(&before, caret), before)));
+        } else {
+            undo_past(ctx, before, back);
+        }
+        let text = &self.drafts.of(shown).text;
+        select(ctx, letters(text, selected.start)..letters(text, selected.end));
+        self.had = Some((shown, text.is_empty()));
     }
 
     /// Takes a file out of the box in view, with its name in the text.

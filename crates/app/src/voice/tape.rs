@@ -11,8 +11,12 @@ const MOST: usize = 120 * RATE as usize;
 /// What a model hears at once of a recording that it writes down while it is made, and the least of it.
 const PIECE: usize = RATE as usize;
 const LEAST: usize = PIECE / 10;
+/// Nobody says anything in less than this.
+const WORD: usize = PIECE / 5;
 /// Louder than this is a voice. Nothing makes a weak one stronger here, as a browser does.
 const VOICE: f32 = 0.004;
+/// A cut is made in the quietest moment of this length: it goes through no word.
+const MOMENT: usize = PIECE / 10;
 
 #[derive(Clone, Default)]
 pub struct Tape(Arc<Mutex<Said>>);
@@ -21,9 +25,8 @@ pub struct Tape(Arc<Mutex<Said>>);
 struct Said {
     samples: Vec<i16>,
     resampler: Option<Resampler>,
-    /// Someone spoke, and did since the last preview.
-    voice: bool,
-    fresh: bool,
+    /// Until when someone spoke: zero while nobody did.
+    voice: usize,
     trouble: Option<Trouble>,
 }
 
@@ -47,15 +50,16 @@ impl Tape {
     /// Writes a piece down, or why there is no more of them.
     pub fn put(&self, heard: Result<Piece, Trouble>) -> Turning {
         let mut said = self.said();
-        let Said { samples, resampler, voice, fresh, trouble } = &mut *said;
+        let Said { samples, resampler, voice, trouble } = &mut *said;
         match heard {
             Err(why) => *trouble = Some(why),
             Ok(piece) => {
                 let before = samples.len();
                 resampler.get_or_insert_with(|| Resampler::from(piece.rate)).push(&piece.samples, samples);
                 samples.truncate(MOST);
-                let loud = loudness(samples[before..].iter().copied().map(level)) > VOICE;
-                (*voice, *fresh) = (*voice || loud, *fresh || loud);
+                if loud(&samples[before..]) > VOICE {
+                    *voice = samples.len();
+                }
             }
         }
         said.turning()
@@ -68,6 +72,11 @@ impl Tape {
     /// Someone spoke, for long enough to be understood.
     pub fn has_voice(&self) -> bool {
         self.said().has_voice()
+    }
+
+    /// Someone spoke after this sample, for long enough to be understood.
+    pub fn has_voice_after(&self, from: usize) -> bool {
+        self.said().voice >= from + WORD
     }
 
     pub fn seconds(&self) -> usize {
@@ -89,14 +98,15 @@ impl Tape {
         last
     }
 
-    /// The file of so many of the last seconds, when someone spoke since the last time.
-    pub fn lately(&self, seconds: usize) -> Option<String> {
-        let mut said = self.said();
-        let enough = said.fresh && said.samples.len() >= RATE as usize * 2 / 5;
-        enough.then(|| {
-            said.fresh = false;
-            wav(&said.samples[said.samples.len().saturating_sub(seconds * RATE as usize)..])
-        })
+    /// The file of what was said from one sample on, when someone spoke after another one. Then how far it goes, and
+    /// whether it was cut there: a model takes so many seconds at once.
+    pub fn said_since(&self, from: usize, heard: usize, seconds: usize) -> Option<(String, usize, bool)> {
+        let said = self.said();
+        let samples = said.samples.get(from..).filter(|samples| samples.len() >= RATE as usize * 2 / 5)?;
+        let most = seconds * RATE as usize;
+        let cut = samples.len() > most;
+        let to = if cut { most / 2 + quietest(&samples[most / 2..most]) } else { samples.len() };
+        (said.voice > heard).then(|| (wav(&samples[..to]), from + to, cut))
     }
 
     /// The file of what comes after so many samples, silence too, and how far it goes.
@@ -112,16 +122,16 @@ impl Tape {
         said.samples.get(from..).filter(|rest| !rest.is_empty()).map(wav)
     }
 
-    /// The file of all of it, when someone spoke.
-    pub fn whole(&self) -> Option<String> {
+    /// The file of all of it from a sample on, when someone spoke.
+    pub fn whole(&self, from: usize) -> Option<String> {
         let said = self.said();
-        said.has_voice().then(|| wav(&said.samples))
+        said.has_voice().then(|| wav(&said.samples[from..]))
     }
 }
 
 impl Said {
     const fn has_voice(&self) -> bool {
-        self.voice && self.samples.len() >= RATE as usize / 5
+        self.voice > 0 && self.samples.len() >= WORD
     }
 
     const fn turning(&self) -> Turning {
@@ -134,13 +144,24 @@ impl Said {
     }
 }
 
+fn loud(samples: &[i16]) -> f32 {
+    loudness(samples.iter().copied().map(level))
+}
+
+/// The middle of the quietest moment.
+fn quietest(samples: &[i16]) -> usize {
+    let moments = samples.as_chunks::<MOMENT>().0.iter().map(|moment| loud(moment)).enumerate();
+    let least = moments.min_by(|(_, one), (_, other)| one.total_cmp(other));
+    least.map_or(samples.len(), |(nth, _)| nth * MOMENT + MOMENT / 2)
+}
+
 fn level(one: i16) -> f32 {
     f32::from(one) / 32768.0
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LEAST, RATE, Tape, Turning};
+    use super::{LEAST, RATE, Tape, Turning, WORD};
     use crate::voice::heard::{Piece, Trouble};
 
     /// Half a second at this level.
@@ -153,13 +174,30 @@ mod tests {
         let tape = Tape::default();
         assert!(tape.turning() == Turning::Waits);
         tape.put(Ok(piece(0.001)));
-        assert!(tape.lately(4).is_none() && tape.whole().is_none());
+        let hears = |from, heard| tape.said_since(from, heard, 4).map(|(_, to, cut)| (to, cut));
+        assert!(hears(0, 0).is_none() && tape.whole(0).is_none());
         tape.put(Ok(piece(0.05)));
-        assert!(tape.lately(4).is_some());
+        let (to, cut) = hears(0, 0).expect("someone spoke");
+        assert!(!cut && tape.said().voice == to);
+        // The core refuses what is shorter than a word.
+        assert!(tape.has_voice_after(to - WORD) && !tape.has_voice_after(to - WORD + 1));
         // What follows is silence.
         tape.put(Ok(piece(0.0)));
-        assert!(tape.lately(4).is_none() && tape.whole().is_some());
+        assert!(hears(0, to).is_none() && tape.whole(0).is_some());
         assert_eq!(tape.seconds(), 1);
+    }
+
+    #[test]
+    fn what_is_longer_than_a_model_takes_is_cut_where_nobody_speaks() {
+        let tape = Tape::default();
+        for nth in 0..12 {
+            tape.put(Ok(piece(if nth == 1 || nth == 6 { 0.001 } else { 0.05 })));
+        }
+        // The seventh half second is silent: the other silence is too near the beginning.
+        let (_, to, cut) = tape.said_since(0, 0, 4).expect("a piece");
+        assert!(cut && (48_000..56_000).contains(&to), "{to}");
+        let (_, end, cut) = tape.said_since(to, to, 4).expect("the rest");
+        assert!(!cut && end == tape.said().voice);
     }
 
     #[test]
@@ -180,6 +218,6 @@ mod tests {
         let tape = Tape::default();
         tape.put(Ok(piece(0.1)));
         assert!(tape.put(Err(Trouble::Unplugged)) == Turning::Broken(Trouble::Unplugged));
-        assert!(tape.whole().is_some());
+        assert!(tape.whole(0).is_some());
     }
 }

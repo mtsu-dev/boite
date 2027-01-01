@@ -59,18 +59,26 @@ move, so that an arrow never starts a download.
 
 1. Press the microphone (Dictate) beside Send. A small menu floats beside the
    message box with a live spectrum and the elapsed time.
-2. Speak. A live preview shows what was heard so far.
-3. Press the same button again (Finish dictation). The text goes after what
-   is already in the box, including what you typed while recording.
+2. Speak. Your words are written in the message box as you say them, where the
+   caret was, and are corrected as more is heard. What you had selected gives
+   its place to them.
+3. Press the same button again (Finish dictation). The text is heard once more
+   as a whole and the words take their final form. You send the message
+   yourself.
 
-- Escape or the bin (Discard recording) throws the recording away.
+- You can type around the words while you speak. If you change one of them, all
+  those written so far stay as you left them, and what you say next follows.
+- Escape or the bin (Discard recording) throws the recording away, with its
+  words, and the box is as it was before.
 - A recording lasts two minutes at most.
 - When the panel is maximized over the message box, the small menu stays in its
   corner and the recording goes on. The check there (Finish dictation) ends it,
   and the text waits in the box. If transcription fails there, the menu says
   why.
 - Switching conversations, leaving the page or hiding the app stops the
-  microphone.
+  microphone. The words already written stay in the box.
+- If the words stop coming while you speak, a line under the box says why.
+  Finish dictation to have the whole recording transcribed.
 - If transcription fails, Retry transcription tries again with the same
   audio while the message box stays open.
 
@@ -134,7 +142,7 @@ field.
   for them. Add a phone, beside the note, opens Settings, Machines and updates.
 - Boite asks for permission only when you press Record a voice note, Dictate or Test microphone.
   If you denied it, allow it in your browser or system settings, then try
-  again.
+  again. In the Android app, Android asks the same question the first time.
 - Microphone in Settings, Voice picks the input on this device, phones
   included. System default follows the system's input.
 - Test microphone shows the input level. The test stays on your device.

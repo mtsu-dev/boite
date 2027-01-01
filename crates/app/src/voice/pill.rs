@@ -1,5 +1,5 @@
-//! What shows of a dictation: its button beside the one that sends, what is understood so far under what is written, and
-//! a pill at the corner of the box with how it sounds.
+//! What shows of a dictation beside its words: its button next to the one that sends, a pill at the corner of the box with
+//! how it sounds, and what went wrong under what is written.
 
 use super::{Dictation, Ear, Stage, Why, Wish, spectrum::Moves};
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     phone,
     sheet::{Look, Setter, press, spinner},
     texts::{self, Text},
-    theme::{Face, RADIUS_MD, TEXT_BODY, TEXT_META, Theme, icon},
+    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     words::Words,
 };
 use api::speech::Engine;
@@ -27,11 +27,10 @@ const RECORDS: Text = Text("Recording a voice note", "Enregistrement d'une note 
 const HERE: Text = Text("On this core only", "Sur ce cœur uniquement");
 const THERE: Text = Text("Transcribed by your API provider", "Transcrit par votre fournisseur d'API");
 const LISTENS: Text = Text("Listening", "Écoute");
-const LIVE: Text = Text("Live preview", "Aperçu en direct");
 const WRITES: Text = Text("Transcribing", "Transcription");
 const QUIET: Text = Text(
-    "Live preview paused. Finish to transcribe the full recording.",
-    "Aperçu en direct en pause. Terminez pour transcrire tout l'enregistrement.",
+    "The words no longer come as you speak. Finish to transcribe the full recording.",
+    "Les mots ne s'écrivent plus pendant que vous parlez. Terminez pour transcrire tout l'enregistrement.",
 );
 const SETUP: Text = Text(
     "Dictation is not set up on this machine yet. Open Voice settings to set it up in one click.",
@@ -122,50 +121,30 @@ pub fn button(
     place.left()
 }
 
-/// What is understood so far, under what is written: how it goes, then the last two lines.
-pub struct Live {
-    state: Arc<Galley>,
-    said: Option<Arc<Galley>>,
-    failed: bool,
+/// What went wrong, under what is written.
+pub struct Wrong {
+    why: Arc<Galley>,
     pub tall: f32,
 }
 
-impl Live {
-    pub fn of(voice: &Dictation, set: &Setter, wide: f32) -> Self {
-        let (state, failed) = voice.state(set.words);
-        let ink = if failed { set.theme.danger } else { set.theme.muted };
-        let state = set.text(state, Theme::text(Face::Text, TEXT_META, ink), wide);
-        let said = (!voice.said.is_empty())
-            .then(|| set.text(&*voice.said, Theme::text(Face::Text, TEXT_BODY, set.theme.foreground), wide));
-        let tall = 6.0 + state.size().y + said.as_ref().map_or(0.0, |said| 2.0 + last(said));
-        Self { state, said, failed, tall }
+impl Wrong {
+    pub fn of(voice: &Dictation, set: &Setter, wide: f32) -> Option<Self> {
+        let (why, true) = voice.state(set.words) else { return None };
+        let why = set.text(why, Theme::text(Face::Text, TEXT_META, set.theme.danger), wide);
+        Some(Self { tall: 6.0 + why.size().y, why })
     }
 
     pub fn draw(self, ui: &Ui, at: Pos2) {
-        let place = Rect::from_min_size(at, self.state.size());
-        read(ui, place, STATE, &self.state, if self.failed { Told::Assertive } else { Told::Polite });
-        let under = place.left_bottom() + vec2(0.0, 2.0);
-        ui.painter().galley(place.min, self.state, egui::Color32::PLACEHOLDER);
-        if let Some(said) = self.said {
-            let (tall, all) = (last(&said), said.size());
-            let place = Rect::from_min_size(under, vec2(all.x, tall));
-            read(ui, place, "what is heard", &said, Told::Polite);
-            let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(place.expand2(vec2(1.0, 0.0))));
-            painter.galley(under - vec2(0.0, all.y - tall), said, egui::Color32::PLACEHOLDER);
-        }
+        read(ui, Rect::from_min_size(at, self.why.size()), STATE, self.why.text().into(), Told::Assertive);
+        ui.painter().galley(at, self.why, egui::Color32::PLACEHOLDER);
     }
 }
 
 /// Has this text read aloud as it changes.
-fn read(ui: &Ui, place: Rect, name: &str, galley: &Galley, live: Told) {
+fn read(ui: &Ui, place: Rect, name: &str, text: String, live: Told) {
     let told = ui.interact(place, Id::unique(name), Sense::hover());
-    told.widget_info(|| WidgetInfo::labeled(Role::Label, true, galley.text()));
+    told.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
     ui.ctx().accesskit_node_builder(told.id, |node| node.set_live(live));
-}
-
-/// How tall the last two lines are.
-fn last(said: &Galley) -> f32 {
-    said.rows.iter().rev().take(2).map(|row| row.size.y).sum()
 }
 
 impl Dictation {
@@ -177,10 +156,9 @@ impl Dictation {
                 return (format!("{} {}", words.say(QUIET), self.quiet.as_deref().unwrap_or_default()), true);
             }
             Stage::Speaking if self.note => RECORDS,
-            Stage::Speaking if self.said.is_empty() => LISTENS,
-            Stage::Speaking => LIVE,
-            Stage::Writing if self.note => RECORDS,
-            Stage::Writing => WRITES,
+            Stage::Speaking => LISTENS,
+            Stage::Writing | Stage::Over if self.note => RECORDS,
+            Stage::Writing | Stage::Over => WRITES,
             Stage::Failed(Why::Core(reason)) => return (reason.clone(), true),
             Stage::Failed(Why::Microphone(trouble)) => trouble.text(),
             Stage::Failed(Why::Setup) => SETUP,
@@ -271,16 +249,21 @@ impl Dictation {
         let (moves, ink) = match self.stage {
             Stage::Speaking => (Moves::Voice, theme.accent),
             Stage::Failed(_) => (Moves::Rests, theme.muted.gamma_multiply(0.7)),
-            Stage::Opening | Stage::Writing => (Moves::Alone, theme.muted),
+            Stage::Opening | Stage::Writing | Stage::Over => (Moves::Alone, theme.muted),
         };
         at.x += GAP;
         if let Some(reason) = reason {
             let said = Rect::from_min_size(at - vec2(0.0, reason.size().y / 2.0), reason.size());
-            read(ui, said, STATE, &reason, Told::Assertive);
+            read(ui, said, STATE, reason.text().into(), Told::Assertive);
             at.x = said.right();
             ui.painter().galley(said.min, reason, theme.danger);
         } else {
-            self.spectrum.show(ui, Rect::from_min_size(at - vec2(0.0, WAVE.y / 2.0), WAVE), moves, &self.tape, ink);
+            let wave = Rect::from_min_size(at - vec2(0.0, WAVE.y / 2.0), WAVE);
+            self.spectrum.show(ui, wave, moves, &self.tape, ink);
+            // The box says it when it is bad news.
+            if let (state, false) = self.state(words) {
+                read(ui, wave, STATE, state, Told::Polite);
+            }
             at.x += WAVE.x;
         }
         at.x += 2.0 * GAP;

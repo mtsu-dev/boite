@@ -114,6 +114,16 @@ impl Window<'_> {
         self.see("Worked for");
     }
 
+    /// Waits for the box to have this text.
+    #[cfg(unix)]
+    #[track_caller]
+    pub fn has_written(&mut self, text: &str) {
+        self.until(text, |window| {
+            let field = window.query_by_role(Role::MultilineTextInput);
+            field.is_some_and(|field| field.value().as_deref() == Some(text))
+        });
+    }
+
     pub fn text(&self) -> String {
         self.harness.get_by_role(Role::MultilineTextInput).accesskit_node().value().unwrap_or_default()
     }
@@ -134,19 +144,37 @@ fn a_person_dictates_in_the_middle_of_what_they_write() {
     window.harness.step();
     (0..4).for_each(|_| window.key(Modifiers::NONE, Key::ArrowLeft));
 
-    // What was understood so far is read in the box, then the whole of it goes where the caret is.
+    // What was understood so far is written where the caret is, then the whole of it in its place.
     listener.says(" the bikes\n");
     window.click("Dictate");
-    window.see("Live preview");
-    window.see("the bikes");
-    assert_eq!(window.text(), "Count now");
+    window.has_written("Count the bikes now");
+    window.see("Finish dictation");
     // Enter sends nothing while a person speaks.
     window.key(Modifiers::NONE, Key::Enter);
     listener.says(" the red bikes\n");
     window.click("Finish dictation");
     window.see("Dictate");
     assert_eq!(window.text(), "Count the red bikes now");
+    // All of it is one thing to undo, and it can be given up before its end.
+    window.key(Modifiers::COMMAND, Key::Z);
+    window.has_written("Count now");
+    // So is what was typed meanwhile.
+    window.click("Dictate");
+    window.has_written("Count the red bikes now");
     window.key(Modifiers::NONE, Key::End);
+    window.harness.get_by_role(Role::MultilineTextInput).type_text(" please");
+    window.has_written("Count the red bikes now please");
+    listener.says(" the blue bikes\n");
+    window.click("Finish dictation");
+    window.has_written("Count the blue bikes now please");
+    window.see("Dictate");
+    window.key(Modifiers::COMMAND, Key::Z);
+    window.has_written("Count now");
+    window.click("Dictate");
+    window.has_written("Count the blue bikes now");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.has_written("Count now");
+    window.see("Dictate");
 
     // The core had it as one voice of 16 bits at 16 kHz.
     let sound = fs::read(listener.file(".heard")).unwrap();
@@ -171,7 +199,7 @@ fn a_dictation_is_given_up_or_tried_again() {
     window.key(Modifiers::NONE, Key::Escape);
     window.click("Dictate");
     // A program that fails takes nothing away: it can listen again to the same recording.
-    window.see("Live preview paused");
+    window.see("The words no longer come as you speak");
     window.click("Finish dictation");
     window.click("Retry transcription");
     window.see("Transcribing");
