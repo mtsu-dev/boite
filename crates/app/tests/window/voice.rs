@@ -60,16 +60,27 @@ pub fn hears_fast(test: &str, sound: Option<Vec<u8>>, pace: u32) -> bool {
 
 /// Somebody who speaks for that long, as a device gives it: 44.1 kHz, two channels of 16 bits.
 pub fn speech(seconds: u32) -> Vec<u8> {
-    let (rate, count) = (44_100_u32, 44_100 * seconds);
-    let size = count * 4;
+    sound(seconds, 44_100, 2)
+}
+
+/// The same as the core listens to it, one channel of 16 kHz. To bring minutes of a device's sound to that takes longer
+/// than they last, when a computer with much to do hears them many times faster.
+#[cfg(unix)]
+pub fn plain_speech(seconds: u32) -> Vec<u8> {
+    sound(seconds, 16_000, 1)
+}
+
+fn sound(seconds: u32, rate: u32, channels: u16) -> Vec<u8> {
+    let (count, frame) = (rate * seconds, channels * 2);
+    let size = count * u32::from(frame);
     let mut file = [&b"RIFF"[..], &(size + 36).to_le_bytes(), b"WAVEfmt ", &16_u32.to_le_bytes()].concat();
-    file.extend([1_u16, 2].iter().flat_map(|field| field.to_le_bytes()));
-    file.extend([rate, rate * 4].iter().flat_map(|field| field.to_le_bytes()));
-    file.extend([4_u16, 16].iter().flat_map(|field| field.to_le_bytes()));
+    file.extend([1, channels].iter().flat_map(|field| field.to_le_bytes()));
+    file.extend([rate, rate * u32::from(frame)].iter().flat_map(|field| field.to_le_bytes()));
+    file.extend([frame, 16].iter().flat_map(|field| field.to_le_bytes()));
     file.extend([&b"data"[..], &size.to_le_bytes()].concat());
     for at in 0..count {
         let sample = ((at as f32 / rate as f32 * 220.0 * std::f32::consts::TAU).sin() * 9000.0) as i16;
-        file.extend([sample, sample].iter().flat_map(|sample| sample.to_le_bytes()));
+        (0..channels).for_each(|_| file.extend(sample.to_le_bytes()));
     }
     file
 }

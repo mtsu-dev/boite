@@ -138,12 +138,18 @@ impl Dictation {
             link.try_ask::<Warm>(Empty {}, |_| News::Done);
             greet(link);
         }
+        let mut voice = Self::new(ctx, (of, note, spoken), tape, words.code());
+        voice.microphone = Some(Microphone::open(microphone, hear));
+        voice
+    }
+
+    fn new(ctx: &Context, (of, note, spoken): (Shown, bool, Spoken), tape: Tape, speaks: &'static str) -> Self {
         Self {
             of,
             note,
             stage: Stage::Opening,
             tape,
-            microphone: Some(Microphone::open(microphone, hear)),
+            microphone: None,
             core: None,
             greets: !note,
             asked: None,
@@ -152,7 +158,7 @@ impl Dictation {
             misses: 0,
             quiet: None,
             owed: None,
-            speaks: words.code(),
+            speaks,
             understood: Understood::default(),
             language: None,
             spoken,
@@ -320,6 +326,10 @@ impl Dictation {
     /// ended once more, and its settings may have changed.
     fn miss(&mut self, link: &Link, asked: &Asked, reason: String) {
         self.stream = None;
+        if !self.is_busy() {
+            // It ended meanwhile and says why, such as a provider that would get the recording: this is no other reason.
+            return;
+        }
         let was_given_up = asked.hearing == Hearing::First && self.stage == Stage::Writing;
         if was_given_up || asked.ends_stream && asked.hearing == Hearing::Last {
             return;
@@ -515,5 +525,52 @@ impl Composer {
         if let Some(voice) = self.voice.take_if(|voice| voice.stage == Stage::Over) {
             self.ends(ctx, &voice);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::Desk;
+    use api::speech::{KeyState, Models};
+
+    fn listens(engine: Engine) -> Box<Status> {
+        Box::new(Status {
+            revision: String::new(),
+            engine,
+            ready: true,
+            local_ready: true,
+            groq_key_set: true,
+            openrouter_key_set: false,
+            groq_key_state: KeyState::Working,
+            openrouter_key_state: KeyState::Working,
+            error: None,
+            preview_interval_ms: 1500,
+            models: Models::default(),
+        })
+    }
+
+    #[test]
+    fn a_refusal_that_comes_late_does_not_hide_that_a_provider_listens_now() {
+        let folder = std::env::temp_dir().join(format!("boite-said-late-{}", std::process::id()));
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let box_of = (Shown::Nothing, false, Spoken::new("", 0..0));
+        let mut voice = Dictation::new(&Context::default(), box_of, Tape::new(false), "en");
+        (voice.stage, voice.core) = (Stage::Speaking, Some(listens(Engine::Local)));
+        let asks = |voice: &mut Dictation, id: &str| {
+            let of = Of::Tape { to: 0, cut: false };
+            voice.asked = Some(Asked { id: id.into(), hearing: Hearing::First, ends_stream: false, of });
+        };
+        let refused = |id: &str| Told::Words(id.into(), Err("The Voice settings changed.".into()));
+        asks(&mut voice, "one");
+        voice.hear(&link, refused("one"));
+        // The next one is on its way before the core has said how it listens now.
+        asks(&mut voice, "two");
+        voice.hear(&link, Told::Core(Ok(listens(Engine::Api))));
+        assert!(voice.stage == Stage::Failed(Why::Left));
+        voice.hear(&link, refused("two"));
+        assert!(voice.stage == Stage::Failed(Why::Left));
+        drop(link);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

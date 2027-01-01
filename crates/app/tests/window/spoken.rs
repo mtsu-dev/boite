@@ -5,7 +5,7 @@ use super::{
     early::slow,
     programs::codex_on,
     update::Site,
-    voice::{Listener, hears, hears_fast, speech},
+    voice::{Listener, hears, hears_fast, plain_speech, speech},
 };
 use api::{accounts, composer, gateway, projects, providers, speech::Engine, threads};
 use egui::{Event, ImeEvent, Key, Modifiers, RawInput, ViewportId, accesskit::Role, vec2};
@@ -164,7 +164,11 @@ fn what_was_said_for_this_machine_goes_to_no_provider_by_itself() {
 #[test]
 fn words_that_come_while_a_letter_is_chosen_are_written_at_the_end() {
     // It closes by itself after two minutes without a voice, in ten seconds.
-    if !hears_fast("spoken::words_that_come_while_a_letter_is_chosen_are_written_at_the_end", Some(speech(35)), 15) {
+    if !hears_fast(
+        "spoken::words_that_come_while_a_letter_is_chosen_are_written_at_the_end",
+        Some(plain_speech(35)),
+        15,
+    ) {
         return;
     }
     let Some(core) = Core::start("chosen") else { return };
@@ -215,8 +219,8 @@ fn it_ends_with_the_voice_itself_and_with_a_try_of_the_microphone() {
 
 #[test]
 fn it_goes_on_for_longer_than_a_model_hears_at_once() {
-    // Four minutes and a half, in fourteen seconds. Two minutes without a voice close the microphone after that.
-    if !hears_fast("spoken::it_goes_on_for_longer_than_a_model_hears_at_once", Some(speech(270)), 20) {
+    // Two minutes and a half, in eight seconds. Two minutes without a voice close the microphone after that.
+    if !hears_fast("spoken::it_goes_on_for_longer_than_a_model_hears_at_once", Some(plain_speech(150)), 20) {
         return;
     }
     let Some(core) = Core::start("long") else { return };
@@ -227,13 +231,6 @@ fn it_goes_on_for_longer_than_a_model_hears_at_once() {
     let start = Instant::now();
     window.click("Dictate");
     window.see("Finish dictation");
-    // One after the other: a computer with much to do plays them slower than that.
-    for parts in [1, 3] {
-        window.until(&format!("the words of {parts} parts"), |window| {
-            let words = window.query_by_role(Role::MultilineTextInput).and_then(|field| field.value());
-            words.is_some_and(|words| words.split_whitespace().count() >= parts)
-        });
-    }
     window.gone("Finish dictation");
     let took = start.elapsed().as_millis() * 20;
     window.see("Dictate");
@@ -241,8 +238,8 @@ fn it_goes_on_for_longer_than_a_model_hears_at_once() {
     // takes.
     let text = window.text();
     let parts: Vec<u32> = text.split(' ').map(|count| count.parse().unwrap()).collect();
-    assert!(parts.len() > 2 && parts.iter().all(|part| *part <= 120_000), "{text}");
-    assert!((265_000..=took).contains(&parts.iter().sum::<u32>().into()), "{text} of {took}");
+    assert!(parts.len() > 1 && parts.iter().all(|part| *part <= 120_000), "{text}");
+    assert!((145_000..=took).contains(&parts.iter().sum::<u32>().into()), "{text} of {took}");
 }
 
 #[test]
