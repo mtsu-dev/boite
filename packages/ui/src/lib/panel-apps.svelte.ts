@@ -10,7 +10,7 @@ export function panelAppsEnabled(store: Store): boolean {
 }
 
 /** Removing a pinned app or switching off the experiment also closes background tabs on this machine. */
-function closeApps(store: Store, removed?: { projectId: string; id: string }): void {
+function closeApps(store: Store, removed?: { projectId?: string; id: string }): void {
   for (const [key, state] of Object.entries(rightPanel.threads)) {
     if (!ownsPanelKey(store.machineId, key)) continue;
     for (const tab of state.surfaces) {
@@ -42,7 +42,8 @@ export function watchPanelApps(store: Store, client: Client): () => void {
 export function panelAppList(current: () => Store) {
   let items = $state.raw<PanelAppSummary[]>([]);
   const threadId = $derived(current().openThread?.id);
-  const projectId = $derived(current().openThread?.projectId);
+  /** Nothing for a mochi: its conversation is in no project, and its apps name none. */
+  const projectId = $derived(current().openThread?.projectId ?? undefined);
   const enabled = $derived(panelAppsEnabled(current()) && !current().openThread?.archived && !current().openProject?.archived);
   $effect(() => {
     const store = current();
@@ -51,7 +52,7 @@ export function panelAppList(current: () => Store) {
     const project = projectId;
     void store.returns;
     items = [];
-    if (!enabled || !thread || !project || !client || store.connection !== 'ready') return;
+    if (!enabled || !thread || !client || store.connection !== 'ready') return;
     const panel = rightPanel.for(store.threadKey(thread));
     let revision = 0;
     const refresh = async () => {

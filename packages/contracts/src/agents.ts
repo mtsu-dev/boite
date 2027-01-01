@@ -421,6 +421,8 @@ export interface AgentMovePreview {
     workFolder?: WorkFolderCount & { path: string }; checks?: string[];
     /** Its remote accesses, removed with their tokens; absent from an older core. */
     remote?: number;
+    /** The apps of its panel, which stay with its conversation here; absent from an older core. */
+    apps?: number;
   };
   /** Why the brain cannot go as it is, naming the file, or null: a file or the whole past the caps, a link, a name the target cannot write. */
   problem: string | null;

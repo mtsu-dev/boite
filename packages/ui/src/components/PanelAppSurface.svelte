@@ -32,6 +32,8 @@
   const pending = $derived(owner ? app?.sources.filter(source => !source.approved).length : 0);
   const errors = $derived(app?.sources.filter(source => source.error).length);
 
+  const project = $derived(store.openThread?.projectId ?? undefined);
+
   $effect(() => {
     void retry;
     void store.returns;
@@ -48,7 +50,7 @@
         const previous = untrack(() => app);
         const next = await client.call('panelApps.read', previous ? { ...target, knownVersion: previous.version } : target);
         if (revision !== current || client !== store.client) return;
-        if (next.id !== id || next.projectId !== store.openThread?.projectId || (!next.pinned && next.threadId !== threadId)) {
+        if (next.id !== id || next.projectId !== project || (!next.pinned && next.threadId !== threadId)) {
           app = undefined;
           return;
         }
@@ -61,13 +63,17 @@
       }
     };
     const off = client.on('panelApps.changed', event => {
-      if (event.id !== id || event.projectId !== store.openThread?.projectId) return;
+      if (event.id !== id || event.projectId !== project) return;
       if (event.change === 'remove') { ++revision; app = undefined; }
       else void read();
     });
     void read();
     return () => { ++revision; off(); };
   });
+
+  function kind(source: PanelSource): string {
+    return source.spec.kind === 'file' && !app?.projectId ? copy.ownFile : copy[source.spec.kind];
+  }
 
   function address(source: PanelSource, ownerThread: string): string {
     const spec = source.spec;
@@ -87,7 +93,7 @@
       })) return;
       if (action === 'allow' && source && !await confirm.ask({
         title: fill(copy.allowTitle, { name: selected.name }),
-        body: [copy[source.spec.kind], address(source, selected.threadId), source.id].join('\n'),
+        body: [kind(source), address(source, selected.threadId), source.id].join('\n'),
         confirmLabel: copy.allow, cancelLabel: strings.common.cancel, focusCancel: true
       })) return;
       if (disposed || store.client !== client || !owner || !panelAppsEnabled(store) || !app) return;
@@ -120,9 +126,11 @@
       </div>
       {#if owner}
         <div class="actions">
-          <button type="button" disabled={busy} data-testid="panel-app-pin" onclick={() => manage('pin')}>
-            {#if app.pinned}<PinOff size={14} />{copy.unpin}{:else}<Pin size={14} />{copy.pin}{/if}
-          </button>
+          {#if app.projectId}
+            <button type="button" disabled={busy} data-testid="panel-app-pin" onclick={() => manage('pin')}>
+              {#if app.pinned}<PinOff size={14} />{copy.unpin}{:else}<Pin size={14} />{copy.pin}{/if}
+            </button>
+          {/if}
           <button type="button" class="ghost danger" disabled={busy} data-testid="panel-app-remove" onclick={() => manage('remove')}>
             <Trash2 size={14} />{copy.remove}
           </button>
@@ -132,7 +140,7 @@
         <h3 class="section-label">{copy.sources}</h3>
         {#each app.sources as source (source.id)}
           <div class="source" data-source-id={source.id} role="group" aria-label={source.id}>
-            <p>{copy[source.spec.kind]} <code class="muted">{source.id}</code></p>
+            <p>{kind(source)} <code class="muted">{source.id}</code></p>
             <code dir="ltr">{address(source, app.threadId)}</code>
             {#if source.error}<p role="alert">{copy.unavailable}</p>{/if}
             {#if owner}

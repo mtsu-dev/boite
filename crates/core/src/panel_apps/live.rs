@@ -1,7 +1,7 @@
 //! Keeps what the apps show of their sources true, whether somebody looks or not, and says when a pinned one comes and
 //! goes with its conversation.
 
-use super::{Change, all, is_there, part, set_part, sources, tell};
+use super::{Change, all, folder, is_there, part, set_part, sources, tell};
 use crate::{
     App,
     error::{Result, log},
@@ -11,7 +11,6 @@ use crate::{
 use api::{
     PanelAppId, PanelSourceId,
     panel_apps::{Source, SourceSpec, Summary},
-    projects::Project,
     threads::Thread,
 };
 use host::{
@@ -145,9 +144,8 @@ fn look(app: &'static App, followed: &mut HashMap<PanelSourceId, Followed>) -> R
 /// Where the file of a source is, when it is one.
 fn place(db: &Db, one: &Summary, spec: &SourceSpec) -> Result<Option<PathBuf>> {
     let SourceSpec::File { path } = spec else { return Ok(None) };
-    let project = db.find::<Thread>(one.thread_id)?.and_then(|thread| thread.project_id);
-    let project = project.map(|project| db.find::<Project>(project)).transpose()?.flatten();
-    Ok(project.map(|project| Path::new(&project.path).join(path)))
+    let Some(thread) = db.find::<Thread>(one.thread_id)? else { return Ok(None) };
+    Ok(folder(db, &thread)?.map(|folder| folder.join(path)))
 }
 
 /// Reads a file as soon as it changes, or often where the system does not tell.

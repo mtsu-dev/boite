@@ -86,6 +86,7 @@ fn stayed(left: &Left, from: &str, machine: &str, os: Option<&str>) -> Vec<Strin
         some(left.decisions, "decision card", ""),
         some(left.threads, "thread", &desk),
         some(left.grants, "account grant", ""),
+        some(left.apps.unwrap_or_default(), "panel app", " (make again here what you still need)"),
         some(left.messages, "older message", " of your conversation"),
         left.picture.then(|| "your picture, too large to travel".to_string()),
     ];

@@ -65,8 +65,8 @@ function changed(core: Core, app: PanelAppSummary, change: RpcEvents['panelApps.
 
 function available(core: Core, app: PanelAppSummary): boolean {
   const thread = core.journal.getThread(app.threadId);
-  const project = core.journal.getProject(app.projectId);
-  return thread?.projectId === app.projectId && !thread.archived && !!project && !project.archived;
+  const project = app.projectId && core.journal.getProject(app.projectId);
+  return thread?.projectId === app.projectId && !thread?.archived && !!project && !project.archived;
 }
 
 /** One cancellable job per approved grant. Only its own snapshot is replaced after I/O. */

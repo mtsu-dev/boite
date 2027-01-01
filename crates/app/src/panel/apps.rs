@@ -42,8 +42,8 @@ const FROM_PROJECT: Text = Text("Unpin from project", "Désépingler du projet")
 const ERASE: Text = Text("Delete app", "Supprimer l'application");
 const ERASE_IT: Text = Text("Delete {}?", "Supprimer {}\u{a0}?");
 const ERASED: Text = Text(
-    "This deletes the app, all its versions, saved state and data sources for everyone in the project.",
-    "Cette action supprime l'application, toutes ses versions, son état enregistré et ses sources de données pour tout le projet.",
+    "This deletes the app, all its versions, saved state and data sources for everyone who sees it.",
+    "Cette action supprime l'application, toutes ses versions, son état enregistré et ses sources de données pour tous ceux qui la voient.",
 );
 const SOURCES: Text = Text("Data sources", "Sources de données");
 const UNAVAILABLE: Text = Text("Data unavailable", "Données indisponibles");
@@ -310,8 +310,10 @@ fn details(rows: &mut Rows, view: &View, app: &PanelApp, thread: ThreadId) {
         order: Some(Order::Show(Shown::Thread(own.thread_id))),
         ..Row::default()
     });
-    let (mark, name) = if own.pinned { (icon::PIN_OFF, FROM_PROJECT) } else { (icon::PIN, TO_PROJECT) };
-    rows.row(press(mark, theme.muted, name, Order::tell::<Pin>(PinParams { at, pinned: !own.pinned })));
+    if own.project_id.is_some() {
+        let (mark, name) = if own.pinned { (icon::PIN_OFF, FROM_PROJECT) } else { (icon::PIN, TO_PROJECT) };
+        rows.row(press(mark, theme.muted, name, Order::tell::<Pin>(PinParams { at, pinned: !own.pinned })));
+    }
     let removes = Order::tell::<Remove>(RemoveParams { at, version: own.version });
     let sure = Sure::of(words.fill(ERASE_IT, &own.name), words.say(ERASED).into(), DELETE, removes);
     rows.row(press(icon::TRASH, theme.danger, ERASE, Order::Sure(Box::new(sure))));
@@ -320,6 +322,9 @@ fn details(rows: &mut Rows, view: &View, app: &PanelApp, thread: ThreadId) {
     }
     for source in &app.sources {
         let (mark, kind, address) = match &source.spec {
+            SourceSpec::File { path } if own.project_id.is_none() => {
+                (icon::FILE, Text("File of this conversation", "Fichier de cette conversation"), path.clone())
+            }
             SourceSpec::File { path } => (icon::FILE, Text("Project file", "Fichier du projet"), path.clone()),
             SourceSpec::Https { url } => (icon::GLOBE, Text("HTTPS address", "Adresse HTTPS"), url.clone()),
             SourceSpec::Thread => (

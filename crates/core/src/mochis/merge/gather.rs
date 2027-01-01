@@ -13,6 +13,7 @@ use crate::{
         put_household, remote, routines, tidy, triggers,
         words::{line, short, start},
     },
+    panel_apps,
     store::{Db, Tx},
     team,
 };
@@ -26,6 +27,7 @@ use std::{collections::HashSet, path::PathBuf};
 
 const MERGED: &str = "You were just made by merging other mochis, now archived. Your MEMORY.md is a short map: read it, then the notebook of each domain it lists. Introduce yourself to the user in two sentences: who you are now and which domains you follow. Then list your routines (`boite mochi routines`): those of the old mochis carry their names. Propose, one line each, which could be combined or removed, and change none until the user says which.";
 const SPLIT: &str = " Their brain rules were too long together for your AGENTS.md, so each one's are whole in the notebook of its domain, section \"Brain rules\", and AGENTS.md lists where. Read them, then propose to the user a few short rules common to all your domains that AGENTS.md could hold; write nothing until the user says which.";
+const APPS: &str = " They kept apps in their panels, which stay with their archived conversations. Ask the user which to make again here (`boite app help`): ";
 /// The characters of the name of a remote access.
 const NAME: usize = 40;
 
@@ -179,7 +181,15 @@ pub fn gather(tx: &mut Tx, id: MochiId, name: &str, brain: PathBuf, olds: &[Old]
         profile::rewrite(tx, old.mochi.clone(), own, old.mochi.config.clone())?;
     }
     tidy::arm(tx)?;
-    let text = format!("{MERGED}{}", if layout.rules.split { SPLIT } else { "" });
+    let mut text = format!("{MERGED}{}", if layout.rules.split { SPLIT } else { "" });
+    let mut apps = vec![];
+    for old in olds {
+        let theirs = panel_apps::names(tx, old.mochi.thread())?;
+        apps.extend(theirs.into_iter().map(|app| format!("{app} ({})", old.mochi.name())));
+    }
+    if !apps.is_empty() {
+        text += &format!("{APPS}{}.", apps.join(", "));
+    }
     facts::ask(tx, id, Asked::Merged, text)?;
     Ok(record)
 }

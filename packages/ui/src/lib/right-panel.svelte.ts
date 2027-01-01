@@ -181,7 +181,7 @@ function parse(raw: string): Record<string, PanelState> {
       const { appId, projectId } = surface;
       // The machine setting is known only after connection. Its Store checks it then.
       if (kind === 'app' && (!featureCompiled('panel-apps') || typeof appId !== 'string' || !appId ||
-          typeof projectId !== 'string' || !projectId || id !== surfaceId('app', appId))) continue;
+          (projectId !== undefined && (typeof projectId !== 'string' || !projectId)) || id !== surfaceId('app', appId))) continue;
       if (surfaces.some((kept) => kept.id === id)) continue;
       // A zoom that is not one of the ladder's rungs is dropped, not clamped:
       // the ladder is the whole vocabulary here.
@@ -203,7 +203,7 @@ function parse(raw: string): Record<string, PanelState> {
         ...(typeof peer === 'string' && typeof letterId === 'string' ? { letterId } : {}),
         ...(kind === 'council' && typeof councilId === 'string' ? { councilId } : {}),
         ...(kind === 'plugin' && typeof tab === 'string' ? { tab } : {}),
-        ...(kind === 'app' ? { appId, projectId } : {}),
+        ...(kind === 'app' ? { appId, ...(projectId ? { projectId } : {}) } : {}),
       });
     }
     const stored = (value as PanelState).activeSurfaceId;
@@ -633,8 +633,8 @@ export class BoundPanel {
     return this.#openTab({ id: surfaceId('plugin', tab), kind: 'plugin', tab, title });
   }
 
-  openApp(appId: string, projectId: string, title?: string): Surface {
-    return this.#openTab({ id: surfaceId('app', appId), kind: 'app', appId, projectId, ...(title ? { title } : {}) });
+  openApp(appId: string, projectId: string | undefined, title?: string): Surface {
+    return this.#openTab({ id: surfaceId('app', appId), kind: 'app', appId, ...(projectId ? { projectId } : {}), ...(title ? { title } : {}) });
   }
 
   #openTab(surface: Surface): Surface {

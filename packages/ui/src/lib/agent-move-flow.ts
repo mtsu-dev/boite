@@ -156,6 +156,7 @@ function countedReport(preview: AgentMovePreview, names: { name: string; machine
     ...counted(left.decisions, stays.decisionsOne, stays.decisionsMany),
     ...counted(left.threads, stays.threadsOne, stays.threadsMany).map(line => line + sample),
     ...counted(left.grants, stays.grantsOne, stays.grantsMany),
+    ...counted(left.apps ?? 0, stays.appsOne, stays.appsMany),
     ...(left.picture ? [stays.picture] : []),
     ...counted(left.messages, stays.messagesOne, stays.messagesMany),
     ...(left.workFolder ? [fill(stays.workFolder, workFolderWords(left.workFolder))] : []),

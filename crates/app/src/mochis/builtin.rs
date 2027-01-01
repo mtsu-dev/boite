@@ -27,8 +27,8 @@ const RESET_HINT: Text = Text(
 );
 const RESET_IT: Text = Text("Reset \"{}\"?", "Réinitialiser «\u{a0}{}\u{a0}»\u{a0}?");
 const RESET_BODY: Text = Text(
-    "It starts a new conversation and the old one is archived. Its memory and routines are cleared, and its name, robot, model, effort and settings (daily budget, auto memory, subagents) go back to their defaults.",
-    "Il commence une nouvelle conversation et l'ancienne est archivée. Sa mémoire et ses routines sont effacées, et son nom, son robot, son modèle, son effort et ses réglages (budget quotidien, mémoire automatique, sous-agents) reviennent à leurs valeurs par défaut.",
+    "It starts a new conversation and the old one is archived, with the apps of its panel. Its memory and routines are cleared, and its name, robot, model, effort and settings (daily budget, auto memory, subagents) go back to their defaults.",
+    "Il commence une nouvelle conversation et l'ancienne est archivée, avec les applications de son panneau. Sa mémoire et ses routines sont effacées, et son nom, son robot, son modèle, son effort et ses réglages (budget quotidien, mémoire automatique, sous-agents) reviennent à leurs valeurs par défaut.",
 );
 
 /// Why what it is told cannot be written here.

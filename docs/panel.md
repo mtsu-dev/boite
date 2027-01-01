@@ -71,8 +71,8 @@ message this conversation ([coordination](coordination.md)).
 
 In Nightly or Dev, turn on **Settings > Experiments > Panel apps** on the
 machine that hosts the conversation. It starts off. Describe what you want
-in a project conversation, for example "Make me a reading journal with
-one square per chapter and remember where I stopped."
+in a project conversation or to a [mochi](mochis.md), for example "Make me a
+reading journal with one square per chapter and remember where I stopped."
 
 The agent writes the app and opens a new tab. Ask for another app in the
 same conversation to keep both. Close either tab and reopen it by name
@@ -81,14 +81,16 @@ from **+** or **Open a panel**. On a phone, use **Panels**.
 Open **App details** to see which conversation maintains the app and what
 it should do. **Pin to project** makes it available in the other conversations
 of this project on the same machine. Everyone using that app shares its saved
-state. Ask for changes in the original conversation. The tab reloads when
+state. An app of a mochi belongs to its own conversation and cannot be
+pinned. Ask for changes in the original conversation. The tab reloads when
 the agent publishes an edit. You can ask the agent to restore an earlier
 version of the page and keep your progress.
 
-An app can request a project file, a public HTTPS address that returns JSON,
-or the status of its conversation. Check the exact source in **App details**
-before choosing **Allow**. Anyone who can use the app and the agent that
-maintains it can read approved data. Only approve non-sensitive data.
+An app can request a file of its project, or of the work folder of its mochi,
+a public HTTPS address that returns JSON, or the status of its conversation.
+Check the exact source in **App details** before choosing **Allow**. Anyone who
+can use the app and the agent that maintains it can read approved data. Only
+approve non-sensitive data.
 The host checks approved sources even with the tab closed. **Revoke** stops
 the checks and removes the current reading. Copies already saved by the
 app or agent may remain. A paired phone can use an app but cannot grant access.

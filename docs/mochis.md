@@ -555,6 +555,8 @@ What does not follow:
   one of its projects there.
 - Its earlier conversations: they stay archived on the machine it left, and the
   mochi cannot search them from its new machine.
+- The apps of its panel: they stay with that conversation, and the mochi makes
+  again those it still needs. The window counts them.
 - For a merged mochi, the Undo the merge entry: the old mochis stay archived on
   the machine it left.
 - Its work folder, where it runs commands and keeps the files it makes: it
@@ -606,7 +608,9 @@ mochi on the machine the entry stays greyed: a merge takes two or more.
   counts them, with how many routines run a command to check; the merged mochi's
   map names each old folder and those routines.
 - The old mochis are archived, not deleted. Their conversations stay readable in
-  Archived conversations, in Settings, General.
+  Archived conversations, in Settings, General. The apps of their panels stay
+  with these conversations, out of view: the merged mochi is told their names
+  and asks you which to make again.
 
 A greyed-out mochi shows the reason under its name. Answer opens a request
 and Open takes you to a mochi at work. Use Check again after a move finishes. Built-in mochis

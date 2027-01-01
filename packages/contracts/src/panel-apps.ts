@@ -16,7 +16,8 @@ export interface PanelSource {
 
 export interface PanelAppSummary {
   id: string;
-  projectId: ProjectId;
+  /** Absent for that of a mochi or of its subagent, whose conversation is in no project. */
+  projectId?: ProjectId;
   threadId: ThreadId;
   name: string;
   mission: string;
@@ -50,5 +51,5 @@ export interface PanelAppsRpcMethods {
 }
 
 export interface PanelAppsRpcEvents {
-  'panelApps.changed': { projectId: ProjectId; threadId: ThreadId; id: string; change: 'open' | 'update' | 'data' | 'remove' };
+  'panelApps.changed': { projectId?: ProjectId; threadId: ThreadId; id: string; change: 'open' | 'update' | 'data' | 'remove' };
 }

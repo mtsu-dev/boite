@@ -115,7 +115,7 @@ export const fr: Translation = {
       reset: 'Réinitialiser',
       resetHint: 'Revient à l\'état livré par Boite : une nouvelle conversation, mémoire et routines effacées, nom, robot, modèle, effort et réglages par défaut.',
       resetTitle: 'Réinitialiser « {name} » ?',
-      resetBody: 'Il commence une nouvelle conversation et l\'ancienne est archivée. Sa mémoire et ses routines sont effacées, et son nom, son robot, son modèle, son effort et ses réglages (budget quotidien, mémoire automatique, sous-agents) reviennent à leurs valeurs par défaut.',
+      resetBody: 'Il commence une nouvelle conversation et l\'ancienne est archivée, avec les applications de son panneau. Sa mémoire et ses routines sont effacées, et son nom, son robot, son modèle, son effort et ses réglages (budget quotidien, mémoire automatique, sous-agents) reviennent à leurs valeurs par défaut.',
       spareBody: 'Cette copie n\'est pas le mochi Contacts du groupe. Ses contacts et les demandes qui l\'attendent passent d\'abord à celui du groupe ; elle reste si l\'un d\'eux ne peut pas encore partir. Saisissez son nom actuel exactement pour confirmer.',
       name: { contacts: 'Standardiste' },
       away: '{name} est sur {machine}, hors ligne pour l\'instant : rien n\'est recréé ailleurs en attendant.'
@@ -179,6 +179,7 @@ export const fr: Translation = {
         decisionsOne: '1 carte de décision', decisionsMany: '{count} cartes de décision',
         threadsOne: '1 conversation sur son bureau', threadsMany: '{count} conversations sur son bureau',
         grantsOne: '1 accès à un compte', grantsMany: '{count} accès à des comptes',
+        appsOne: '1 application de son panneau', appsMany: '{count} applications de son panneau',
         picture: 'son image (trop volumineuse pour suivre)',
         messagesOne: '1 message antérieur aux extraits', messagesMany: '{count} messages antérieurs aux extraits',
         /** The folder its thread ran in, which stays here: `{files}` and `{size}` from `workFolder`. */

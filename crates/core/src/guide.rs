@@ -84,9 +84,11 @@ fn guide(app: &'static App, db: &Db, thread: &Thread) -> Result<Vec<(Part, Strin
             team.clear();
         }
         let contacts = line(&words.several(own, " "));
+        let apps = if brain::guides(db)? { panel_apps::guide(db, thread)? } else { String::new() };
         return Ok(vec![
             (Part::Boite, mochis::guide(app, db, &words)? + &machine),
             (Part::Talk, contacts),
+            (Part::Apps, apps),
             (Part::Team, team),
         ]);
     }
