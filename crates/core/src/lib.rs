@@ -84,6 +84,7 @@ mod requests;
 mod resources;
 mod root;
 mod router;
+mod screens;
 mod search;
 mod secrets;
 pub mod server;
@@ -253,6 +254,7 @@ pub struct App {
     stirred: Stirred,
     terminals: terminals::Terminals,
     root: root::Answers,
+    screens: screens::Screens,
     secrets: secrets::Secrets,
     speech: speech::Speech,
     mcp: mcp::Mcp,
@@ -367,6 +369,7 @@ impl App {
             stirred: Stirred::default(),
             terminals: terminals::Terminals::default(),
             root: root::Answers::default(),
+            screens: screens::Screens::default(),
             secrets: secrets::Secrets::default(),
             speech: speech::Speech::default(),
             mcp: mcp::Mcp::default(),
@@ -409,6 +412,7 @@ impl App {
         asks::always::start(self)?;
         settings::asked::start(self)?;
         root::start(self)?;
+        screens::start(self);
         protected::start(self);
         turns::recover(self, survivors)?;
         checkpoints::recover(self)?;

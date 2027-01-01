@@ -4,7 +4,7 @@ use crate::{
     accounts, agent, announcements, artifacts, aside, asks, attachments, awake, brain, browser, builds, contacts,
     council, designs, desktop, devices, diagnostics, drafts, files, gateway, git, goals, group, hooks, incidents,
     journal, keybindings, limits, mcp, messages, mobiles, mochis, moves, outside, panel, panel_apps, plugins, policy,
-    presence, processes, projects, providers, pulls, push, resources, router::Routes, search, secrets, server,
+    presence, processes, projects, providers, pulls, push, resources, router::Routes, screens, search, secrets, server,
     settings, speech, steps, talk, tasks, team, telemetry, terminals, threads, todos, transcripts, turns, update,
     usage, wakes, whips, windows, workflows, worktrees,
 };
@@ -47,6 +47,7 @@ pub fn routes() -> Routes {
     mcp::routes(&mut routes);
     messages::routes(&mut routes);
     mobiles::routes(&mut routes);
+    screens::routes(&mut routes);
     mochis::routes(&mut routes);
     moves::routes(&mut routes);
     outside::routes(&mut routes);

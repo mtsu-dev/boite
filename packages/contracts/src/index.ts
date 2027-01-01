@@ -11,6 +11,7 @@ import type { BrowserRpcMethods, BrowserRpcEvents } from './browser';
 import type { PullRequestsRpcMethods, PullRequestsRpcEvents } from './pull-requests';
 import type { MobileDevicesRpcMethods, MobileDevicesRpcEvents } from './mobile-devices';
 import type { WindowsRpcMethods, WindowsRpcEvents } from './windows';
+import type { ScreensRpcMethods, ScreensRpcEvents } from './screens';
 import type { DesktopRpcMethods } from './desktop';
 import type { DiagnosticsRpcMethods } from './diagnostics';
 export * from './diagnostics';
@@ -19,6 +20,7 @@ export * from './browser';
 export * from './browser-remote';
 export * from './mobile-devices';
 export * from './windows';
+export * from './screens';
 export * from './desktop';
 export * from './codex-computer-use';
 export * from './agents';
@@ -193,6 +195,7 @@ export interface RpcMethods extends
   PullRequestsRpcMethods,
   MobileDevicesRpcMethods,
   WindowsRpcMethods,
+  ScreensRpcMethods,
   DesktopRpcMethods,
   DiagnosticsRpcMethods,
   ProvidersRpcMethods,
@@ -255,6 +258,7 @@ export interface RpcEvents extends
   PullRequestsRpcEvents,
   MobileDevicesRpcEvents,
   WindowsRpcEvents,
+  ScreensRpcEvents,
   ProvidersRpcEvents,
   AccountsRpcEvents,
   PluginsRpcEvents,

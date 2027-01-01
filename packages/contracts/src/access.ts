@@ -158,6 +158,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // The same screen as live video, and the device's clipboard for the copy the person watching makes: what the frames
   // and a long press already show. Only for a device open in the subscribed conversation, with no command or path.
   'devices.stream', 'devices.clipboard',
+  // The Screen panel on a phone: the program the agent of the subscribed conversation runs on a screen of its own, and
+  // its mouse and keyboard once the person takes them. The core reaches no screen but that conversation's.
+  'screens.list', 'screens.stream', 'screens.take', 'screens.input', 'screens.release',
   // The Window panel on a phone: the subscribed conversation's watched window as JPEG frames once the person presses
   // Show, the windows the agent could list, emptying the panel, and the owner's answer to a capture consent card,
   // which the phone shows like a question. No capture to a file, no input, and the allowed apps stay with the owner.
@@ -326,6 +329,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'browser.remoteChanged', // The subscribed conversation's agent tabs, as browser.remoteStatus says.
   'devices.changed', // The subscribed conversation's Device panel sessions, as devices.sessions returns them.
   'windows.changed', // The subscribed conversation's watched window, as windows.list returns it.
+  'screens.changed', // The subscribed conversation's screens, as screens.list returns them.
   'agents.changed', // Invalidation only; agents.snapshot applies the device read policy.
   // Team invalidation contains only the subscribed root ID; delegation.get enforces its read scope.
   'delegation.changed',
@@ -538,6 +542,8 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['desktop.computerUse', 'one Codex Computer Use action for its own conversation, with the owner\'s setting on and each app approved on a card; never another conversation\'s broker'],
   // windows.frame stays with the owner and paired devices: the stream is for the person watching, a screenshot gives
   // the agent the window. windows.consent, windows.allowlist and windows.revoke are the owner's: the agent asks, never answers.
+  // screens.* stays with the owner and paired devices: an agent has the screen it started in its own shell already,
+  // and no conversation reaches the screen of another.
   // devices.stream and devices.clipboard stay with the owner and paired devices: the video is for the person
   // watching, a screenshot already gives the agent the screen, and the device's clipboard can hold what that person copied.
   ['questions.ask','a question card on its own thread that it does not wait on; the answer comes back as a message. A mochi\'s decision card (decision) only the owner answers, and its Go is good once'],
