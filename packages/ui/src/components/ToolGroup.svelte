@@ -235,7 +235,7 @@
       onclick={() => (open = !open)}
     >
       <span class="glyph"><Glyph size={15} strokeWidth={1.75} /></span>
-      <span class="label ui-label" class:shimmer={live} data-testid="tool-group-label" title={label}>{label}</span>
+      <span class="label ui-label" class:wraps={byScript} class:shimmer={live} data-testid="tool-group-label" title={label}>{label}</span>
       {#if compactions.length}<span class="indent" aria-hidden="true"></span>{/if}
       {#if took}<span class="took ui-label" class:settled={!live} data-testid="tool-group-elapsed">{took}</span>{/if}
       {#each compactions as part, at (at)}
@@ -355,6 +355,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: left;
+  }
+
+  /* A phone has no room beside the longer verdict of a script: the words go on below. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .label.wraps { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   }
 
   /* A light passing over the words while a call runs. It moves in 33 steps a

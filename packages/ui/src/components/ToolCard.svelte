@@ -280,7 +280,7 @@
     onclick={() => { if (!shown) { attempted = false; loadError = null; } toggled = !shown; }}
   >
     <span class="glyph"><Glyph size={15} strokeWidth={1.75} /></span>
-    <span class="line ui-label" class:mono={!compact && line.mono} class:live={status === 'running' && !away && !now} title={diffs[0]?.path ?? line.title}>{label}</span>
+    <span class="line ui-label" class:wraps={byScript} class:mono={!compact && line.mono} class:live={status === 'running' && !away && !now} title={diffs[0]?.path ?? line.title}>{label}</span>
     {#if counts.added > 0 || counts.removed > 0}
       <span class="counts" data-testid="tool-diff-counts"><ChangeCount added={counts.added} removed={counts.removed} /></span>
     {/if}
@@ -433,6 +433,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--step-size, var(--text-sm));
+  }
+
+  /* A phone has no room beside the longer verdict of a script: the words go on below. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .line.wraps { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   }
 
   /* A command is set in the code face, a step smaller so it sits on the same line height. */
