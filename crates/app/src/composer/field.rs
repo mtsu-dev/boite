@@ -110,8 +110,12 @@ pub(super) fn selection(ctx: &Context) -> Option<Range<usize>> {
 }
 
 pub fn put_caret(ctx: &Context, at: usize) {
+    select(ctx, at..at);
+}
+
+pub(super) fn select(ctx: &Context, letters: Range<usize>) {
     let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
+    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(letters.start), CCursor::new(letters.end))));
     state.store(ctx, field());
 }
 
@@ -122,6 +126,18 @@ pub(super) fn undo_to(ctx: &Context, before: Option<(usize, String)>) {
     match before {
         Some((caret, text)) => undoer.add_undo(&(CCursorRange::one(CCursor::new(caret)), text)),
         None => undoer = Default::default(),
+    }
+    state.set_undoer(undoer);
+    state.store(ctx, field());
+}
+
+/// Has an undo go from this text to that earlier one, past all that was between them.
+pub(super) fn undo_past(ctx: &Context, text: String, back: &str) {
+    let Some(mut state) = TextEditState::load(ctx, field()) else { return };
+    let mut undoer = state.undoer();
+    let mut now = (state.cursor.char_range().unwrap_or_default(), text);
+    while let Some(before) = undoer.undo(&now).filter(|before| before.1 != back) {
+        now = before.clone();
     }
     state.set_undoer(undoer);
     state.store(ctx, field());
@@ -166,13 +182,16 @@ pub fn both(had: &str, here: &str, written: &str) -> String {
     format!("{here}{}", &added[..added.len() - end])
 }
 
+/// The text of a box, and whose it is.
+type Filled<'a> = ((Seat, Shown), &'a mut String);
+
 /// The text itself, which can have the Tab key for what is offered over it. Says whether Enter was pressed; with Shift it
 /// starts a line. Then what was drawn.
 pub(super) fn write(
     ui: &mut Ui,
     set: &Setter,
     place: Rect,
-    ((of, text), mut points, hint, tab): (((Seat, Shown), &mut String), Points, String, bool),
+    ((of, text), mut points, hint, (tab, grows)): (Filled, Points, String, (bool, bool)),
 ) -> (bool, TextEditOutput) {
     let id = field();
     let paint = |text: &str, points: &mut Points, ink, width| {
@@ -188,7 +207,8 @@ pub(super) fn write(
         Setter { ctx: ui.ctx(), ..*set }.job(paint(text.as_str(), &mut points, ink, width))
     };
     let shown = ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("field"), |ui| {
-        let area = ScrollArea::vertical().max_height(place.height());
+        // What is being said is written at the end, where no keyboard may be to have it in view.
+        let area = ScrollArea::vertical().max_height(place.height()).stick_to_bottom(grows);
         area.show(ui, |ui| {
             TextEdit::multiline(text)
                 .id(id)

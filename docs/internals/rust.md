@@ -1618,8 +1618,11 @@ seconds is given up.
 The window records by itself (`app/src/voice/`): `microphone.rs` alone knows how
 a device is read, and opens none before a person asks. A test names a WAV file in
 `BOITE_MICROPHONE` to have it heard instead. `asks.rs` has the core listen: to a
-piece at a time when its model streams, else to the last seconds for a preview and to
-the whole at the end, which is also what is left when a stream fails. No event says
+piece at a time when its model streams, else to what was said since the last cut for a
+preview and to the whole at the end, which is also what is left when a stream fails.
+What it understands is in the text of the box at once: `spoken.rs` knows where its words
+are there and `understood.rs` which of them can still change
+([words in the box](voice.md#words-in-the-box)). No event says
 how far the download of a model is: the page asks once a second, while one runs.
 Nobody is recorded who does not see it: a frame without the pill (`pill.rs`), or a
 picture or a page over all of the window, closes the microphone. Where the panel covers

@@ -27,10 +27,15 @@ impl Window<'_> {
         self.harness.step();
     }
 
-    /// Begins, and says something.
+    /// Begins, and says something, which is then in the box.
     fn dictate(&mut self) {
+        let before = self.text();
         self.click("Dictate");
-        self.see("Live preview");
+        self.until("words", |window| {
+            let field = window.query_by_role(Role::MultilineTextInput);
+            field.and_then(|field| field.value()).is_some_and(|text| text != before)
+        });
+        self.see("Finish dictation");
     }
 
     /// The panel takes all of the page, and the box with it.
@@ -111,7 +116,7 @@ fn it_goes_on_over_a_panel_that_covers_the_box() {
         window.covers();
         assert!(goes_on(&window), "{size} covered");
         window.click("Restore the panel");
-        window.see("Live preview");
+        window.has_written("What I said");
         assert!(goes_on(&window), "{size} restored");
     }
     // It ends where the person is, and the words are in the box.
@@ -198,6 +203,80 @@ fn it_goes_on_in_the_conversation_that_was_just_created() {
     window.click("Finish dictation");
     window.see("Dictate");
     assert_eq!(window.text(), "What I say");
+}
+
+/// Two machines, and a window where a new conversation begins on the first.
+fn attic(name: &str) -> Option<(Core, Core, Listener)> {
+    let (core, other) = (Core::start(name)?, Core::paced(&format!("{name}-other"), 0)?);
+    core.joins(&other);
+    core.calls(&other, "Attic");
+    core.rests(core.conversation("Here", "Hello from here"));
+    other.quiet("Cellar", 0);
+    let listener = Listener::ready(&core);
+    Some((core, other, listener))
+}
+
+impl Window<'_> {
+    fn begins(&mut self) {
+        // Before the projects are there, it would begin in none of them.
+        self.until("the other machine", |window| {
+            ["Cellar", "No conversations"].iter().any(|name| window.query_all_by_label_contains(name).next().is_some())
+        });
+        self.click("New conversation");
+        self.see("Project: site");
+    }
+
+    /// Has what is in the box go to the project of the other machine.
+    fn goes_to_the_attic(&mut self) {
+        self.click("Project: site");
+        self.until("the machines", |window| window.query_by_role(Role::TextInput).is_some());
+        self.harness.run_steps(2);
+        self.harness.get_by_role(Role::TextInput).type_text("attic cellar");
+        self.harness.step();
+        self.key(Modifiers::NONE, Key::Enter);
+    }
+}
+
+#[test]
+fn it_ends_before_the_draft_goes_to_another_machine() {
+    if !hears("spoken::it_ends_before_the_draft_goes_to_another_machine", Some(speech(20))) {
+        return;
+    }
+    let Some((core, _other, listener)) = attic("handed-said") else { return };
+    listener.says("What I said");
+    let mut window = core.window();
+    window.begins();
+    window.dictate();
+    // The words are the person's from here on, and the rest of what is said follows them.
+    window.at_the_box();
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.has_written("What I sai What I said");
+    listener.says("");
+    window.goes_to_the_attic();
+    window.see("Project: Cellar");
+    window.has_written("What I sai What I said");
+}
+
+#[test]
+fn a_draft_that_waits_for_it_goes_once_it_is_given_up() {
+    if !hears("spoken::a_draft_that_waits_for_it_goes_once_it_is_given_up", Some(speech(20))) {
+        return;
+    }
+    let Some((core, _other, listener)) = attic("handed-quiet") else { return };
+    listener.says_nothing_yet();
+    let mut window = core.window();
+    window.begins();
+    window.harness.get_by_role(Role::MultilineTextInput).type_text("Look at this");
+    window.click("Dictate");
+    window.see("Finish dictation");
+    let start = Instant::now();
+    window.until("a second of it", |_| start.elapsed() > Duration::from_secs(1));
+    window.goes_to_the_attic();
+    window.gone("Finish dictation");
+    window.see("Project: site");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.see("Project: Cellar");
+    window.has_written("Look at this");
 }
 
 /// The proxy of the subscriptions says that the model of this agent hears. Nothing was said in its conversation.

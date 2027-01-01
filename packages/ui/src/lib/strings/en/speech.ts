@@ -18,7 +18,7 @@ export const strings = {
     playNote: 'Play voice note', pauseNote: 'Pause voice note', playFailed: 'Cannot play this note',
     start: 'Dictate', stop: 'Finish dictation', listening: 'Listening', opening: 'Waiting for microphone', transcribing: 'Transcribing',
     private: 'On this core only', cloud: 'Transcribed by your API provider', retry: 'Retry transcription', discard: 'Discard recording',
-    live: 'Live preview', previewFailed: 'Live preview paused. Finish to transcribe the full recording.',
+    previewFailed: 'The words no longer come as you speak. Finish to transcribe the full recording.',
     local: 'Local', api: 'API', engine: 'Engine',
     engineHint: 'For dictation, Local keeps audio on this machine. API sends audio to Groq or OpenRouter with your key. Voice notes go to the selected model when you send them.',
     streaming: 'Live transcription',

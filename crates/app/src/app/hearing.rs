@@ -301,7 +301,7 @@ impl App {
                     aside.hear(answer);
                 }
             }
-            News::Voice(told) => self.composer.listen(ctx, self.shown, told),
+            News::Voice(told) => self.composer.listen(ctx, &self.link, told),
             News::Microphones(names) => self.pages.voice.input.names = Some(names),
             News::Fonts(own) => self.store.fonts.wear(ctx, &own),
             News::Presence(heard) => self.own_mut().presence.hear(heard),
@@ -550,8 +550,14 @@ impl App {
         let stays = prompt.as_ref().is_some_and(|(_, prompt)| self.stays.remove(&prompt.id));
         if !stays {
             if let Some((from, _)) = &prompt {
+                // What is being said is in the box, and goes along.
+                let speaks = self.composer.spoken(*from).is_some();
                 self.composer.follow(*from, shown);
-                self.composer.drafts.aside.carry(*from, shown);
+                if speaks {
+                    self.composer.drafts.goes_on(*from, shown);
+                } else {
+                    self.composer.drafts.aside.carry(*from, shown);
+                }
                 #[cfg(target_os = "android")]
                 self.brings(*from, (self.hub.seat, shown));
             }

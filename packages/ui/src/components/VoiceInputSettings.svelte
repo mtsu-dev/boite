@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ChevronDown, Mic } from '@lucide/svelte';
   import { onMount, onDestroy } from 'svelte';
-  import { MicrophoneMonitor } from '../lib/microphone';
+  import { MicrophoneMonitor, pageShows } from '../lib/microphone';
   import { microphoneError } from '../lib/speech-recorder';
   import { voice, VOICE_STORAGE_KEY } from '../lib/voice-prefs.svelte';
   import { whenIdle } from '../lib/idle';
@@ -55,7 +55,10 @@
         stop(); error = strings.speech.microphoneDisconnected;
         void refresh();
       });
+      // Android's question hides the page; one that stays hidden is not listened under.
+      const shows = await pageShows();
       if (disposed || run !== generation) return;
+      if (!shows) { stop(); return; }
       phase = 'listening';
       // Permission makes device names available on browsers that initially hide them.
       void refresh();
@@ -84,7 +87,7 @@
 </script>
 
 <svelte:window onpagehide={stop} onstorage={(event) => { if (event.key === VOICE_STORAGE_KEY || event.key === null) voice.load(); }} />
-<svelte:document onvisibilitychange={() => { if (document.hidden) stop(); }} />
+<svelte:document onvisibilitychange={() => { if (document.hidden && phase === 'listening') stop(); }} />
 
 <section class="card" data-testid="voice-input-settings">
   <label class="switch-row">

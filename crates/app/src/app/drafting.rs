@@ -13,6 +13,7 @@ use crate::{
     sending::{Heard, Place},
     store::News,
     texts::Text,
+    voice::Dictation,
 };
 use api::{
     Empty, ProjectId, Time,
@@ -66,6 +67,7 @@ impl App {
             Wish::Settle(project) => {
                 from.draft().filter(|here| *here != project)?;
                 let to = self.composer.drafts.vacant(project);
+                self.composer.follow(from, to);
                 self.composer.drafts.carry(from, to);
                 #[cfg(target_os = "android")]
                 self.brings(from, (self.hub.seat, to));
@@ -79,6 +81,7 @@ impl App {
                 } else {
                     Shown::Unsent(Unsent::private())
                 };
+                self.composer.follow(from, to);
                 self.composer.drafts.carry(from, to);
                 #[cfg(target_os = "android")]
                 self.brings(from, (self.hub.seat, to));
@@ -101,9 +104,14 @@ impl App {
     fn hand(&mut self, seat: Seat, project: Option<ProjectId>) -> Option<()> {
         let from = self.shown;
         from.draft()?;
+        // What is being said goes along once it is written.
+        if self.composer.spoken(from).is_some_and(Dictation::is_busy) {
+            self.composer.part(&self.link, None);
+        }
+        let is_said = !self.composer.spoken(from).is_some_and(Dictation::is_busy);
         let written = self.composer.drafts.of(from);
         // The core gives a file again only once it is written down where it is.
-        if !from.is_private() && (written.is_coming() || !written.is_kept()) {
+        if !is_said || !from.is_private() && (written.is_coming() || !written.is_kept()) {
             self.hub.handing = Some((self.hub.seat, from, Wish::Hand(seat, project)));
             return Some(());
         }

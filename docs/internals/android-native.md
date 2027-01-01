@@ -22,6 +22,7 @@ What the app does not do yet, or what nobody has checked on a phone:
 | Distribution | No Play listing. No Play bundle (AAB) was built yet, and a Play build must leave the updater out. |
 | CI | A pull request builds the APK only when it changes `apps/mobile`, and no required check waits for it: a UI change that breaks the app fails that night's release. |
 | QR code | The camera is declared (`CAMERA`, an optional camera feature): wry asks Android for it when the page opens the scanner. A refusal points to Android's settings. |
+| Microphone | Declared (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, an optional microphone feature): wry asks Android for both when the page opens it, and Android refuses without a question what the manifest does not name. |
 | Networks | Tested only through `adb reverse` to a core on a PC. A core on the LAN or a tailnet is untested. |
 | HTML views | Framing a core's `/view/` page is allowed by the policy, never tried on a phone. |
 | Offline | No copy of a thread stays on the phone: each opens from the core. |

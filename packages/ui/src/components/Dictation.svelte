@@ -9,7 +9,9 @@
   import type { Choice, Store } from '../lib/store.svelte';
   import { RpcErrorCode } from '@boite/contracts';
   import { RpcFailure, type Client } from '../lib/client';
-  import { SpeechRecorder, audioBase64, fetchCaptureScript, microphoneError } from '../lib/speech-recorder';
+  import { SpeechRecorder, audioBase64, fetchCaptureScript, microphoneError, wavAfter } from '../lib/speech-recorder';
+  import { pageShows } from '../lib/microphone';
+  import { SpokenWords, type SpokenBox } from '../lib/spoken-words';
   import { whenIdle } from '../lib/idle';
   import { SpeechPreview } from '../lib/speech-preview';
   import { SpeechStream } from '../lib/speech-stream';
@@ -18,7 +20,16 @@
   import { voice } from '../lib/voice-prefs.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { linuxShell } from '../lib/shell-platform';
-  let { store, choice = null, onfiles, ontext, onbusy, onpreview }: { store: Store; choice?: Choice | null; onfiles?: (files: File[]) => void; ontext: (text: string) => void; onbusy: (busy: boolean) => void; onpreview: (text: string, status: string, error: boolean) => void } = $props();
+  let { store, choice = null, onfiles, box, onbusy, onerror }: {
+    store: Store;
+    choice?: Choice | null;
+    onfiles?: (files: File[]) => void;
+    /** The message box as it is now: the words go in it while they are spoken. */
+    box: () => SpokenBox;
+    onbusy: (busy: boolean) => void;
+    /** What went wrong, for the composer to say; empty once it no longer holds. */
+    onerror: (error: string) => void;
+  } = $props();
   let phase = $state<'idle' | 'opening' | 'recording' | 'transcribing' | 'error'>('idle');
   let seconds = $state(0);
   let error = $state('');
@@ -49,45 +60,56 @@
   /** The live recorder's analyser while it records, for the spectrum. */
   let analyser = $state.raw<AnalyserNode | null>(null);
   let audio = $state.raw<Uint8Array | null>(null);
+  /** The microphone is open and the page shows, whatever the core still has to say. */
+  let hears = false;
   let requestId: string | null = null;
   let generation = 0;
   let revision = '';
   let disposed = false;
   let client: Client | null = null;
+  /** Whichever of the two the engine works with, kept until the words are final. */
   let preview: SpeechPreview | null = null;
   let stream: SpeechStream | null = null;
-  let previewText = '';
-  /** The language a preview heard, sent with the final request so the engine skips its detection. */
-  let heard: string | undefined;
+  /** This dictation's words in the box. */
+  let words: SpokenWords | null = null;
+  /**
+   * When a keyboard last composed something: a write to the box would break it
+   * off. Android's compose the last word for as long as the box has the focus,
+   * so one that rests is no reason to wait.
+   */
+  let composed = -Infinity;
   let previewTimer: ReturnType<typeof setInterval> | null = null;
   function stopPreview() {
     if (previewTimer) clearInterval(previewTimer);
     previewTimer = null;
-    const pending = preview?.stop(); preview = null;
-    return pending;
+    return preview?.stop();
   }
+  /** Ends it all where it is. The words already in the box stay. */
   function cancel() {
     generation++;
-    void stopPreview();
+    void stopPreview(); preview = null; words = null;
     void stream?.stop(); stream = null;
     note?.dispose(); note = null; recordingNote = false;
     recorder?.dispose(); recorder = null; audio = null; analyser = null;
     if (requestId && client) void client.call('speech.cancel', { requestId }).catch(() => {});
-    requestId = null; phase = 'idle'; onbusy(false); onpreview('', '', false);
+    requestId = null; phase = 'idle'; onbusy(false); onerror('');
   }
+  /** The person wants none of it: the box is as it was before. */
+  function discard() { const said = words; cancel(); said?.discard(); }
+  function finish() { audio = null; preview = null; stream = null; words = null; phase = 'idle'; onbusy(false); onerror(''); }
   onDestroy(() => { disposed = true; cancel(); });
   onMount(() => whenIdle(fetchCaptureScript));
   // Never a microphone open under another page.
   $effect(() => { if (store.page === 'settings' && untrack(() => phase === 'recording' || phase === 'opening')) untrack(cancel); });
-  function fail(cause: unknown) { error = microphoneError(cause); phase = 'error'; analyser = null; onbusy(false); onpreview(previewText, error, true); }
+  function fail(cause: unknown) { error = microphoneError(cause); phase = 'error'; analyser = null; onbusy(false); onerror(error); }
   async function start() {
     client = store.client;
     if (!client) return;
     const run = ++generation;
-    error = ''; needsSetup = false; audio = null; seconds = 0; analyser = null; previewText = ''; heard = undefined;
+    error = ''; needsSetup = false; audio = null; seconds = 0; analyser = null; hears = false;
     phase = 'opening'; onbusy(true);
     recordingNote = !!format;
-    if (!recordingNote) onpreview('', strings.speech.opening, false);
+    if (!recordingNote) words = new SpokenWords(box());
     if (format) {
       const capture = note = new VoiceNote(format);
       try {
@@ -96,7 +118,9 @@
           ended = true;
           if (run === generation && phase === 'recording') void stop();
         }, voice.current.microphoneId);
+        const shows = await pageShows();
         if (run !== generation || disposed) { capture.dispose(); return; }
+        if (!shows) { cancel(); return; }
         analyser = capture.analyser;
         phase = 'recording';
         if (ended) void stop();
@@ -107,7 +131,11 @@
     const capture = new SpeechRecorder(); recorder = capture;
     try {
       let captureEnded = false;
-      const captureStarted = capture.start((_value, elapsed) => { seconds = elapsed; }, () => { captureEnded = true; if (phase === 'recording') void stop(); }, voice.current.microphoneId);
+      const captureStarted = capture.start((_value, elapsed) => { seconds = elapsed; }, () => { captureEnded = true; if (phase === 'recording') void stop(); }, voice.current.microphoneId).then(async () => {
+        // Android's question about the microphone hides the page: only one that stays hidden was left.
+        const shows = await pageShows();
+        if (run !== generation || disposed) capture.dispose(); else if (shows) hears = true; else if (phase === 'opening') cancel();
+      });
       // A local engine starts loading its model while the user speaks. A core without it just answers later.
       void client.call('speech.warm', {}).catch(() => {});
       // A core from before dictation has no voice engine: name the machine to update instead of the raw RPC error.
@@ -122,21 +150,17 @@
       engine = status.engine; revision = status.revision;
       if (!status.ready) { needsSetup = true; throw new Error(store.owner ? strings.speech.setup : strings.speech.ownerSetup); }
       phase = 'recording'; analyser = capture.analyser ?? null;
-      onpreview('', strings.speech.listening, false);
-      const onLiveText = (text: string) => {
-        if (run !== generation || disposed || phase !== 'recording') return;
-        previewText = text; onpreview(text, strings.speech.live, false);
-      };
+      const write = (said: string, joined?: boolean) => run !== generation || disposed || performance.now() - composed < 1500 ? null : words!.write(said, joined);
       const onLiveError = (cause: unknown) => {
-        if (run === generation && !disposed && phase === 'recording') onpreview(previewText, `${strings.speech.previewFailed} ${microphoneError(cause)}`, true);
+        if (run === generation && !disposed && phase === 'recording') onerror(`${strings.speech.previewFailed} ${microphoneError(cause)}`);
       };
       if (status.streaming) {
-        stream = new SpeechStream(client, revision, onLiveText, onLiveError);
+        stream = new SpeechStream(client, revision, write, onLiveError);
         previewTimer = setInterval(() => stream?.update(() => capture.takeChunk()), 400);
       } else {
-        preview = new SpeechPreview(client, revision, onLiveText, onLiveError);
+        preview = new SpeechPreview(client, revision, write, onLiveError);
         const interval = Math.max(1000, status.previewIntervalMs ?? 2500);
-        previewTimer = setInterval(() => preview?.update(() => capture.snapshot(interval <= 1000 ? 4 : 12)), interval);
+        previewTimer = setInterval(() => preview?.update((from, heard) => capture.piece(from, heard, interval <= 1000 ? 4 : 12)), interval);
       }
       if (captureEnded) void stop();
     } catch (cause) { capture.dispose(); if (run === generation && !disposed) fail(cause); }
@@ -156,35 +180,49 @@
     }
     if (!recorder) return;
     phase = 'transcribing'; analyser = null;
-    onpreview(previewText, strings.speech.transcribing, false);
-    const lastPreview = preview;
+    onerror('');
     const drained = stopPreview();
     const liveStream = stream;
     try {
       const recording = await recorder.stop(); await drained;
       if (run !== generation || disposed) { await liveStream?.stop(); return; }
-      audio = recording; heard = lastPreview?.language;
+      audio = recording;
       if (liveStream) {
-        const text = await liveStream.finish(recording);
+        // A stream that failed leaves the recording to be heard as a whole.
+        const text = await liveStream.finish(recording).catch(() => undefined);
         if (run !== generation || disposed) return;
+        if (text === undefined) { await transcribe(); return; }
         if (!text.trim()) throw new Error(strings.speech.silence);
-        ontext(text); audio = null; phase = 'idle'; onbusy(false); onpreview('', '', false);
+        settle(text); finish();
       } else await transcribe();
     }
     catch (cause) { await liveStream?.stop(); if (run === generation && !disposed) fail(cause); }
-    finally { if (stream === liveStream) stream = null; }
   }
+  /** Writes the final words. Says no when the person took those before meanwhile: what follows them is still to be heard. */
+  function settle(text: string): boolean {
+    if (stream) { stream.say(text, (said, joined) => words!.write(said, joined)); return true; }
+    if (words!.write(text.trim())) return true;
+    preview!.taken();
+    return false;
+  }
+  /** Hears the whole recording once more, or what comes after the words the person made theirs. */
   async function transcribe() {
     if (!audio || !client) return;
     const run = generation;
-    phase = 'transcribing'; onbusy(true);
-    onpreview(previewText, strings.speech.transcribing, false);
+    phase = 'transcribing'; onbusy(true); onerror('');
     try {
-      requestId = secureId();
-      const result = await client.call('speech.transcribe', { requestId, revision, audio: audioBase64(audio), appLanguage: activeLocale(), ...(heard ? { language: heard } : {}) });
-      if (run !== generation || disposed) return;
-      if (!result.text.trim()) throw new Error(strings.speech.silence);
-      ontext(result.text); audio = null; phase = 'idle'; onbusy(false); onpreview('', '', false);
+      for (;;) {
+        const from = preview?.rest ?? 0;
+        // The core refuses what is shorter than a word.
+        if (from && from + 0.2 > (recorder?.voice ?? 0)) break;
+        requestId = secureId();
+        const piece = from ? wavAfter(audio, Math.round(from * 16000)) : audio, heard = preview?.language;
+        const result = await client.call('speech.transcribe', { requestId, revision, audio: audioBase64(piece), appLanguage: activeLocale(), ...(heard ? { language: heard } : {}) });
+        if (run !== generation || disposed) return;
+        if (!result.text.trim()) { if (from) break; throw new Error(strings.speech.silence); }
+        if (settle(result.text)) break;
+      }
+      finish();
     } catch (cause) { if (run === generation && !disposed) fail(cause); }
     finally { if (run === generation) requestId = null; }
   }
@@ -202,25 +240,32 @@
    * The recording's own menu floats at the composer's corner beside the
    * microphone: under the composer, or above it when the window has no room
    * below inside the chat's card (a terminal drawer under it keeps its tabs).
-   * Nothing in the composer moves while it runs, and the menu never covers the
-   * draft or the live transcript.
+   * Nothing in the composer moves while it runs but the box, which grows with
+   * its words, and the menu never covers these.
    */
   const inline = $derived(recordingNote && holding);
   const panel = new Closing();
   $effect(() => { if (phase === 'idle' || noteMode) panel.hide(); else panel.show(); });
   function keydown(event: KeyboardEvent) {
     // Under Settings the dictation is out of sight: the key is not for it.
-    if (store.page !== 'settings' && phase !== 'idle' && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); cancel(); }
+    if (store.page !== 'settings' && phase !== 'idle' && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); discard(); }
+  }
+  /** No microphone stays open behind a page out of sight. What was said is written all the same. */
+  function hidden() {
+    if (!document.hidden) return;
+    if (phase === 'opening' && hears) cancel();
+    if (phase !== 'recording') return;
+    if (recorder?.voice && !note) void stop(); else cancel();
   }
 </script>
 
 <svelte:window onkeydowncapture={keydown} onpagehide={cancel} />
-<svelte:document onvisibilitychange={() => { if (document.hidden && (phase === 'recording' || phase === 'opening')) cancel(); }} />
+<svelte:document onvisibilitychange={hidden} oncompositionupdate={() => { composed = performance.now(); }} oncompositionend={() => { composed = -Infinity; }} />
 
 <div class="dictation" data-testid="dictation" data-phase={phase}>
   {#if inline}
     <div class="record-note" role="group" aria-label={strings.speech.recordingNote} data-testid="voice-recorder">
-      <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.speech.discard} aria-label={strings.speech.discard} onclick={cancel}><Trash2 size={18} /></button>
+      <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.speech.discard} aria-label={strings.speech.discard} onclick={discard}><Trash2 size={18} /></button>
       <span class="dot" aria-hidden="true"></span>
       <span class="wave"><DictationSpectrum {analyser} mode={phase === 'recording' ? 'live' : 'busy'} /></span>
       <span class="duration">{clock}</span>
@@ -240,15 +285,15 @@
     {:else if noteMode}<AudioLines size={16} strokeWidth={1.75} />
     {:else}<Mic size={16} strokeWidth={1.75} />{/if}
   </button>
-  {#if phase === 'recording'}<span class="sr-only">{noteMode ? strings.speech.recordingNote : strings.speech.listening}</span>{/if}
+  <span class="sr-only" role="status">{phase === 'opening' ? strings.speech.opening : phase === 'recording' ? (noteMode ? strings.speech.recordingNote : strings.speech.listening) : phase === 'transcribing' ? strings.speech.transcribing : ''}</span>
   {/if}
   {#if panel.shown && !noteMode}
     <div class="panel" class:recording={phase === 'recording'} class:closing={panel.closing} class:failed={phase === 'error'} role="group" aria-label={strings.speech.heading} data-testid="dictation-panel"
       use:panel.attach use:floating={{ anchor: () => microphone?.closest<HTMLElement>('.composer') ?? microphone ?? null, placement: 'bottom', floor: () => microphone?.closest<HTMLElement>('.thread-chat') ?? null, align: 'end', sheet: false }} onanimationend={panel.end}>
       {#if holding}
-        <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.speech.discard} aria-label={strings.speech.discard} onclick={cancel}><Trash2 size={15} strokeWidth={1.75} /></button>
+        <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.speech.discard} aria-label={strings.speech.discard} onclick={discard}><Trash2 size={15} strokeWidth={1.75} /></button>
       {:else}
-        <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.common.cancel} aria-label={strings.common.cancel} onclick={cancel}><X size={15} /></button>
+        <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.common.cancel} aria-label={strings.common.cancel} onclick={discard}><X size={15} /></button>
       {/if}
       {#if phase === 'recording'}<span class="dot" aria-hidden="true"></span>{/if}
       <span class="wave"><DictationSpectrum {analyser} mode={phase === 'recording' ? 'live' : phase === 'error' || phase === 'idle' ? 'still' : 'busy'} /></span>

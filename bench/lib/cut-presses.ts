@@ -145,7 +145,7 @@ export const LISTEN = `(() => {
 /** Presses, then looks at each frame for what was asked for and for an error; `window.__press` says when each came. */
 const watch = (press: string, done: string) => `(() => {
   const at = performance.now(), seen = window.__press = { at: performance.timeOrigin + at, done: null, error: null, said: null };
-  const failure = () => document.querySelector('${id('error-toast')}, ${id('dictation-preview')}.error');
+  const failure = () => document.querySelector('${id('error-toast')}, ${id('dictation-error')}');
   const frame = () => {
     if (window.__press !== seen) return;
     const now = Math.round(performance.now() - at), wrong = failure();

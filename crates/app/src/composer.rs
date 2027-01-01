@@ -113,7 +113,7 @@ pub struct Composer {
     /// The turns whose suggested next message was put away.
     unwanted: HashSet<TurnId>,
     /// An input method is choosing letters.
-    composing: bool,
+    pub(crate) composing: bool,
     /// Whose text the box had the last time, and whether it was empty.
     had: Option<(Shown, bool)>,
     /// The keyboard was brought here by a key. The box has a ring until a person writes, presses or goes elsewhere.
@@ -281,7 +281,7 @@ impl Composer {
         };
         // Past its share of the window what is unfolded scrolls.
         let under = list.size.y.min(set.ctx.content_rect().height() * 0.3);
-        let heard = self.spoken(shown).map(|voice| voice::Live::of(voice, set, area.width() - 2.0 * pad::IN));
+        let heard = self.spoken(shown).and_then(|voice| voice::Wrong::of(voice, set, area.width() - 2.0 * pad::IN));
         let line = recall::line(set, self.drafts.get(shown), area.width());
         let intent = line.as_ref().map_or(0.0, |line| line.size().y + 6.0);
         // The box of a new conversation makes room for what waits over it.
@@ -502,7 +502,7 @@ impl Composer {
         let points = lit(view, &written.choice, &written.points).with(written.pictures());
         let typed = (caret(ui.ctx()), written.text.clone());
         let (entered, drawn) =
-            write(ui, view.set, at.text, (((view.seat, view.shown), &mut written.text), points, hint, tab));
+            write(ui, view.set, at.text, (((view.seat, view.shown), &mut written.text), points, hint, (tab, speaks)));
         self.wholes(ui.ctx(), view.shown, typed);
         orders.extend(self.points(ui, view.set.theme, view.shown, &drawn));
         let written = self.drafts.of(view.shown);

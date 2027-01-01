@@ -268,6 +268,13 @@ impl App {
             self.composer.cover(&self.link);
         }
         self.composer.tend(&ctx, &self.link, self.shown);
+        if self.hub.handing.is_some() {
+            // It waited for the end of a dictation, whether that was written or given up.
+            self.hand_on();
+            if self.hub.handing.is_none() {
+                ctx.request_repaint();
+            }
+        }
         self.after_beside(&ctx);
         self.store.typed.tend(&ctx).into_iter().for_each(|why| self.store.problems.say(why));
         if let Some(private) = self.left.take() {

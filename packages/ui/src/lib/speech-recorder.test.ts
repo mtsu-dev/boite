@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { SpeechRecorder, pcmWav, audioBase64, fetchCaptureScript, microphoneError } from './speech-recorder';
+import { SpeechRecorder, pcmWav, audioBase64, fetchCaptureScript, microphoneError, wavAfter } from './speech-recorder';
 import { strings } from './strings';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -48,7 +48,7 @@ test('WAV encoding keeps duration, clamps peaks and preserves signed PCM', () =>
   expect(atob(audioBase64(bytes)).length).toBe(bytes.length);
 });
 
-test('preview bounds audio to the latest twelve seconds while finish keeps the full recording', async () => {
+test('a piece holds twelve seconds at most, cut where the voice was quietest, while finish keeps the full recording', async () => {
   Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
   const track = { readyState: 'live', stop: vi.fn(), onended: null };
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [track] }) } });
@@ -72,10 +72,15 @@ test('preview bounds audio to the latest twelve seconds while finish keeps the f
   try {
     await recorder.start(vi.fn(), vi.fn());
     for (let second = 1; second <= 14; second++) port.onmessage!({ data: new Float32Array(16000).fill(second / 100) });
-    const preview = (await recorder.snapshot())!;
-    expect(preview.length).toBe(44 + 12 * 16000 * 2);
-    expect(new DataView(preview.buffer).getInt16(44, true)).toBe(Math.round(0.03 * 32767));
-    expect(await recorder.snapshot()).toBeNull();
+    expect(recorder.voice).toBe(14);
+    // Second 1 is the quietest of all, 7 of the half where a cut may go.
+    const piece = (await recorder.piece(0, 0, 12))!;
+    expect(piece).toMatchObject({ to: 7, cut: true });
+    expect(piece.audio.length).toBe(44 + 7 * 16000 * 2);
+    const next = (await recorder.piece(piece.to, piece.to, 12))!;
+    expect(next).toMatchObject({ to: 14, cut: false });
+    expect(new DataView(next.audio.buffer).getInt16(44, true)).toBe(Math.round(0.08 * 32767));
+    expect(await recorder.piece(7, 14, 12)).toBeNull();
     // Batch preview and incremental uploads have independent cursors.
     const chunks: Uint8Array[] = [];
     for (;;) { const chunk = await recorder.takeChunk(); if (!chunk) break; chunks.push(chunk); }
@@ -83,6 +88,10 @@ test('preview bounds audio to the latest twelve seconds while finish keeps the f
     expect(chunks.reduce((sum, chunk) => sum + chunk.length - 44, 0)).toBe(14 * 16000 * 2);
     expect(new DataView(chunks[13]!.buffer).getInt16(44, true)).toBe(Math.round(0.14 * 32767));
     const full = await recorder.stop();
+    const rest = wavAfter(full, 13 * 16000);
+    expect(rest.length).toBe(44 + 16000 * 2);
+    expect(new DataView(rest.buffer).getUint32(40, true)).toBe(16000 * 2);
+    expect(new DataView(rest.buffer).getInt16(44, true)).toBe(Math.round(0.14 * 32767));
     expect(full.length).toBe(44 + 14 * 16000 * 2);
     expect(new DataView(full.buffer).getInt16(44, true)).toBe(Math.round(0.01 * 32767));
     expect(track.stop).toHaveBeenCalled();

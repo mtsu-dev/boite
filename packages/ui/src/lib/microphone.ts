@@ -9,6 +9,19 @@ export function microphoneConstraints(deviceId = ''): MediaStreamConstraints {
   } };
 }
 
+/**
+ * Whether the page shows, now or within a second. Android hides it behind its
+ * question about the microphone and shows it again just after the answer.
+ */
+export function pageShows(within = 1000): Promise<boolean> {
+  if (!document.hidden) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(timer); document.removeEventListener('visibilitychange', done); resolve(!document.hidden); };
+    const timer = setTimeout(done, within);
+    document.addEventListener('visibilitychange', done);
+  });
+}
+
 export function microphoneContext(): AudioContext {
   if (linuxShell()) throw new Error(strings.speech.linux);
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error(strings.speech.https);

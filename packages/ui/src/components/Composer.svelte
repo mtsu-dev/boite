@@ -48,7 +48,7 @@
   import ThreadOfflineNotice from './ThreadOfflineNotice.svelte';
   import ComposerDeck from './ComposerDeck.svelte';
   import ComposerField from './ComposerField.svelte';
-  import ComposerSpeechPreview from './ComposerSpeechPreview.svelte';
+  import { spokenBox } from '../lib/spoken-words';
   import MentionMenu from './MentionMenu.svelte';
   import IncidentMenu from './IncidentMenu.svelte';
   import { ComposerIncidents } from '../lib/composer-incidents.svelte';
@@ -91,7 +91,7 @@
   /** Send pressed while files were still being read: it goes once they are ready, unless the user types on. */
   let sendWhenLoaded = $state.raw<{ store: Store; key: string; state: ComposerState; shape: SendShape; nextDraft: boolean; to: string } | null>(null);
   let dictating = $state(false);
-  let speechPreview = $state(''), speechStatus = $state(''), speechError = $state(false);
+  let speechError = $state('');
   let box = $state<HTMLTextAreaElement | undefined>(undefined);
   let inputGutter = $state(0), measuredWidth = 0; // The box's scrollbar, which the paint layer leaves out unless both keep its room; the width the last fit was for.
   let inputScroll = $state(0);
@@ -815,7 +815,7 @@
     <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} query={mentionQuery} folder={mentionProject !== null} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
     <IncidentMenu open={incidentOpen} items={incidentItems} selected={incidents.at} query={incidentQuery?.query ?? ''} read={incidents.read} onpick={pickIncident} onhover={(index) => (incidents.at = index)} />
 
-    <ComposerSpeechPreview status={speechStatus} preview={speechPreview} error={speechError} />
+    {#if speechError}<p class="speech-error" role="alert" data-testid="dictation-error">{speechError}</p>{/if}
     <!-- A bot's gone account said once, to a screen reader: the placeholder and its banner (AgentProblem) show it. -->
     {#if botGone}<span class="visually-hidden" role="status" data-testid="composer-bot-gone">{bot ? fill(strings.composer.botAccountGone, { name: bot }) : strings.accounts.removedHint}</span>{/if}
 
@@ -823,11 +823,7 @@
       onmention={!reply && mentionProject !== null ? startMention : undefined} oncommand={!reply && text.trim() === '' ? startCommand : undefined} bind:choice bind:picking bind:dictating
       onsubmit={() => keys.send(() => void submit(), pointedAt)}
       onfiles={(files) => void take(files)}
-      onpreview={(text, status, error) => { speechPreview = text; speechStatus = status; speechError = error; }}
-      ontranscript={(transcript) => {
-        const current = stateForInput().text;
-        put(current + (current && !/\s$/.test(current) ? ' ' : '') + transcript);
-      }} />
+      onspeecherror={(error) => (speechError = error)} spoken={() => spokenBox(editing())} />
   </div>
   {#if stopped}{@render notice?.()}{/if}
 </div>
@@ -872,6 +868,7 @@
 
   /* The gap between the card's blocks (ComposerDeck), and the row form of a question in it (ThreadDecision): height, icon box, type. */
   .composer-wrap { --deck-gap: 6px; --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-meta); }
+  .speech-error { margin: 0; padding: 0 14px 6px; font-size: var(--text-xs); color: var(--color-danger); overflow-wrap: anywhere; }
   @media (max-width: 720px), (max-height: 720px) {
     /* A phone, or a short window, keeps the conversation: the whole card, rows,
        chips and field, stays under 45% of the screen. The deck gives way first. */
@@ -887,10 +884,10 @@
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .composer-wrap { --dock-row: 30px; }
-    /* The microphone and send stand at the field's end (ComposerBar): its text, mirror and dictation preview stop short of them. */
+    /* The microphone and send stand at the field's end (ComposerBar): its text, mirror and dictation error stop short of them. */
     .composer { --composer-tools: var(--touch-target); border-radius: var(--radius-xl); }
     .composer:has(:global(.bar .tools[data-count='2'])) { --composer-tools: calc(var(--touch-target) * 2); }
-    .composer :global(.speech-preview) { padding-right: calc(var(--composer-tools) + 8px); }
+    .speech-error { padding: 0 calc(var(--composer-tools) + 8px) 8px 16px; }
     .composer-wrap, .composer-wrap.centered { padding: 8px 12px max(10px, env(safe-area-inset-bottom)); }
     .composer-wrap.stopped { padding-bottom: 0; }
     :global(html[data-keyboard='open']) .composer-wrap { padding-bottom: 8px; }
