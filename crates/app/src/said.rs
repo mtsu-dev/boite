@@ -228,6 +228,32 @@ fn bubble(theme: &Theme, within: &Sheet, width: f32) -> (Sheet, Rect) {
     (sheet, place)
 }
 
+/// Whether the command sent a prompt with nobody at a terminal.
+pub fn is_by_script(message: &Message) -> bool {
+    let is_it = |part: &Part| matches!(part, Part::Text(text) if text.sent_from.as_ref().is_some_and(|from| from.client == "script"));
+    message.parts.iter().any(is_it)
+}
+
+/// A small line, which says the whole of it where it is cut.
+fn line(set: &Setter, said: &str, room: f32) -> Sheet {
+    let line = set.line(said, Theme::text(Face::Text, TEXT_META, set.theme.muted), room);
+    let mut sheet = Sheet::default();
+    sheet.size = line.size();
+    sheet.text(Pos2::ZERO, line.clone());
+    if line.elided {
+        sheet.told(Rect::from_min_size(Pos2::ZERO, sheet.size), said, true);
+    }
+    sheet
+}
+
+/// The words of a bubble, under such a line.
+fn under(mut line: Sheet, within: &Sheet) -> Sheet {
+    let size = line.size;
+    line.place(within, vec2(0.0, size.y + 6.0));
+    line.size = vec2(size.x.max(within.size.x), size.y + 6.0 + within.size.y);
+    line
+}
+
 /// What the person said, in a bubble on their side, with what they sent under their words.
 fn asked(scene: &Scene, message: &Message) -> Sheet {
     let Scene { set, open, width, .. } = *scene;
@@ -249,16 +275,10 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     }
     if let Some(question) = question {
         // It was asked further up: one line of it says which one this answers.
-        let line = set.line(question, Theme::text(Face::Text, TEXT_META, theme.muted), room);
-        let size = line.size();
-        let mut under = Sheet::default();
-        under.text(Pos2::ZERO, line.clone());
-        if line.elided {
-            under.told(Rect::from_min_size(Pos2::ZERO, size), question, true);
-        }
-        under.place(&within, vec2(0.0, size.y + 6.0));
-        under.size = vec2(size.x.max(within.size.x), size.y + 6.0 + within.size.y);
-        within = under;
+        within = under(line(set, question, room), &within);
+    }
+    if is_by_script(message) {
+        within = under(line(set, set.words.say(BY_SCRIPT), room), &within);
     }
     let below = [sent::files(scene, message, room), pinned::chips(scene, &pins, room), sent::row(scene, message, room)];
     for part in below.iter().filter(|part| part.size.y > 0.0) {
@@ -443,6 +463,8 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
     })
 }
 
+/// Above a prompt that the command sent with nobody at a terminal.
+pub const BY_SCRIPT: Text = Text("Sent by a script", "Envoyé par un script");
 const BLOCKED: Text = Text("A hook blocked this message: {}", "Un hook a bloqué ce message : {}");
 const STOPPED: Text = Text("A hook stopped the turn: {}", "Un hook a arrêté le tour : {}");
 const COUNCIL: Text = Text("Started a council about {}", "A réuni un conseil sur {}");

@@ -58,7 +58,7 @@
       <div class="actions"><button type="button" class="ghost small" disabled={busy} onclick={() => void read()} data-testid="shared-thread-refresh">{strings.shared.refresh}</button>
       {#if transcript?.more}<button type="button" class="ghost small" disabled={busy} onclick={() => void read(true)}>{strings.shared.more}</button>{/if}</div>
       <div class="transcript" data-testid="shared-transcript">
-        {#each transcript?.entries ?? [] as entry (entry.id)}<article data-role={entry.role}><small>{entry.role === 'user' ? strings.shared.human : entry.role === 'assistant' ? strings.shared.agent : strings.shared.protection}</small><p>{entry.text}</p></article>{/each}
+        {#each transcript?.entries ?? [] as entry (entry.id)}<article data-role={entry.role}><small>{entry.role === 'user' ? strings.shared.human : entry.role === 'assistant' ? strings.shared.agent : entry.role === 'script' ? strings.chat.promptFromScript : strings.shared.protection}</small><p>{entry.text}</p></article>{/each}
       </div>
     {:else}<p class="hint" data-testid="shared-no-read">{strings.shared.noRead}</p>{/if}
     <form onsubmit={event => { event.preventDefault(); void send(); }}>

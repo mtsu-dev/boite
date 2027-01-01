@@ -318,6 +318,11 @@ class DrawingScan {
   }
 }
 
+/** Whether the `boite` command sent this prompt with nobody at a terminal. */
+export function sentByScript(message: Message): boolean {
+  return message.parts.some((part) => part.type === 'text' && part.sentFrom?.client === 'script');
+}
+
 /** The core's line for a move the agent asked for itself (`boite thread move`), drawn as a marker, not a message. */
 export function movedBy(message: Message): MoveNotice | null {
   if (message.role !== 'system') return null;

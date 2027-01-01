@@ -132,6 +132,8 @@ pub enum News {
     Broken(Vec<(usize, Option<usize>)>),
     /// Checkpoints that hold steps back. A person who started a run sees them in the panel.
     Held(Vec<usize>),
+    /// Milestones that hold nothing back.
+    Reached(Vec<usize>),
 }
 
 pub fn news(run: &Run) -> Option<News> {
@@ -143,19 +145,24 @@ pub fn news(run: &Run) -> Option<News> {
             let nodes = 0..run.nodes.len();
             let mut broken = nodes.clone().flat_map(|n| broken(&run.nodes[n], n)).collect::<Vec<_>>();
             broken.retain(|at| !run.failures_noticed.contains(&key_of(run, *at)));
-            let held = nodes.filter(|n| {
-                holds_back(run, *n)
-                    && run.launched_by == LaunchedBy::Agent
-                    && !run.checkpoints_noticed.contains(&key_of(run, (*n, None)))
-            });
-            let held = held.collect::<Vec<_>>();
-            match (broken.is_empty(), held.is_empty()) {
-                (false, _) => Some(News::Broken(broken)),
-                (true, false) => Some(News::Held(held)),
-                (true, true) => None,
+            let is_news = |n: &usize| {
+                run.launched_by == LaunchedBy::Agent && !run.checkpoints_noticed.contains(&key_of(run, (*n, None)))
+            };
+            let held = nodes.clone().filter(|n| holds_back(run, *n) && is_news(n)).collect::<Vec<_>>();
+            let reached = nodes.filter(|n| is_reached(run, *n) && is_news(n)).collect::<Vec<_>>();
+            match (broken.is_empty(), held.is_empty(), reached.is_empty()) {
+                (false, ..) => Some(News::Broken(broken)),
+                (true, false, _) => Some(News::Held(held)),
+                (true, true, false) => Some(News::Reached(reached)),
+                (true, true, true) => None,
             }
         }
     }
+}
+
+/// Whether a step is a milestone that is done.
+fn is_reached(run: &Run, n: usize) -> bool {
+    run.plan.steps[n].milestone && run.nodes[n].status == StepStatus::Done
 }
 
 /// What of a step broke by itself: executions, or the step when none of them did.
@@ -182,6 +189,10 @@ pub fn tell(run: &mut Run, news: News) -> (String, String) {
     match news {
         News::Over => {
             run.delivered = true;
+            // Its summary tells of them, and a retry has the run go on.
+            let reached = (0..run.nodes.len()).filter(|n| is_reached(run, *n)).map(|n| key_of(run, (n, None)));
+            let reached = reached.collect::<Vec<_>>();
+            run.checkpoints_noticed.extend(reached);
             let how = if run.status == RunStatus::Done { "finished" } else { "failed" };
             (summary(run), format!("Workflow \"{}\" {how}", run.name))
         }
@@ -192,6 +203,11 @@ pub fn tell(run: &mut Run, news: News) -> (String, String) {
         }
         News::Held(all) => {
             let said = checkpoints(run, &all);
+            run.checkpoints_noticed.extend(all.iter().map(|n| key_of(run, (*n, None))).collect::<Vec<_>>());
+            said
+        }
+        News::Reached(all) => {
+            let said = milestones(run, &all);
             run.checkpoints_noticed.extend(all.iter().map(|n| key_of(run, (*n, None))).collect::<Vec<_>>());
             said
         }
@@ -220,8 +236,13 @@ fn result(one: &Instance, each: usize) -> Value {
 
 /// What is at work, by step and item.
 fn at_work(run: &Run) -> Vec<String> {
+    those(run, |status| status == StepStatus::Running)
+}
+
+/// The executions that are so, by step and item.
+fn those(run: &Run, are: impl Fn(StepStatus) -> bool) -> Vec<String> {
     let of = |node: &Node| {
-        let running = node.instances.iter().filter(|one| one.status == StepStatus::Running);
+        let running = node.instances.iter().filter(|one| are(one.status));
         let name = |one: &Instance| match one.index {
             Some(_) => format!("{} ({})", node.id, one.label),
             None => node.id.clone(),
@@ -291,18 +312,8 @@ fn checkpoints(run: &Run, held: &[usize]) -> (String, String) {
     let (one, them) = if let [one] = names[..] { (format!(" {one}"), "it") } else { (String::new(), "them") };
     let names = names.join(", ");
     let text = fitted(nodes.iter().map(|node| node.instances.len()).sum(), |each| {
-        let steps = nodes.iter().map(|node| {
-            let mut all = node.instances.iter();
-            let mut step = json!({ "step": node.id, "title": node.title });
-            if node.for_each.is_some() {
-                step["items"] = all.map(|one| json!({ "item": one.label, "value": result(one, each) })).collect();
-            } else {
-                step["value"] = all.next().map_or(Value::Null, |one| result(one, each));
-            }
-            step
-        });
         let whole = json!({
-            "workflow": name, "runId": id, "checkpoints": steps.collect::<Vec<_>>(), "waiting": behind(run, held),
+            "workflow": name, "runId": id, "checkpoints": results(&nodes, each), "waiting": behind(run, held),
             "running": at_work(run),
         });
         format!(
@@ -315,6 +326,45 @@ fn checkpoints(run: &Run, held: &[usize]) -> (String, String) {
         )
     });
     (text, format!("Workflow \"{name}\" waits after {names}"))
+}
+
+/// What each of these steps gave, in so many characters per execution.
+fn results(nodes: &[&Node], each: usize) -> Vec<Value> {
+    let of = |node: &&Node| {
+        let mut all = node.instances.iter();
+        let mut step = json!({ "step": node.id, "title": node.title });
+        if node.for_each.is_some() {
+            step["items"] = all.map(|one| json!({ "item": one.label, "value": result(one, each) })).collect();
+        } else {
+            step["value"] = all.next().map_or(Value::Null, |one| result(one, each));
+        }
+        step
+    };
+    nodes.iter().map(of).collect()
+}
+
+fn milestones(run: &Run, reached: &[usize]) -> (String, String) {
+    let (id, name, nodes) = (run.id, &run.name, reached.iter().map(|n| &run.nodes[*n]).collect::<Vec<_>>());
+    let names = nodes.iter().map(|node| node.id.as_str()).collect::<Vec<_>>().join(", ");
+    let not_started = run.nodes.iter().filter(|node| is_untouched(node)).map(|node| &node.id).collect::<Vec<_>>();
+    // One that is about to begin cannot be changed any more.
+    let begun = those(run, |status| matches!(status, StepStatus::Waiting | StepStatus::Running));
+    let text = fitted(nodes.iter().map(|node| node.instances.len()).sum(), |each| {
+        let whole = json!({
+            "workflow": name, "runId": id, "milestones": results(&nodes, each), "notStarted": not_started,
+            "running": begun,
+        });
+        format!(
+            "Boite workflow milestone: {names} ended, and the run goes on without waiting for you. {DATA} Check the \
+             deliverable itself against what was asked. If it holds, end your turn: nothing else is needed. If it does \
+             not, correct the course now: boite workflow edit {id} '{{\"id\": \"<step>\", \"task\": \"...\"}}' changes a \
+             step that has not started, boite workflow skip {id} <step> skips one, boite workflow extend {id} \
+             '<steps>' adds more, boite workflow stop {id} ends the run, and boite send <thread-id> \"<instruction>\" \
+             steers one at work: boite workflow show {id} lists the threads, and with <step-or-execution> after it \
+             gives a whole result.\n{whole}"
+        )
+    });
+    (text, format!("Workflow \"{name}\": {names} delivered"))
 }
 
 /// The steps that wait for one of these, directly or not.

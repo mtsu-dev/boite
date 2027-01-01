@@ -92,7 +92,8 @@
   let sending = $state<'answer' | 'skip' | null>(null);
   const sent = $derived(sending !== null);
   let open = $state(false);
-  const verdict = $derived(strings.chat.questionAnswered.split('{answer}') as [string, string?]);
+  const answered = $derived(answer?.byScript ? strings.chat.questionAnsweredByScript : strings.chat.questionAnswered);
+  const verdict = $derived(answered.split('{answer}') as [string, string?]);
   let built = $state(false);
   $effect(() => { if (open) built = true; });
 
@@ -243,7 +244,7 @@
     <button type="button" class="ghost answered-row" data-testid="question-toggle" aria-expanded={open} onclick={() => (open = !open)}>
       <span class="glyph"><MessageCircleQuestionMark size={15} strokeWidth={1.75} /></span>
       <!-- One sentence from one template: the answer sits inline in it, so no flex gap doubles the space. -->
-      <span class="given ui-label" data-testid="question-verdict" title={fill(strings.chat.questionAnswered, { answer: summary(answer) })}><span class="verdict">{verdict[0]}</span><span data-testid="question-answer">{summary(answer)}</span><span class="verdict">{verdict[1] ?? ''}</span></span>
+      <span class="given ui-label" data-testid="question-verdict" title={fill(answered, { answer: summary(answer) })}><span class="verdict">{verdict[0]}</span><span data-testid="question-answer">{summary(answer)}</span><span class="verdict">{verdict[1] ?? ''}</span></span>
       {#if answer.attachments?.length}
         <span class="given-files" data-testid="question-answer-files" title={fileNames(answer)}><Paperclip size={12} strokeWidth={2} />{answer.attachments.length}</span>
       {/if}

@@ -60,7 +60,8 @@ fn begin(tx: &mut Tx, asked: EnqueueParams, own: &str, sent: Option<String>) -> 
         (Some(made), _) => made.parse().ok(),
         (None, Some(Err(lacking))) => refuse!("{lacking}"),
         (None, Some(Ok(typed))) => {
-            queue::begin(tx, thread_id, typed, vec![], None)?;
+            let from = origin::here(tx);
+            queue::begin(tx, thread_id, typed, vec![], None, from)?;
             turns::remember_saying(tx, Some(own), thread_id, Some(&turns::content(&prompt, &[], &[])))?;
             None
         }

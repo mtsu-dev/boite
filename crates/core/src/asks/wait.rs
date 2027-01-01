@@ -103,7 +103,7 @@ pub async fn ask(ctx: Ctx, AskAndWaitParams { asked, timeout_ms }: AskAndWaitPar
         Ok((came, is_over))
     });
     let (state, text) = match read.await?.0 {
-        Some(Came::Answer(said)) => (WaitState::Answered, Some(said.words)),
+        Some(Came::Answer(said)) => (WaitState::Answered, Some(said.read())),
         Some(Came::Closed) => (WaitState::Skipped, None),
         None => (WaitState::Waiting, None),
     };

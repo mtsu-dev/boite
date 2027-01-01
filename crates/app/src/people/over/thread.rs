@@ -17,6 +17,7 @@ use crate::{
     ask::Ask,
     facts::{Fact, Mark},
     lit,
+    said::BY_SCRIPT,
     sheet::{Look, Setter, icon_button, press, spinner},
     store::News,
     texts::{REFRESH, Text},
@@ -143,6 +144,7 @@ fn said(ui: &mut Ui, set: &Setter, entry: &Entry) {
     let by = words.say(match &*entry.role {
         "user" => HUMAN,
         "assistant" => AGENT,
+        "script" => BY_SCRIPT,
         _ => super::guard::GUARD,
     });
     let wide = ui.available_width() - 12.0;

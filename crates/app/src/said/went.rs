@@ -32,6 +32,7 @@ const BEGAN: Text = Text("The agent started {}", "L'agent a lancé {}");
 const BEGAN_IN: Text = Text("The agent started {} in {project}", "L'agent a lancé {} dans {project}");
 const SENT_BY: Text = Text("Sent by the agent of", "Envoyé par l'agent de");
 const SESSION: Text = Text("New session, requested by you", "Nouvelle session, demandée par vous");
+const SESSION_BY_SCRIPT: Text = Text("New session, requested by a script", "Nouvelle session, demandée par un script");
 const SESSION_BY: Text = Text("New session, requested by {}", "Nouvelle session, demandée par {}");
 const NOTE: Text = Text("Handoff note", "Note de passation");
 const WARM: Text = Text("Prompt cache kept warm", "Cache de prompt gardé au chaud");
@@ -77,8 +78,10 @@ pub(super) fn line(scene: &Scene, message: &Message) -> Option<Stack> {
         let fresh = carried::<serde_json::Value>(message, "newConversation")?;
         ink = set.theme.accent_text;
         let mochi = store.mochis.iter().find(|mochi| mochi.thread == Some(message.head.thread_id));
-        let said = match mochi.filter(|_| fresh["by"] != "user") {
+        let is_script = fresh["by"] == "script";
+        let said = match mochi.filter(|_| fresh["by"] != "user" && !is_script) {
             Some(mochi) => words.fill(SESSION_BY, &mochi.name),
+            None if is_script => words.say(SESSION_BY_SCRIPT).into(),
             None => words.say(SESSION).into(),
         };
         (

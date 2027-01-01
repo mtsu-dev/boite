@@ -7,6 +7,7 @@ use crate::{
     link::Link,
     menu,
     outside::{self, SENDS},
+    said::is_by_script,
     sheet::Setter,
     shown,
     store::{Message, News, page},
@@ -29,6 +30,7 @@ const SAVE: Text = Text("Markdown (.md)", "Markdown (.md)");
 pub const BRANCH: Text = Text("Branch", "Branche");
 const EXPORTED: Text = Text("Exported", "Exporté");
 const USER: Text = Text("User", "Utilisateur");
+const SCRIPT: Text = Text("Script", "Script");
 const ASSISTANT: Text = Text("Assistant", "Assistant");
 const ANSWER: Text = Text("Answer", "Réponse");
 const ATTACHMENT: Text = Text("Attachment", "Pièce jointe");
@@ -85,6 +87,7 @@ impl Export {
             let parts: Vec<_> = message.parts.iter().filter_map(|part| said(words, part)).collect();
             if !parts.is_empty() {
                 let who = words.say(match message.head.role {
+                    Role::User if is_by_script(message) => SCRIPT,
                     Role::User => USER,
                     Role::Assistant => ASSISTANT,
                     Role::System => SYSTEM,

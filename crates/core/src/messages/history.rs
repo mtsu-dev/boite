@@ -4,7 +4,7 @@ use super::{GONE, Place, kept, stored};
 use crate::{
     attachments,
     error::Result,
-    moves,
+    moves, origin,
     store::{Db, Tx},
     words,
 };
@@ -227,7 +227,7 @@ pub fn beside(db: &Db, thread: ThreadId) -> Result<String> {
                 break 'said;
             }
         }
-        pieces.push(format!("{}:", who(super::head(db, message)?.role)));
+        pieces.push(format!("{}:", who(db, message)?));
     }
     pieces.reverse();
     let mut said = pieces.join("\n");
@@ -237,11 +237,11 @@ pub fn beside(db: &Db, thread: ThreadId) -> Result<String> {
 
 /// What stands for the messages between two others: the last of them by name, and how to read one.
 fn left_out(db: &Db, thread: ThreadId, between: (i64, i64), count: usize) -> Result<String> {
-    let sql = "SELECT data FROM messages WHERE thread = ?1 AND seq > ?2 AND seq < ?3 ORDER BY seq DESC LIMIT ?4";
-    let last = db.all(sql, (thread, between.0, between.1, NAMED as i64), |row| row.get::<_, String>(0))?;
-    let named = last.iter().rev().map(|head| {
-        let Head { id, role, .. } = serde_json::from_str(head)?;
-        Ok(format!("{} {id}", who(role)))
+    let sql = "SELECT seq FROM messages WHERE thread = ?1 AND seq > ?2 AND seq < ?3 ORDER BY seq DESC LIMIT ?4";
+    let last: Vec<i64> = db.all(sql, (thread, between.0, between.1, NAMED as i64), |row| row.get(0))?;
+    let named = last.iter().rev().map(|message| {
+        let Head { id, .. } = super::head(db, *message)?;
+        Ok(format!("{} {id}", who(db, *message)?))
     });
     Ok(format!(
         "[{count} messages are left out here. Reading them is optional: do it only when the current request needs a \
@@ -293,15 +293,16 @@ fn entry(db: &Tx, place: Place, handover: &mut Handover) -> Result<String> {
         return Ok(said);
     }
     *if is_cut { &mut handover.cut } else { &mut handover.full } += 1;
-    Ok(format!("{}: {said}", who(super::head(db, place.message)?.role)))
+    Ok(format!("{}: {said}", who(db, place.message)?))
 }
 
-fn who(role: Role) -> &'static str {
-    match role {
+fn who(db: &Db, message: i64) -> Result<&'static str> {
+    Ok(match super::head(db, message)?.role {
+        Role::User if origin::script_of(db, message)?.is_some() => "Script",
         Role::User => "User",
         Role::Assistant => "Assistant",
         Role::System => "Boite",
-    }
+    })
 }
 
 /// What a message says, as text that is not too long. Whoever reads it `here` can open its files, and read the rest.

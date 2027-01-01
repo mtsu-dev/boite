@@ -1,7 +1,7 @@
 //! What Muse asks of the person.
 
 use super::*;
-use crate::command::LATER;
+use crate::command::{BY_SCRIPT, LATER};
 
 /// An approval of the commands `a` and `b`, at one of them.
 fn approval(method: &str, at: u64) -> Value {
@@ -138,6 +138,24 @@ fn questions_that_came_together_are_answered_together() {
             let (_, asked) = talk.hear([refusal(&asked[0], "invalid")]);
             assert_eq!(methods(&asked), ["userInput/cancel"], "it does not wait for ever");
         }
+    }
+}
+
+#[test]
+fn the_long_answer_of_a_script_fits() {
+    for (length, is_cut) in [(300, false), (450, true)] {
+        let (mut talk, _) = Talk::running(in_mode(PermissionMode::Default));
+        let asked = json!({ "id": "x", "question": "Which?", "selection": { "mode": "single" } });
+        talk.hear([notice(
+            "userInput/requested",
+            json!({ "sessionId": "s", "userInputId": "u", "questions": [asked] }),
+        )]);
+        let text = Some("\u{e9}".repeat(length));
+        let reply = Reply::Answered(QuestionAnswer { text, by_script: Some(true), ..QuestionAnswer::default() });
+        let (_, asked) = talk.tell(Command::Answer { ask: "u x".into(), reply });
+        let said = asked[0]["params"]["answers"][0]["freeText"].as_str().unwrap();
+        assert!(said.starts_with(BY_SCRIPT) && said.chars().count() <= 500, "{said}");
+        assert_eq!(said.ends_with(" [cut]"), is_cut, "{said}");
     }
 }
 

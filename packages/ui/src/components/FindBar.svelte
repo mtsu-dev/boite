@@ -6,6 +6,7 @@
   import { dayLabel } from '../lib/day-breaks';
   import { dayClock, fullTime } from '../lib/format';
   import { menuRows, moveMenuFocus } from '../lib/menu';
+  import { sentByScript } from '../lib/message-display';
   import { focusComposer, focusWithin } from '../lib/focus';
   import { fill, strings } from '../lib/strings';
 
@@ -63,7 +64,7 @@
   });
 
   function author(message: Message): string {
-    return strings.chat.findAuthor[message.role];
+    return sentByScript(message) ? strings.chat.findScript : strings.chat.findAuthor[message.role];
   }
 
   /** The reader chose this match: the bar goes there, and closing keeps them on it. */

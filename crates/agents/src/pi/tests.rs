@@ -332,6 +332,12 @@ fn the_dialogs_of_an_extension_are_questions() {
     talk.tell(Command::Answer { ask: "2".into(), reply: chosen("yes") });
     assert_eq!(talk.order("extension_ui_response")["confirmed"], true);
 
+    // The extension takes the words as they are, whoever gave them.
+    talk.hear(ask("5", "input", json!({})));
+    let given = QuestionAnswer { text: Some("main".into()), by_script: Some(true), ..QuestionAnswer::default() };
+    talk.tell(Command::Answer { ask: "5".into(), reply: Reply::Answered(given) });
+    assert_eq!(talk.order("extension_ui_response")["value"], "main");
+
     // It waits only for a while, and pi goes on.
     talk.hear(ask("3", "input", json!({ "timeout": 50 })));
     talk.hear(ask("4", "input", json!({})));

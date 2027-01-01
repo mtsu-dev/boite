@@ -3,12 +3,12 @@
 use super::{
     Mochi, called, desk,
     folder::{self, ARCHIVE, dated},
-    merge, notes, session,
+    merge, notes, quotes, session,
     words::{line, start, text},
 };
 use crate::{
     error::{Result, refuse},
-    messages, order,
+    messages, order, origin,
     search::{self, Term, Within},
     store::{Tx, View},
 };
@@ -250,6 +250,10 @@ fn in_conversations(view: &View, mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hi
         {
             continue;
         }
+        let script = match role {
+            Speaker::User => origin::script_of(view, messages::seq(view, found.thread_id, found.message_id)?)?,
+            Speaker::Assistant => None,
+        };
         let title = titles.iter().find(|(id, _)| *id == found.thread_id).map(|(_, title)| title.clone());
         hits.push(Hit {
             source: if is_own { Source::Conversation } else { Source::Desk },
@@ -257,7 +261,7 @@ fn in_conversations(view: &View, mochi: &Mochi, terms: &[Term]) -> Result<Vec<Hi
             title,
             role: Some(role),
             at: Some(found.message_created_at),
-            snippet: found.snippet,
+            snippet: script.map_or(String::new(), |_| quotes::BY_SCRIPT.into()) + &found.snippet,
             score: found.score,
         });
     }

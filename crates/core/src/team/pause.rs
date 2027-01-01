@@ -53,11 +53,11 @@ pub fn hold(db: &Db, caller: Caller, root: ThreadId, config: &Config) -> Result<
 }
 
 /// Whether a person wrote to a conversation after something happened to it. A goal or a loop that goes on says what they
-/// once typed.
+/// once typed, and a script is not them.
 pub fn wrote_since(db: &Db, thread: ThreadId, at: Option<Time>) -> Result<bool> {
     let wrote = "SELECT 1 FROM messages JOIN parts ON message = messages.seq AND idx = 0
                   WHERE thread = ?1 AND messages.data ->> 'role' = 'user' AND messages.data ->> 'createdAt' > ?2
-                    AND head ->> 'activity' IS NULL LIMIT 1";
+                    AND head ->> 'activity' IS NULL AND head ->> '$.sentFrom.client' IS NOT 'script' LIMIT 1";
     Ok(db.one::<i64>(wrote, (thread, at.unwrap_or(Time(0))))?.is_some())
 }
 

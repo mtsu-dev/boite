@@ -107,7 +107,9 @@ export class ClientPreferencesBook {
 
   app(): SettingsReading['app'] {
     if (this.#latest === null) return null;
-    return { language: this.#latest.preferences.language, device: this.#latest.from?.device ?? null, client: this.#latest.from?.client ?? null };
+    const { preferences, from } = this.#latest;
+    // A script is no app that somebody uses.
+    return { language: preferences.language, device: from?.device ?? null, client: from === null || from.client === 'script' ? null : from.client };
   }
 }
 

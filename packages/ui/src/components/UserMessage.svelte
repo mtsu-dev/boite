@@ -2,7 +2,7 @@
   import { desktopShell } from '../lib/shell-platform';
   import VoiceNoteChip from './VoiceNoteChip.svelte';
   import { noteLength } from '../lib/voice-note-length';
-  import { ArrowUpRight, CornerDownLeft, Download, FileText, PenTool, Puzzle } from '@lucide/svelte';
+  import { ArrowUpRight, CornerDownLeft, Download, FileText, PenTool, Puzzle, SquareTerminal } from '@lucide/svelte';
   import { isDesignPinReference, uploadedFile, type Message, type PreviewReference, type Turn } from '@boite/contracts';
   import { bytes, count } from '../lib/format';
   import { isSending } from '../lib/composer-queue';
@@ -11,7 +11,7 @@
   import { galleryFrom, media, viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { claudeKeywords, promptCommand, promptSegments, promptText } from '../lib/message-display';
+  import { claudeKeywords, promptCommand, promptSegments, promptText, sentByScript } from '../lib/message-display';
   import PreviewReferences from './PreviewReferences.svelte';
   import ChatImage from './ChatImage.svelte';
   import GoneFile from './GoneFile.svelte';
@@ -145,6 +145,8 @@
   /** The starting thread opens while this machine still has it. */
   /** The plugin that sent this prompt in the owner's name, through turns.start. */
   const byPlugin = $derived(message.parts.flatMap((part) => (part.type === 'text' && part.byPlugin ? [part.byPlugin] : []))[0]);
+  /** The `boite` command sent this prompt with nobody at a terminal: it is not the user's own words. */
+  const byScript = $derived(sentByScript(message));
   /**
    * The incidents this prompt's `!123` name, read in the thread's project on
    * this Store (one batched `incidents.list` for the whole thread). Empty, and
@@ -183,6 +185,7 @@
     </div>
   {/if}
   {#if byPlugin}<p class="by-plugin" data-testid="by-plugin" title={byPlugin.pluginId}><Puzzle size={12} strokeWidth={1.75} aria-hidden="true" />{fill(strings.plugins.byPlugin, { name: byPlugin.pluginName })}</p>{/if}
+  {#if byScript}<p class="by-plugin" data-testid="by-script"><SquareTerminal size={12} strokeWidth={1.75} aria-hidden="true" />{strings.chat.promptFromScript}</p>{/if}
   {#each message.parts as part, index (index)}
     {#if part.type === 'text'}
       {@const prompt = promptText(part)}

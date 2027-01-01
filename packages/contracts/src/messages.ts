@@ -135,13 +135,14 @@ export interface ArtifactContent { url: string; bytes: number; mimeType: string;
 
 /**
  * The app a user prompt was sent from, as its connection said hello
- * (`hello` `client`). Carried by the prompt's text part and never shown: the
- * core tells the agent in one line when a session starts and when the
- * origin changes. `device` is the computer's name for the shell, `phone` or
+ * (`hello` `client`). Carried by the prompt's text part. An app is never
+ * shown: the core tells the agent in one line when a session starts and when
+ * the origin changes. `script` is the `boite` command with nobody at a
+ * terminal: the prompt shows it, and its agent is told each time. `device` is the computer's name for the shell, `phone` or
  * `browser` for the web app, null when the client did not say.
  */
 export interface SentFrom {
-  client: 'shell' | 'pwa';
+  client: 'shell' | 'pwa' | 'script';
   device: string | null;
   /** The language the app spoke when the prompt left it (`client.preferences`); unset when it had not said. */
   language?: AppLanguage;
@@ -181,7 +182,7 @@ export type AgentNotice =
  * (`agents.session.new`): who asked, and the handoff note its first turn
  * carries. The messages above it stay visible but no longer reach the agent.
  */
-export interface NewConversationNotice { by: 'user' | 'mochi'; note?: string }
+export interface NewConversationNotice { by: 'user' | 'mochi' | 'script'; note?: string }
 
 /**
  * A command the user ran from the composer: `stopped` when Stop or the time

@@ -6,6 +6,7 @@ import { RpcFailure, type Client } from './client';
 import { errorText } from './errors';
 import { activeLocale } from './i18n.svelte';
 import { renderMarkdown } from './markdown';
+import { sentByScript } from './message-display';
 import { desktopShell } from './shell-platform';
 import { fill, strings } from './strings';
 import { diffText, extractInputPatches, extractToolPatches } from './thread-export-diffs';
@@ -319,7 +320,7 @@ function metadata(thread: ThreadSummary, meta: ExportMeta | undefined): string[]
 
 function speaker(message: Message): string {
   const doc = strings.threadExport.doc;
-  return message.role === 'user' ? doc.user : message.role === 'assistant' ? doc.assistant : doc.system;
+  return sentByScript(message) ? doc.script : message.role === 'user' ? doc.user : message.role === 'assistant' ? doc.assistant : doc.system;
 }
 
 function htmlCloser(block: string): string | null {

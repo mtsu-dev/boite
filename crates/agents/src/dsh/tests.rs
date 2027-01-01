@@ -1,7 +1,10 @@
 mod launch;
 
 use super::*;
-use crate::{About, Attachment, Background, Reply, command::LATER};
+use crate::{
+    About, Attachment, Background, Reply,
+    command::{BY_SCRIPT, LATER},
+};
 use api::{
     messages::{ToolStatus, Trigger},
     questions::QuestionAnswer,
@@ -326,6 +329,33 @@ fn a_question_of_its_model_is_answered_at_once() {
     let later = |id: &str| json!({ "id": id, "selected": [], "custom": LATER });
     let answers = json!([later("a"), later("b"), { "id": "p", "selected": ["Go"] }]);
     assert_eq!(talk.answered.pop().unwrap()["result"], json!({ "answers": answers }));
+}
+
+/// dsh reads any word beside a choice as a refusal, where it asks for an approval itself.
+#[test]
+fn a_script_can_approve_what_dsh_asks() {
+    for kind in [json!({ "kind": "approval" }), json!({ "kind": "plan-review" }), Value::Null] {
+        for text in [None, Some("Shorter")] {
+            let (mut talk, id) = Talk::running(&session());
+            let asks = json!({ "sessionId": id, "requestId": "r", "questions": [{ "id": "p", "question": "Go?", "intent": kind }] });
+            let (events, _) = talk.hear(json!({ "id": 5, "method": "user-question/ask", "params": asks }));
+            let Event::Ask(asked) = &events[0] else { panic!("{events:?}") };
+            let answer = QuestionAnswer {
+                option_ids: vec!["Go".into()],
+                text: text.map(Into::into),
+                by_script: Some(true),
+                ..QuestionAnswer::default()
+            };
+            talk.tell(Command::Answer { ask: asked.id.clone(), reply: Reply::Answered(answer) });
+            let said = talk.answered.pop().unwrap()["result"]["answers"][0]["custom"].clone();
+            let expected = match text {
+                Some(text) => json!(format!("{BY_SCRIPT}\n{text}")),
+                None if kind.is_null() => json!(BY_SCRIPT),
+                None => Value::Null,
+            };
+            assert_eq!(said, expected, "{kind} {text:?}");
+        }
+    }
 }
 
 #[test]

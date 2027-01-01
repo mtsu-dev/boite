@@ -1,9 +1,9 @@
 //! What a person does with a goal or a loop: sets it, pauses it, has it go on, takes it away.
 
-use super::{KINDS, due, keep, since, written_for};
+use super::{KINDS, due, keep, set_by, since, written_for};
 use crate::{
     error::{Error, Result, refuse},
-    moves,
+    moves, origin,
     store::Tx,
     tasks::{activity, save},
     turns,
@@ -15,6 +15,7 @@ use api::{
         NewGoal, NewLoop, SetActivityParams,
     },
     composer::Choice,
+    messages::SentFrom,
     threads::Thread,
 };
 
@@ -22,11 +23,17 @@ const DAY: u64 = 24 * 60 * 60 * 1000;
 pub(super) const RETIRED: &str = "Reviewed goals were removed. Remove this goal or start a new /goal.";
 
 pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
-    set_on(tx, asked, None)
+    let from = origin::script(tx);
+    set_on(tx, asked, None, from)
 }
 
 /// Sets what a person wrote for a `choice` of theirs: all its turns run on that, whatever the conversation is on by then.
-pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) -> Result<Activity> {
+pub fn set_on(
+    tx: &mut Tx,
+    asked: SetActivityParams,
+    choice: Option<&Choice>,
+    from: Option<SentFrom>,
+) -> Result<Activity> {
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
     let thread = tx.get::<Thread>(id)?;
     if thread.archived {
@@ -58,6 +65,7 @@ pub fn set_on(tx: &mut Tx, asked: SetActivityParams, choice: Option<&Choice>) ->
     for ((kind, new), _) in KINDS.into_iter().zip(new).zip(said).filter(|(_, is_said)| *is_said) {
         keep(tx, kind, id, if new { &attachments } else { &[] })?;
         tx.put_document(&written_for(kind, id), &choice)?;
+        tx.put_document(&set_by(kind, id), &from.as_ref().filter(|from| origin::is_script(from)))?;
     }
     save(tx, id, now)?;
     if new.contains(&true) {

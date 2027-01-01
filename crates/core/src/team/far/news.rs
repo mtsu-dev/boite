@@ -14,7 +14,11 @@ use crate::{
     group::{Member, ask},
     letters, moves,
     store::{Db, Document, Row, Tx},
-    team::ends::LONGEST,
+    team::{
+        ends::LONGEST,
+        is_running,
+        long::{self, PROGRESS},
+    },
     turns, words, workflows,
 };
 use api::{
@@ -228,7 +232,11 @@ fn close(tx: &mut Tx, away: &Away, child: ThreadId) -> Result<()> {
             letters::withdraw(tx, &letter.id, "The question closed before it was delivered")?;
         }
     }
-    Ok(())
+    match away.thread().transpose()? {
+        // One that waits for an answer is at work too.
+        Some(thread) if !is_running(&thread) => long::outdated(tx, child, None),
+        _ => Ok(()),
+    }
 }
 
 /// The name that a letter of a child elsewhere has here: it is written once, however often it comes.
@@ -242,8 +250,12 @@ fn post(tx: &mut Tx, away: &Away, child: ThreadId, said: Said) -> Result<()> {
     if origin == Origin::User || request_id.is_empty() || request_id.len() > 160 || !(1..=LONGEST).contains(&length) {
         refuse!("a letter of {child} is none");
     }
-    // The answer of a step goes to its run, and its questions stay on its card.
-    if away.work.is_some() && origin != Origin::Agent {
+    // The answer of a step goes to its run, and its questions stay on its card. That it works for long is for the agent
+    // that started the run.
+    if let Some(work) = &away.work
+        && origin != Origin::Agent
+        && !(request_id.starts_with(PROGRESS) && workflows::is_of_agent(tx, &work.step)?)
+    {
         return Ok(());
     }
     let Some(parent) = tx.find::<Thread>(away.parent)?.filter(|parent| !parent.archived) else { return Ok(()) };
@@ -251,7 +263,13 @@ fn post(tx: &mut Tx, away: &Away, child: ThreadId, said: Said) -> Result<()> {
         return Ok(());
     }
     let thread = away.thread().transpose()?;
-    let letter = letters::of_team(tx, name(child, &request_id), origin, &parent, &parent, text)?;
+    let id = name(child, &request_id);
+    // The same report can come again, and is no news then.
+    let tells = [PROGRESS, "result:"].iter().any(|what| request_id.starts_with(what));
+    if tells && letters::find(tx, &id)?.is_none() {
+        long::outdated(tx, child, None)?;
+    }
+    let letter = letters::of_team(tx, id, origin, &parent, &parent, text)?;
     let from = Correspondent {
         core_id: away.machine.clone(),
         machine: away.name.clone(),

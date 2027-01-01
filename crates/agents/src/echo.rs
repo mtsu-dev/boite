@@ -44,7 +44,10 @@ pub use agent::run;
 
 use crate::{
     About, Ask, Attachment, Background, Cached, Codec, Command, Event, Failure, Launch, Out, Outcome, Reply, Session,
-    cache, command::LATER, read::string, written,
+    cache,
+    command::{LATER, in_words},
+    read::string,
+    written,
 };
 use api::{
     accounts::{Limits, Window},
@@ -272,7 +275,8 @@ impl Codec for Echo {
                 Reply::Allow { .. } => Some("allowed".into()),
                 Reply::Deny => Some("denied".into()),
                 Reply::Answered(answer) => {
-                    let said = answer.option_ids.into_iter().chain(answer.text).filter(|said| !said.is_empty());
+                    let words = in_words(&answer);
+                    let said = answer.option_ids.into_iter().chain(words).filter(|said| !said.is_empty());
                     Some(said.collect::<Vec<_>>().join(" "))
                 }
                 Reply::Later => Some(LATER.into()),

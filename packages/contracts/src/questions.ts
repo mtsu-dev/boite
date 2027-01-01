@@ -30,6 +30,8 @@ export interface QuestionAnswer {
   attachments?: AnswerAttachment[];
   /** On a settings card the user changed: the value the setting holds now. */
   value?: unknown;
+  /** The `boite` command gave it with nobody at a terminal. Only the core says so: what a client sends here is ignored. */
+  byScript?: boolean;
 }
 
 /** A file given with an answer: what the card shows once it is answered. */

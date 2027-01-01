@@ -3,7 +3,7 @@
 use super::Claude;
 use crate::{
     About, Ask, Event, Out, Reply,
-    command::LATER,
+    command::{LATER, in_words},
     read::{list, string, words},
 };
 use api::{questions::QuestionOption, threads::PermissionMode};
@@ -161,7 +161,7 @@ impl Asked {
             string(&option["label"])
         };
         let mut said = answer.option_ids.iter().filter_map(label).collect::<Vec<_>>();
-        said.extend(answer.text.filter(|text| !text.is_empty()));
+        said.extend(in_words(&answer).filter(|text| !text.is_empty()));
         self.answers.push(said.join(", "));
     }
 
