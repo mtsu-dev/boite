@@ -503,8 +503,8 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
     'questions.withdraw': async ({ threadId, questionId }) => {
       const pending = ctx.pendingQuestions.get(questionId);
       if (!pending || pending.request.threadId !== threadId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `no question ${questionId} waits in this conversation; boite ask list has those that do`, data: { questionId } });
-      const { async: aside, setting, agentSetting, modelSwitch, mailAccess } = pending.request;
-      if (aside !== true || setting || agentSetting || modelSwitch || mailAccess) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `question ${questionId} is not a card of boite ask: only the user closes it`, data: { questionId } });
+      const { async: aside, setting, agentSetting, modelSwitch, mailAccess, decision } = pending.request;
+      if (aside !== true || setting || agentSetting || modelSwitch || mailAccess || decision?.mail) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `question ${questionId} is not a card of boite ask: only the user closes it`, data: { questionId } });
       ctx.pendingQuestions.delete(questionId);
       withdrawn.add(pending.request);
       settledDecision(ctx, pending.request, null);

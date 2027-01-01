@@ -195,8 +195,9 @@ pub fn withdraw(tx: &mut Tx, asked: SkipParams) -> Result<Done> {
     let Some(held) = held else {
         refuse!({ "questionId": id }, "no question {id} waits in this conversation; boite ask list has those that do");
     };
-    let Question { r#async, setting, agent_setting, model_switch, mail_access, .. } = &held.asked;
-    let is_of_core = setting.is_some() || agent_setting.is_some() || model_switch.is_some() || mail_access.is_some();
+    let Question { r#async, setting, agent_setting, model_switch, mail_access, decision, .. } = &held.asked;
+    let is_of_mail = mail_access.is_some() || decision.as_ref().is_some_and(|decision| decision.mail.is_some());
+    let is_of_core = setting.is_some() || agent_setting.is_some() || model_switch.is_some() || is_of_mail;
     if r#async.is_none() || is_of_core || contacts::is_card(tx, id)? {
         refuse!({ "questionId": id }, "question {id} is not a card of boite ask: only the user closes it");
     }

@@ -70,6 +70,8 @@ async fn a_mochi_reads_mail_once_its_person_agreed_twice() {
         ]
     );
     let id = decision.mail.unwrap().mailbox_id;
+    let said = core.answer(thread, &commands([format!("ask withdraw {}", question.id)])).await;
+    holds(&said, &["is not a card of boite ask"]);
 
     // Nothing is made before the Go, and the Go covers what its card showed.
     let source = |filter: &str| json!({ "kind": "mail", "mailboxId": id, "filter": filter });

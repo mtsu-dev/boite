@@ -371,6 +371,22 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     core.stop().await;
 }
 
+/// A card that was asked wrong is taken back, which is no answer: the same may be asked again at once.
+#[tokio::test]
+async fn a_mochi_takes_the_card_of_a_decision_back() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let publish = "ask Publish? site:ink.dev --decide --not-done mail";
+    let card = raised(&mut core, thread, publish).await;
+    let said = core.answer(thread, &commands([format!("ask withdraw {}", card.id)])).await;
+    assert!(said.contains(&format!("withdrawn: {}", card.id)), "{said}");
+    let words = json!({ "threadId": thread, "questionId": card.id, "optionIds": ["go"] });
+    core.refused::<Answer>(words).await;
+    assert_ne!(raised(&mut core, thread, publish).await.id, card.id);
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_go_is_good_once_for_the_lines_of_its_card() {
     let folder = Folder::new();
