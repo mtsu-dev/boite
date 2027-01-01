@@ -1,6 +1,7 @@
 /**
  * The app as it is installed today, updated to a new package with a life in it: what a release does on every machine
- * of its channel. Then the new package over itself while a turn is at work, and the old one over the new one.
+ * of its channel. Then the new package over itself while a turn is at work, and the old one over the new one, unless
+ * the new one gave the journal a form that the old one refuses. release-candidate.yml runs it before every Release.
  *
  *     gh release download v2.2.0-nightly.20261223.1 --pattern '*_amd64.deb' --dir from
  *     gh run download <run> --name desktop-bundle-linux-x64 --dir to
@@ -11,6 +12,7 @@
  * a shell under test has none, and it takes no file that the key of the releases did not sign. So its step is done
  * here as `updater.rs` and its plugin do it, without the signature.
  */
+import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -189,6 +191,12 @@ function journal(): string {
   return files.filter(({ length }) => length > 0).map(file => `${createHash('sha256').update(file).digest('hex').slice(0, 16)} (${file.length} bytes)`).join(' + ');
 }
 
+/** The form of the journal of the Rust core: a core refuses one that is above its own, and each release may raise it. */
+function form(): number {
+  const journal = new Database(join(app.data, 'boite.db'), { readonly: true });
+  try { return journal.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version; } finally { journal.close(); }
+}
+
 /** Whether it is still that process: Windows soon gives a number to another one. */
 async function isStill([pid, command]: [number, string]): Promise<boolean> {
   return isRunning(pid) && (!windows || (await windowsProcessTree(pid)).some(one => one.ProcessId === pid && (one.CommandLine ?? one.Name) === command));
@@ -303,11 +311,13 @@ try {
   running = await answers(app.launch(place.program, changes));
   const { version } = running;
   isSame = existsSync(join(app.data, 'boite.db'));
+  const reads = isSame ? form() : Infinity;
   say('ok', 'it is installed', `${version} answers after ${seconds(launched)}`);
   const life = await Life.begin(app.directory, running.core), today = life.words;
   const first = await theNewOne(life, running);
   running = await overItself(life, first);
-  running = await theOldOne(life, running, today, first, version);
+  if (form() > reads) say('note', 'the way back', `there is none: the journal has form ${form()}, and ${version} reads up to ${reads}`);
+  else running = await theOldOne(life, running, today, first, version);
 } catch (error) {
   failed += 1;
   say('FAILS', 'the check itself', error instanceof Error ? error.stack ?? error.message : String(error));
