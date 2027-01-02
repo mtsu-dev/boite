@@ -1102,7 +1102,8 @@ opens it full size.
 
 The core allocates task IDs `t1`, `t2` and so on. `start 2` selects the exact
 ID `2` when it exists and falls back to `t2` otherwise. `task` rows print as `t1 [ ] text`, `[>]` in
-progress, `[x]` completed. A todo is a card of the project's list, shared by
+progress, `[x]` completed. A task is at most 2000 characters: a longer one is
+refused, and one that an agent's own tool lists is cut. A todo is a card of the project's list, shared by
 every thread of the project: an agent adds one or claims one, which marks it
 finished and awaiting the user's confirmation; `done` and removal are the user's
 in the Tasks surface. An agent's add is refused once the project holds 200 open
