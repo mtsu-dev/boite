@@ -189,10 +189,8 @@
   /** The reserved prompt began without a gesture here, from the queue or another device: it leaves the room its answer begins in, and no more. */
   let began = false, ending = untrack(() => messages.at(-1)?.id);
   let handledFocus = untrack(() => store.promptFocus);
-  /** Counts the moves of the reader: what waits for a page knows by it that they went on. */
-  let moves = 0;
   function releaseNavigation(event?: KeyboardEvent) {
-    moves += 1; clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
+    anchors.moves += 1; clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
     endGlide(false);
     if (event && !typingKey(event) && keysUp(event, viewport)) { pinned = false; leftBottom = true; }
   }
@@ -223,13 +221,10 @@
     if (pinned) return jump;
     const target = navigationTarget, anchor = navigationAnchor;
     const { message, restore } = anchors.bookmark(viewport, id => totals(rows)[slots.indexOf(rows, id)]), held = keepsPlace(store, threadId, messages, message);
-    const land = () => { if (viewport) { scrollTop = restore(viewport); void tick().then(() => restoreAnchor()); } };
+    const back = anchors.comingBack(() => { if (viewport) { scrollTop = restore(viewport); void tick().then(() => restoreAnchor()); } }, held);
     return (reading?: Promise<void>) => {
       if (target && jumpToMessage(target, undefined, undefined, anchor ?? undefined)) return;
-      releaseNavigation(); land();
-      const moved = moves;
-      // Their message came back among rows never measured: it is kept in view while they take their height, unless they went on meanwhile.
-      void held(reading).then(async readAgain => { if (!readAgain) return; await tick(); if (moves !== moved) return; land(); anchors.restoring = true; });
+      releaseNavigation(); back(reading);
     };
   }
   // The refreshed page can replace the preview with a different prefix.
