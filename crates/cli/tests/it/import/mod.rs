@@ -29,6 +29,8 @@ mod told;
 mod trash;
 mod work;
 
+pub use next::refused;
+
 use crate::core::{Core, Folder, PIXEL, words};
 use api::{
     Empty, MessageId, ThreadId, accounts,

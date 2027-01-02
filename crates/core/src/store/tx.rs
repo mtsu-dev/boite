@@ -1,6 +1,6 @@
 //! A change being made.
 
-use super::{Db, Row};
+use super::{Db, Row, aside};
 use crate::{
     App, Caller, contacts,
     error::{Result, log},
@@ -305,6 +305,7 @@ impl Tx<'_> {
         // Under the hub's lock: a view sees all of this change or none of it, rows and events alike.
         let mut hub = self.app.hub.lock();
         if self.wrote {
+            aside::let_go(self.db)?;
             self.db.0.execute_batch("COMMIT")?;
             self.wrote = false;
             self.app.store.wrote();

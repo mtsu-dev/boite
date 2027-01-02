@@ -110,6 +110,12 @@ closing one ends the connections that came through it.
 
 - The owner's token is in `core.json`, the keys of the core in `keys.json`.
   The journal has neither: of a token it keeps the hash.
+- Keys that nobody can read stay in `keys.json` to the byte, and never keep a core
+  from starting (`keys.rs`). It makes others that live as long as it does and are
+  written nowhere. `keys::check` refuses what somebody else would know it by until
+  then: its group, its contacts, the builds of other machines and the push services.
+  The group would take it for a stranger, and it would leave the group by itself. A
+  person is told by a notice of this machine (`announcements::local`).
 - The agents of a conversation speak with one token (`agent/door.rs`), which
   lasts until the conversation is put away. What an agent leaves running still
   reaches Boite with it, and so does an agent that outlives the core.
@@ -392,6 +398,17 @@ the document (`schema.sql`).
   ([the next Boite](#the-next-boite)). A step is one transaction,
   changes nothing but the journal, and leaves each document readable by the
   structs of the day. A journal newer than the program is refused.
+- A document that nobody can read is worth its default, for one of them would keep
+  the core from starting (`store/aside.rs`). What it was goes to the byte into a file
+  of the folder `unreadable` before anything can be written over it, and a person is
+  told. Its row goes with the next change, so that a folder somebody deleted stays
+  away. While that folder holds one, nothing old is erased by itself
+  (`Db::has_lost`): the default may be shorter than what the person chose. SQL that
+  looks into documents asks `json_valid` first.
+- A journal that SQLite or a row says is damaged is for a person (`store/damage.rs`):
+  the core ends with one sentence that both apps know, and the log has the error.
+  Nothing writes to the file. Without one, or with an empty one, SQLite would erase
+  the log beside it, so a log that has something keeps the core from opening it.
 - Another program may hold the file: a backup, a database viewer. A request gives
   up after a few seconds and says so (`UNAVAILABLE`). What the core writes by
   itself waits, for as long as it takes: a turn loses nothing of what was said.
@@ -413,6 +430,11 @@ the document (`schema.sql`).
   words after it, which can be hundreds of megabytes. The document
   `leaving/<id>` says so until the last of them is gone, for the core after one
   that stops in between.
+- A fork comes in the same way (`messages::Copying`), for it may be as large: what was
+  said goes first, under the name of a conversation that is not there yet, at most 100
+  messages or 1 MB a change. The last change makes the conversation. Until then
+  `leaving/<id>` is there too (`Coming`), so a fork that is cut goes as what was
+  deleted does.
 - What nobody reads again leaves a conversation that stays (`messages/fade/`),
   looked for every hour too. An hour after a turn, the pictures that its calls
   gave; a week after it, the outputs and thoughts over 256 bytes, all but the
@@ -471,7 +493,10 @@ the document (`schema.sql`).
   log, and the log moves into the file. A page that changes with every step of an
   agent would move there every other second, so the log moves after 30 s, or once
   it has 3,500 pages (`checkpoint`, `store/mod.rs`). The disk is made sure of it 2
-  s after a change, so a power cut takes no more than that. SQLite writes a row
+  s after a change, so a power cut takes no more than that. SQLite never moves it by
+  itself (`wal_autocheckpoint = 0`), for [an update](#the-next-boite) is undone by
+  deleting it. So a core that stayed moves all of it as it ends (`Store::gather`),
+  and the file alone is the whole journal. SQLite writes a row
   again in its place as long as its length stays the same, and then only the
   pages that changed. A row that is large and written often says to what length
   it is filled up (`Row::ROOM`): that of an agent at work, 16 KB, took 8 pages a

@@ -80,6 +80,37 @@ whether Boite itself failed and draft an issue about it. It reads the
 anonymized view only, and only records about its own conversation and the
 ones it started. Turn the switch off on the same page to stop it.
 
+## When saved data is damaged
+
+A full disk, a power cut or an edit by hand can damage a file of Boite's data
+folder. Boite never repairs, replaces or deletes that file by itself. It tells
+you which one it is and leaves it as it was. Close Boite before you move or
+copy any of these files.
+
+- "Some of what Boite had saved cannot be read", in
+  [News from Boite](announcements.md): one record, such as your settings, no
+  longer reads. Boite starts with its default for it. Look over your settings,
+  and change one to save them again. What was there is kept in the `unreadable`
+  folder of the data folder. For as long as that folder is there, Boite deletes
+  no old conversation or worktree by itself. Delete the folder once your
+  settings are right. If the record was the list of your machines and devices,
+  they wait until you put that right: move its file out of the folder to begin
+  a new group, then add them again.
+- "The keys of this machine cannot be read", in News from Boite: `keys.json` is
+  damaged. Your conversations are all there, but your other devices, machines
+  and contacts do not recognize this machine any more. Put a copy of the file
+  you saved in its place, then start Boite again. Without a copy, move the
+  file away: Boite makes new keys at its next start, and you add your devices
+  again. Until then, phones get no notification from this machine.
+- "boite.db is damaged, so Boite cannot open your conversations": Boite does
+  not start. Move `boite.db` to another folder, with `boite.db-wal` and
+  `boite.db-shm` if they are there, and keep them. Then put a copy you saved
+  in its place. Without a copy, Boite starts with no conversations.
+
+Once you have closed Boite, `boite.db` alone is a complete copy of your
+conversations and settings. While Boite runs, its latest changes are in
+`boite.db-wal`.
+
 ## Common problems on macOS
 
 - If Boite says that this Mac has no Git, run `xcode-select --install` in a

@@ -7,13 +7,14 @@
 use super::{
     Entering,
     ask::{LIMIT, PEER, first, is_sealed, named, read, sealed, send, whole_body},
-    card, for_owner, keep, required, roster, roster as list,
+    card, for_owner, keep, refuse_lost, required, roster, roster as list,
     roster::{Admission, Card, Device, Member, Roster},
     seal::{self, Way},
 };
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    keys,
     router::Ctx,
     server::{Body, reply},
     store::Tx,
@@ -108,6 +109,7 @@ impl Invite {
 }
 
 pub fn invite(tx: &mut Tx) -> Result<Invitation> {
+    keys::check()?;
     let roster = required(tx)?;
     let (own, grant, expires_at) = (&tx.app.keys, token::new(), tx.now + GOOD_FOR);
     let mut addresses = roster.addresses(&own.id);
@@ -136,6 +138,7 @@ pub fn withdraw(app: &App, text: &str) {
 
 /// Goes into the group of an invitation. A group of this machine alone gives way, and its devices come along.
 pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams) -> Result<Group> {
+    keys::check()?;
     let own = &app.keys.id;
     let alone = |mine: Option<Roster>| match mine {
         Some(mine) if mine.members().any(|member| member.card.core_id != *own) => {
@@ -149,7 +152,13 @@ pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams
     };
     // A device that knocks meanwhile is told to come back: soon this machine knows it.
     let _entering = Entering::new(app);
-    let before = app.read(|view| alone(roster(view)?))?;
+    let before = app.read(|view| {
+        let mine = alone(roster(view)?)?;
+        if mine.is_none() {
+            refuse_lost(view)?;
+        }
+        Ok(mine)
+    })?;
     let Some(invite) = Invite::read(&text) else {
         let expected = "an invitation that starts with boite-group:, or the whole link for a computer";
         return Err(Error::Invalid(format!("invite: expected {expected}")));

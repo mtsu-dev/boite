@@ -49,6 +49,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("accounts/mod.rs", "'accountId'", "before an account is removed"),
     ("providers/models/hold.rs", "'accountId'", "for a model that its list dropped"),
     ("letters.rs", "'$.from.coreId'", "once a contact goes on as another machine"),
+    ("projects/listed.rs", "'cwd'", "for a project that was removed, and whose own words nobody can read"),
 ];
 
 /// The indexes that have a few rows of a large table, so that all of those can be opened.

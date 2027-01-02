@@ -297,7 +297,8 @@ fn already(db: &Db, session: &str) -> Result<Option<ThreadId>> {
         return Ok(Some(thread));
     }
     // One of an account that its conversation left, and may come back to.
-    let left = "SELECT substr(documents.id, 6) FROM documents, json_each(data, '$.saved') AS saved
+    let left = "SELECT substr(documents.id, 6) FROM documents,
+                     json_each(iif(json_valid(documents.data), documents.data, '{}'), '$.saved') AS saved
                 WHERE documents.id GLOB 'left/*' AND saved.value ->> 'session' = ?1";
     db.one(left, [session])
 }

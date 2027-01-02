@@ -103,8 +103,8 @@ fn forget(tx: &mut Tx, target: ThreadId) -> Result<()> {
 
 /// The conversations that a change of this one, or by this one, waits for.
 fn concerned(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
-    let sql =
-        "SELECT substr(id, 7) FROM documents WHERE id GLOB 'model/*' AND ?1 IN (substr(id, 7), data ->> 'source')";
+    let sql = "SELECT substr(id, 7) FROM documents WHERE id GLOB 'model/*' AND json_valid(data)
+           AND ?1 IN (substr(id, 7), data ->> 'source')";
     db.all(sql, [thread], |row| row.get(0))
 }
 

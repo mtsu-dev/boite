@@ -1,6 +1,7 @@
 import { WsClient, type Client, type ClientState } from '../client';
 import { confirm } from '../confirm.svelte';
 import { fromTauri, restartTauriCore, shellEndpointError, takeShellRestartGeneration, type Endpoint } from '../endpoint';
+import { keptText } from '../kept-words';
 import { desktopShell } from '../shell-platform';
 import { fill, strings } from '../strings';
 import { STEADY_MS } from '../ws-client-utils';
@@ -114,7 +115,7 @@ export class LocalCoreRecovery {
       }
       this.#clearOffer();
       const refusal = shellEndpointError();
-      this.ctx.store.reportError(refusal ? fill(strings.errors.coreStart, { reason: refusal }) : strings.errors.noEndpoint, 'major', 'connection');
+      this.ctx.store.reportError(refusal ? fill(strings.errors.coreStart, { reason: keptText(refusal) }) : strings.errors.noEndpoint, 'major', 'connection');
       return 'refused';
     }
     this.#clearOffer();

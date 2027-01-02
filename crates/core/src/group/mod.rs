@@ -41,6 +41,7 @@ pub use visits::{call, has_answered, is_away, soon, visit};
 use crate::{
     App, Caller, builds, contacts, devices,
     error::{Error, Result, log, refuse},
+    keys,
     mochis::afar,
     order,
     router::{Ctx, Routes},
@@ -146,8 +147,22 @@ pub fn roster(db: &Db) -> Result<Option<Roster>> {
     db.document(DOCUMENT)
 }
 
+/// Refuses a group in the place of one that nobody can read: all the devices of that one would be sent away.
+fn refuse_lost(db: &Db) -> Result<()> {
+    let Some(file) = db.lost(DOCUMENT) else { return Ok(()) };
+    refuse!(
+        { "says": "group-unreadable", "file": file },
+        "The list of the machines and devices of your group cannot be read any more. It is kept in {}. Move that file to another folder to begin a new group, then add your machines and devices again.",
+        file.display()
+    )
+}
+
 fn required(db: &Db) -> Result<Roster> {
-    roster(db)?.ok_or_else(|| Error::Refused("This machine belongs to no group.".into()))
+    if let Some(roster) = roster(db)? {
+        return Ok(roster);
+    }
+    refuse_lost(db)?;
+    Err(Error::Refused("This machine belongs to no group.".into()))
 }
 
 /// A machine that is in the group.
@@ -179,6 +194,7 @@ fn group_name(name: &str) -> Result<String> {
 
 /// Changes the list in the name of this machine. `change` is told the count of what it writes.
 fn change(tx: &mut Tx, change: impl FnOnce(&Tx, &mut Roster, u64) -> Result<()>) -> Result<Roster> {
+    keys::check()?;
     let before = required(tx)?;
     let mut roster = before.clone();
     change(tx, &mut roster, before.next())?;
@@ -323,6 +339,9 @@ pub fn stir(app: &App) {
 
 /// The core starts: the others may have changed something, or not have heard all of it.
 pub fn start(app: &'static App) -> Result<()> {
+    if keys::check().is_err() {
+        return Ok(());
+    }
     app.write(|tx| roster(tx)?.map_or(Ok(()), |roster| keep(tx, Some(&roster))))
 }
 
@@ -341,6 +360,8 @@ pub fn presence(app: &'static App, caller: Caller) {
 
 /// Out of the group: the others are told, and whoever is off hears it from them.
 async fn leave(Ctx { app, .. }: Ctx, _: api::Empty) -> Result<Done> {
+    // The others would not hear it, and it would be out for itself alone.
+    keys::check()?;
     let mut last = app.read(|view| required(view))?;
     let rev = last.next();
     if let Some(own) = last.cores.get_mut(&app.keys.id) {

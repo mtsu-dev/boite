@@ -16,7 +16,7 @@ mod told;
 pub use diffs::edited;
 pub use fade::{came_late, fade, is_old, left_of, left_of_file};
 pub use history::{Since, beside, excerpt, fits, tell_the_rest};
-pub use moves::{copy_through, move_from, remove_all, remove_former, remove_some};
+pub use moves::{Copying, move_from, remove_all, remove_former, remove_some};
 pub use shown::{live, show, written};
 pub use stopped::is_command;
 pub use told::{expanded, handover, prompt, request};

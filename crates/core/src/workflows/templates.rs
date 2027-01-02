@@ -23,7 +23,7 @@ fn document(project: Option<ProjectId>) -> String {
 }
 
 pub fn is_kept(db: &Db, id: &str) -> Result<bool> {
-    let kept = "SELECT 1 FROM documents, json_each(documents.data) AS kept
+    let kept = "SELECT 1 FROM documents, json_each(iif(json_valid(documents.data), documents.data, '{}')) AS kept
                  WHERE documents.id GLOB 'templates/*' AND kept.value ->> 'id' = ?1 LIMIT 1";
     Ok(db.one::<i64>(kept, [id])?.is_some())
 }
@@ -32,7 +32,7 @@ pub fn is_kept(db: &Db, id: &str) -> Result<bool> {
 /// that `moved` there.
 pub fn take_over<'a>(tx: &mut Tx, templates: Vec<Template>, moved: impl Iterator<Item = &'a str>) -> Result<()> {
     for id in moved {
-        let kept = "SELECT documents.id FROM documents, json_each(documents.data) AS kept
+        let kept = "SELECT documents.id FROM documents, json_each(iif(json_valid(documents.data), documents.data, '{}')) AS kept
                     WHERE documents.id GLOB 'templates/*' AND kept.value ->> 'id' = ?1";
         for name in tx.all(kept, [id], |row| row.get::<_, String>(0))? {
             let mut all = tx.document::<Vec<Template>>(&name)?;

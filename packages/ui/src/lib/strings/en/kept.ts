@@ -23,6 +23,7 @@ export const strings = {
     waitsForLogin: 'This account is signed out. Sign in again, then send it.',
     stopped: 'Turn stopped. Resume to continue.',
     coreRestarted: 'Core restarted. Resume to continue.',
+    journalDamaged: '{file} is damaged, so Boite cannot open your conversations. It was left as it is. Move it to another folder, with boite.db-wal and boite.db-shm if they are there, and keep them: part of it can sometimes be recovered. Then put a copy you saved in its place, or Boite starts without your conversations.',
     runRestarted: 'The core restarted. Resume to continue.',
     subagentsPaused: 'Subagents are paused for this thread. Resume to continue.',
     silent: 'Paused after {count} turns without a completion claim. Resume to continue.',

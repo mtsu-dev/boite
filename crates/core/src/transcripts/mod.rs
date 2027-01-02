@@ -58,7 +58,7 @@ pub fn routes(routes: &mut Routes) {
 pub fn policy(db: &Db) -> Result<Option<TranscriptPolicy>> {
     let Some(mut policy) = settings(db)?.transcript_storage.and_then(|kept| kept.custom) else { return Ok(None) };
     // As long as the trash itself is left alone.
-    if !is_due(Some(storage::turned(db)?), policy.deleted_erase_days) {
+    if !is_due(Some(storage::turned(db)?), policy.deleted_erase_days) || db.has_lost() {
         policy.deleted_erase_days = None;
     }
     Ok(Some(policy))

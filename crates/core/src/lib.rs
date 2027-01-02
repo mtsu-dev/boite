@@ -129,7 +129,6 @@ pub use plugins::{NAMED as COMMAND_NAMED, is_name as is_command_name};
 pub use settings::experiments::has as has_experiment;
 
 use accounts::logins::Logins;
-use anyhow::Context as _;
 use api::{RequestId, ThreadId, announcements::Section, git::GitStatus, messages::Decision};
 use awake::Wake;
 use devices::Door;
@@ -291,9 +290,7 @@ impl App {
         import: Option<Import<'_>>,
     ) -> anyhow::Result<&'static Self> {
         let journal = dir.join("boite.db");
-        let store = Store::open(&journal)
-            .map_err(Error::into_anyhow)
-            .with_context(|| format!("could not open the journal {}", journal.display()))?;
+        let store = Store::open(&journal).map_err(Error::into_anyhow)?;
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
         let here = store.reader().map_err(Error::into_anyhow)?;
@@ -389,7 +386,7 @@ impl App {
             packing: Mutex::default(),
             gone: Mutex::default(),
         }));
-        app.start(import, survivors).map_err(Error::into_anyhow)?;
+        app.start(import, survivors).map_err(|error| store::told(&journal, error.into_anyhow()))?;
         Ok(app)
     }
 

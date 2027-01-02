@@ -21,6 +21,7 @@ export const fr: Translation = {
     waitsForLogin: "Ce compte est déconnecté. Reconnectez-vous, puis renvoyez-le.",
     stopped: "Tour arrêté. Reprenez pour continuer.",
     coreRestarted: "Boite a redémarré. Reprenez pour continuer.",
+    journalDamaged: "{file} est endommagé : Boite ne peut pas ouvrir vos conversations. Ce fichier a été laissé tel quel. Déplacez-le dans un autre dossier, avec boite.db-wal et boite.db-shm s'ils y sont, et gardez-les : une partie peut parfois être récupérée. Mettez ensuite à sa place une copie que vous aviez enregistrée, sinon Boite démarre sans vos conversations.",
     runRestarted: "Boite a redémarré. Reprenez pour continuer.",
     subagentsPaused: "Les sous-agents de cette conversation sont en pause. Reprenez pour continuer.",
     silent: "En pause après {count} tours sans que l'agent dise avoir fini. Reprenez pour continuer.",

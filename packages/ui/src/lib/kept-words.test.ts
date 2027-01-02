@@ -70,3 +70,10 @@ test('a long text of another program is read through once', async () => {
   expect(keptText(trace)).toBe(trace);
   expect(keptText(`the pi agent exited with code 1: ${trace}`)).toBe(`L'agent pi s'est arrêté avec le code 1 : ${trace}`);
 });
+
+test('a journal that is damaged is told of in the language of the reader, with its place', async () => {
+  const said = en.kept.journalDamaged.replace('{file}', '/home/ada/.local/share/boite2/boite.db');
+  expect(keptText(said)).toBe(said);
+  await pickLocaleSetting('fr');
+  expect(keptText(said)).toMatch(/^\/home\/ada\/\.local\/share\/boite2\/boite\.db est endommagé : Boite ne peut pas ouvrir vos conversations\. Ce fichier a été laissé tel quel\./);
+});

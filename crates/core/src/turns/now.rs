@@ -32,7 +32,8 @@ pub fn programs(db: &Db) -> Result<Vec<String>> {
 /// The conversations where a turn of an agent runs that does not [stand still](super::pause).
 pub fn moving(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
     let sql = "SELECT thread FROM turns WHERE status = 'running' AND provider = ?1
-        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = ?2)";
+        AND id NOT IN (SELECT value FROM documents, json_each(iif(json_valid(documents.data), documents.data, '{}'))
+                       WHERE documents.id = ?2)";
     db.all(sql, (provider, PAUSED), |row| row.get(0))
 }
 

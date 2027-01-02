@@ -58,7 +58,7 @@ fn shown(db: &Db, mut run: Run) -> Result<Run> {
 fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
     let by = "documents.data -> 'step' ->> 'key'";
     let turns = "JOIN documents ON documents.id = 'child/' || threads.id
-                 WHERE parent = ?1 AND documents.data -> 'step' ->> 'run' = ?2
+                 WHERE parent = ?1 AND json_valid(documents.data) AND documents.data -> 'step' ->> 'run' = ?2
                    AND turns.data ->> 'startedAt' AND turns.data ->> 'finishedAt'
                    AND (turns.data ->> 'usage' IS NOT NULL
                         OR coalesce(turns.data -> 'execution' ->> 'operation', '') != 'compact')

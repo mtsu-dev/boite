@@ -10,7 +10,7 @@ use crate::{
     App, asks,
     devices::{self, Paired},
     error::{Error, Result, log, refuse},
-    group,
+    group, keys,
     logs::story,
     policy,
     router::{Ctx, Routes},
@@ -55,7 +55,8 @@ const FAMILIES: [&str; 2] = [".push.apple.com", ".notify.windows.com"];
 pub fn routes(routes: &mut Routes) {
     routes.read::<Status>(|view, _| {
         let push = devices::own(view, view.caller)?.push;
-        let public_key = BASE64.encode(view.app.keys.push.public_key());
+        // What a phone would subscribe with ends with this core: it is offered nothing.
+        let public_key = keys::check().map(|()| BASE64.encode(view.app.keys.push.public_key())).unwrap_or_default();
         // One that hears of nothing shows its own notifications.
         let subscribed = push.is_some() && policy::check(Rule::NetworkPush).is_ok();
         let mut wanted = push.map(|push| push.wanted).unwrap_or_default();
@@ -90,6 +91,7 @@ fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done
 }
 
 fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
+    keys::check()?;
     let paired = devices::own(tx, tx.caller)?;
     if let Some(home) = group::notified_by(tx, tx.app, &paired)? {
         refuse!(
@@ -359,6 +361,8 @@ fn wants(wanted: &Wanted, kind: Option<Kind>, covered: &[Kind]) -> bool {
 async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result<()> {
     let Some(push) = &paired.push else { return Err(off()) };
     policy::check(Rule::NetworkPush)?;
+    // It would say that this device wants nothing any more.
+    keys::check()?;
     let service: Uri = push.endpoint.parse()?;
     let service = service.host().unwrap_or_default();
     let owner = app.read(|view| settings(view))?.public_url;

@@ -50,14 +50,24 @@ pub fn at(db: &Db, folder: &str) -> Result<Option<Project>> {
 
 /// The one that was taken off the list.
 fn gone(db: &Db, folder: &str) -> Result<Option<Away>> {
-    let path = all_gone(db)?.into_iter().find(|path| key(path) == key(folder));
-    path.map_or(Ok(None), |path| Ok(Gone::of(db, path)?.0))
+    let Some(path) = all_gone(db)?.into_iter().find(|path| key(path) == key(folder)) else { return Ok(None) };
+    if let Some(away) = Gone::of(db, path.clone())?.0 {
+        return Ok(Some(away));
+    }
+    // Nobody can read what it was. Its conversations know whose they are, and come back with it, all of them archived.
+    let its = "SELECT project FROM shelved WHERE data ->> 'cwd' = ?1
+                  OR substr(data ->> 'cwd', 1, length(?1) + 1) IN (?1 || '/', ?1 || '\')
+               ORDER BY data ->> 'cwd' = ?1 DESC, rowid DESC LIMIT 1";
+    let Some(id) = db.one::<ProjectId>(its, [&path])? else { return Ok(None) };
+    let is_taken = db.find::<Project>(id)?.is_some();
+    let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());
+    let project = Project { id, ..blank(Time::now(), name, path) };
+    Ok((!is_taken).then_some(Away { project, open: vec![] }))
 }
 
 /// The folders of those.
 fn all_gone(db: &Db) -> Result<Vec<String>> {
-    let paths = "SELECT data ->> '$.project.path' FROM documents WHERE id GLOB 'removed/*'";
-    db.all(paths, [], |row| row.get(0))
+    db.all("SELECT substr(id, length('removed/') + 1) FROM documents WHERE id GLOB 'removed/*'", [], |row| row.get(0))
 }
 
 /// A folder as a project of it was once written, where the disk of a Mac now spells it otherwise.

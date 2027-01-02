@@ -417,6 +417,8 @@ export const fr: Translation = {
     'routine-moving': '{name} part vers une autre machine. Lancez la routine là-bas à son arrivée.',
     'routine-running': '{name} est encore en cours. Relancez-la quand elle a fini.',
     'login-none': 'Cette connexion est terminée. Recommencez-la.',
+    'keys-unreadable': "{file} est endommagé, et c'est par lui que vos autres appareils, vos machines et vos contacts reconnaissent cette machine. Mettez à sa place une copie que vous aviez enregistrée, ou déplacez-le pour obtenir de nouvelles clés, puis redémarrez Boite. Avec de nouvelles clés, ajoutez de nouveau vos appareils.",
+    'group-unreadable': "La liste des machines et des appareils de votre groupe n'est plus lisible. Elle est conservée dans {file}. Déplacez ce fichier dans un autre dossier pour commencer un nouveau groupe, puis ajoutez de nouveau vos machines et vos appareils.",
     'login-running': 'Une connexion est déjà en cours pour {name}.',
     'council-over': 'Ce conseil est terminé.',
     'file-room': "{name} : il n'y a pas assez de place libre sur cette machine.",
