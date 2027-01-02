@@ -109,7 +109,7 @@ so no client ever sees it empty:
   the user's text and images;
 - one assistant message per turn holding, in order, the reasoning (`thinking`
   parts), the tool calls (`tool` parts with the input, the result the CLI
-  recorded, `done` or `error` as the CLI marked it, the output cut at 20 KB)
+  recorded, `done` or `error` as the CLI marked it, the output kept whole)
   and the text, consecutive text blocks of one message joined;
 - subagent conversations (the `isSidechain` records) left out;
 - a call the transcript never answered closed as an error, "no result in the
@@ -124,6 +124,10 @@ so no client ever sees it empty:
   otherwise;
 - `sessionId` set, so the first turn started on the thread passes `resume` to
   the CLI and the conversation goes on where the terminal left it.
+
+Nothing is cut at the import, whatever a tool printed. Long outputs then leave
+with age like those of any other conversation
+([conversation storage](../conversations.md#conversation-storage)).
 
 Usage is not recovered: the turns carry none, and the Usage page counts only
 what Boite ran itself.
