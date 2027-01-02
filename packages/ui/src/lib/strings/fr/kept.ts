@@ -285,6 +285,7 @@ export const fr: Translation = {
     worktreeNoGit: "{folder} n'est pas un dépôt git : il n'a pas de worktrees",
     worktreeNames: '{tries} worktrees portent déjà le nom {name} : créez à nouveau la conversation',
     worktreeBranches: '{name} ne peut pas être nommée : {tries} branches portent déjà le nom {slug}',
+    branchElsewhere: "la branche {branch} de cette conversation est ouverte dans {folder} : passez d'abord ce dossier sur une autre branche",
     worktreeUncommitted: '{path} a des fichiers qui ne sont pas commités',
     moveNoMochi: "Cette conversation n'est pas celle d'un mochi",
     installNoneRuns: "aucune installation de {id} n'est en cours",

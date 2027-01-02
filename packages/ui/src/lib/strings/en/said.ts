@@ -51,6 +51,9 @@ export const strings = {
     'files-large': '{name} had a version over the {max} MiB checkpoint limit, which has no copy.',
     'files-filtered': '{name} is converted by a filter of git, and has no copy.',
     'disk-full': 'The disk of this machine is full. Make some room, then try again.',
+    'git-broken':
+      'This Git repository is damaged: part of what it recorded is missing or cannot be read. The files in the folder are still there. Run git fsck in a terminal to see what is missing, or take the repository back from another copy.',
+    'git-failed': 'git {subcommand} failed: {why}',
     'git-none': 'Git did not start ({why}): install it, or put it on PATH.',
     'git-none-mac': 'This Mac has no Git. Run xcode-select --install in a terminal, or install Git another way.',
     'git-where': 'Git could not say where this folder stands.',
@@ -293,6 +296,14 @@ export const strings = {
     'douane-none': 'Set up a Douane gateway first to move the sign-ins there.',
     'douane-only': '{name} runs only through Douane. Turn it on in Settings to list its models.',
     'diff-large': '{path} is over {most} MB on one side, too much to show its changes.',
+    'diff-outside':
+      '{path} is outside the folder of this conversation, so its changes are not shown here. Add the folder that holds it as a project to see them.',
+    'diff-gone':
+      '{path} is no longer there, neither in the folder nor in the last commit. Refresh the list.',
+    'diff-folder':
+      '{path} is a folder, too large for its files to be listed here. Open it in Files to see them.',
+    'diff-repository':
+      '{path} is a Git repository of its own. What changes in it is committed there, not here: open that folder as a project to see it.',
     'device-phone':
       'Boite does not power off a connected phone. Close it without shutting it down.',
     'device-off': '{name} could not be powered off: {why}',
@@ -332,6 +343,8 @@ export const strings = {
     'worktree-add': 'Git could not make the worktree in {project}: {why}',
     'branch-taken': 'The branch {branch} already exists. Choose another name.',
     'branch-folder': '{folder} already exists. Choose another branch name.',
+    'branch-elsewhere':
+      'The branch {branch} of this conversation is open in {folder}. Switch that folder to another branch, then try again.',
     'branch-spaces': '"{branch}" is not a branch name: no spaces, not empty.',
     'branch-odd': 'Git does not take "{branch}" as a branch name.',
     'run-not-running': 'This workflow is not running.',
@@ -387,6 +400,10 @@ export const strings = {
     'worktree-gone': '{path} is no longer a worktree of this project.',
     'worktree-main': '{path} is the folder of the project itself, not a worktree to remove.',
     'worktree-nested': '{path} contains another worktree or repository ({nested}). Remove or move it first.',
+    'worktree-hidden':
+      '{file} in {path} was changed, and Git was told to ignore its changes. Move it out of that folder, then try again.',
+    'worktree-uncopied':
+      'Boite cannot keep a copy of {file} in {path}: it is over {max} MB, or a Git filter converts it. Commit it or move it out of that folder, then try again.',
     'compact-empty': 'There is nothing to compact yet. Say something in this conversation first.',
     'resume-late': 'This conversation went on since. There is nothing left to resume.',
     'choice-changed': 'The account or the model of this conversation has just changed. Check them, then choose again.',

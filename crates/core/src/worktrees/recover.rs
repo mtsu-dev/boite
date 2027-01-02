@@ -6,7 +6,7 @@ use super::{
     base::{commit, remote},
     gate, key,
     listed::has_git,
-    make::{Made, New, add, back, hide, root},
+    make::{self, Made, New, add, back, hide, root},
     undo,
 };
 use crate::{
@@ -56,7 +56,12 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
     if there && thread.folder_gone.is_none() && thread.worktree_removed.is_none() {
         return Ok(thread);
     }
-    let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
+    let back = if there { Ok(Some(None)) } else { back(app, project.as_ref(), &thread).await };
+    // Only a person can free its branch, or say where else it goes on.
+    let (back, refused) = match back {
+        Err(error) if make::is_elsewhere(&error) => (None, Some(error)),
+        back => (back?, None),
+    };
     let Some(start) = back else {
         // Git ended with this core, and the folder comes back with the next one.
         if app.ending.borrow().is_some() {
@@ -75,7 +80,7 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
                 thread.folder_gone = Some(FolderGone { path, at, turn_id, branch, worktree });
             })
         })?;
-        return Err(files::gone(thread.id, thread.cwd.as_ref()));
+        return Err(refused.unwrap_or_else(|| files::gone(thread.id, thread.cwd.as_ref())));
     };
     app.write(|tx| tx.edit(thread.id, |thread: &mut Thread| is_back(thread, start)))
 }

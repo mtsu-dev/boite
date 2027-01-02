@@ -498,3 +498,28 @@ test('a count wider than its chip makes the head drop words until every digit sh
     store.detach(); client.close(); document.body.innerHTML = '';
   }
 });
+
+test('a file that only took the right to run says so, in place of two texts that are the same', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    let answer: Partial<GitDiff> = { oldText: 'echo one', newText: 'echo one', binary: false, executable: true };
+    store.gitDiff = async (_id, path) => ({ ok: true, value: { path, ...answer } as GitDiff });
+    const surface: Surface = { id: 'changes', kind: 'changes', path: PATH };
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel: { update() {} } as unknown as BoundPanel } });
+    const notice = () => document.querySelector('[data-testid=changes-executable]')?.textContent;
+    await vi.waitFor(() => expect(notice()).toBe(strings.changes.executable));
+    expect(document.querySelector('[data-testid=diff-view]')).toBeNull();
+    answer = { oldText: 'echo one', newText: 'echo two', binary: false, executable: false };
+    document.querySelector<HTMLButtonElement>('[data-testid=changes-refresh]')!.click();
+    await vi.waitFor(() => expect(notice()).toBe(strings.changes.notExecutable));
+    expect(document.querySelector('[data-testid=diff-view]')).not.toBeNull();
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
+  }
+});

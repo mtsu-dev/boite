@@ -316,6 +316,12 @@
   let codeWidth = $state(0);
 </script>
 
+{#snippet right(diff: GitDiff)}
+  {#if diff.executable !== undefined}
+    <p class="notice" data-testid="changes-executable">{diff.executable ? strings.changes.executable : strings.changes.notExecutable}</p>
+  {/if}
+{/snippet}
+
 {#snippet file({ path, change }: Entry)}
   {@const read = diffs[path]}
   {@const open = isOpen(path)}
@@ -356,15 +362,18 @@
       {:else if 'error' in read}
         <p class="empty" role="status" data-testid="changes-diff-error">{read.error}</p>
       {:else if read.diff.binary}
+        {@render right(read.diff)}
         <EmptyState compact testid="changes-binary" line={strings.changes.binary} />
       {:else}
+        {@render right(read.diff)}
         {#if read.diff.partial}
           <p class="notice" data-testid="changes-partial">{strings.changes.partial}</p>
         {/if}
         {#if read.diff.truncated}
           <p class="notice" data-testid="changes-truncated">{strings.changes.truncated}</p>
         {/if}
-        <DiffView path={read.diff.path} oldText={read.diff.oldText ?? ''} newText={read.diff.newText ?? ''} doc={read.source ?? undefined} headless grow />
+        <!-- A file that only took or lost the right to run has no line to show. -->
+        {#if read.diff.executable === undefined || read.diff.oldText !== read.diff.newText}<DiffView path={read.diff.path} oldText={read.diff.oldText ?? ''} newText={read.diff.newText ?? ''} doc={read.source ?? undefined} headless grow />{/if}
       {/if}
     {/if}
   </section>

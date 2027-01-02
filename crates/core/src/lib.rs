@@ -220,6 +220,7 @@ pub struct App {
     previews: Mutex<artifacts::previews::Previews>,
     /// The state of a repository and the files of a project, for as long as somebody asks.
     statuses: Shared<PathBuf, GitStatus>,
+    vast: git::Vast,
     names: Shared<PathBuf, Arc<Names>>,
     openings: Openings,
     disks: projects::Disks,
@@ -347,6 +348,7 @@ impl App {
             blocks: Mutex::default(),
             previews: Mutex::default(),
             statuses: Shared::default(),
+            vast: git::Vast::default(),
             names: Shared::default(),
             openings: Openings::default(),
             disks: projects::Disks::default(),

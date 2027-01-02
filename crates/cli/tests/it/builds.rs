@@ -9,7 +9,7 @@ use crate::{
 use api::{
     Empty,
     builds::{List, Ran, Runs},
-    group::{MachineParams, Remove},
+    group::{Get, MachineParams, Remove},
     policy,
     threads::{AboutParams, Subscribe},
 };
@@ -72,6 +72,22 @@ fn port(core: &Core) -> [String; 2] {
 
 async fn again(folder: &Folder, port: &[String; 2]) -> Core {
     Core::start_as(folder, &port.each_ref().map(|word| &**word), around(folder)).await
+}
+
+/// Machines of a group reach each other by an address of the network, whose door opens a moment after the core starts.
+async fn opens(near: &Core, id: &str) {
+    let group = near.call::<Get>(Empty {}).await.unwrap();
+    let machine = group.cores.into_iter().find(|machine| machine.core_id == id).unwrap();
+    let doors: Vec<_> = machine.addresses.iter().map(|address| address.trim_start_matches("http://")).collect();
+    soon("the other machine opens a door", async || {
+        for door in &doors {
+            if TcpStream::connect(door).await.is_ok() {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
 }
 
 impl Pair {
@@ -344,11 +360,13 @@ async fn a_stream_ends_with_what_it_goes_through() {
 
     // It comes back without a fleet.
     let far = Core::start_as(&folders[1], &port.each_ref().map(|word| &**word), []).await;
+    opens(&near, &id).await;
     let (code, why) = Link::to(&folders[0], &id).over().await;
     assert_eq!(code, Some(127), "{why}");
     assert!(why.ends_with(" has no fleet."), "{why}");
     far.stop().await;
     let far = again(&folders[1], &port).await;
+    opens(&near, &id).await;
     let mut open = Link::to(&folders[0], &id);
     open.begin().await;
     near.call::<Remove>(MachineParams { core_id: id.clone() }).await;

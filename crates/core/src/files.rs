@@ -27,9 +27,8 @@ use api::{
 use base64::prelude::{BASE64_STANDARD, Engine};
 use host::task::spawn_blocking;
 use kinds::language;
-use sides::{cut, is_binary};
+use sides::{Letters, PROBE};
 use std::{
-    borrow::Cow,
     fs::{self, Metadata},
     io::{ErrorKind, Read as _, Write as _},
     path::Path,
@@ -153,19 +152,18 @@ fn read(ctx: Ctx, reader: &Reader, cwd: &Path, path: &str) -> Result<FileContent
         }
         _ => {
             let mut start = start(&mut file, SHOWN)?;
-            if is_binary(&start) {
-                Content::Binary(fetched(&file, None))
-            } else {
+            if let Some(letters) = Letters::of(&start) {
                 let truncated = bytes > SHOWN;
                 // The end of a whole file is its own: a last byte that opens a letter is one that is not UTF-8.
                 if truncated {
-                    cut(&mut start, SHOWN as usize);
+                    letters.cut(&mut start, SHOWN as usize);
                 }
                 let language = language(&extension).map(Into::into);
-                let text = String::from_utf8_lossy(start.strip_prefix(MARK).unwrap_or(&start));
-                let lossy = matches!(text, Cow::Owned(_));
+                let (text, lossy) = letters.read(start.strip_prefix(MARK).unwrap_or(&start));
                 let url = (lossy || truncated).then(|| fetched(&file, None).url);
-                Content::Text { text: text.into(), truncated, language, lossy, url }
+                Content::Text { text, truncated, language, lossy, url }
+            } else {
+                Content::Binary(fetched(&file, None))
             }
         }
     };
@@ -184,6 +182,7 @@ fn write(cwd: &Path, path: &str, text: &str, only_new: bool) -> Result<Written> 
         Ok(())
     };
     free()?;
+    let mut letters = Letters::Utf8;
     let mut file = if is_there() {
         // The write would follow it and make a file wherever it leads.
         if !found.absolute.exists() {
@@ -193,11 +192,12 @@ fn write(cwd: &Path, path: &str, text: &str, only_new: bool) -> Result<Written> 
         let mut start = vec![];
         // One that may be written and not read is saved without.
         if let Ok(file) = found.open(asked, false) {
-            file.take(MARK.len() as u64).read_to_end(&mut start)?;
+            file.take(PROBE as u64).read_to_end(&mut start)?;
         }
+        letters = Letters::of(&start).unwrap_or(letters);
         let mut file = found.open(asked, true)?;
         file.set_len(0)?;
-        if start == MARK && !text.starts_with('\u{feff}') {
+        if start.starts_with(MARK) && !text.starts_with('\u{feff}') {
             file.write_all(MARK)?;
         }
         file
@@ -208,7 +208,7 @@ fn write(cwd: &Path, path: &str, text: &str, only_new: bool) -> Result<Written> 
             .make(asked, name)
             .or_else(|error| free().and(Err(error)))?
     };
-    if let Err(error) = file.write_all(text.as_bytes()) {
+    if let Err(error) = file.write_all(&letters.write(text)) {
         refuse!({ "what": asked.what, "path": path }, "files.write path could not be saved: {path}: {error}");
     }
     let metadata = file.metadata()?;

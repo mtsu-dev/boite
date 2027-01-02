@@ -123,13 +123,30 @@ pub fn inside<'a>(cwd: &Path, asked: impl Into<Asked<'a>>) -> Result<Found> {
     // A program that runs in the folder may know it by where its links lead.
     let real = real(cwd);
     let Some(rest) = below(&plain(cwd), &path).or_else(|| below(&real, &path)) else { return Err(asked.leaves()) };
-    let absolute = cwd.join(&rest);
+    let absolute = if asked.path.contains(ODD) { as_named(cwd, &rest) } else { cwd.join(&rest) };
     let leads = absolute.parent().filter(|_| !rest.as_os_str().is_empty()).map(landing);
     if asked.path.contains('\0') || leads.is_some_and(|leads| !leads.is_some_and(|leads| leads.starts_with(&real))) {
         return Err(asked.leaves());
     }
     let relative = rest.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/");
     Ok(Found { absolute, relative, identity: None })
+}
+
+/// What is shown in the place of bytes that are no letter.
+pub const ODD: char = char::REPLACEMENT_CHARACTER;
+
+/// Where a path leads whose names were shown as well as they could be: one that is not UTF-8 is known by how it was
+/// shown, when a single file of its folder is shown like that.
+fn as_named(cwd: &Path, rest: &Path) -> PathBuf {
+    rest.iter().fold(cwd.into(), |folder: PathBuf, part| {
+        let (there, shown) = (folder.join(part), part.to_string_lossy());
+        if !shown.contains(ODD) || there.symlink_metadata().is_ok() {
+            return there;
+        }
+        let names = fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.file_name());
+        let mut same = names.filter(|name| name.to_string_lossy() == shown);
+        if let (Some(name), None) = (same.next(), same.next()) { folder.join(name) } else { there }
+    })
 }
 
 /// The same for a name of the past, by how it is written: where a link leads by now says nothing of it.

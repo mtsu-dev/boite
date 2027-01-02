@@ -149,7 +149,16 @@ trigger](mochis.md#triggers) can watch the project for you.
   its diff against what the file held before the agent touched it. A file
   changed again after the agent's edits shows those edits alone, with a line
   saying so. Refresh checks the folder again, and lists Git's changes once the
-  folder is a repository.
+  folder is a repository. A folder that the repository around it ignores counts
+  as outside.
+- The files of a new folder are listed one by one, each with its text. A new
+  folder with more than 1,000 files stays one line, as does a folder that is a
+  Git repository of its own, such as a submodule.
+- When the conversation works in a subfolder of a repository, changes elsewhere
+  in it are listed with `../` in front, without their diff: add the folder that
+  holds them as a project to read it.
+- A file that only became a program, or stopped being one (`chmod +x`), says so
+  in place of a diff.
 - The Changes tab draws additions in green and deletions in red. On a narrow
   panel it shows the list or one diff, with All changes, Previous file and
   Next file to move between them. A long diff shows its first 300 lines and
@@ -167,7 +176,7 @@ trigger](mochis.md#triggers) can watch the project for you.
   save shortcut. When the head is narrow, the file's name keeps its room: the
   file type hides and Save shows its icon only. Saving a file your account may
   not change, such as a system file, says so. A file cut short at its size
-  limit opens read only, as does one that is not in UTF-8, whose accents a
+  limit opens read only, as does one in neither UTF-8 nor UTF-16, whose accents a
   save would lose; Download still gives the whole file as it is. When an agent
   or another program changed the file since you opened it, Save writes nothing
   and asks: Save mine, or Take the new one. An

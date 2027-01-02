@@ -41,6 +41,10 @@ const PARTIAL: Text = Text(
     "This file changed after the agent edited it: below are its edits alone, not the whole file.",
     "Ce fichier a changé après les modifications de l'agent : voici ses modifications seules, pas le fichier entier.",
 );
+const PROGRAM: Text =
+    Text("This file can now be run as a program.", "Ce fichier peut maintenant être exécuté comme un programme.");
+const NO_PROGRAM: Text =
+    Text("This file can no longer be run as a program.", "Ce fichier ne peut plus être exécuté comme un programme.");
 const BLANKS: Text = Text("Only whitespace changed.", "Seuls des espaces ont changé.");
 const WHOLE_LINES: Text = Text("Show the long lines in full", "Afficher les longues lignes en entier");
 const CLEAN: Text = Text("Working tree clean", "Copie de travail propre");
@@ -82,6 +86,8 @@ struct Seen {
     binary: bool,
     truncated: bool,
     partial: bool,
+    /// Whether it may be run now, when that changed.
+    executable: Option<bool>,
 }
 
 /// What the lines of a file were laid out from.
@@ -100,8 +106,8 @@ const REFRESH: &str = "refresh";
 
 impl Seen {
     fn of(diff: GitDiff, partial: bool) -> Self {
-        let (binary, truncated) = (diff.binary, diff.truncated);
-        Self { change: Arc::new(Change::of(diff)), binary, truncated, partial }
+        let (binary, truncated, executable) = (diff.binary, diff.truncated, diff.executable);
+        Self { change: Arc::new(Change::of(diff)), binary, truncated, partial, executable }
     }
 }
 
@@ -341,6 +347,9 @@ impl Changes {
                 return rows.comes(&name, (lines + 6) as f32 * LEADING);
             }
         };
+        if let Some(runs) = seen.executable {
+            rows.note("", words.say(if runs { PROGRAM } else { NO_PROGRAM }));
+        }
         if seen.binary {
             return rows.note(&name, words.say(BINARY));
         }

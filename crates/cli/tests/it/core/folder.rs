@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU32, Ordering::Relaxed},
+    thread,
+    time::Duration,
 };
 
 /// The programs of the agents that a core looks for.
@@ -149,8 +151,33 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        // What its core had at work may still write there for a moment.
+        for _ in 0..40 {
+            if fs::remove_dir_all(&self.0).is_ok() || !thaw(&self.0) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let why = format!("{} stays: nobody can erase the copies of worktrees in it", self.0.display());
+        if thread::panicking() { eprintln!("{why}") } else { panic!("{why}") }
     }
+}
+
+/// Lets everybody write in the subvolumes of a folder: a seed is read-only, and does not go before. Says whether there
+/// are any.
+fn thaw(folder: &Path) -> bool {
+    let mut any = false;
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let path = entry.path();
+            if host::subvolume::id(&path).is_ok() {
+                any = true;
+                let _ = host::subvolume::freeze(&path, false);
+            }
+            any |= thaw(&path);
+        }
+    }
+    any
 }
 
 /// Git as a person who set nothing up has it. It tidies nothing behind the test, which would find files that go again.

@@ -110,7 +110,7 @@ function inside(ctx: FakeContext, thread: Thread, path: unknown, what: string, e
   for (const part of rest.split('/')) {
     if (part === '' || part === '.') continue;
     if (part !== '..') parts.push(part);
-    else if (parts.pop() === undefined) throw refusal(`${what} leaves the thread's working directory: ${path}`);
+    else if (parts.pop() === undefined) throw refusal(`${what} leaves the thread's working directory: ${path}`, what === 'git.diff path' ? { says: 'diff-outside', what, path } : undefined);
   }
   const relative = parts.join('/');
   if (deviceBound(ctx.bus.principal)) {

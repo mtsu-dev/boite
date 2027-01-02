@@ -35,6 +35,31 @@ fn is_instant(folder: &Folder) -> bool {
     true
 }
 
+/// Nobody can erase a seed as it is, and each run would leave one on the disk of whoever tests.
+#[test]
+fn the_folder_of_a_test_goes_with_the_seed_in_it() {
+    let folder = Folder::new();
+    if !is_instant(&folder) {
+        return;
+    }
+    let (path, seeds) = (folder.path().to_path_buf(), seeds(&folder.path().join("project")));
+    fs::create_dir_all(&seeds).unwrap();
+    for name in ["ready", "next"] {
+        host::subvolume::make(&seeds.join(name)).unwrap();
+        write(&seeds.join(name), "src/main.rs", name);
+        host::subvolume::freeze(&seeds.join(name), true).unwrap();
+    }
+    drop(folder);
+    let is_left = path.exists();
+    if is_left {
+        for name in ["ready", "next"] {
+            let _ = host::subvolume::freeze(&seeds.join(name), false);
+        }
+        fs::remove_dir_all(&path).unwrap();
+    }
+    assert!(!is_left, "{} stayed", path.display());
+}
+
 /// A core that gets its seeds ready at once, with its git as `git` has it: the lines of a script before the real one.
 async fn start(folder: &Folder, lines: &str) -> Core {
     let real = host::locate("git").unwrap();

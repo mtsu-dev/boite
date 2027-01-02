@@ -382,6 +382,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #files-large	{name} had a version over the {max} MiB checkpoint limit, which has no copy.	Une version de {name} dépassait la limite de {max} Mio et n'a pas de copie.
 #files-filtered	{name} is converted by a filter of git, and has no copy.	{name} est converti par un filtre de git et n'a pas de copie.
 #disk-full	The disk of this machine is full. Make some room, then try again.	Le disque de cette machine est plein. Faites de la place, puis réessayez.
+#git-broken	This Git repository is damaged: part of what it recorded is missing or cannot be read. The files in the folder are still there. Run git fsck in a terminal to see what is missing, or take the repository back from another copy.	Ce dépôt Git est endommagé : une partie de son historique manque ou est illisible. Les fichiers du dossier sont toujours là. Lancez git fsck dans un terminal pour voir ce qui manque, ou reprenez le dépôt depuis une autre copie.
+#git-failed	git {subcommand} failed: {why}	git {subcommand} a échoué : {why}
 #git-none	Git did not start ({why}): install it, or put it on PATH.	Git n'a pas démarré ({why}) : installez-le, ou ajoutez-le au PATH.
 #git-none-mac	This Mac has no Git. Run xcode-select --install in a terminal, or install Git another way.	Ce Mac n'a pas Git. Lancez xcode-select --install dans un terminal, ou installez Git autrement.
 #git-where	Git could not say where this folder stands.	Git n'a pas pu dire où en est ce dossier.
@@ -617,6 +619,10 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #douane-none	Set up a Douane gateway first to move the sign-ins there.	Configurez d'abord une passerelle Douane pour y déplacer les connexions.
 #douane-only	{name} runs only through Douane. Turn it on in Settings to list its models.	{name} ne passe que par Douane. Activez-le dans les réglages pour voir ses modèles.
 #diff-large	{path} is over {most} MB on one side, too much to show its changes.	{path} dépasse {most} Mo d'un côté, trop pour en montrer les différences.
+#diff-outside	{path} is outside the folder of this conversation, so its changes are not shown here. Add the folder that holds it as a project to see them.	{path} est hors du dossier de cette conversation : ses différences ne s'affichent pas ici. Ajoutez le dossier qui le contient comme projet pour les voir.
+#diff-gone	{path} is no longer there, neither in the folder nor in the last commit. Refresh the list.	{path} n'est plus là, ni dans le dossier ni dans le dernier commit. Actualisez la liste.
+#diff-folder	{path} is a folder, too large for its files to be listed here. Open it in Files to see them.	{path} est un dossier, trop grand pour lister ses fichiers ici. Ouvrez-le dans Fichiers pour les voir.
+#diff-repository	{path} is a Git repository of its own. What changes in it is committed there, not here: open that folder as a project to see it.	{path} est un dépôt Git à part. Ce qui change dedans se valide là-bas, pas ici : ouvrez ce dossier comme projet pour le voir.
 #device-phone	Boite does not power off a connected phone. Close it without shutting it down.	Boite n'éteint pas un téléphone branché. Fermez-le sans l'éteindre.
 #device-off	{name} could not be powered off: {why}	{name} n'a pas pu être éteint : {why}
 #device-closed	{id} is not open in this conversation.	{id} n'est pas ouvert dans cette conversation.
@@ -653,6 +659,7 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #worktree-add	Git could not make the worktree in {project}: {why}	Git n'a pas pu créer le worktree dans {project} : {why}
 #branch-taken	The branch {branch} already exists. Choose another name.	La branche {branch} existe déjà. Choisissez un autre nom.
 #branch-folder	{folder} already exists. Choose another branch name.	{folder} existe déjà. Choisissez un autre nom de branche.
+#branch-elsewhere	The branch {branch} of this conversation is open in {folder}. Switch that folder to another branch, then try again.	La branche {branch} de cette conversation est ouverte dans {folder}. Passez ce dossier sur une autre branche, puis réessayez.
 #branch-spaces	"{branch}" is not a branch name: no spaces, not empty.	« {branch} » n'est pas un nom de branche : ni vide, ni avec des espaces.
 #branch-odd	Git does not take "{branch}" as a branch name.	Git ne prend pas « {branch} » comme nom de branche.
 #run-not-running	This workflow is not running.	Ce workflow n'est pas en cours.
@@ -706,6 +713,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #worktree-gone	{path} is no longer a worktree of this project.	{path} n'est plus un worktree de ce projet.
 #worktree-main	{path} is the folder of the project itself, not a worktree to remove.	{path} est le dossier du projet lui-même, pas un worktree à supprimer.
 #worktree-nested	{path} contains another worktree or repository ({nested}). Remove or move it first.	{path} contient un autre worktree ou dépôt ({nested}). Supprimez-le ou déplacez-le d'abord.
+#worktree-hidden	{file} in {path} was changed, and Git was told to ignore its changes. Move it out of that folder, then try again.	{file} a été modifié dans {path}, et Git a pour consigne d'ignorer ses modifications. Sortez-le de ce dossier, puis réessayez.
+#worktree-uncopied	Boite cannot keep a copy of {file} in {path}: it is over {max} MB, or a Git filter converts it. Commit it or move it out of that folder, then try again.	Boite ne peut pas garder de copie de {file} dans {path} : il dépasse {max} Mo, ou un filtre Git le convertit. Committez-le ou sortez-le de ce dossier, puis réessayez.
 #compact-empty	There is nothing to compact yet. Say something in this conversation first.	Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.
 #resume-late	This conversation went on since. There is nothing left to resume.	Cette conversation a continué depuis. Il n'y a plus rien à reprendre.
 #choice-changed	The account or the model of this conversation has just changed. Check them, then choose again.	Le compte ou le modèle de cette conversation vient de changer. Vérifiez-les, puis choisissez à nouveau.
