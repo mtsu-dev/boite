@@ -165,6 +165,26 @@ fn a_turn_ends_once_every_prompt_is_answered() {
     assert_eq!(talk.reads(rest), [usage(2), Event::Done(Outcome::Done)]);
 }
 
+/// What waits is answered all the same, and may end well.
+#[test]
+fn an_answer_that_failed_is_told_though_a_prompt_waits() {
+    let mut talk = Talk::new(&Session::default());
+    let (first, late) = (talk.prompt("one"), talk.prompt("two"));
+    let failed = result(json!({ "subtype": "error_max_turns", "is_error": true, "result": null,
+        "errors": ["No more turns"] }));
+    let events = talk.reads([state(&first, "started"), init(), failed]);
+    let told = Event::part(Part::Error { message: "No more turns".into() });
+    assert_eq!(events.last(), Some(&told), "{events:?}");
+    let refused = json!({ "type": "assistant", "error": "overloaded", "uuid": "a1",
+        "message": { "content": [{ "type": "text", "text": "Busy" }] } });
+    let again = talk.prompt("three");
+    let failed = result(json!({ "is_error": true, "result": "Busy" }));
+    let events = talk.reads([state(&late, "started"), init(), refused, failed]);
+    assert!(matches!(events.last(), Some(Event::Part(_))), "{events:?}");
+    let rest = [state(&again, "started"), init(), result(json!({}))];
+    let events = talk.reads(rest);
+    assert!(events.ends_with(&[usage(3), Event::Done(Outcome::Done)]), "the last one went well: {events:?}");
+}
 
 /// A gateway may send any number.
 #[test]

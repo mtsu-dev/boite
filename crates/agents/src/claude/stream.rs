@@ -261,6 +261,15 @@ impl Claude {
         if swaps {
             take(&mut turn.added).into_values().for_each(|message| out.event(Event::Untold(message)));
         } else if !turn.waiting.is_empty() && !is_lost && line["startup_failure_reason"].is_null() {
+            // The turn goes on with what waits, and ends as that does.
+            let refused = turn.refused.take();
+            if !turn.interrupted && fails(refused.as_ref(), line) {
+                let model = self.asked.as_deref().unwrap_or_default();
+                let outcome = failure::outcome(refused.as_ref(), line, &turn.limits, model);
+                if let Outcome::Failed { message, .. } = outcome {
+                    out.event(Event::part(Part::Error { message }));
+                }
+            }
             // What waits was asked for after what was stopped.
             turn.interrupted = false;
             return;
@@ -273,10 +282,7 @@ impl Claude {
         } else if is_lost {
             let said = list(&line["errors"]).filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
             Outcome::Failed { why: Failure::Lost, message: said }
-        } else if turn.refused.is_some()
-            || line["is_error"] == true
-            || line["subtype"].as_str().is_some_and(|how| how != "success")
-        {
+        } else if fails(turn.refused.as_ref(), line) {
             failure::outcome(turn.refused.as_ref(), line, &turn.limits, self.asked.as_deref().unwrap_or_default())
         } else {
             Outcome::Done
@@ -297,6 +303,11 @@ impl Claude {
         let window = own["contextWindow"].as_u64().filter(|window| *window > 0)?;
         Some(most.map_or(window, |most| window.min(most)))
     }
+}
+
+/// Whether an answer ended otherwise than it should.
+fn fails(refused: Option<&failure::Refused>, line: &Value) -> bool {
+    refused.is_some() || line["is_error"] == true || line["subtype"].as_str().is_some_and(|how| how != "success")
 }
 
 /// What the answer took, with the calls the program makes on the side: a summary, a title, a check.
