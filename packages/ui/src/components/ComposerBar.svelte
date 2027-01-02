@@ -738,6 +738,9 @@
      lifts the composer and moves a newly sent prompt by a full line. */
   @media (max-width: 409px) {
     .chips :global(.effort > .trigger .name) { display: none; }
+    /* The level opens the chip's words: in French its capital comes back. */
+    .chips :global(.effort > .trigger .level) { display: inline-block; }
+    .chips :global(.effort > .trigger .level::first-letter) { text-transform: uppercase; }
   }
   /* A page zoomed to 400% (360 by 225 px) has no height for a second row: the
      context is its ring alone, its words in the sheet it opens, and the effort
