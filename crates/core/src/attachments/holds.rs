@@ -19,6 +19,9 @@ use std::{collections::HashSet, fs, time::Duration};
 /// How long a file waits for the prompt it was sent for.
 const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How long one that was given back still waits: the same bytes have one name, and another prompt may be about to say it.
+const GIVEN_BACK: Duration = Duration::from_secs(10 * 60);
+
 /// The part that a message keeps of a file a prompt names. The message holds the file from here on.
 pub fn hold(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result<Option<Part>> {
     let file = match part {
@@ -102,6 +105,17 @@ pub(super) fn await_prompt(tx: &mut Tx, id: &str) -> Result<()> {
     tx.execute("UPDATE files SET until = ?2 WHERE id = ?1", (id, until))?;
     if tx.one::<i64>("SELECT 1 FROM timers WHERE what = ?1", [serde_json::to_string(&Timer::Files)?])?.is_none() {
         timers::set(tx, &Timer::Files, until)?;
+    }
+    Ok(())
+}
+
+/// The prompt that these were sent for will not name them. Those that nobody holds leave soon, not a day later.
+pub(super) fn give_back(tx: &mut Tx, ids: &[String]) -> Result<()> {
+    let until = tx.now + GIVEN_BACK;
+    for id in ids {
+        if tx.execute("UPDATE files SET until = ?2 WHERE id = ?1 AND until > ?2", (id, until))? > 0 {
+            timers::hasten(tx, &Timer::Files, until)?;
+        }
     }
     Ok(())
 }
