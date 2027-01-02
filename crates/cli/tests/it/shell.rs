@@ -226,6 +226,60 @@ async fn a_call_with_a_wrong_option_is_a_usage_error() {
     core.stop().await;
 }
 
+/// Whoever reads the error types the command again from it, and has nothing else to go by.
+#[tokio::test]
+async fn an_agent_that_is_refused_reads_what_to_do() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let near = core.thread(&folder).await.id.to_string();
+    let agent = Agent::of(&mut core, &folder, thread).await;
+    let (own, there) =
+        (agent.json(&["threads", "inbox"])["self"]["coreId"].as_str().unwrap().to_string(), "f".repeat(64));
+    let huge = "z".repeat(50_000);
+    write(folder.path(), "project/a.txt", "one\ntwo\n");
+
+    let mut wrong = vec![];
+    let mut check = |words: &[&str], code, told: &str| {
+        let ran = agent.run(words);
+        if (ran.code, &*ran.output) != (Some(code), "") || !ran.errors.contains(told) || ran.errors.len() > 1000 {
+            let short = |text: &str| text.chars().take(300).collect::<String>();
+            let (typed, said) = (short(&words.join(" ")), short(&format!("{}{}", ran.output, ran.errors)));
+            wrong.push(format!("{typed}: {:?}, {} bytes: {said}", ran.code, ran.errors.len()));
+        }
+    };
+    let lost = "error: target: no reachable thread has this address\n";
+    let moment = r#"{"tokens":200000,"moments":["cache-expiry"]}"#;
+    let (here, far) = (format!("{own}/thr_nobody"), format!("{there}/thr_nobody"));
+    let (named, long) = (format!("@{huge}"), format!("{huge} {huge}"));
+    for (words, told) in [
+    ] {
+        check(words, 1, told);
+    }
+
+    let an_address = "needs a thread from boite threads\nusage: boite threads send <thread> <text>";
+    let to = "send needs an address: a thread id, <machine>/<thread-id>, a subagent, your parent or a message id\n";
+    let reply =
+        "threads reply needs an incoming message id from threads inbox\nusage: boite threads reply <message-id>";
+    for (words, told) in [
+    ] {
+        check(words, 2, told);
+    }
+    let builds = agent.run(&["builds", "--json"]);
+    if builds.code != Some(0) || !builds.output.contains("\"machines\":[") {
+        wrong.push(format!("builds: {:?}: {}", builds.code, builds.errors));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // What is right goes on.
+    let quiet = format!("no message exchanged with @{near} yet\n");
+    assert_eq!(agent.run(&["threads", "log", &format!("@{near}")]).output, quiet);
+    assert_eq!(agent.run(&["threads", "wait", &format!("@{near}"), "--timeout", "0"]).code, Some(0));
+    assert_eq!(agent.run(&["threads", "wait", "--timeout", "0"]).code, Some(0));
+    assert_eq!(agent.run(&["show", "project/a.txt:2"]).code, Some(0));
+    core.stop().await;
+}
+
 /// `boite mcp` at work, as the program of an agent starts it.
 struct Tools {
     process: Child,

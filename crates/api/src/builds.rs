@@ -1,15 +1,16 @@
 //! The machines of a group that run each other's builds, and what the fleet of this one runs for a conversation.
 
 use crate::{
-    AGENT, Audience, Empty, OWNER, ThreadId,
+    AGENT, Audience, OWNER, ThreadId,
     call::{events, methods},
     none,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};
 
 methods! {
     /// Which machines of the group lend themselves, and why the others do not.
-    List = "builds.list" (Empty) -> Builds, AGENT;
+    List = "builds.list" (AboutParams) -> Builds, AGENT;
     /// What the fleet runs for a conversation, the last asked first. As long as this client watches it, each change is
     /// [said](Ran).
     Runs = "builds.runs" (RunsParams) -> Vec<Run>, OWNER;
