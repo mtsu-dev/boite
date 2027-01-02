@@ -7,9 +7,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { opensFromLink, readStoredEndpoint, shellStarting, takeNotificationTarget } from './lib/endpoint';
   import { agentBrowserActivity } from './lib/agent-browser-watch.svelte';
-  import { watchDevices } from './lib/device-watch';
-  import { watchScreens } from './lib/screen-watch';
-  import { watchWindows } from './lib/window-watch';
+  import { watchPanel } from './lib/panel-watch';
   import { browserProfiles } from './lib/browser-profiles.svelte';
   import Toasts from './components/Toasts.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
@@ -113,12 +111,10 @@
   if (voice.current.enabled) void parts.Dictation.load().catch(() => undefined);
   // The id alone: the full conversation replacing the row a click drew must not start the watchers again.
   const watchedThreadId = $derived(store.openThread?.id);
-  // A simulator or emulator the agent opens shows up in the panel, here and on a phone (docs/internals/devices.md); so do a desktop window it watches and its own screen.
   $effect(() => {
     const threadId = watchedThreadId;
     void store.connection;
-    const stops = threadId && store.client?.state === 'ready' ? [watchDevices(store, threadId), watchWindows(store, threadId), watchScreens(store, threadId)] : [];
-    return () => stops.forEach((stop) => stop());
+    return threadId && store.client?.state === 'ready' ? watchPanel(store, threadId) : undefined;
   });
   const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const desktopStartup = !MOBILE_BUILD && (inShell || !narrow.current);
