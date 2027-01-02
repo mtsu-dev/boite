@@ -226,6 +226,9 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
 /// Has the folder go in one call before git forgets it, where it can. What git would refuse to remove is left to it.
 async fn go(one: &Listed, force: bool) -> Result<()> {
     let folder = Path::new(&one.path);
+    if seed::own(folder).is_none() {
+        return Ok(());
+    }
     let git = Git::at(folder);
     let has_modules = || undo::store(folder).is_none_or(|store| store.join("modules").exists());
     let is_refused = !force && (has_modules() || !emptied::staged(&git).await?.gitlinks.is_empty());

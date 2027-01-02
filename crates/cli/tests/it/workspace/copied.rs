@@ -215,6 +215,81 @@ esac"#;
     core.stop().await;
 }
 
+/// What is written in a copy while the cleanup empties it stays in the same file: whoever has that open goes on in it.
+#[tokio::test]
+async fn a_copy_comes_back_when_something_is_written_in_it_as_it_goes() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    if !is_instant(&folder) {
+        return;
+    }
+    // Once git has looked at what changed, it is asked for the names of all files.
+    let late = r#"case "$PWD $*" in
+*.boite-removing-tracked*ls-files*) [ ! -e "$HERE/late" ] || echo late >> src/main.rs ;;
+*.boite-removing-other*ls-files*) [ ! -e "$HERE/late" ] || { mkdir -p notes; echo late > notes/file; } ;;
+*.boite-removing-same*ls-files*) [ ! -e "$HERE/late" ] || touch src/main.rs ;;
+esac"#;
+    let core = start(&folder, late).await;
+    let project = add_project(&core, &path).await;
+    seeded(&core, &project).await;
+    let made = async |branch: &str| {
+        let thread = on(&core, &project, branch).await;
+        assert!(is_copy(&thread));
+        thread
+    };
+    let (tracked, other, same) = (made("tracked").await, made("other").await, made("same").await);
+    let (piped, fuller) = (made("piped").await, made("fuller").await);
+    assert!(Command::new("mkfifo").arg(Path::new(&piped.cwd).join("pipe")).status().unwrap().success());
+    // A filter of the repository takes something from this one on its way into git.
+    git(&path, &["config", "filter.cut.clean", "sed /output/d"]);
+    let cwd = Path::new(&fuller.cwd);
+    write(cwd, ".gitattributes", "*.nb filter=cut\n");
+    write(cwd, "a.nb", "input\noutput\n");
+    git(cwd, &["add", "."]);
+    git(cwd, &["commit", "-q", "-m", "a notebook"]);
+    for thread in [&tracked, &other, &same, &piped, &fuller] {
+        archive(&core, thread.id).await;
+    }
+    write(folder.path(), "late", "");
+    long_ago(&folder);
+    core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await;
+    let at = |thread: &Thread, name: &str| fs::read_to_string(Path::new(&thread.cwd).join(name)).unwrap_or_default();
+    assert!(at(&tracked, "src/main.rs").starts_with("one\ntwo\nlate\n"), "it was moved elsewhere");
+    assert_eq!(at(&other, "notes/file"), "late\n");
+    assert_eq!(at(&same, "src/main.rs"), "one\ntwo\n");
+    assert!(!Path::new(&piped.cwd).exists(), "a pipe holds nothing");
+    assert!(!Path::new(&fuller.cwd).exists());
+    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
+    assert_eq!(kept.len(), 1, "only what git has not all of");
+    assert_eq!(fs::read_to_string(Path::new(&kept[0].recovery_path).join("a.nb")).unwrap(), "input\noutput\n");
+
+    // One with nothing new goes the next time.
+    fs::remove_file(folder.path().join("late")).unwrap();
+    core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await;
+    assert!([&tracked, &other].iter().all(|thread| Path::new(&thread.cwd).exists()));
+    assert!(!Path::new(&same.cwd).exists());
+    core.stop().await;
+}
+
+/// Most worktrees are no copies, and nothing more is asked about them than before there were any.
+#[tokio::test]
+async fn git_is_not_asked_twice_about_a_worktree_that_is_no_copy() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = start(&folder, r#"echo "$PWD: $*" >> "$HERE/asked""#).await;
+    let project = add_project(&core, &path).await;
+    let thread = on(&core, &project, "first").await;
+    assert!(!is_copy(&thread));
+    archive(&core, thread.id).await;
+    let asked = folder.path().join("asked");
+    fs::remove_file(&asked).unwrap();
+    core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": thread.cwd, "force": false })).await;
+    let all = fs::read_to_string(asked).unwrap();
+    let times = |what: &str| all.lines().filter(|line| line.contains("/first: ") && line.contains(what)).count();
+    assert_eq!((times(" status "), times(" ls-files ")), (1, 1), "{all}");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn no_seed_is_made_where_a_hook_has_git_make_every_worktree() {
     let folder = Folder::new();
