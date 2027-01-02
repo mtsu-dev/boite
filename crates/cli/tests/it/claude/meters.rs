@@ -66,7 +66,8 @@ async fn played(says: &[&[Value]]) -> (Folder, Core, ThreadId) {
     let models = ["one", "two"].map(|id| json!({ "id": id, "name": id }));
     let more = json!({ "protocol": "claude-sdk", "models": models });
     describe(&folder, "played", json!([{ "kind": "file", "value": program }]), more);
-    let core = Core::start(&folder).await;
+    let own = folder.path().join("claude").to_string_lossy().into_owned();
+    let core = Core::start_with(&folder, [("CLAUDE_CONFIG_DIR", own)]).await;
     core.keep_agents().await;
     core.set(json!({ "autoCompact": null })).await;
     let thread = core.thread_with(&folder, "played").await.id;
@@ -277,6 +278,32 @@ async fn what_could_be_asked_next_is_guessed_for_a_person_who_wants_it() {
     is_done(&core.turn(thread, "again").await);
     let asked = fs::read_to_string(folder.path().join("here/guesses")).unwrap();
     assert_eq!(asked.lines().collect::<Vec<_>>(), ["yes", "no", "no"], "for the child, and once it is turned off");
+    core.stop().await;
+}
+
+/// Its process ends with its turn, and only its own file says what the guess that it was still at took.
+#[tokio::test]
+async fn what_a_guess_took_is_of_the_turn_before_it() {
+    let used = |input: u64, wrote: u64, cost: f64| {
+        json!({ "one": { "inputTokens": input, "outputTokens": 5, "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": wrote, "cacheCreationEphemeral1hInputTokens": wrote, "costUSD": cost } })
+    };
+    let mut end = ends(None);
+    (end["modelUsage"], end["model_usage_since_last_result"]) = (used(20, 100, 0.25), used(20, 100, 0.25));
+    let (folder, mut core, thread) = played(&[&[end]]).await;
+    core.set(json!({ "warmProcessMinutes": 0 })).await;
+    let name = core.row(thread).await.cwd.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+    let projects = folder.path().join("claude/projects").join(name);
+    fs::create_dir_all(&projects).unwrap();
+    let tally = |used| json!({ "type": "cost-state", "sessionId": "s1", "modelUsage": used }).to_string();
+    let lines = [tally(used(20, 100, 0.25)), tally(used(50, 400, 1.0)), json!({ "type": "last-prompt" }).to_string()];
+    fs::write(projects.join("s1.jsonl"), lines.join("\n")).unwrap();
+    is_done(&core.turn(thread, "hello").await);
+    soon("the guess is counted", async || {
+        let usage = turns(&core, thread).await[0].usage.unwrap();
+        (usage.input_tokens, usage.cache_write_tokens, usage.cost_usd_equivalent) == (50, 400, Some(1.0))
+    })
+    .await;
     core.stop().await;
 }
 

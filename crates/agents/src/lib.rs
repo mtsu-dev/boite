@@ -37,7 +37,10 @@ pub use look::{Look, Seen, Step};
 pub use protected::Machine;
 pub use read::task;
 use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{
+    Value,
+    value::{RawValue, to_raw_value},
+};
 pub use session::{Bridge, Compaction, Env, Launch, Protected, Server, Session, TOKEN};
 use std::time::Duration;
 
@@ -223,6 +226,16 @@ pub trait Codec: Send {
     /// What ends with its process, by the names a person knows it by, beside what [`Event::Background`] told of.
     fn lost(&self) -> Vec<String> {
         vec![]
+    }
+
+    /// The conversation whose file says what it had its model do after its last turn ended, once its process is over.
+    fn bills(&self) -> Option<&str> {
+        None
+    }
+
+    /// The last record of its costs in that file.
+    fn billed(&mut self, tally: &Value, out: &mut Out) {
+        let _ = (tally, out);
     }
 
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.

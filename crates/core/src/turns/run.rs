@@ -399,7 +399,11 @@ impl Run {
                 log!("{thread_id}: {why}");
                 Ok(())
             }
-            (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
+            (Event::Late(usage), _) => match self.last {
+                // It may have been taken out of the conversation since.
+                Some(turn) if tx.find::<Turn>(turn)?.is_some() => count(tx, turn, Some(usage)).map(drop),
+                _ => Ok(()),
+            },
             (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
             (Event::Billed(sum), _) => self.billed(tx, sum),
             (Event::SumsUpEarly(why), _) => {

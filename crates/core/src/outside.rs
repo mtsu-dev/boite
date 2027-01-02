@@ -117,6 +117,13 @@ fn inside(folder: &Path) -> Vec<PathBuf> {
     fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
 }
 
+/// The file of a conversation that Claude Code had in this folder, by the name it or the system gives the folder.
+pub fn claude_file(home: &Path, folder: &Path, session: &str) -> Option<PathBuf> {
+    let real = host::real(folder).unwrap_or_else(|_| folder.into());
+    let file = |folder: &Path| home.join("projects").join(claude_name(folder)).join(format!("{session}.jsonl"));
+    [file(folder), file(&real)].into_iter().find(|file| file.is_file())
+}
+
 /// What Claude Code calls the folder of the conversations it had in another.
 fn claude_name(folder: &Path) -> String {
     folder.to_string_lossy().replace(|letter: char| !letter.is_ascii_alphanumeric(), "-")

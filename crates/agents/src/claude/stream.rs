@@ -2,7 +2,7 @@
 
 use super::{Claude, failure, hooks, models, notices, size::is_off};
 use crate::{
-    Background, Cached, Event, Failure, Out, Outcome,
+    Background, Cached, Event, Failure, MOST, Out, Outcome,
     read::{list, string, words},
 };
 use api::{
@@ -249,6 +249,9 @@ impl Claude {
             self.window = window;
             self.fills(self.tokens, out);
         }
+        if line["modelUsage"].is_object() {
+            self.told = line["modelUsage"].clone();
+        }
         let Some(turn) = &mut self.turn else { return };
         add(&mut turn.usage, line);
         turn.busy = false;
@@ -323,6 +326,23 @@ fn add(usage: &mut Usage, line: &Value) {
     if written > short {
         *usage.cache_write_hour_tokens.get_or_insert_default() += written - short;
     }
+}
+
+/// What its models did between two of its counts, if anything. Each is of the whole conversation, whatever its process.
+pub(super) fn since(told: &Value, now: &Value) -> Option<Usage> {
+    let mut usage = Usage::default();
+    for (model, now) in now.as_object()? {
+        let told = &told[model];
+        let more = |name: &str| now[name].as_u64().unwrap_or_default().saturating_sub(told[name].as_u64().unwrap_or(0));
+        usage.input_tokens += more("inputTokens");
+        usage.output_tokens += more("outputTokens");
+        usage.cache_read_tokens += more("cacheReadInputTokens");
+        usage.cache_write_tokens += more("cacheCreationInputTokens");
+        *usage.cache_write_hour_tokens.get_or_insert_default() += more("cacheCreationEphemeral1hInputTokens");
+        let cost = now["costUSD"].as_f64().unwrap_or_default() - told["costUSD"].as_f64().unwrap_or_default();
+        *usage.cost_usd_equivalent.get_or_insert_default() += cost.max(0.0);
+    }
+    (1..=MOST).contains(&usage.tokens()).then_some(usage)
 }
 
 /// What a request left in the cache. The end of a conversation, which the next one needs most, is kept the least.

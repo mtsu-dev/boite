@@ -137,9 +137,10 @@ hide it until the next answer. On a phone it shows as a chip above the box:
 tap it to write it in, or tap its x to hide it. The suggestion goes away once
 you type, and is not shown while a question or a permission waits for you.
 
-It comes from Claude and Codex themselves, at no extra cost, and only in
+It comes from Claude and Codex themselves, and only in
 conversations you lead, not in subagents, workflows, councils, mochis or team
-chats. Codex shows
+chats. Claude writes it with one more request to the conversation's model once
+the answer is over; its tokens and its cost count in that turn. Codex shows
 one only on versions that support it; Claude starts from its second answer. The conversation must be on screen when
 the answer ends, unless agents stay warm a few minutes. Turn it off with Suggest the next message in Settings,
 General; a Claude conversation already open follows the change the next time

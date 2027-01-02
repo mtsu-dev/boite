@@ -2088,7 +2088,7 @@ named its own. A `local` fallback (a subagent, `/btw`) leaves both alone.
 After a turn of a conversation the owner leads, the empty message box offers
 the next message the agent expects (Settings > General > Suggest the next
 message, `Settings.promptSuggestions`, on by default). Only the agent's own
-prediction is used, never a separate model call:
+prediction is used; Boite asks no model for one:
 
 - Claude: the driver starts the CLI with the Agent SDK option
   `promptSuggestions: true` (`drivers/claude/options.ts`). The CLI sends one
@@ -2097,7 +2097,9 @@ prediction is used, never a separate model call:
   conversation with fewer than two answers (`early_conversation` in CLI
   2.1.x), so the first suggestion follows the second answer. The option is read when
   the process starts, so an open conversation follows a change of the setting
-  at its next process start.
+  at its next process start. The CLI makes the prediction with a request of its
+  own to the thread's model, after the `result`, and no line on stdout says what
+  that took ([how it is counted](#what-a-suggestion-costs)).
 - Codex: after a completed turn the driver asks
   `thread/prediction/request {threadId, sourceTurnId}`, the app-server's
   experimental composer prediction (`drivers/codex/prediction.ts`). The answer
@@ -2112,6 +2114,21 @@ prediction is used, never a separate model call:
 Both arrive after the turn ended, so they need the process still open: a
 thread the owner is looking at, or warm minutes above zero. A process closed
 at the end of the turn gives no suggestion.
+
+### What a suggestion costs
+
+Measured with CLI 2.1.358 against a local fake API: the request of a suggestion
+is in the `model_usage_since_last_result` of the next `result` when the same
+process has another turn, and in no line when the process closes first, as it
+does with warm minutes at zero. The CLI writes its tally in the session's file as
+it exits: a `cost-state` line whose `modelUsage` is the sum for the whole
+conversation, in the shape of the `result`'s. The codec keeps the `modelUsage` of
+the last `result` (`Claude::told`). When the process ends with no turn running,
+the core reads the last `cost-state` (`turns/session/look.rs`, `bill`) and adds
+the difference to the turn that ended last (`Event::Late`). Without a file or
+without that line nothing is added: a private thread keeps no file, and a
+request cut short by the end of the process is missing from the CLI's own tally
+too.
 
 The core (`threads/agent-state.ts`) keeps one suggestion per thread in memory
 (at most 256 threads, 2,000 characters), tied to its turn, and publishes it as

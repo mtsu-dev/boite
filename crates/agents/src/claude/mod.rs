@@ -96,6 +96,9 @@ pub struct Claude {
     task_tools: BTreeMap<String, String>,
     /// How it ended while its first prompt waited for that.
     last_word: Option<Value>,
+    /// What its models did for the conversation up to its last result, by their names, as that result says.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    told: Value,
     /// It runs our hook before each call that may change a file. One that an older Boite started does not.
     asks_first: bool,
     /// The calls that wait for the copy of the files, while it is made.
@@ -432,6 +435,15 @@ impl Codec for Claude {
 
     fn makes_room(&mut self, waiting: bool, asked: bool, out: &mut Out) {
         self.set_queued_room(waiting, asked, out);
+    }
+
+    /// It guesses the next prompt after the result of a turn, and no line of it says what that took.
+    fn bills(&self) -> Option<&str> {
+        self.session.as_deref().filter(|_| self.turn.is_none() && self.told.is_object())
+    }
+
+    fn billed(&mut self, tally: &Value, out: &mut Out) {
+        out.events.extend(stream::since(&self.told, &tally["modelUsage"]).map(Event::Late));
     }
 
     fn save(&self) -> Box<RawValue> {
