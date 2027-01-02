@@ -71,3 +71,50 @@ test('Changes lists the files the conversation changed after a repository disapp
     rmSync(path, { recursive: true, force: true });
   }
 }, 60_000);
+
+test('the line being read in Changes stays where it is when a file comes above it', async () => {
+  ensureProductionUi();
+  const core = await startCore();
+  const path = mkdtempSync(join(tmpdir(), 'boite-e2e-reading-'));
+  const git = (...args: string[]) => expect(Bun.spawnSync(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: path }).exitCode).toBe(0);
+  const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => `line ${from + index}\n`).join('');
+  let page: BrowserPage | undefined;
+  try {
+    git('init');
+    const owner = await connect(core.url, core.token);
+    const thread = await (async () => {
+      try {
+        const project = await owner.call('projects.add', { path });
+        const account = (await owner.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
+        return await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Reading' });
+      } finally { owner.close(); }
+    })();
+    page = await BrowserPage.launch({ url: pairingUrlOf(core), locale: 'en', windowSize: { width: 1440, height: 900 } });
+    await page.waitFor(`document.querySelector('${id('status-connection')}')?.dataset.state === 'ready'`);
+    // A short list is drawn whole, a long one a window at a time.
+    for (const files of [3, 40]) {
+      for (let index = 0; index < files; index += 1) writeFileSync(join(path, `m${String(index).padStart(2, '0')}.txt`), 'one line\n');
+      writeFileSync(join(path, 'm01.txt'), lines(0, 200));
+      await page.click(`${id('thread-row')}[data-thread-id="${thread.id}"]`);
+      if (!await page.evaluate<boolean>(`!!document.querySelector('${id('changes-panel')}')`)) {
+        await openMobilePanel(page);
+        await page.click(id('launch-changes'));
+      } else await page.click(id('changes-refresh'));
+      const at = `(() => { const line = [...document.querySelectorAll('${id('changes-panel')} ${id('diff-row')}')].find((row) => row.textContent.trim().endsWith('line 120')); return line ? Math.round(line.getBoundingClientRect().top) : null; })()`;
+      await page.waitFor(`${at} !== null`);
+      await page.evaluate(`[...document.querySelectorAll('${id('changes-panel')} ${id('diff-row')}')].find((row) => row.textContent.trim().endsWith('line 120')).scrollIntoView({ block: 'center' })`);
+      await page.evaluate('new Promise((done) => setTimeout(done, 400))');
+      const before = await page.evaluate<number>(at);
+      writeFileSync(join(path, 'm00.txt'), 'added above\n'.repeat(7));
+      writeFileSync(join(path, `a${files}.txt`), 'a new file, first of the list\n'.repeat(5));
+      await page.click(id('changes-refresh'));
+      await page.waitFor(`document.querySelector('${id('changes-pager')}').textContent.includes('${files + (files === 3 ? 1 : 2)}')`);
+      await page.evaluate('new Promise((done) => setTimeout(done, 600))');
+      expect(Math.abs(await page.evaluate<number>(at) - before)).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await page?.close();
+    await core.stop();
+    rmSync(path, { recursive: true, force: true });
+  }
+}, 120_000);

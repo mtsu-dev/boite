@@ -48,6 +48,6 @@
   .diff-options { display: inline-flex; flex: none; min-width: 0; color: var(--color-muted-foreground); }
   .diff-options :global(.trigger) { height: var(--control-sm); gap: 4px; }
   /* In a panel strip short of room (RightPanel.svelte) the control stands alone: its icon, the layout ticked in its menu. */
-  :global(.surface-head.tight) .diff-options .ui-label { display: none; }
+  :global(.surface-head:is(.tight, [data-squeeze])) .diff-options .ui-label { display: none; }
   :global(.surface-head.tightest) .diff-options :global(.caret) { display: none; }
 </style>

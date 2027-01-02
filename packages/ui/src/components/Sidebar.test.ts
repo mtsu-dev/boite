@@ -5,6 +5,7 @@ import { FakeClient } from '../lib/fake-client';
 import { runCommand } from '../lib/command-table';
 import { Store } from '../lib/store.svelte';
 import { snoozeThread } from '../lib/snooze';
+import { strings } from '../lib/strings';
 import { workspace } from '../lib/workspace.svelte';
 import Sidebar from './Sidebar.svelte';
 
@@ -143,4 +144,20 @@ test('a thread hidden until later leaves Recent for its fold, says when it comes
   await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=recent-snoozed]')).toBeNull(); });
   expect(row()).not.toBeNull();
   workspace.setView('projects');
+});
+
+test('a project whose every conversation is hidden until later is no empty project', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  store.openThread = null;
+  const kept = store.threadsOf('p-boite')[0]!;
+  store.threads = [{ ...kept, status: 'idle', unread: false, pinned: false, snoozedUntil: Date.now() + 3_600_000 }];
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('projects');
+  mounted = mount(Sidebar, { target: document.body, props: { store } });
+  await settle();
+  const card = document.querySelector<HTMLElement>('[data-testid=project][data-project-id=p-boite]');
+  expect(card).not.toBeNull();
+  expect(card!.textContent).toContain(strings.sidebar.allSnoozed);
+  expect(card!.textContent).not.toContain(strings.sidebar.noThreads);
 });

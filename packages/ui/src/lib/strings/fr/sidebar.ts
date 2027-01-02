@@ -108,6 +108,7 @@ export const fr: Translation = {
     addProject: 'Ajouter un projet',
     noProjects: 'Aucun projet pour le moment.',
     noThreads: 'Aucune conversation pour le moment.',
+    allSnoozed: 'Toutes les conversations sont masquées jusqu\'à plus tard. Retrouvez-les dans Récent.',
     threadCountOne: '{count} conversation',
     threadCountMany: '{count} conversations',
     noMatch: 'Rien ne correspond.',

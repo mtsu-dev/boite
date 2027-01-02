@@ -16,7 +16,7 @@ import { decodeBase64 } from '../attachment-save';
 import { checkEffort, checkModel, checkRunnable, defaultModel } from './checks';
 import { rememberAccountSession, savedAccountSession } from './account-sessions';
 import { writeTitle } from './titles';
-import { DATA_DIR, fakeWorktree, refusal, toSummary } from './shared';
+import { DATA_DIR, blankTitle, fakeWorktree, refusal, toSummary } from './shared';
 import { closeThreadTerminals } from './terminals';
 import { announceProject } from './project-archive';
 import { modelsOf, checkSpeed, discoverSelection, threadModel } from './provider-catalog';
@@ -409,8 +409,8 @@ export function threadMethods(ctx: FakeContext) {
         thread.commands = [];
         ctx.emit('thread.commands', { threadId: thread.id, commands: [] });
       }
-      // As the core: an empty title is no title, and the one there stays.
-      if (params.title !== undefined && params.title.length > 0) {
+      // As the core: a title that shows nothing is no title, and the one there stays.
+      if (params.title !== undefined && !blankTitle(params.title)) {
         thread.title = params.title;
         thread.titleSource = 'user';
         thread.titleState = { version: (thread.titleState?.version ?? 0) + 1, needsRefinement: false };

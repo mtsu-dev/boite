@@ -3,6 +3,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { ThreadSummary } from '@boite/contracts';
 import ArchivedThreads from './ArchivedThreads.svelte';
 import ContextMenu from './ContextMenu.svelte';
+import DeletedThreads from './DeletedThreads.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { projectMenu } from '../lib/project-menu';
@@ -292,4 +293,25 @@ test('an archived row says whether it was marked done or archived by hand, and t
   expect(reason('t-descriptors')).toBe('Archived by you, kept until you delete it');
   expect(document.querySelector('[data-thread-id="t-trace"] [data-testid=done-expires]')).not.toBeNull();
   expect(document.querySelector('[data-thread-id="t-descriptors"] [data-testid=done-expires]')).toBeNull();
+});
+
+test('a long archive and a long trash draw the rows in view, not every conversation', async () => {
+  const { store, client } = await ready();
+  const thread = (await client.call('threads.list', {}))[0]!;
+  const many = Array.from({ length: 600 }, (_, index) => ({ ...thread, id: `t-old-${index}`, title: `Old ${index}`, archived: true, projectId: 'p-boite', deletedAt: 1, erasedAt: null }));
+  const call = client.call.bind(client) as (...args: unknown[]) => Promise<unknown>;
+  vi.spyOn(client, 'call').mockImplementation(((method: string, ...rest: unknown[]) => method === 'threads.archived' || method === 'threads.deleted' ? Promise.resolve(many) : call(method, ...rest)) as never);
+  running = mount(ArchivedThreads, { target: document.body, props: { store } });
+  await settle();
+  const trash = mount(DeletedThreads, { target: document.body, props: { store } });
+  cleanups.push(() => void unmount(trash));
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=deleted-show]')!.click();
+  await settle();
+  for (const list of ['archived', 'deleted']) {
+    const rows = document.querySelectorAll(`[data-testid=${list}-list] li`);
+    expect(rows.length, list).toBeGreaterThan(0);
+    expect(rows.length, list).toBeLessThan(60);
+    expect(rows[0]!.textContent, list).toContain('Old 0');
+  }
 });

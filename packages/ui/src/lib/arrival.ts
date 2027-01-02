@@ -13,8 +13,8 @@ export function growFrom(element: HTMLElement, from: number): void {
   move(element, [{ height: `${from}px`, opacity: from > 0 ? 1 : 0, overflow: 'hidden' }, { height: `${to}px`, opacity: 1, overflow: 'hidden' }]);
 }
 
-/** The decision's own motion: `--motion-duration` on `--motion-curve`, nothing under reduced motion. */
-function move(element: HTMLElement, frames: Keyframe[]): void {
+/** One move of an element: `--motion-duration` on `--motion-curve`, nothing under reduced motion. */
+export function move(element: HTMLElement, frames: Keyframe[]): void {
   if (!glides() || typeof element.animate !== 'function') return;
   const style = getComputedStyle(element);
   const token = style.getPropertyValue('--motion-duration').trim();
