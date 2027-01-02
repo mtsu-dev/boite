@@ -35,8 +35,8 @@
    */
   let { text, live = false, typing = false, bubble = false, joined, headed = false, anchor: elsewhere, store, threadId, views, revision }: {
     text: string; live?: boolean; typing?: boolean; bubble?: boolean | 'plain'; store?: Store; threadId?: string; views?: readonly Message[]; revision?: object;
-    /** Set on one slice of a long answer cut in rows: its bubble continues the row above, the row below, or both. */
-    joined?: { above: boolean; below: boolean };
+    /** Set on one slice of a long answer cut in rows: its bubble continues the row above, the row below, or both. `line`: so does its first paragraph. */
+    joined?: { above: boolean; below: boolean; line?: boolean };
     /** Set on one slice that starts inside a table: the header it draws again is not read a second time by a search (`lib/find.ts`). */
     headed?: boolean;
     /** Set on one slice of a long answer: goes to the heading `id` when another slice draws it. */
@@ -229,7 +229,7 @@
         {/if}
       {:else}
         <!-- A slice of a cut answer joins the slices around it at its continuous ends: its first and its last run of text. -->
-        <div class="prose" class:live class:answer-plain={bubble === 'plain'} class:answer-bubble={bubble === true} class:joined-above={joined?.above && group === groups[0]} class:headed={headed && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
+        <div class="prose" class:live class:answer-plain={bubble === 'plain'} class:answer-bubble={bubble === true} class:joined-above={joined?.above && group === groups[0]} class:same-line={joined?.line && group === groups[0]} class:headed={headed && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
           {#each group.blocks as piece (piece.key)}
             <div class="paragraph" data-testid="paragraph">{@html renderBlock(piece.block, rich, strings.common.copy)}</div>
           {/each}{#if group === end}{@render writing()}{/if}
@@ -242,7 +242,7 @@
   </div>
 {:else}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="prose" class:live class:answer-plain={bubble === 'plain' && (blocks.length > 0 || hasPending)} class:answer-bubble={bubble === true && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:headed class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} use:incidentLinks={mentionLinks} onclick={follow} oncontextmenu={linkMenu}>
+  <div class="prose" class:live class:answer-plain={bubble === 'plain' && (blocks.length > 0 || hasPending)} class:answer-bubble={bubble === true && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:same-line={joined?.line} class:headed class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} use:incidentLinks={mentionLinks} onclick={follow} oncontextmenu={linkMenu}>
     {#each blocks as block, index (index)}
       <!-- Completed Markdown blocks stay mounted while the pending paragraph changes. -->
       <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich, strings.common.copy)}</div>
@@ -519,6 +519,8 @@
     border-top-left-radius: 0;
     border-top-right-radius: 0;
   }
+  /* Cut at a line break of a paragraph, its next line follows as if it were not. */
+  .prose.joined-above.same-line { padding-top: 0; }
   .prose.joined-below {
     padding-bottom: 0;
     border-bottom: 0;

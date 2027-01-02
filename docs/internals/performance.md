@@ -2028,7 +2028,10 @@ long animation frames of the window and their total.
   after a list. The fences are read as the renderer reads them (`FenceScan`), a
   fence opened on a list bullet included. A table is whole up to 100 rows
   (`TABLE_ROWS`); a longer one is cut every 100 rows, and the slice that goes on
-  with it draws the header again (`TextSlice.head`), which Find skips. The
+  with it draws the header again (`TextSlice.head`), which Find skips. A
+  paragraph over 8 KB (`PARAGRAPH_CHARS`), a log without a blank line, is cut at
+  a line break where no mark stands open (`OpenMarks`), and the next slice
+  follows with no gap (`TextSlice.line`). One line of any length stays whole. The
   renderer has no reference links or footnotes, so
   a `[label]: …` line binds nothing across a cut. Rows are
   `<message>#<part>.<block>`, the first keeping the message's id. Only whole
@@ -2087,7 +2090,11 @@ On 2027-01-02, an answer of one table of 5,000 rows, opened by its address in
 headless Chrome at 1280 x 900 on a loaded machine (1 min load about 30), three
 loads each, longest task from a `longtask` `PerformanceObserver`: 551, 548 and
 491 ms with about 40,600 nodes and 5,001 table rows mounted before the table was
-cut, 88 ms and twice none over 50 ms with 5,479 to 8,726 nodes after.
+cut, 88 ms and twice none over 50 ms with 5,479 to 8,726 nodes after. An answer
+of 600,000 characters in 9,400 lines without a blank one (`[flood:600000]` to
+the echo driver) while 38 characters are typed, same day and browser, load 31
+to 42, six runs each: longest task 86 to 146 ms before its paragraph was cut,
+none over 50 ms in five runs and 80 ms in the sixth after.
 
 On 2026-11-15, `nice bun bench/ui-frames.ts --cpu 4 --runs 2 --only "long
 thread scroll,open heavy thread,heavy answers scroll"`, 1280 x 890, software

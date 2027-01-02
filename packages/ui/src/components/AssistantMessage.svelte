@@ -168,7 +168,7 @@
   /** Whether a page of the turn stands at a cut, on either side of it: the bubbles there do not join. */
   const placesPage = (paths: readonly string[] | undefined) => !!views?.length && !!paths?.some(path => viewAt(views, path));
   /** A slice's bubble continues the slice above and below it, unless a page stands at the cut (`TextSlice.pages`). */
-  const joins = (slice: TextSlice) => ({ above: slice.start > 0 && !placesPage(slice.pages?.above), below: slice.end !== undefined && !placesPage(slice.pages?.below) });
+  const joins = (slice: TextSlice) => ({ above: slice.start > 0 && !placesPage(slice.pages?.above), below: slice.end !== undefined && !placesPage(slice.pages?.below), line: slice.line });
   /** A `#heading` link to a heading another slice draws: that slice is brought up and the list goes to the heading. */
   const toHeading = (index: number, whole: string) => (id: string) => {
     const at = headingAt(whole, id);
