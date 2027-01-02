@@ -18,6 +18,10 @@
  * just before the click come about that late. A click on a box that already
  * stayed still that long behind waits one step at most: the page caught up,
  * so a key pressed meanwhile has nothing queued ahead of it.
+ *
+ * A person who clicks Send and goes to another conversation at once sent their
+ * message: the click that leaves, or the app's own shortcut, ends the wait
+ * (`hurry`) rather than drop the send.
  */
 
 /** How long the box must stay without a new key before a click sends. */
@@ -33,6 +37,7 @@ export function sendAfterKeys(now: () => number = () => performance.now()) {
   let slowest = 0; // The longest the page took between two keys since it fell behind; 0 while it keeps up.
   let late = 0; // How long the latest key took from its press to the box.
   let waiting = false;
+  let held: (() => void) | undefined; // What the waiting click sends.
   let timer: ReturnType<typeof setTimeout> | undefined;
   return {
     /** A key, or any typed change, just landed in the box. */
@@ -58,9 +63,16 @@ export function sendAfterKeys(now: () => number = () => performance.now()) {
         const caughtUp = slowest === 0 || time - clicked >= after;
         if ((quiet >= need && caughtUp) || time - start >= longest) { waiting = false; run(); return; }
         waiting = true;
+        held = run;
         timer = setTimeout(check, Math.max(1, Math.min(Math.max(need - quiet, after - (time - clicked)), longest - (time - start))));
       };
       check();
+    },
+    /** The person goes elsewhere: a click still waiting sends now, before the box it was made in leaves the screen. */
+    hurry(): void {
+      if (!waiting) return;
+      this.cancel();
+      held?.();
     },
     /** A click still waiting sends nothing: the message went another way, or the box is gone. */
     cancel(): void { clearTimeout(timer); timer = undefined; waiting = false; }

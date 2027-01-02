@@ -575,7 +575,7 @@ prevents the next iteration. On a phone, press and hold the row for its menu.
   conversation aside. Its toast offers Undo for a few seconds.
 - The owner can restore a deleted conversation from Show deleted conversations,
   under Settings, General on desktop and Settings, General, Archived
-  conversations on a phone. Each says when it is erased, if it ever is.
+  conversations on a phone. It comes back with the message you had not sent. Each says when it is erased, if it ever is.
   On a paired phone, use Undo in the confirmation toast immediately after
   deleting a conversation; later, restore it from the machine the dialog and
   the toast name.

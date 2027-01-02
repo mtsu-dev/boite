@@ -10,6 +10,8 @@ import { recordContactDelivery } from '../lib/fake-client/contact-hold';
 import { TestComposerCore } from '../test/composer-core';
 import { RpcFailure } from '../lib/client';
 import { runCommand } from '../lib/commands.svelte';
+import { archiveThread } from '../lib/archive';
+import { undo } from '../lib/undo.svelte';
 import { actionNotice } from '../lib/action-notice.svelte';
 import { latest } from '../lib/latest.svelte';
 import { defaultPrefs, PREFS_STORAGE_KEY, STASH_STORAGE_KEY } from '../lib/prefs';
@@ -481,6 +483,77 @@ test('a click on Send while typed keys are still landing sends the whole message
   await waitFor(() => send.mock.calls.length === 1);
   expect(send.mock.calls[0]![0]).toBe('AAAA BBBB CCCC DDDD');
   await waitFor(() => input().value === '');
+});
+
+test('a click on Send is not lost when another conversation opens before the typed keys settled', async ({ app: _app }) => {
+  // A new conversation left for another by a click, then a thread left by the app's own shortcut.
+  for (const leave of ['click', 'shortcut']) {
+    if (leave === 'click') {
+      query<HTMLButtonElement>('[data-testid=new-thread]').click();
+      await waitFor(() => store.draft !== null);
+    } else await openIdle('t-trace');
+    const draft = store.draft?.id;
+    const create = vi.spyOn(store, 'createThread'), send = vi.spyOn(store, 'send');
+    await type(`left by ${leave}`);
+    await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+    query<HTMLButtonElement>('[data-testid=composer-send]').click();
+    if (leave === 'click') {
+      query('[data-testid=new-thread]').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      query<HTMLButtonElement>('[data-testid=new-thread]').click();
+    } else press('n', { ctrlKey: true });
+    await waitFor(() => store.draft !== null && store.draft.id !== draft);
+    await waitFor(() => send.mock.calls.length === 1);
+    expect(send.mock.calls[0]![0]).toBe(`left by ${leave}`);
+    expect(create).toHaveBeenCalledTimes(leave === 'click' ? 1 : 0);
+    expect(input().value).toBe('');
+    create.mockRestore(); send.mockRestore();
+  }
+});
+
+test('New conversation on an empty draft gives the keyboard back to the box, so Enter never opens another one', async ({ app: _app }) => {
+  const button = query<HTMLButtonElement>('[data-testid=new-thread]');
+  button.click();
+  await waitFor(() => store.draft !== null && document.activeElement === input());
+  const draft = store.draft!.id;
+  button.focus();
+  button.click();
+  await waitFor(() => document.activeElement === input());
+  expect(store.draft!.id).toBe(draft);
+});
+
+test('Ctrl+Z in the box an archive left the keyboard in brings the conversation back, and after typing undoes the text', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  await archiveThread(store, 't-trace');
+  await waitFor(() => undo.current !== null && document.activeElement === input());
+  press('z', { ctrlKey: true });
+  await waitFor(() => store.openThread?.id === 't-trace');
+  expect(undo.current).toBeNull();
+
+  await archiveThread(store, 't-trace');
+  await waitFor(() => undo.current !== null && document.activeElement === input());
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await type('typed since');
+  press('z', { ctrlKey: true });
+  expect(input().value).toBe('');
+  expect(undo.current).not.toBeNull();
+  // Nothing typed is left to undo: the next one is the archive's.
+  press('z', { ctrlKey: true });
+  await waitFor(() => store.openThread?.id === 't-trace');
+});
+
+test('a conversation deleted then restored by Undo comes back with its unsent text, which the core kept', async ({ queueApp: _app }) => {
+  await openIdle('t-trace');
+  await type('unsent words');
+  const saved = async () => (await store.client!.call('composer.get', { section: 'inputs', id: 't-trace' })).value?.input.text;
+  await expect.poll(saved).toBe('unsent words');
+  const put = vi.spyOn(store.client!, 'call');
+  await store.removeThread('t-trace');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(put.mock.calls.filter(([method, params]) => method === 'composer.put' && (params as RpcParams<'composer.put'>).id === 't-trace')).toEqual([]);
+  expect(await saved()).toBe('unsent words');
+  await store.restoreDeletedThread('t-trace');
+  await store.open('t-trace');
+  await waitFor(() => input().value === 'unsent words');
 });
 
 test('on a touch keyboard Enter writes a new line and only the button sends', async ({ app: _app }) => {
