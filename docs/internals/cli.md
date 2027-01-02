@@ -1335,7 +1335,8 @@ usage error: on stderr the message, then the synopsis of the action asked for
 (`boite delegate result --limit 20000` names `delegate result`), else the
 command's form without an action, and `See boite <command> help.`. A command
 made only of actions, asked with none or an unknown one, points to its help
-without borrowing another action's line. No core is needed when parsing
+without borrowing another action's line. One that the manual leaves out, such as
+`threads send`, has its line in `UNLISTED` (`crates/cli/src/help.rs`). No core is needed when parsing
 refuses the words.
 
 [Agent coordination](coordination.md) is on by default for ordinary

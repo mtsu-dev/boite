@@ -333,7 +333,7 @@ pub async fn reply(boite: Boite) -> Result<Said> {
 pub async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
     let Talk { own, messages, .. } = own(boite).await?;
     let Some(Seen { letter, .. }) = messages.iter().find(|seen| seen.letter.id == id && seen.letter.to == own) else {
-        usage!("reply needs an incoming message id from threads inbox");
+        usage!("threads reply needs an incoming message id from threads inbox");
     };
     let to = Address { core_id: letter.from.core_id.clone(), thread_id: letter.from.thread_id.clone() };
     let address = format!("{}/{}", to.core_id, to.thread_id);

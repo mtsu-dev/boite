@@ -268,6 +268,10 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
     let reply =
         "threads reply needs an incoming message id from threads inbox\nusage: boite threads reply <message-id>";
     for (words, told) in [
+        (&["threads", "send", &near][..], "needs message text\nusage: boite threads send <thread> <text>"),
+        (&["threads", "reply", "nothing", "x"], reply),
+        (&["threads", "reply"], "usage: boite threads reply <message-id> <text>"),
+        (&["delegate", "send"], "usage: boite delegate send <thread-id> <text>\n"),
     ] {
         check(words, 2, told);
     }
