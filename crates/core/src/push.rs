@@ -55,7 +55,8 @@ const FAMILIES: [&str; 2] = [".push.apple.com", ".notify.windows.com"];
 pub fn routes(routes: &mut Routes) {
     routes.read::<Status>(|view, _| {
         let push = devices::own(view, view.caller)?.push;
-        let public_key = BASE64.encode(view.app.keys.push.public_key());
+        // What a phone would subscribe with ends with this core: it is offered nothing.
+        let public_key = keys::check().map(|()| BASE64.encode(view.app.keys.push.public_key())).unwrap_or_default();
         // One that hears of nothing shows its own notifications.
         let subscribed = push.is_some() && policy::check(Rule::NetworkPush).is_ok();
         let mut wanted = push.map(|push| push.wanted).unwrap_or_default();

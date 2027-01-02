@@ -167,7 +167,7 @@ pub async fn join(host: &mut Core, guest: &mut Core) -> (String, String) {
 }
 
 /// What a machine gives for a device to come in with.
-async fn link(core: &Core) -> String {
+pub async fn link(core: &Core) -> String {
     let link = core.call::<AddDevice>(Empty {}).await.url;
     link.split_once("?grant=").unwrap().1.split_once('#').unwrap().0.into()
 }

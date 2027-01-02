@@ -147,6 +147,16 @@ pub fn roster(db: &Db) -> Result<Option<Roster>> {
     db.document(DOCUMENT)
 }
 
+/// Refuses a group in the place of one that nobody can read: all the devices of that one would be sent away.
+fn refuse_lost(db: &Db) -> Result<()> {
+    let Some(file) = db.lost(DOCUMENT) else { return Ok(()) };
+    refuse!(
+        { "says": "group-unreadable", "file": file },
+        "The list of the machines and devices of your group cannot be read any more. It is kept in {}. Move that file to another folder to begin a new group, then add your machines and devices again.",
+        file.display()
+    )
+}
+
 fn required(db: &Db) -> Result<Roster> {
     roster(db)?.ok_or_else(|| Error::Refused("This machine belongs to no group.".into()))
 }

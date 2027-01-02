@@ -41,6 +41,16 @@ impl Document for Leaving {
 /// that nothing stays of one that a core ends before that, or that fails.
 pub(super) struct Coming(ThreadId);
 
+/// Stands beside [`Leaving`] for a copy that has yet to arrive. What it was copied from has its turns: here they count
+/// for nothing.
+#[derive(Default, Serialize, Deserialize)]
+struct Unborn(bool);
+
+impl Document for Unborn {
+    const NAME: &'static str = "unborn";
+    type Id = ThreadId;
+}
+
 /// Those that this core is making, which are not to be taken out.
 static COMING: Mutex<Vec<ThreadId>> = Mutex::new(vec![]);
 
@@ -49,6 +59,7 @@ impl Coming {
         COMING.lock().push(id);
         let coming = Self(id);
         Leaving::default().put(tx, id)?;
+        Unborn(true).put(tx, id)?;
         watch(tx).map(|()| coming)
     }
 
@@ -56,6 +67,7 @@ impl Coming {
     /// would be taken out as what a fork that failed left.
     pub fn arrive(self, tx: &mut Tx) -> Result<()> {
         Leaving::forget(tx, self.0)?;
+        Unborn::forget(tx, self.0)?;
         tx.then(move |_| drop(self));
         Ok(())
     }
@@ -225,6 +237,10 @@ fn take_out(tx: &mut Tx, thread: ThreadId, sessions: Vec<Owned>) -> Result<()> {
 
 /// Takes away some of what was said in one that is gone. Says whether there may be more.
 fn forget_some(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
+    if Unborn::is_there(tx, thread)? {
+        usage::forget(tx, thread)?;
+        return Unborn::forget(tx, thread).map(|()| true);
+    }
     if messages::remove_some(tx, thread)? || usage::keep(tx, thread, None, TURNS)? > 0 {
         return Ok(true);
     }

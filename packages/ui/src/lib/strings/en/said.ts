@@ -403,6 +403,7 @@ export const strings = {
     'routine-running': '{name} is still running. Run it again once it ends.',
     'login-none': 'This sign-in is over. Start it again.',
     'keys-unreadable': '{file} is damaged, and other devices, machines and contacts know this machine by it. Put a copy you saved in its place, or move it away to have new keys, then restart Boite. With new keys, add your devices again.',
+    'group-unreadable': 'The list of the machines and devices of your group cannot be read any more. It is kept in {file}. Move that file to another folder to begin a new group, then add your machines and devices again.',
     'login-running': 'A sign-in is already running for {name}.',
     'council-over': 'This council is over.',
     'file-room': '{name}: there is not enough free space on this machine.',

@@ -93,13 +93,15 @@ copy any of these files.
   and change one to save them again. What was there is kept in the `unreadable`
   folder of the data folder. For as long as that folder is there, Boite deletes
   no old conversation or worktree by itself. Delete the folder once your
-  settings are right.
+  settings are right. If the record was the list of your machines and devices,
+  they wait until you put that right: move its file out of the folder to begin
+  a new group, then add them again.
 - "The keys of this machine cannot be read", in News from Boite: `keys.json` is
   damaged. Your conversations are all there, but your other devices, machines
   and contacts do not recognize this machine any more. Put a copy of the file
   you saved in its place, then start Boite again. Without a copy, move the
   file away: Boite makes new keys at its next start, and you add your devices
-  again.
+  again. Until then, phones get no notification from this machine.
 - "boite.db is damaged, so Boite cannot open your conversations": Boite does
   not start. Move `boite.db` to another folder, with `boite.db-wal` and
   `boite.db-shm` if they are there, and keep them. Then put a copy you saved

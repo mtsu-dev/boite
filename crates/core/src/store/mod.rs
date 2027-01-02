@@ -17,7 +17,7 @@ mod view;
 #[cfg(debug_assertions)]
 mod walks;
 
-pub use aside::{forget as forget_aside, notice};
+pub use aside::forget as forget_aside;
 pub use damage::told;
 pub use document::Document;
 pub use kept::Kept;
@@ -27,7 +27,7 @@ pub use tx::Tx;
 pub use view::View;
 
 use crate::error::{Error, Result, log};
-use api::{Json, Time};
+use api::{Json, Time, announcements::Announcement};
 use damage::Unread;
 use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
@@ -448,6 +448,16 @@ impl Db {
     /// read: that is what finds them torn.
     pub fn has_lost(&self) -> bool {
         aside::is_any(self.dir())
+    }
+
+    /// Where a document is that nobody could read, until a person is done with it.
+    pub fn lost(&self, id: &str) -> Option<PathBuf> {
+        aside::lost(self.dir(), id)
+    }
+
+    /// What a person is told of those.
+    pub fn notice(&self) -> Option<Announcement> {
+        aside::notice(self.dir())
     }
 }
 

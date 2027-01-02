@@ -3,20 +3,25 @@
 
 use crate::{
     core::{Core, Folder, soon},
+    devices::{Phone, refusal},
+    group::link,
     import::refused,
     threads::hasten,
 };
 use api::{
-    Empty,
+    Empty, Time,
     announcements::{List, MarkRead},
     code,
-    group::{Invite, Leave},
-    messages,
+    core::Hello,
+    devices,
+    group::{AddDevice, Create, Get as GetGroup, Invite, Leave, NameParams},
+    messages, projects,
     settings::Set,
     threads::{self, Get, Update},
     trash,
     turns::TurnStatus,
 };
+use client::Client;
 use serde_json::json;
 use std::{
     fs,
@@ -131,6 +136,68 @@ async fn nothing_old_is_erased_while_the_settings_cannot_be_read() {
     core.stop().await;
 }
 
+/// The names of what the core keeps of documents that nobody can read.
+fn set_aside(folder: &Folder) -> Vec<String> {
+    let files = fs::read_dir(folder.data().join("unreadable")).into_iter().flatten().flatten();
+    files.map(|file| file.file_name().to_string_lossy().into_owned()).collect()
+}
+
+/// A group begun in the place of one that nobody can read would send away every device of that one.
+#[tokio::test]
+async fn a_list_of_devices_that_nobody_can_read_is_replaced_once_its_person_says_so() {
+    let (folder, phone) = (Folder::new(), Phone::new());
+    let core = Core::start(&folder).await;
+    let own = core.call::<Create>(NameParams { name: "Home".into() }).await.own;
+    Client::open(&core.url, &phone.offer(&link(&core).await)).await.unwrap();
+    core.stop().await;
+    let tear = "UPDATE documents SET data = '{corrompu' WHERE id = 'group'";
+    assert_eq!(folder.journal().execute(tear, []).unwrap(), 1);
+
+    let core = Core::start(&folder).await;
+    let create = json!({ "name": "Again" });
+    let none = [
+        core.refused::<Create>(create.clone()).await,
+        core.refused::<Invite>(json!({})).await,
+        core.refused::<AddDevice>(json!({})).await,
+    ];
+    let [file] = &*set_aside(&folder) else { panic!("{:?}", set_aside(&folder)) };
+    for problem in none {
+        assert!(file.starts_with("group-") && problem.message.contains(file), "{file}: {}", problem.message);
+    }
+    // One that hears that this machine has no group forgets it.
+    assert_eq!(refusal(&core, &phone.proof(&own, Time::now())).await.code, code::UNAVAILABLE);
+
+    core.ask::<Set>(json!({ "muteAgents": true })).await;
+    fs::remove_dir_all(folder.data().join("unreadable")).unwrap();
+    core.stop().await;
+    let core = Core::start(&folder).await;
+    assert!(core.call::<GetGroup>(Empty {}).await.is_none());
+    core.ask::<Create>(create).await;
+    assert_eq!(set_aside(&folder), [""; 0], "it is not found a second time");
+    core.stop().await;
+}
+
+/// Its conversations know whose they are.
+#[tokio::test]
+async fn a_removed_project_comes_back_when_nobody_can_read_what_it_was() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let project = thread.project_id.unwrap();
+    core.ask::<projects::Remove>(json!({ "projectId": project })).await;
+    core.stop().await;
+    let tear = "UPDATE documents SET data = '{corrompu' WHERE id GLOB 'removed/*'";
+    assert_eq!(folder.journal().execute(tear, []).unwrap(), 1);
+
+    let core = Core::start(&folder).await;
+    let back = core.ask::<projects::Add>(json!({ "path": folder.path().join("project") })).await;
+    assert_eq!((back.id, back.name.as_str()), (project, "project"));
+    let archived = core.ask::<threads::ListArchived>(json!({ "projectId": project })).await.read().unwrap();
+    assert_eq!(archived.iter().map(|thread| thread.id).collect::<Vec<_>>(), [thread.id]);
+    assert!(matches!(&*set_aside(&folder), [file] if file.starts_with("removed.")), "{:?}", set_aside(&folder));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn a_damaged_journal_is_left_as_it_is_and_a_person_is_told() {
     let folder = Folder::new();
@@ -213,4 +280,24 @@ async fn keys_that_nobody_can_read_keep_no_core_from_starting() {
     fs::write(&path, &whole).unwrap();
     Core::start(&folder).await.stop().await;
     assert_eq!(fs::read(&path).unwrap(), whole);
+}
+
+/// A phone that was lost is sent away all the same.
+#[tokio::test]
+async fn a_phone_known_here_alone_goes_while_nobody_can_read_the_keys() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    core.call::<Create>(NameParams { name: "Home".into() }).await;
+    let link = core.call::<devices::Pair>(devices::PairParams::default()).await;
+    let hello = Hello { device: None, nonce: None, ..Phone::new().offer(&link.grant) };
+    Client::open(&core.url, &hello).await.unwrap();
+    core.stop().await;
+    fs::write(folder.data().join("keys.json"), "{pas du json").unwrap();
+
+    let core = Core::start(&folder).await;
+    let known = async || core.call::<devices::List>(Empty {}).await;
+    let [phone] = &*known().await else { panic!("{:?}", known().await) };
+    core.ask::<devices::Revoke>(json!({ "sessionId": phone.id })).await;
+    assert!(known().await.is_empty(), "{:?}", known().await);
+    core.stop().await;
 }

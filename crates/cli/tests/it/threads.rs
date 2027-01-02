@@ -506,7 +506,7 @@ fn lengthen(folder: &Folder, thread: ThreadId, messages: i64) -> MessageId {
 /// How many messages and turns are of no conversation.
 fn of_nobody(folder: &Folder) -> (i64, i64) {
     let sql = "SELECT (SELECT count(*) FROM messages WHERE thread NOT IN (SELECT id FROM threads)),
-                      (SELECT count(*) FROM turns WHERE thread NOT IN (SELECT id FROM threads))";
+                      (SELECT count(*) FROM turns WHERE thread IS NULL OR thread NOT IN (SELECT id FROM threads))";
     folder.journal().query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
 }
 

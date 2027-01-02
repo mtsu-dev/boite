@@ -1,7 +1,7 @@
 //! How this machine comes to be in a group: by starting one, or by one that takes it in.
 
 use super::{
-    card, keep, roster,
+    card, keep, refuse_lost, roster,
     roster::{Admission, Member, Roster},
 };
 use crate::{App, error::Result, keys, router::Ctx, server, store::Tx};
@@ -54,6 +54,7 @@ pub async fn begin<T>(ctx: Ctx, write: impl FnOnce(&mut Tx) -> Result<T>) -> Res
 
 /// Starts a group of this machine alone: the only one that ever lets itself in.
 pub fn create(tx: &mut Tx, name: String) -> Result<Roster> {
+    refuse_lost(tx)?;
     let (keys, id) = (&tx.app.keys, roster::new_id());
     let own = MachineId(keys.id.clone());
     let admit = Admission::new(keys, &roster::admits_machine(&id, &own.0, 1));

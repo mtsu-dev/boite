@@ -101,11 +101,11 @@ pub fn check() -> error::Result<()> {
 pub fn notice() -> Option<Announcement> {
     let (path, since) = UNREADABLE.get()?;
     let en = format!(
-        "Your conversations are all here, but your other devices, machines and contacts do not recognize this machine any more: {} is damaged. It was left as it is. Put a copy you saved in its place, or move it away to have new keys, then restart Boite. With new keys, add your devices again.",
+        "Your conversations are all here, but your other devices, machines and contacts do not recognize this machine any more: {} is damaged. It was left as it is. Put a copy you saved in its place, or move it away to have new keys, then restart Boite. With new keys, add your devices again. Phones get no notification meanwhile.",
         path.display()
     );
     let fr = format!(
-        "Vos conversations sont toutes là, mais vos autres appareils, vos machines et vos contacts ne reconnaissent plus cette machine : {} est endommagé. Ce fichier a été laissé tel quel. Mettez à sa place une copie que vous aviez enregistrée, ou déplacez-le pour obtenir de nouvelles clés, puis redémarrez Boite. Avec de nouvelles clés, ajoutez de nouveau vos appareils.",
+        "Vos conversations sont toutes là, mais vos autres appareils, vos machines et vos contacts ne reconnaissent plus cette machine : {} est endommagé. Ce fichier a été laissé tel quel. Mettez à sa place une copie que vous aviez enregistrée, ou déplacez-le pour obtenir de nouvelles clés, puis redémarrez Boite. Avec de nouvelles clés, ajoutez de nouveau vos appareils. D'ici là, les téléphones ne reçoivent aucune notification.",
         path.display()
     );
     let titles = ["The keys of this machine cannot be read", "Les clés de cette machine sont illisibles"];

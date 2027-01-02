@@ -5,7 +5,7 @@
 //! minute, at one address and once, which the other machine makes a token of its own from.
 
 use super::{
-    begin, change, ensure, for_owner, join, required, roster,
+    DOCUMENT, begin, change, ensure, for_owner, join, required, roster,
     roster::{self as list, Admission, Device, Paired as Listed, Roster},
     standing,
     tickets::{for_keys, ticket},
@@ -143,6 +143,11 @@ pub fn sign_in(app: &'static App, id: &str, at: Time, nonce: &str, sig: &str, cl
         if is_entering {
             return Err(Error::Unheard);
         }
+        if app.read(|view| Ok(view.lost(DOCUMENT).is_some()))? {
+            return Err(Error::Unavailable(
+                "The list of devices of this machine is damaged. Boite says what to do on it.".into(),
+            ));
+        }
         // It keeps its key: another group that has this machine may know it.
         let sig = app.keys.sign(&format!("boite-group-ungrouped\n{own}\n{nonce}"));
         return Err(Error::Ungrouped(json!({ "reason": "ungrouped", "publicKey": app.keys.public, "sig": sig })));
@@ -216,7 +221,8 @@ fn revoke(tx: &mut Tx, ById { id }: ById) -> Result<Group> {
 
 /// The owner sent a device away here: it goes everywhere.
 pub fn end(tx: &mut Tx, paired: &Paired) -> Result<()> {
-    if roster(tx)?.is_none() {
+    // Without keys of its own this machine tells nobody, and one that is known here alone goes from here all the same.
+    if roster(tx)?.is_none() || paired.device().is_none() && keys::check().is_err() {
         return Ok(());
     }
     let here = format!("{}:{}", tx.app.keys.id, paired.session.id);

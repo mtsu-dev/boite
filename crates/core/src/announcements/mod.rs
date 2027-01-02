@@ -11,7 +11,7 @@ use crate::{
     providers::newest::compare,
     router::Routes,
     settings::experiments::{Build, build},
-    store::{self, Db, Tx},
+    store::{Db, Tx},
     timers::{self, Timer},
     web,
 };
@@ -67,7 +67,7 @@ fn known(db: &Db) -> Result<Kept> {
 fn state(app: &App, db: &Db) -> Result<State> {
     let Kept { versions, items, read, fetched, error, .. } = known(db)?;
     let ours = items.into_iter().filter(|item| is_for_us(db, item));
-    let mut items: Vec<_> = ours.chain(own(app)).collect();
+    let mut items: Vec<_> = ours.chain(own(app, db)).collect();
     items.sort_by_cached_key(|item| (Reverse(db.moment(&item.at)), item.id.clone()));
     let items = items.into_iter().map(|item| Listed { read: read.contains(&item.id), item }).collect();
     let versions = (!versions.is_empty()).then(|| versions.iter().map(Note::listed).collect());
@@ -75,8 +75,8 @@ fn state(app: &App, db: &Db) -> Result<State> {
 }
 
 /// What it has to say now.
-fn own(app: &App) -> Vec<Announcement> {
-    app.coming.notice().into_iter().chain(store::notice(&app.dir)).chain(keys::notice()).collect()
+fn own(app: &App, db: &Db) -> Vec<Announcement> {
+    app.coming.notice().into_iter().chain(db.notice()).chain(keys::notice()).collect()
 }
 
 /// What this core has to say itself, in English and in French. No name of the file of the team has a colon.
@@ -207,7 +207,7 @@ fn keep(tx: &mut Tx, source: &str, found: anyhow::Result<Option<Vec<Announcement
         Ok(None) if kept.fetched.is_none() => kept.error = None,
         Ok(None) => kept.error = Some(format!("Could not fetch {source}: HTTP 404")),
         Ok(Some(items)) => {
-            let ours = own(tx.app);
+            let ours = own(tx.app, tx);
             kept.read.retain(|id| items.iter().chain(&ours).any(|item| item.id == *id));
             (kept.items, kept.fetched, kept.error) = (items, Some(kept.looked), None);
         }
@@ -239,7 +239,7 @@ fn mark_read(tx: &mut Tx, MarkReadParams { ids, undo }: MarkReadParams) -> Resul
         return wrong(format!("ids[{place}]"), format!("an announcement id of 1 to {} characters", check::NAME));
     }
     let undo = undo == Some(true);
-    let ours = own(tx.app);
+    let ours = own(tx.app, tx);
     let mut kept = known(tx)?;
     let mut changed = false;
     for id in ids {

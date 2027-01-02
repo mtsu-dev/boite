@@ -401,7 +401,8 @@ the document (`schema.sql`).
 - A document that nobody can read is worth its default, for one of them would keep
   the core from starting (`store/aside.rs`). What it was goes to the byte into a file
   of the folder `unreadable` before anything can be written over it, and a person is
-  told. While that folder holds one, nothing old is erased by itself
+  told. Its row goes with the next change, so that a folder somebody deleted stays
+  away. While that folder holds one, nothing old is erased by itself
   (`Db::has_lost`): the default may be shorter than what the person chose. SQL that
   looks into documents asks `json_valid` first.
 - A journal that SQLite or a row says is damaged is for a person (`store/damage.rs`):
