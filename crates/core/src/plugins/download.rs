@@ -1,7 +1,7 @@
 //! The program of a plugin, brought from where its author publishes it. Nobody announced its size, so it has a limit.
 
 use crate::{
-    error::{Result, refuse},
+    error::{Result, log, refuse},
     token, web,
 };
 use api::plugins::Artifact;
@@ -40,10 +40,13 @@ pub async fn download(id: &str, artifact: &Artifact, to: &Path, heard: impl Fn(f
 async fn receive(id: &str, artifact: &Artifact, to: &Path, heard: impl Fn(f64)) -> Result<String> {
     let answer = match web::follow(&artifact.url, SILENCE).await {
         Ok(answer) => answer,
-        Err(error) => refuse!(
-            { "says": "plugin-failed", "id": id, "error": format!("{error:#}") },
-            "{id} download failed: {error:#}."
-        ),
+        Err(error) => {
+            log!("plugin {id}: no answer from {}: {error:#}", artifact.url);
+            refuse!(
+                { "says": "plugin-failed", "id": id },
+                "{id} could not be downloaded: its server did not answer. Check the connection of this machine, then try again."
+            )
+        }
     };
     if !answer.status().is_success() {
         refuse!(
@@ -69,10 +72,13 @@ async fn receive(id: &str, artifact: &Artifact, to: &Path, heard: impl Fn(f64)) 
                 SILENCE.as_secs()
             ),
             Ok(None) => break,
-            Ok(Some(Err(error))) => refuse!(
-                { "says": "plugin-broke", "id": id, "size": size, "error": error.to_string() },
-                "{id} download broke after {size} bytes: {error}."
-            ),
+            Ok(Some(Err(error))) => {
+                log!("plugin {id}: the download broke after {size} bytes: {error}");
+                refuse!(
+                    { "says": "plugin-broke", "id": id },
+                    "{id} could not be downloaded: the connection dropped on the way. Check it, then try again."
+                )
+            }
             Ok(Some(Ok(frame))) => frame.into_data().unwrap_or_default(),
         };
         size += bytes.len() as u64;

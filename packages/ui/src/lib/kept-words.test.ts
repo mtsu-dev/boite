@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { saidText } from './errors';
 import { pickLocaleSetting } from './i18n.svelte';
-import { keptText } from './kept-words';
+import { KEPT_REFUSALS, keptText } from './kept-words';
 import { strings as en } from './strings/en/kept';
+import { strings as refusals } from './strings/en/said';
 
 afterEach(() => pickLocaleSetting('en'));
 
@@ -40,6 +41,7 @@ test('every sentence known by its words is one the core still writes', () => {
     browserNone: 'was found on this machine; install one or set {} to its executable',
     callSignalWhy: '`{}` exited with {}{}', callSignal: '`{}` exited with {}{}', callExitWhy: '`{}` exited with {}{}', callExit: '`{}` exited with {}{}',
   };
+  for (const code of KEPT_REFUSALS) expect(sources, code).toContain(plain(refusals.said[code]));
   for (const [code, sentence] of Object.entries(en.kept)) expect(sources, code).toContain(joined[code] ?? plain(sentence));
 });
 
@@ -56,6 +58,13 @@ test('a kept sentence is said in the language of the reader, with what stands in
     .toBe("après `npm install -g pi@2`, Pi ne démarre plus (`pi --version` s'est arrêté avec le code 1 : no such file) ; Boite a remis 1.9 ; Boite passe 2.0 jusqu'à une version plus récente");
   expect(keptText('Claude is overloaded and refused the request. API Error: 529. Try later.')).toBe('Claude est surchargé et a refusé la demande. API Error: 529. Try later.');
   expect(saidText('Paused after 8 turns without a completion claim. Resume to continue.')).toBe("En pause après 8 tours sans que l'agent dise avoir fini. Reprenez pour continuer.");
+});
+
+test('why a download failed is said whole in the language of the reader', async () => {
+  await pickLocaleSetting('fr');
+  expect(keptText('bots could not be downloaded: its server did not answer. Check the connection of this machine, then try again.'))
+    .toBe("bots n'a pas pu être téléchargé : son serveur n'a pas répondu. Vérifiez la connexion de cette machine, puis réessayez.");
+  expect(keptText('bots download returned HTTP 503.')).toBe('Le téléchargement de bots a répondu HTTP 503.');
 });
 
 test('what an agent says for itself stays as it said it', async () => {
