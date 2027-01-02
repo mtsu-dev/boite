@@ -421,7 +421,7 @@
   .step { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
   .step p { font-size: var(--text-sm); line-height: 1.5; }
   .dialog:has(:global([data-testid=provider-methods] article + article)) { width: min(776px, calc(100vw - 32px)); }
-  .checked { animation: fade var(--dur-3) var(--ease-out-quint); }
+  .checked { animation: fade var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
   .step > [role=status]:has(.checked:empty) { display: contents; }
   .checked:empty { display: none; }
   .done { display: flex; align-items: center; gap: 8px; }

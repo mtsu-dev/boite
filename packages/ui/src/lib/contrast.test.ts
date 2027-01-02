@@ -441,6 +441,11 @@ describe('text in the components stays at or above the subtle tier', () => {
   /** Rules that colour a drawing and no word: an icon, a check, a spinner. They keep the lively accent and amber. */
   const GLYPH = /svg(?::first-child)?\)|\.(?:turning|spinner|check|glyph|ring|mark|task-mark|logo|sync-mark|received|bell|bolt-mark|spectrum|microphone|draft|pin-go|bolt)(?![\w-])/;
   const LIVELY = new Set(['--color-accent', '--color-live']);
+  /** Rules that colour the icon inside them, whose words have a colour of their own. */
+  const AROUND = new Set([
+    'components/ActivityNews.svelte: .version-title', 'components/PasteKeyDialog.svelte: header',
+    'components/PluginConsent.svelte: .badge', 'components/WorkflowGraph.svelte: .loop-mark.live'
+  ]);
 
   function sources(dir: string): string[] {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -474,7 +479,8 @@ describe('text in the components stays at or above the subtle tier', () => {
     for (const file of files) {
       for (const { selector, body } of rules(file)) {
         for (const match of body.matchAll(/(?:^|;)\s*color:\s*([^;]+)/g)) {
-          if (!allowed(match[1]!, selector)) below.push(`${relative(resolve('src'), file)}: ${selector} { color: ${match[1]!.trim()} }`);
+          const at = `${relative(resolve('src'), file)}: ${selector}`;
+          if (!allowed(match[1]!, AROUND.has(at) ? '.glyph' : selector)) below.push(`${at} { color: ${match[1]!.trim()} }`);
         }
       }
     }
