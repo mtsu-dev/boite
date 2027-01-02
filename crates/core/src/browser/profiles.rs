@@ -16,7 +16,10 @@ use api::{
     settings::{BrowserUserAgent, Engine, Settings, UserAgentMode},
 };
 use serde_json::{Map, Value, json};
-use std::{collections::HashMap, fs};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+};
 
 pub const DEFAULT: &str = "default";
 /// Keeps nothing once its tabs are closed.
@@ -142,15 +145,27 @@ pub fn engine(app: &'static App, profile: &str) -> Result<Engine> {
     })
 }
 
+/// The ids that the person's settings hold, those of a newer version that this one cannot read with them. `None` when
+/// one cannot be told.
+fn written(chosen: &Map<String, Value>) -> Option<HashSet<String>> {
+    let Some(list) = chosen.get("browserProfiles") else { return Some(HashSet::new()) };
+    list.as_array()?.iter().map(|profile| Some(profile["id"].as_str()?.to_string())).collect()
+}
+
 /// Deletes the folders of the profiles that nobody has any more, once their browsers ended. A core that was killed
 /// leaves some, so this is done with its first browser too.
 pub async fn prune(app: &'static App) -> Result<()> {
     // Read before the names: a folder made meanwhile is of a profile that is new.
     let folders: Vec<_> = fs::read_dir(app.dir.join("browser")).into_iter().flatten().flatten().collect();
-    let known = names(app);
+    let (settings, chosen) = app.read(|view| Ok((settings(view)?, view.document(settings::DOCUMENT)?)))?;
+    let Some(mut known) = written(&chosen) else {
+        log!("no browser profile is cleaned up: this version cannot read which ones there are");
+        return Ok(());
+    };
+    known.extend(all(&settings).into_iter().map(|(id, _)| id));
     let gone: Vec<_> = {
         let mut chromes = app.browsers.chromes.0.lock();
-        chromes.extract_if(|profile, _| !known.contains_key(profile)).collect()
+        chromes.extract_if(|profile, _| !known.contains(profile)).collect()
     };
     for (_, chrome) in gone {
         chrome.end().await;
@@ -159,7 +174,7 @@ pub async fn prune(app: &'static App) -> Result<()> {
         let name = entry.file_name().to_string_lossy().into_owned();
         // An earlier version gave each private browser a folder of its own.
         let is_private = name.strip_prefix("private-").is_some_and(|rest| rest.len() == 36);
-        if !is_private && (known.contains_key(&name) || limits::check_profile(&name).is_err()) {
+        if !is_private && (known.contains(&name) || limits::check_profile(&name).is_err()) {
             continue;
         }
         let _turn = app.repositories.lock(entry.path()).await;
@@ -180,4 +195,22 @@ pub fn agent(app: &'static App, profile: &str) -> Result<impl FnOnce(String) -> 
         Some(BrowserUserAgent { mode: UserAgentMode::Suffix, value }) => format!("{own} {}", value.0),
         None => own,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_profile_is_forgotten_because_it_does_not_read() {
+        let kept = |chosen: Value| written(chosen.as_object().unwrap()).map(|ids| ids.len());
+        assert_eq!(kept(json!({})), Some(0));
+        assert_eq!(
+            kept(json!({ "browserProfiles": [{ "id": "p-1" }, { "id": "p-2", "engine": "of-tomorrow" }] })),
+            Some(2)
+        );
+        for unread in [json!("of-tomorrow"), json!([{ "id": "p-1" }, { "key": "p-2" }]), json!([{ "id": 2 }])] {
+            assert_eq!(kept(json!({ "browserProfiles": unread })), None, "{unread}");
+        }
+    }
 }

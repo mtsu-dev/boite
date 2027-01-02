@@ -74,6 +74,39 @@ async fn a_sign_in_stays_when_the_last_tab_leaves_its_profile() {
     core.stop().await;
 }
 
+/// Who goes back to an older Boite finds its sign-ins again in the newer one.
+#[tokio::test]
+async fn the_sign_ins_of_a_profile_that_does_not_read_stay() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    core.ask::<settings::Set>(json!({ "browserProfiles": [{ "id": "p-work", "name": "Work" }] })).await;
+    core.stop().await;
+    let of_tomorrow = json!({ "id": "p-later", "name": "Later", "engine": "of-tomorrow" });
+    let sql = "UPDATE documents SET data = json_insert(data, '$.browserProfiles[#]', json(?1)) WHERE id = 'settings'";
+    assert_eq!(folder.journal().execute(sql, [of_tomorrow.to_string()]).unwrap(), 1);
+    let [work, later, gone] = ["p-work", "p-later", "p-gone"].map(|id| folder.data().join("browser").join(id));
+    for kept in [&work, &later, &gone] {
+        std::fs::create_dir_all(kept.join("inside")).unwrap();
+    }
+
+    let core = start(&folder).await.unwrap();
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let listed = typed.say(&["profiles"]).await;
+    assert!(listed.contains("p-work") && !listed.contains("p-later"), "{listed}");
+    typed.say(&["open", "-q", &format!("{}/second", serve())]).await;
+    soon("the folder of no profile is gone", async || !gone.exists()).await;
+    // The list is written again by one that was never told of it.
+    std::fs::create_dir_all(&gone).unwrap();
+    typed.say(&["profiles", "add", "Second"]).await;
+    soon("the folder of no profile is gone again", async || !gone.exists()).await;
+    let twice = typed.run(&["profiles", "add", "Later"], "").await.unwrap_err();
+    assert!(twice.contains("a list without Later, which a newer Boite wrote"), "{twice}");
+    core.stop().await;
+    assert!(work.exists() && later.exists());
+    let sql = "SELECT data ->> '$.browserProfiles[2].engine' FROM documents WHERE id = 'settings'";
+    assert_eq!(folder.journal().query_row(sql, [], |row| row.get::<_, String>(0)).unwrap(), "of-tomorrow");
+}
+
 #[tokio::test]
 async fn a_private_sign_in_ends_with_the_last_private_tab() {
     let folder = Folder::new();
