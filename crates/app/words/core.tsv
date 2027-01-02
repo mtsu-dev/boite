@@ -207,9 +207,12 @@ This move has a branch here already	This move has a branch here already	Ce dépl
 The Git work did not arrive whole	The Git work did not arrive whole	Le travail Git n'est pas arrivé entier
 The commits that arrived are not those that were announced	The commits that arrived are not those that were announced	Les commits arrivés ne sont pas ceux annoncés
 {path} was changed since it came, so it stays	{path} was changed since it came, so it stays	{path} a changé depuis son arrivée, et reste donc
-not enough free space for {name}: {needed} needed, {free} free	not enough free space for {name}: {needed} needed, {free} free	pas assez de place pour {name} : il faut {needed}, il reste {free}
-the disk is full at {far} of {whole} of {name}; make some room, then install again to resume	the disk is full at {far} of {whole} of {name}; make some room, then install again to resume	le disque est plein après {far} sur {whole} de {name} ; faites de la place, puis relancez pour reprendre
-{error} at {far} of {whole}, and {tries} retries did not get past it; install again to resume	{error} at {far} of {whole}, and {tries} retries did not get past it; install again to resume	{error} après {far} sur {whole}, malgré {tries} essais ; relancez pour reprendre
+not enough free space for {name}: {needed} MB needed, {free} MB free	not enough free space for {name}: {needed} MB needed, {free} MB free	pas assez de place pour {name} : il faut {needed} Mo, il reste {free} Mo
+the disk is full at {far} MB of {whole} MB of {name}; make some room, then install again to resume	the disk is full at {far} MB of {whole} MB of {name}; make some room, then install again to resume	le disque est plein après {far} Mo sur {whole} Mo de {name} ; faites de la place, puis relancez pour reprendre
+{error} at {far} MB of {whole} MB of {name}, and {tries} retries did not get past it; install again to resume	{error} at {far} MB of {whole} MB of {name}, and {tries} retries did not get past it; install again to resume	{error} après {far} Mo sur {whole} Mo de {name}, malgré {tries} nouveaux essais ; relancez pour reprendre
+the connection dropped	the connection dropped	la connexion s'est coupée
+no data for {seconds} s	no data for {seconds} s	aucune donnée pendant {seconds} s
+the server answered {status}	the server answered {status}	le serveur a répondu {status}
 {id} has nothing Boite installed	{id} has nothing Boite installed	Boite n'a rien installé pour {id}
 an install of {id} is already running	an install of {id} is already running	{id} est déjà en cours d'installation
 an install of {id} is running	an install of {id} is running	{id} est en cours d'installation

@@ -49,7 +49,7 @@ pub async fn download(
     }
     let quiet = || anyhow!("no data for {} s", silence.as_secs());
     let dropped = |error: anyhow::Error| {
-        if error.is::<Elapsed>() { quiet() } else { anyhow!("the connection dropped ({error:#})") }
+        if error.is::<Elapsed>() { quiet() } else { error.context("the connection dropped") }
     };
     let same = same.filter(|_| at > 0).map(|same| (IF_RANGE, same));
     let (_, answer) = rest(from, at, silence, same).await.map_err(dropped)?;

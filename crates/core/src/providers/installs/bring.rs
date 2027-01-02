@@ -27,9 +27,9 @@ const PACE: Duration = Duration::from_millis(250);
 /// What has to be left of a disk once the release is on it.
 const MARGIN: u64 = 256 << 20;
 
-/// As a person reads a size.
+/// As a person reads a size, in the megabytes that the settings count in too.
 fn megabytes(bytes: u64) -> String {
-    format!("{} MB", (bytes + (1 << 19)) >> 20)
+    format!("{} MB", (bytes + 500_000) / 1_000_000)
 }
 
 /// Refuses what the disk cannot hold. `part` is where it is downloaded to, and may have some of it already.
@@ -90,7 +90,8 @@ pub async fn download(name: &str, install: &Install, part: &Path, heard: impl Fn
         }
         let Some(wait) = waits.next() else {
             let tries = AGAIN.len();
-            refuse!("{error:#} at {at}, and {tries} retries did not get past it; install again to resume");
+            log!("downloading {name}: {error:#} at {at}, given up");
+            refuse!("{error} at {at} of {name}, and {tries} retries did not get past it; install again to resume");
         };
         log!("downloading {name}: {error:#} at {at}, retrying in {wait} s");
         sleep(Duration::from_secs(*wait)).await;

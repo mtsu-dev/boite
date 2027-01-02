@@ -33,7 +33,8 @@ test('every sentence known by its words is one the core still writes', () => {
     gitFailed: 'git {} failed{}: {}', noRunSaying: 'could not run', noRun: 'could not run',
     museSignedOut: 'Muse Code is not signed in: sign this account in from Providers',
     installFull: 'the disk is full at {} of {}; make some room, then install again to resume',
-    installTries: '{} at {}, and {} retries did not get past it; install again to resume',
+    installTries: '{} at {} of {}, and {} retries did not get past it; install again to resume',
+    installRoom: 'not enough free space for {}: {} needed, {} free',
     installUsedOne: '{} is running {} {} right now', installUsed: '{} is running {} {} right now',
     updateFolder: 'or replace the program by hand with {} from the npm package {}@{}.',
     updateStuckWhy: '{} ran its updater and still reports {}{}', updateStuck: '{} ran its updater and still reports {}{}',
@@ -65,6 +66,8 @@ test('why a download failed is said whole in the language of the reader', async 
   expect(keptText('bots could not be downloaded: its server did not answer. Check the connection of this machine, then try again.'))
     .toBe("bots n'a pas pu être téléchargé : son serveur n'a pas répondu. Vérifiez la connexion de cette machine, puis réessayez.");
   expect(keptText('bots download returned HTTP 503.')).toBe('Le téléchargement de bots a répondu HTTP 503.');
+  expect(keptText('the connection dropped at 0 MB of 12 MB of sherpa, and 5 retries did not get past it; install again to resume'))
+    .toBe("la connexion s'est coupée après 0 Mo sur 12 Mo de sherpa, malgré 5 nouveaux essais ; relancez pour reprendre");
 });
 
 test('what an agent says for itself stays as it said it', async () => {
