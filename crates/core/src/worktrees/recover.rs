@@ -6,7 +6,7 @@ use super::{
     base::{commit, remote},
     gate, key,
     listed::has_git,
-    make::{Made, New, add, back, hide, root},
+    make::{self, Made, New, add, back, hide, root},
     undo,
 };
 use crate::{
