@@ -40,6 +40,26 @@ fn says(refused: Result<GitDiff, Problem>) -> String {
 }
 
 #[tokio::test]
+async fn a_folder_that_the_repository_around_ignores_is_outside_of_it() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, ".gitignore", "work/\nkept/\n");
+    write(&path, "work/one/a.txt", "a\n");
+    write(&path, "kept/a.txt", "a\n");
+    git(&path, &["add", "-f", ".gitignore", "kept/a.txt"]);
+    git(&path, &["commit", "-qm", "Ignore"]);
+    write(&path, "kept/a.txt", "b\n");
+    let core = Core::start(&folder).await;
+    let id = talk_in(&core, &path.join("work/one")).await;
+    let refused = core.refused::<Status>(json!({ "threadId": id })).await;
+    assert_eq!(refused.data.unwrap()["reason"], "not-a-repository");
+    // One whose files were added all the same is a part of it.
+    let id = talk_in(&core, &path.join("kept")).await;
+    assert_eq!(paths(&changes(&core, id).await), ["a.txt"]);
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_repository_that_lost_its_objects_is_said_to_be_damaged() {
     let folder = Folder::new();
     let path = repository(&folder);

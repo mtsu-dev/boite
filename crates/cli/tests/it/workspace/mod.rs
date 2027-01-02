@@ -64,7 +64,7 @@ async fn changes_and_files_are_shown_as_they_are() {
     seen.sort_unstable_by_key(|(path, ..)| *path);
     let expected = [
         (RENAMED, GitChangeStatus::Renamed, Some(0)),
-        ("notes/", GitChangeStatus::Untracked, None),
+        ("notes/deep.md", GitChangeStatus::Untracked, None),
         ("src/main.rs", GitChangeStatus::Modified, Some(2)),
     ];
     assert_eq!((status.branch.as_deref(), seen), (Some("main"), expected.to_vec()));

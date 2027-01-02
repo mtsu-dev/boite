@@ -7,7 +7,9 @@ export interface GitChange {
   /**
    * Relative to the thread's working directory, as `git.diff` takes it. A change
    * outside a subfolder thread is listed with its `../` (`../top.md`), and
-   * `git.diff` refuses that path as outside the directory.
+   * `git.diff` refuses that path as outside the directory. Each file of a new
+   * folder is one; a folder with too many of them, or that is a repository of
+   * its own, is one path that ends with `/`.
    */
   path: string;
   status: GitChangeStatus;
