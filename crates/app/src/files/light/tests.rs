@@ -75,6 +75,17 @@ fn a_large_picture_fits_what_an_agent_is_given() {
     assert_eq!(screen.format, ImageFormat::Png);
 }
 
+/// It went to the agent as a file, which no agent looks at.
+#[test]
+fn a_picture_that_waits_on_the_disk_can_be_opened_again() {
+    let wall = noisy(4200, 4200, 1, u8::MAX);
+    assert!(wall.as_bytes().len() > MOST);
+    let bytes = at_once(&wall).unwrap();
+    assert!(bytes.len() <= MOST);
+    assert_eq!(sides(&bytes), (2000, 2000));
+    assert!(alone(&bytes).is_some());
+}
+
 #[test]
 fn a_picture_keeps_its_holes_and_the_way_it_is_held() {
     let holed = copied(noisy(2400, 1200, 40, 100)).unwrap();
