@@ -1,6 +1,6 @@
 //! `threads ask` and `threads contacts`: the people whose Boite is linked with this one, and what is asked of them.
 
-use super::{answers, own};
+use super::{answers, own, patience};
 use crate::{
     args::Args,
     boite::{Boite, Said, word},
@@ -68,6 +68,8 @@ pub async fn ask(boite: Boite) -> Result<Said> {
         usage!("--to: expected <contact>/<thread-id>, got {to}");
     }
     let want = wanted(args)?;
+    // Refused before it asks: a second try would ask twice.
+    let seconds = if args.has("--wait") { Some(patience(&boite)?) } else { None };
     let mut params = Map::from_iter([("threadId".into(), json!(boite.thread()?)), ("text".into(), json!(text))]);
     params.extend(args.text("--contact").map(|contact| ("contact".into(), json!(contact))));
     params.extend(target.map(|to| ("target".into(), json!(to))));
@@ -79,8 +81,8 @@ pub async fn ask(boite: Boite) -> Result<Said> {
         None => (asked(&request, want), None),
     };
     let is_followed = request.follow_up.is_some();
-    if args.has("--wait") && (from.is_some() || !is_followed) {
-        lines.extend(answers(&boite, from, &own(&boite).await?.own).await?.0);
+    if let Some(seconds) = seconds.filter(|_| from.is_some() || !is_followed) {
+        lines.extend(answers(&boite, from, &own(&boite).await?.own, seconds).await?.0);
     } else if !is_followed {
         lines.push(
             "The answer comes back to this thread as a message: the thread to write to with boite send, or the reason \

@@ -309,6 +309,7 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
         (&["threads", "read", &near, "--last", "101"], "--last needs an integer from 1 to 100\nusage: "),
         // None of it has left: what was exchanged with that one is looked at below.
         (&["threads", "send", &near, "x", "--wait", "--timeout", "999"], "--timeout: expected 0 to 300 seconds\n"),
+        (&["threads", "ask", "x", "--wait", "--timeout", "999"], "--timeout: expected 0 to 300 seconds\n"),
         (&["delegate", "wait", "--timeout", "3600.1"], "--timeout: expected 0 to 3600 seconds\nusage: "),
         (&["logs", "--limit", "501"], "--limit needs an integer from 1 to 500\nusage: boite logs"),
         (&["secret", "ask", "A_KEY", "--why", "x", "--timeout", "61"], "--timeout takes 1 to 60 whole minutes\n"),
