@@ -11,7 +11,7 @@ use api::{
     messages::{PartChanged, Role},
     team::{self, PauseOrigin},
     threads::Thread,
-    turns::{Operation, Turn, TurnStatus},
+    turns::{Operation, Stop, StopParams, Turn, TurnStatus},
     workflows::{self, Run, RunStatus},
 };
 use serde_json::{Value, json};
@@ -92,7 +92,7 @@ async fn a_turn_that_was_cut_goes_on_for_as_long_as_the_person_said() {
         core.hear::<PartChanged>(|part| part.thread_id == thread).await;
         core = off(core, &folder, ago).await;
         assert_eq!(goes_on(&core, thread).await, expected, "{longest}, {ago} ms");
-        core.ask::<api::turns::Stop>(json!({ "threadId": thread })).await;
+        core.ask::<Stop>(json!({ "threadId": thread })).await;
     }
     core.stop().await;
 }
@@ -103,19 +103,29 @@ async fn a_prompt_that_waited_goes_after_as_long() {
         let folder = Folder::new();
         let mut core = six_hours(&folder).await;
         let thread = core.thread(&folder).await.id;
-        core.turn(thread, "still wanted").await;
+        let turn = core.turn(thread, "still wanted").await.id;
         // As if its agent had been held for an update when the power went.
         let waits =
             "UPDATE turns SET data = json_remove(json_set(data, '$.status', 'queued'), '$.startedAt', '$.finishedAt');
              DELETE FROM runs";
         folder.journal().execute_batch(waits).unwrap();
+        let wake = json!({ "at": Time::now().0 + 1000 * HOUR, "prompt": "later", "reason": null, "turnId": turn });
+        let wakes = format!("UPDATE threads SET data = json_set(data, '$.wake', json('{wake}'))");
+        folder.journal().execute_batch(&wakes).unwrap();
         let core = off(core, &folder, hours * HOUR).await;
         if expected {
             let done = async || open(&core, thread).await.1[0].status == TurnStatus::Done;
             soon("it is answered", done).await;
         } else {
-            let (_, turns) = open(&core, thread).await;
-            assert_eq!((turns[0].status, turns[0].queue_hold.is_some()), (TurnStatus::Queued, true));
+            let is_held = |turn: &Turn| (turn.status, turn.queue_hold.is_some()) == (TurnStatus::Queued, true);
+            let (row, turns) = open(&core, thread).await;
+            assert!(is_held(&turns[0]) && row.wake.is_some(), "{turns:?}");
+            // Stopping what goes on there leaves it to the person, unless it is the one that is named.
+            assert!(core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: None }).await.stopped);
+            let (row, turns) = open(&core, thread).await;
+            assert!(is_held(&turns[0]) && row.wake.is_none(), "{turns:?}");
+            assert!(core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: Some(turn) }).await.stopped);
+            assert_eq!(open(&core, thread).await.1[0].status, TurnStatus::Stopped);
         }
         core.stop().await;
     }

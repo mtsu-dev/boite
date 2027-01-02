@@ -9,7 +9,7 @@ import { workspace } from './workspace.svelte';
  * What goes on in each conversation of a machine: its turns in the order to stop them, none for one that is at rest and
  * goes on by itself.
  */
-interface Work { store: Store; turns: Map<ThreadId, TurnId[]> }
+interface Work { store: Store; turns: Map<ThreadId, TurnId[]>; /** How many are at work or go on by themselves. */ count: number }
 
 /** The conversations that started this one, the nearest first. */
 function above(store: Store, threadId: ThreadId): ThreadId[] {
@@ -18,8 +18,12 @@ function above(store: Store, threadId: ThreadId): ThreadId[] {
   return parents;
 }
 
-/** Whether subagents of this one work, or wait for an answer, on another machine. */
-const isAway = ({ remoteSubagents: away }: ThreadSummary): boolean => !!away && away.working + away.asking > 0;
+/** Whether subagents of this one work, or wait for an answer, on another machine. One that only watches a pull request rests. */
+const isAway = ({ remoteSubagents: away }: ThreadSummary): boolean => !!away && away.count - (away.watching ?? 0) + away.asking > 0;
+
+/** Whether a conversation at rest goes on without the user. */
+const goesOn = (row: ThreadSummary): boolean => !!row.retry || !!row.wake || !!row.backgroundWork || isAway(row)
+  || Object.values(row.activityControls ?? {}).includes('active');
 
 /** What goes on or is to on each connected machine. Its core has the turns: a list leaves some out. */
 async function underWay(stores: readonly Store[]): Promise<Work[]> {
@@ -34,11 +38,12 @@ async function underWay(stores: readonly Store[]): Promise<Work[]> {
         turns.set(threadId, [...turns.get(threadId) ?? [], turnId]);
       }
       for (const row of store.threads) {
-        if (!turns.has(row.id) && (row.retry || row.wake || row.backgroundWork || isAway(row))) turns.set(row.id, []);
+        if (!turns.has(row.id) && goesOn(row)) turns.set(row.id, []);
       }
+      const count = turns.size;
       // A parent at rest waits for its subagents.
       for (const id of [...turns.keys()].flatMap(id => above(store, id))) if (!turns.has(id)) turns.set(id, []);
-      return { store, turns };
+      return { store, turns, count };
     } catch (error) {
       if (store.client === client) store.reportError(error);
       return null;
@@ -76,7 +81,7 @@ async function stop({ store, turns }: Work, threads: Iterable<ThreadId>): Promis
 /** Stops what every agent does now, on every connected machine, once the user has seen how much that is. */
 export async function stopEveryAgent(shown: Store): Promise<void> {
   const stores = workspace.machinesOr(shown).map(machine => machine.store);
-  const count = (await underWay(stores)).reduce((sum, { turns }) => sum + turns.size, 0);
+  const count = (await underWay(stores)).reduce((sum, work) => sum + work.count, 0);
   const words = strings.palette.stopEvery;
   if (count === 0) {
     shown.deviceNotice(() => strings.palette.stopEvery.none, 'minor');

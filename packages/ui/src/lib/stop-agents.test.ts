@@ -51,20 +51,24 @@ test('what would go on by itself later is stopped too, and a prompt held for the
       limited: { retry: { kind: 'usage-limit' } as ThreadSummary['retry'] },
       asleep: { wake: {} as ThreadSummary['wake'] },
       behind: { backgroundWork: { kinds: ['shell'], since: 0 as never } },
+      loops: { activityControls: { loop: 'active' } },
+      paused: { activityControls: { goal: 'paused' } },
+      watches: { remoteSubagents: { count: 1, watching: 1, since: null, asking: 0 } },
       held: {},
       rests: {}
     },
     queued: [{ threadId: 'held', turnId: 'kept', queueHold: { reason: 'core-restarted', since: 0 } }]
   });
-  expect(await stopAll(shown)).toContain('3 conversations are');
-  expect(stops.toSorted()).toEqual(['asleep', 'behind', 'limited']);
+  expect(await stopAll(shown)).toContain('4 conversations are');
+  expect(stops.toSorted()).toEqual(['asleep', 'behind', 'limited', 'loops']);
 });
 
 test('a parent is stopped before its subagent on another machine', async () => {
   const { shown, stops } = machines(
     { rows: { child: {} }, running: [{ threadId: 'child', turnId: 'works' }] },
-    { rows: { top: {}, parent: { parentThreadId: 'top' as ThreadId, remoteSubagents: { working: 1, asking: 0 } } } }
+    { rows: { top: {}, parent: { parentThreadId: 'top' as ThreadId, remoteSubagents: { count: 1, since: null, asking: 0 } } } }
   );
-  await stopAll(shown);
+  // The one at the top only waits for them.
+  expect(await stopAll(shown)).toContain('2 conversations are');
   expect(stops).toEqual(['top', 'parent', 'child works']);
 });
