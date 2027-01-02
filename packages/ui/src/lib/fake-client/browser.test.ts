@@ -44,6 +44,14 @@ test('the agent opens, drives and closes its tabs; subscribed viewers hear each 
     await client.call('browser.remoteInput', { threadId, frameId: frame.id, input: { kind: 'viewport', width: 393, height: 700 } });
     await expect(client.call('browser.remoteInput', { threadId, frameId: frame.id, input: { kind: 'key', key: 'Enter' } })).rejects.toThrow('page changed');
 
+    // A named tab is the one that open moves, or nothing does.
+    const open = { kind: 'open', url: 'https://example.com/named', reuse: true } as const;
+    expect(await client.call('browser.command', { threadId, tabId: docs.tabId, action: open })).toMatchObject({ tabId: docs.tabId, url: open.url });
+    await expect(client.call('browser.command', { threadId, tabId: 'browser:nowhere', action: open })).rejects.toThrow('no browser tab browser:nowhere');
+    await expect(client.call('browser.command', { threadId, tabId: docs.tabId, action: { ...open, reuse: false } })).rejects.toThrow('has no name yet');
+    await expect(client.call('browser.command', { threadId, tabId: docs.tabId, action: { ...open, profile: 'private' } })).rejects.toThrow('is in profile default, not private');
+    expect(changes.at(-1)!.tabs.map(tab => tab.url)).toEqual([open.url, 'https://shop.example/']);
+
     await client.call('browser.command', { threadId, tabId: shop.tabId, action: { kind: 'close' } });
     expect(await client.call('browser.remoteStatus', { threadId })).toMatchObject({ live: true, tabs: [{ tabId: docs.tabId, active: true }] });
     await expect(client.call('browser.remoteFrame', { threadId, tabId: shop.tabId })).rejects.toThrow('closed');

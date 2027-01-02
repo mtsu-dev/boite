@@ -6,6 +6,7 @@ mod frames;
 mod host;
 mod kept;
 mod mouse;
+mod named;
 mod pages;
 mod panel;
 mod profiles;

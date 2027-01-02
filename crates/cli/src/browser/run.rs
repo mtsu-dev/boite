@@ -230,11 +230,14 @@ impl Boite {
 
 fn asked(words: &[String], action: Value, output: Option<String>, tab: Option<String>) -> Result<Asked> {
     let mut asked = if action.is_null() {
-        let asked = parse::read(words)?;
-        Asked { tab: asked.tab.or(tab), ..asked }
+        parse::read(words)?
     } else {
-        Asked { action: typed::read(&action).map_err(Error::msg)?, tab, script: None, output, quiet: false }
+        Asked { action: typed::read(&action).map_err(Error::msg)?, tab: None, script: None, output, quiet: false }
     };
+    // A step that asks for a new tab, or for one of a profile, does not go to the one that its script is aimed at.
+    if !matches!(asked.action, Action::Open { reuse: false, .. } | Action::Open { profile: Some(_), .. }) {
+        asked.tab = asked.tab.or(tab);
+    }
     // A script reads whole pages, and leaves what the agent last saw as it is.
     if let Action::Snapshot(look) = &mut asked.action {
         look.view = None;

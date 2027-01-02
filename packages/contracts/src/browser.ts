@@ -17,7 +17,8 @@ export type BrowserAction =
   | { kind: 'profile-switch'; profile: string }
   /**
    * `profile` is a profile's name or id, `default` or `private`; absent opens the default profile.
-   * `reuse` navigates the active tab when there is one, as agent-browser's `open` does.
+   * `reuse` navigates the command's tab, else the active one when there is one, as agent-browser's `open` does.
+   * With a tab, `reuse` is required and `profile` must be that tab's.
    */
   | { kind: 'open'; url: string; profile?: string; reuse?: boolean; manual?: boolean }
   | { kind: 'navigate'; url: string }
