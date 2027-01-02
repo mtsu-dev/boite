@@ -157,9 +157,9 @@
   }
 
   /* Room for a label and one status line on every tile, so a tile with nothing
-     to report stands as tall as one that has. The labels are trimmed to their
-     letters (`.ui-label`), so the gap between the two is the whole air there. */
-  .text { display: grid; align-content: start; gap: 10px; width: 100%; min-width: 0; min-height: calc(var(--text-head) * 0.75 + 10px + var(--text-meta) * 0.75); }
+     to report stands as tall as one that has: the label's line, the gap, then
+     the status line, at the heights `.ui-label` draws them. */
+  .text { display: grid; align-content: start; gap: 10px; width: 100%; min-width: 0; min-height: calc(var(--text-head) * 1.3 + 10px + var(--text-meta) * 1.35); }
   .label { font-size: var(--text-head); font-weight: 500; line-height: 1.3; overflow-wrap: break-word; }
   .status { font-size: var(--text-meta); line-height: 1.35; color: var(--color-muted-foreground); overflow-wrap: break-word; }
   .status.call { color: var(--color-accent-text); }
