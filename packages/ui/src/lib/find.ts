@@ -1,17 +1,21 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
 import { promptText, readProof, visibleAnswer } from './answer-text';
-import { needleOf, occurrences } from './find-text';
+import { featureOn } from './features.svelte';
+import { bareText, drawnLines, needleOf, occurrences, UNREAD } from './find-text';
+import { renderMarkdown } from './markdown';
+import { paragraphBlocks } from './message-display';
 import { planOf } from './plan';
 import { choicesLabel } from './choices-label';
 import { settledText } from './decisions-fence';
 import { messageChoices, partChoices } from './unasked-choices';
 import { fill, strings } from './strings';
+import { textCuts } from './timeline-rows';
 
 /**
  * One occurrence of the query: in which message, which one there counting from
- * 0, in which of its parts and where in that part's shown text, so a long
- * message the timeline cut in several rows, or a long answer cut in slices, is
- * opened on the row that draws it.
+ * 0, in which of its parts and about where in that part's shown text: in the
+ * slice that draws it, so a long message the timeline cut in several rows, or
+ * a long answer cut in slices, is opened on the right row.
  */
 export interface FindHit {
   messageId: string;
@@ -27,19 +31,22 @@ const BREAK = '\0';
  * What each part of a message shows as text, in the order the page draws it:
  * the prompt, or the answer without its hidden markers, a plan card's
  * plan and a council card's title. Other tool cards are folded to one line and left out.
+ * From `markdown` on, the text is drawn as Markdown; without it, as it is written.
  */
-function readable(message: Message): { part: number; text: string; command?: string }[] {
-  const read = message.parts.flatMap((part, index): { part: number; text: string; command?: string }[] => {
+interface Readable { part: number; text: string; markdown?: number; command?: string }
+function readable(message: Message): Readable[] {
+  const read = message.parts.flatMap((part, index): Readable[] => {
     if (part.type === 'text') {
       const shown = message.role === 'user' ? promptText(part) : visibleAnswer(part.text, message.turnId);
       // Offsets in the text the rows cut (`shownText`): a settled answer's choices left it for the note.
       const text = settledText(message, part) ? partChoices(part, shown).text : shown;
       const proof = part.proof && message.role === 'assistant' ? readProof(text) : null;
-      return [proof ? { part: index, text: `${proof.line}${BREAK}${proof.note}`, command: proof.command } : { part: index, text }];
+      return [proof ? { part: index, text: `${proof.line}${BREAK}${proof.note}`, markdown: proof.line.length + 1, command: proof.command }
+        : { part: index, text, ...(message.role === 'user' ? {} : { markdown: 0 }) }];
     }
     if (part.type === 'tool') {
       const plan = planOf(part.name, part.input);
-      return plan === null ? [] : [{ part: index, text: plan }];
+      return plan === null ? [] : [{ part: index, text: plan, markdown: 0 }];
     }
     if (part.type === 'council' || part.type === 'debate') return [{ part: index, text: fill(strings.council.title, { topic: part.topic }) }];
     return [];
@@ -52,6 +59,51 @@ function readable(message: Message): { part: number; text: string; command?: str
   return read;
 }
 
+/** The words Markdown blocks draw, by source: a search of a streaming answer starts over at each word it writes. */
+const drawn = new Map<string, string>();
+const DRAWN_CHARS = 8_000_000;
+let drawnChars = 0;
+
+function drawnBlock(source: string, rich: boolean): string {
+  const key = (rich ? 'r' : 'p') + source;
+  let text = drawn.get(key);
+  if (text === undefined) {
+    // A template's content is inert: nothing in it loads or runs.
+    const template = document.createElement('template');
+    template.innerHTML = renderMarkdown(source, rich, strings.common.copy);
+    text = drawnLines(template.content).map((line) => line.text).join(BREAK);
+    drawnChars += key.length + text.length;
+    if (drawnChars > DRAWN_CHARS) { drawn.clear(); drawnChars = key.length + text.length; }
+    drawn.set(key, text);
+  }
+  return text;
+}
+
+/** One occurrence: where it is in `text`, the drawn text that holds it, and where that stands in the part (`FindHit.at`). */
+interface Match { part: number; at: number; text: string; start: number; end: number }
+
+/** The occurrences of `needle` in what a message draws, in reading order: a phrase runs across bold and links, and the address of a link is on no page. */
+function matches(message: Message, needle: string): Match[] {
+  const words = needle.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return readable(message).flatMap(({ part, text, markdown }) => {
+    const plain = text.slice(0, markdown ?? text.length);
+    const found: Match[] = occurrences(plain, needle).map(({ start, end }) => ({ part, at: start, text: plain, start, end }));
+    if (markdown === undefined) return found;
+    // Marks only split words and hide some: a text without the query's words is not drawn to be searched.
+    const source = text.slice(markdown), bare = bareText(source).replace(/[*_~`\\]/g, '');
+    if (!words.every((word) => bare.includes(word))) return found;
+    const rich = featureOn('chat-artifacts') || featureOn('open-chat-links');
+    const cuts = [0, ...textCuts(source), source.length];
+    for (let index = 0; index < cuts.length - 1; index += 1) {
+      const slice = source.slice(cuts[index], cuts[index + 1]);
+      const words = paragraphBlocks(slice, false).map((block) => drawnBlock(block, rich)).join(BREAK);
+      // Drawn and written lengths differ: the place only has to stay within the slice, whose row draws it.
+      for (const { start, end } of occurrences(words, needle)) found.push({ part, at: markdown + cuts[index]! + Math.min(start, slice.length - 1), text: words, start, end });
+    }
+    return found;
+  });
+}
+
 /**
  * Every occurrence of `query` in the thread, oldest first, without case or accents. It
  * reads the messages, not the page, so a match in a message the window has not
@@ -60,32 +112,27 @@ function readable(message: Message): { part: number; text: string; command?: str
 export function findHits(messages: readonly Message[], query: string): FindHit[] {
   const needle = needleOf(query);
   if (!needle) return [];
-  // A query is one line, so no occurrence spans two parts: counted part by part, they are the message's.
-  return messages.flatMap((message) => {
-    let nth = 0;
-    return readable(message).flatMap(({ part, text }) =>
-      occurrences(text, needle).map(({ start }) => ({ messageId: message.id, nth: nth++, part, at: start })));
-  });
+  return messages.flatMap((message) => matches(message, needle).map(({ part, at }, nth) => ({ messageId: message.id, nth, part, at })));
 }
 
 /**
  * The words around one occurrence, for the find bar's list: a few words
- * before it, the match as written, a line's worth after it, on one line, cut
+ * before it, the match as drawn, a line's worth after it, on one line, cut
  * at word ends with an ellipsis where the text goes on.
  */
-export function findExcerpt(message: Message, hit: Pick<FindHit, 'part' | 'at'>, query: string, before = 28, after = 72): { lead: string; match: string; tail: string } {
-  const text = readable(message).find((entry) => entry.part === hit.part)?.text ?? '';
-  const match = occurrences(text, needleOf(query)).find(({ start }) => start === hit.at);
-  const stop = match?.end ?? hit.at;
+export function findExcerpt(message: Message, hit: Pick<FindHit, 'nth'>, query: string, before = 28, after = 72): { lead: string; match: string; tail: string } {
+  const found = matches(message, needleOf(query))[hit.nth];
+  if (!found) return { lead: '', match: '', tail: '' };
+  const { text, start: from, end: to } = found;
   const flat = (value: string) => value.replace(/[\s\0]+/g, ' ');
-  let start = Math.max(0, hit.at - before);
-  if (start > 0) { const space = text.indexOf(' ', start); if (space >= 0 && space < hit.at) start = space + 1; }
-  let end = Math.min(text.length, stop + after);
-  if (end < text.length) { const space = text.lastIndexOf(' ', end); if (space > stop) end = space; }
+  let start = Math.max(0, from - before);
+  if (start > 0) { const space = text.indexOf(' ', start); if (space >= 0 && space < from) start = space + 1; }
+  let end = Math.min(text.length, to + after);
+  if (end < text.length) { const space = text.lastIndexOf(' ', end); if (space > to) end = space; }
   return {
-    lead: (start > 0 ? '…' : '') + flat(text.slice(start, hit.at)).trimStart(),
-    match: text.slice(hit.at, stop),
-    tail: flat(text.slice(stop, end)).trimEnd() + (end < text.length ? '…' : ''),
+    lead: (start > 0 ? '…' : '') + flat(text.slice(start, from)).trimStart(),
+    match: text.slice(from, to),
+    tail: flat(text.slice(to, end)).trimEnd() + (end < text.length ? '…' : ''),
   };
 }
 
@@ -94,14 +141,15 @@ export function findRanges(root: Node, query: string): Range[] {
   const needle = needleOf(query);
   if (!needle) return [];
   const ranges: Range[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const found = occurrences(node.nodeValue ?? '', needle);
-    if (!found.length || node.parentElement?.closest('.proof-output, .proof button, .proof .command, [data-find-skip]')) continue;
-    for (const { start, end } of found) {
+  for (const { text, nodes } of drawnLines(root, `${UNREAD}, .proof .command`)) {
+    let at = 0;
+    for (const { start, end } of occurrences(text, needle)) {
+      while (at + 1 < nodes.length && nodes[at + 1]!.start <= start) at += 1;
+      let last = at;
+      while (last + 1 < nodes.length && nodes[last + 1]!.start < end) last += 1;
       const range = document.createRange();
-      range.setStart(node, start);
-      range.setEnd(node, end);
+      range.setStart(nodes[at]!.node, start - nodes[at]!.start);
+      range.setEnd(nodes[last]!.node, end - nodes[last]!.start);
       ranges.push(range);
     }
   }
@@ -152,7 +200,7 @@ export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[]
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const value = node.nodeValue ?? '';
-      if (!value || node.parentElement?.closest('.proof-output, .proof button, [data-find-skip]')) continue;
+      if (!value || node.parentElement?.closest(UNREAD)) continue;
       nodes.push({ node, start: text.length, end: text.length + value.length });
       text += value;
     }

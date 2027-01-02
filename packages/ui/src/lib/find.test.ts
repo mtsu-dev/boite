@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
 import { findExcerpt, findHits, findRanges } from './find';
-import { shownText } from './timeline-rows';
+import { renderBlock } from './markdown';
+import { paragraphBlocks } from './message-display';
+import { strings } from './strings';
+import { textCuts } from './timeline-rows';
 
 const message = (id: string, role: Message['role'], parts: Message['parts']) =>
   ({ id, threadId: 't-1', turnId: 'u-1', role, parts, createdAt: 0 }) as Message;
@@ -74,9 +77,7 @@ test('a settled answer is searched as drawn: its choices fence leaves the text a
   const text = '```decisions\nKept the CSV export | Drop CSV\n```\n\nExport streams rows.';
   const answer = message('m-1', 'assistant', [{ type: 'text', text }]);
   const hits = (query: string) => findHits([answer], query);
-  // Offsets are those of the text the rows cut, so a hit opens the row that draws it.
-  const shown = shownText(answer, answer.parts[0] as Extract<Message['parts'][number], { type: 'text' }>);
-  expect(hits('streams')).toEqual([{ messageId: 'm-1', nth: 0, part: 0, at: shown.indexOf('streams') }]);
+  expect(hits('streams')).toEqual([{ messageId: 'm-1', nth: 0, part: 0, at: 'Export '.length }]);
   // The fence's own syntax is nowhere on the page, and the note's words are, after the answer.
   expect(hits('```')).toEqual([]);
   expect(hits('drop csv').map(hit => [hit.part, hit.at])).toEqual([[1, "1 choice you didn't ask for\nKept the CSV export\n".length]]);
@@ -108,4 +109,47 @@ test('accents, joined letters and no-break spaces hide no word, and its range co
   // One letter of a joined pair is the whole sign: half of it cannot be painted.
   expect.soft(written('vre')).toEqual(['VRE|VRE']);
   expect.soft(findHits([entry], 'o').map(hit => findExcerpt(entry, hit, 'o').match)).toEqual(['o', '\u0152', 'o']);
+});
+
+/** What an answer's text draws on the page, block by block. */
+function drawn(text: string): HTMLElement {
+  const root = document.createElement('div');
+  root.innerHTML = paragraphBlocks(text, false).map(block => `<div class="paragraph">${renderBlock(block, true, strings.common.copy)}</div>`).join('');
+  return root;
+}
+
+test('an answer is searched as the page draws it: across bold and links, without the address of a link', () => {
+  const text = 'alpha **fort** beta\n\nsee [my site](https://example.test/page) for\ndetails\n\n- one `code` item\n- two\n\n```ts\nconst copy = 1;\n```\n\n| a | b |\n|---|---|\n| left | right |';
+  const answer = message('m-1', 'assistant', [{ type: 'text', text }]);
+  const both = (query: string) => {
+    const words = findHits([answer], query).map(hit => findExcerpt(answer, hit, query).match);
+    expect.soft(findRanges(drawn(text), query).map(range => range.toString()), query).toEqual(words);
+    return words;
+  };
+  expect.soft(both('alpha fort beta')).toEqual(['alpha fort beta']);
+  expect.soft(both('my site for details')).toEqual(['my site for\ndetails']);
+  expect.soft(both('one code item')).toEqual(['one code item']);
+  expect.soft(both('example')).toEqual([]);
+  expect.soft(both('**')).toEqual([]);
+  // Two blocks, two cells: no phrase runs from one to the next.
+  expect.soft(both('beta see')).toEqual([]);
+  expect.soft(both('leftright')).toEqual([]);
+  // The button that copies a block is no word of the answer.
+  expect.soft(both('copy')).toEqual(['copy']);
+  // What the sender typed is drawn as typed.
+  const prompt = message('m-2', 'user', [{ type: 'text', text: 'alpha **fort** beta' }]);
+  expect.soft(findHits([prompt], '**')).toHaveLength(2);
+  expect.soft(findHits([prompt], 'alpha fort')).toEqual([]);
+});
+
+test('a match of a long answer opens the slice that draws it, links above it or not', () => {
+  const block = (index: number) => `Paragraph ${index} [link](https://example.test/${'x'.repeat(200)}) ${'words '.repeat(60)}`;
+  const text = [...Array.from({ length: 30 }, (_, index) => block(index)), 'the **last** word'].join('\n\n');
+  const answer = message('m-1', 'assistant', [{ type: 'text', text }]);
+  const cuts = textCuts(text);
+  expect(cuts.length).toBeGreaterThan(1);
+  const [hit, ...rest] = findHits([answer], 'the last word');
+  expect(rest).toEqual([]);
+  expect(hit!.at).toBeGreaterThanOrEqual(cuts.at(-1)!);
+  expect(findExcerpt(answer, hit!, 'the last word').match).toBe('the last word');
 });

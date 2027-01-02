@@ -46,3 +46,33 @@ export function occurrences(text: string, needle: string): Span[] {
   }
   return found;
 }
+
+/** What the page draws that a search leaves out: what a click opens, and the controls in the text. */
+export const UNREAD = '.proof-output, .proof button, .code-block > .copy, [data-find-skip]';
+/** The elements whose words run on from those around them: any other starts a line of its own. */
+const RUNS_ON = 'a, abbr, b, bdi, code, del, em, i, kbd, mark, s, small, span, strong, sub, sup, u, .incident-link';
+
+interface DrawnLine { text: string; nodes: { node: Node; start: number }[] }
+
+/** The text drawn under `root`, block by block: words in bold or in a link belong to the sentence they stand in. */
+export function drawnLines(root: Node, unread = UNREAD): DrawnLine[] {
+  const lines: DrawnLine[] = [];
+  let block: Element | null | undefined;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof Element) {
+      if (node.localName === 'br' || node.matches(unread)) block = undefined;
+      continue;
+    }
+    const text = node.nodeValue;
+    if (!text || node.parentElement?.closest(unread)) continue;
+    let around = node.parentElement;
+    while (around && around !== root && around.matches(RUNS_ON)) around = around.parentElement;
+    if (block === undefined || around !== block) lines.push({ text: '', nodes: [] });
+    block = around;
+    const line = lines.at(-1)!;
+    line.nodes.push({ node, start: line.text.length });
+    line.text += text;
+  }
+  return lines;
+}
