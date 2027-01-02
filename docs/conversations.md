@@ -393,6 +393,13 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   its own, whatever the size of the project. For this Boite keeps one more copy
   of each project, in `.boite-seed` beside its worktrees, and removes it after
   14 days without a new worktree.
+  That copy is read-only, so `rm -rf` of the project, `git clean -fdx` and
+  `git clean -ffdx` end with "Read-only file system" and leave it there. To
+  delete a project, remove it in Boite first, which takes the copy away. By hand:
+  `btrfs property set <project>/.boite/worktrees/.boite-seed/ready ro false`, and
+  then `rm -rf` works.
+  Removing such a worktree with Remove also deletes files in it that another user
+  of the computer owns, a container's for example, if Git ignores them.
 - Show worktrees lists the worktrees still on disk; Remove deletes the folder
   and its branch, and Remove the clean ones clears those with nothing to lose.
   Remove refuses when another worktree or git repository sits inside that

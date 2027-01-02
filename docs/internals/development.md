@@ -298,11 +298,11 @@ after any failure on the way, `git worktree add` makes it as above.
   later, when the seed is next looked at.
 - Git makes the worktree itself when the project has a `post-checkout` hook
   (the wrapper that Husky writes for each hook counts only when
-  `.husky/post-checkout` exists), with sparse
-  checkouts, `core.worktree`, `extensions.worktreeConfig`, a partial clone or
-  SHA-256 objects, when a tracked file has a `filter` (LFS included), when the
-  settings changed since the seed was made, or when the commit has another
-  `.gitattributes` than the seed.
+  `.husky/post-checkout` exists), with sparse checkouts, `core.worktree`,
+  `extensions.worktreeConfig`, a partial clone or SHA-256 objects, and when a
+  tracked file has a `filter` (LFS included). No seed is made then. It also does
+  when the settings changed since the seed was made, or when the commit has
+  another `.gitattributes` than the seed.
 - Nothing that Git ignores is copied, packages (`node_modules`) included: whoever
   works there installs them, as in any new worktree.
 - It goes with its project, when no worktree was made of it for 14 days, and
@@ -360,6 +360,9 @@ and if the subvolume's id is the one noted in `boite-snapshot`, in the folder
 that Git has for that worktree. Without the mount option
 `user_subvol_rm_allowed` it goes file by file. So does any that the cleanup
 removes, where nobody waits and each file is looked at once more.
+There, a file that was written since Git looked cannot be moved out of a
+snapshot with whoever has it open: the worktree comes back, and a later pass
+tries again.
 `branchDeleted: false` records when Git keeps the branch.
 Both RPCs trace Git under `worktrees:<projectId>`. The list describes four
 worktrees at once and keeps git's order. Its reads go through the Changes
