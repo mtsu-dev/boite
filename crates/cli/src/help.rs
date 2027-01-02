@@ -38,6 +38,8 @@ const UNLISTED: [(&str, &str, &str); 3] = [
     ("threads", "reply", "boite threads reply <message-id> <text> [--wait] [--timeout <s>]"),
     ("delegate", "send", "boite delegate send <thread-id> <text>"),
 ];
+/// How any of them is written.
+const ANY: &str = "boite <command> [args] [--json]";
 
 /// What there is to say of a command, or of all of them.
 pub fn about(words: &[String]) -> Result<String> {
@@ -55,8 +57,10 @@ pub fn about(words: &[String]) -> Result<String> {
         return Ok(text.trim_end().into());
     }
     let action = words.get(1).map(String::as_str);
-    let found = Some(entries(family, action)).filter(|found| !found.is_empty());
-    Ok(found.unwrap_or_else(|| entries(family, None)).join("\n\n"))
+    let found = [entries(family, action), entries(family, None)].into_iter().find(|found| !found.is_empty());
+    // The manual says nothing of `help` itself, nor of what the program starts by itself.
+    let any = || format!("usage: {ANY}\nboite help lists the commands, and boite help <command> tells of one.");
+    Ok(found.map_or_else(any, |found| found.join("\n\n")))
 }
 
 pub fn unknown(word: &str, why: &str) -> anyhow::Error {
@@ -76,7 +80,7 @@ pub fn hint(words: &[String]) -> String {
             let line = synopsis(family, words.get(1).map(String::as_str));
             format!("usage: {line}\nSee boite {family} help.\n")
         }
-        None => "usage: boite <command> [args] [--json]\nSee boite help.\n".into(),
+        None => format!("usage: {ANY}\nSee boite help.\n"),
     }
 }
 

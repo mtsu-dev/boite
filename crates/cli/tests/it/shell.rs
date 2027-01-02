@@ -103,6 +103,14 @@ fn a_call_that_is_not_right_is_told_how_to_be_without_a_core() {
         assert_eq!(person.json(&[family, "help"])["help"].as_str().map(str::trim_end), Some(told.trim_end()));
     }
 
+    // Nothing says more of these, and an empty line would say less.
+    for word in ["help", "echo"] {
+        let told = person.run(&["help", word]);
+        assert_eq!(told.code, Some(0));
+        assert!(told.output.starts_with("usage: boite <command> [args] [--json]\n"), "{word}: {}", told.output);
+        assert_eq!(person.json(&["help", word])["help"], json!(told.output.trim_end()));
+    }
+
     // It was typed right, and nobody is there to answer it.
     let alone = person.run(&["projects"]);
     assert_eq!((alone.code, &*alone.output), (Some(1), ""));
