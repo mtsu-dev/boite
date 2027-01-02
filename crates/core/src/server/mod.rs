@@ -280,6 +280,9 @@ async fn close(app: &'static App, ending: Ending, here: Listening) {
         speech::close(app).await;
     }
     app.store.close();
+    if let Err(error) = host::task::spawn_blocking(|| app.store.gather()).await.unwrap_or_else(|end| Err(end.into())) {
+        log!("the last of the journal stays in its log, boite.db-wal: {error:?}");
+    }
     log!(Info, "ended: {ending:?}");
     logs::close().await;
     git::close().await;

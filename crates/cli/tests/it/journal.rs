@@ -119,3 +119,22 @@ async fn a_damaged_journal_is_left_as_it_is_and_a_person_is_told() {
     fs::write(folder.data().join("boite.db-wal"), "").unwrap();
     Core::start(&folder).await.stop().await;
 }
+
+/// Whoever copies `boite.db` alone has all of it.
+#[tokio::test]
+async fn a_core_that_ended_leaves_its_whole_journal_in_one_file() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.change(thread, json!({ "title": "Said last" })).await;
+    core.stop().await;
+
+    let data = folder.data();
+    assert_eq!(fs::metadata(data.join("boite.db-wal")).map_or(0, |log| log.len()), 0);
+    for log in ["boite.db-wal", "boite.db-shm"] {
+        let _ = fs::remove_file(data.join(log));
+    }
+    let core = Core::start(&folder).await;
+    assert_eq!(core.row(thread).await.title, "Said last");
+    core.stop().await;
+}

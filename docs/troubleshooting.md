@@ -97,6 +97,10 @@ copy any of these files.
   `boite.db-shm` if they are there, and keep them. Then put a copy you saved
   in its place. Without a copy, Boite starts with no conversations.
 
+Once you have closed Boite, `boite.db` alone is a complete copy of your
+conversations and settings. While Boite runs, its latest changes are in
+`boite.db-wal`.
+
 ## Common problems on macOS
 
 - If Boite says that this Mac has no Git, run `xcode-select --install` in a

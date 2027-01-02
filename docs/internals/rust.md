@@ -479,7 +479,10 @@ the document (`schema.sql`).
   log, and the log moves into the file. A page that changes with every step of an
   agent would move there every other second, so the log moves after 30 s, or once
   it has 3,500 pages (`checkpoint`, `store/mod.rs`). The disk is made sure of it 2
-  s after a change, so a power cut takes no more than that. SQLite writes a row
+  s after a change, so a power cut takes no more than that. SQLite never moves it by
+  itself (`wal_autocheckpoint = 0`), for [an update](#the-next-boite) is undone by
+  deleting it. So a core that stayed moves all of it as it ends (`Store::gather`),
+  and the file alone is the whole journal. SQLite writes a row
   again in its place as long as its length stays the same, and then only the
   pages that changed. A row that is large and written often says to what length
   it is filled up (`Row::ROOM`): that of an agent at work, 16 KB, took 8 pages a

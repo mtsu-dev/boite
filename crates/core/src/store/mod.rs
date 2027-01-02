@@ -62,6 +62,8 @@ const MOVES: Duration = Duration::from_secs(30);
 const FULL: i64 = 3500;
 /// How long whoever asks for something waits while another program holds the journal.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// The same for a core that ends, which a person may be waiting for.
+const ENDS: Duration = Duration::from_secs(2);
 
 pub struct Store {
     path: PathBuf,
@@ -145,6 +147,25 @@ impl Store {
     pub fn close(&self) {
         let _last = self.writer.lock();
         self.is_closed.store(true, Ordering::Relaxed);
+    }
+
+    /// Moves all of the log into the file, which is the whole journal by itself from then on: whoever copies it alone, or
+    /// takes the log away, loses nothing. Not for a program that did not [stay](Self::keep), or nothing could undo it.
+    pub fn gather(&self) -> Result<()> {
+        if self.wrote.get().is_none() {
+            return Ok(());
+        }
+        self.readers.lock().clear();
+        let (db, since) = (Db::open(&self.path, LOG)?, Instant::now());
+        db.0.busy_timeout(ENDS)?;
+        // SQLite does not wait for the thread that may be moving it.
+        while db.0.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, bool>(0))? {
+            if since.elapsed() > ENDS {
+                return Err(held());
+            }
+            thread::sleep(PIECE);
+        }
+        Ok(())
     }
 
     pub fn reader(&self) -> Result<Db> {
