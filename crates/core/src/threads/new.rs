@@ -11,7 +11,7 @@ use crate::{
     store::{Db, Tx, View},
     talk,
     telemetry::Fact,
-    turns,
+    turns, words,
     worktrees::{self, Hurry},
 };
 use api::{
@@ -156,7 +156,7 @@ pub fn as_asked(
     place: &Place,
 ) -> Result<Thread> {
     let (account, provider, pick) = choice(db, app, asked, like)?;
-    let title = asked.title.as_ref().filter(|title| !title.trim().is_empty());
+    let title = asked.title.as_ref().filter(|title| !words::is_blank(title));
     let own = place.made();
     Ok(Thread {
         id: place.thread,

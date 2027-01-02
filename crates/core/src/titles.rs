@@ -15,7 +15,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     threads::{self, UNTITLED},
-    worktrees,
+    words, worktrees,
 };
 use agents::{Prompt, Protocol};
 use api::{
@@ -42,7 +42,8 @@ const PAUSES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
 
 /// The first words of a prompt, until a model has read it.
 pub fn from_prompt(prompt: &str) -> Option<String> {
-    let line = prompt.lines().map(|line| line.trim().trim_start_matches('#').trim()).find(|line| !line.is_empty())?;
+    let line =
+        prompt.lines().map(|line| line.trim().trim_start_matches('#').trim()).find(|line| !words::is_blank(line))?;
     let short = cut(line);
     Some(if short.len() < line.len() { format!("{short}...") } else { short.into() })
 }
@@ -373,7 +374,7 @@ fn clean(title: &str) -> Option<String> {
     let line = title.lines().map(str::trim).find(|line| !line.is_empty())?;
     let line = if line.get(..6).is_some_and(|start| start.eq_ignore_ascii_case("title:")) { &line[6..] } else { line };
     let line = line.trim().trim_matches(['"', '\'', '`', '*', '_', '“', '”', '‘', '’']).trim_end_matches('.').trim();
-    Some(cut(line).to_string()).filter(|title| !title.is_empty())
+    Some(cut(line).to_string()).filter(|title| !words::is_blank(title))
 }
 
 #[cfg(test)]
@@ -386,6 +387,7 @@ mod tests {
         assert_eq!(from_prompt(&"word ".repeat(40)).unwrap(), format!("{}...", "word ".repeat(11) + "word"));
         assert_eq!(from_prompt(&"é".repeat(200)).unwrap().chars().count(), 63);
         assert_eq!(from_prompt(" \n#"), None);
+        assert_eq!(from_prompt("\u{200b}\u{feff}\nFix it").as_deref(), Some("Fix it"));
     }
 
     #[test]
