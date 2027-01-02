@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::Whole;
 use api::{composer::Named, messages::Attachment};
 use std::{env, fs, path::PathBuf, process, slice};
 
