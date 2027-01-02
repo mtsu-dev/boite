@@ -1,6 +1,6 @@
 //! What is in a worktree besides its commit, and how it is emptied.
 
-use super::{CHECKOUT, removal::SAVED, seed};
+use super::{CHECKOUT, make::random, removal::SAVED, seed};
 use crate::{
     error::{Result, refuse},
     files,
@@ -29,13 +29,14 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
     if changes || !left.untracked.is_empty() || !ignored && !left.ignored.is_empty() {
         refuse!("{path} has files that are not committed");
     }
-    if let Some(hidden) = hidden(git, &folder).await? {
+    let staged = staged(git, &folder).await?;
+    if let Some(hidden) = staged.hidden.first() {
+        let hidden = String::from_utf8_lossy(hidden);
         refuse!("git status does not look at the tracked file {hidden} (assume-unchanged or skip-worktree)");
     }
     if let Some(last) = lost(git, &folder).await? {
         refuse!("the repository no longer has {last}: this may be its last copy");
     }
-    let staged = staged(git).await?;
     let tracked = git.run(["ls-files", "-z"]).await?;
     let fuller = fuller(git, &folder, &tracked).await?;
     let tracked: Vec<_> = records(&tracked).map(|name| String::from_utf8_lossy(name).into_owned()).collect();
@@ -250,11 +251,13 @@ pub(super) fn repository_in(folder: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-/// Tracked folders, tracked files, and gitlinks (mode `160000`) read from the index.
+/// Tracked folders, tracked files, gitlinks (mode `160000`) and marks read from the index.
 pub(super) struct Staged {
     pub dirs: std::collections::BTreeSet<PathBuf>,
     pub files: HashSet<PathBuf>,
     pub gitlinks: Vec<PathBuf>,
+    /// The files that git was told not to look at: a change in one shows nowhere.
+    pub hidden: Vec<Vec<u8>>,
 }
 
 impl Staged {
@@ -267,12 +270,19 @@ impl Staged {
     }
 }
 
-pub(super) async fn staged(git: &Git) -> Result<Staged> {
-    let output = git.run(["ls-files", "--stage", "-z"]).await?;
+pub(super) async fn staged(git: &Git, folder: &Path) -> Result<Staged> {
+    let output = git.run(["ls-files", "-v", "--stage", "-z"]).await?;
     let (mut dirs, mut files, mut gitlinks) = (std::collections::BTreeSet::new(), HashSet::new(), Vec::new());
+    let mut hidden = vec![];
     for record in records(&output) {
+        // A letter for its marks, then its mode.
+        let (mark, Some(record)) = (record[0], record.get(2..)) else { continue };
         let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
-        let path = files::plain(&path_from_bytes(&record[tab + 1..]));
+        let name = &record[tab + 1..];
+        if mark.is_ascii_lowercase() || mark == b'S' && is_there(folder, name) {
+            hidden.push(name.to_vec());
+        }
+        let path = files::plain(&path_from_bytes(name));
         let mut parent = path.parent();
         while let Some(dir) = parent.filter(|dir| !dir.as_os_str().is_empty()) {
             if !dirs.insert(dir.to_path_buf()) {
@@ -286,7 +296,7 @@ pub(super) async fn staged(git: &Git) -> Result<Staged> {
             files.insert(path);
         }
     }
-    Ok(Staged { dirs, files, gitlinks })
+    Ok(Staged { dirs, files, gitlinks, hidden })
 }
 
 fn is_git_marker(name: &OsStr) -> bool {
@@ -336,14 +346,33 @@ impl Leftovers {
     }
 }
 
-/// A file that git was told not to look at: a change in it shows nowhere.
-async fn hidden(git: &Git, folder: &Path) -> Result<Option<String>> {
-    let output = git.run(["ls-files", "-v", "-z"]).await?;
-    let found = records(&output).map(String::from_utf8_lossy).find(|record| {
-        let is_there = || record.get(2..).is_some_and(|name| fs::symlink_metadata(folder.join(name)).is_ok());
-        record.starts_with(|letter: char| letter.is_ascii_lowercase()) || record.starts_with("S ") && is_there()
-    });
-    Ok(found.map(|record| record.get(2..).unwrap_or_default().into()))
+fn is_there(folder: &Path, name: &[u8]) -> bool {
+    fs::symlink_metadata(folder.join(host::path_of(name))).is_ok()
+}
+
+/// One of the [`hidden`](Staged::hidden) files that is here and not as git has it. A copy of the index is asked: the
+/// marks in it are the person's.
+pub(super) async fn hidden_change(git: &Git, folder: &Path, hidden: &[Vec<u8>]) -> Result<Option<String>> {
+    if hidden.is_empty() {
+        return Ok(None);
+    }
+    let index = git.line(["rev-parse", "--path-format=absolute", "--git-path", "index"]).await?;
+    let copy = PathBuf::from(format!("{index}.boite-{}", random()));
+    let look = async {
+        fs::copy(&index, &copy)?;
+        // Git reads a file again that is as new as its index.
+        fs::File::options().write(true).open(&copy)?.set_modified(fs::metadata(&index)?.modified()?)?;
+        let (git, names) = (git.clone().with_index(copy.clone()), hidden.join(&0));
+        for mark in ["--no-assume-unchanged", "--no-skip-worktree"] {
+            git.feed(["update-index", mark, "-z", "--stdin"], &names).await?;
+        }
+        git.run(["ls-files", "--modified", "-z"]).await
+    };
+    let changed = look.await;
+    let _ = fs::remove_file(&copy);
+    let (changed, hidden) = (changed?, hidden.iter().map(Vec::as_slice).collect::<HashSet<_>>());
+    let found = records(&changed).find(|name| hidden.contains(name) && is_there(folder, name));
+    Ok(found.map(|name| String::from_utf8_lossy(name).into_owned()))
 }
 
 /// A file that is here, and that the repository cannot give back. A damaged one is an error, of which git may only speak

@@ -337,6 +337,8 @@ export const fr: Translation = {
     'worktree-add': "Git n'a pas pu créer le worktree dans {project} : {why}",
     'branch-taken': 'La branche {branch} existe déjà. Choisissez un autre nom.',
     'branch-folder': '{folder} existe déjà. Choisissez un autre nom de branche.',
+    'branch-elsewhere':
+      'La branche {branch} de cette conversation est ouverte dans {folder}. Passez ce dossier sur une autre branche, puis réessayez.',
     'branch-spaces': "« {branch} » n'est pas un nom de branche : ni vide, ni avec des espaces.",
     'branch-odd': 'Git ne prend pas « {branch} » comme nom de branche.',
     'run-not-running': "Ce workflow n'est pas en cours.",
@@ -394,6 +396,10 @@ export const fr: Translation = {
     'worktree-main': '{path} est le dossier du projet lui-même, pas un worktree à supprimer.',
     'worktree-nested':
       "{path} contient un autre worktree ou dépôt ({nested}). Supprimez-le ou déplacez-le d'abord.",
+    'worktree-hidden':
+      "{file} a été modifié dans {path}, et Git a pour consigne d'ignorer ses modifications. Sortez-le de ce dossier, puis réessayez.",
+    'worktree-uncopied':
+      'Boite ne peut pas garder de copie de {file} dans {path} : il dépasse {max} Mo, ou un filtre Git le convertit. Committez-le ou sortez-le de ce dossier, puis réessayez.',
     'compact-empty': "Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.",
     'resume-late': "Cette conversation a continué depuis. Il n'y a plus rien à reprendre.",
     'choice-changed':

@@ -515,6 +515,89 @@ async fn manual_removal_leaves_a_linked_sibling_alone() {
     core.stop().await;
 }
 
+/// `git status` says nothing of such a file, so nobody hears that it was changed.
+#[tokio::test]
+async fn manual_removal_keeps_a_change_that_git_was_told_not_to_see() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let outer = folder.path().join(&flag[2..]);
+        git(&path, &["worktree", "add", "-b", &flag[2..], outer.to_str().unwrap()]);
+        let before = fs::read(outer.join("src/main.rs")).unwrap();
+        git(&outer, &["update-index", flag, "src/main.rs"]);
+        write(&outer, "src/main.rs", "only copy");
+        assert_eq!(git(&outer, &["status", "--porcelain"]), "");
+        for force in [false, true] {
+            let removal = json!({ "projectId": project.id, "path": outer, "force": force });
+            let problem = core.refused::<worktrees::Remove>(removal).await;
+            let data = problem.data.unwrap();
+            assert_eq!((&data["says"], &data["file"]), (&json!("worktree-hidden"), &json!("src/main.rs")));
+            assert_eq!(fs::read_to_string(outer.join("src/main.rs")).unwrap(), "only copy");
+        }
+        // The mark alone, on a file that is as git has it, loses nothing.
+        fs::write(outer.join("src/main.rs"), before).unwrap();
+        core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": outer })).await;
+        assert!(!outer.exists());
+    }
+    core.stop().await;
+}
+
+/// A removal by force keeps a commit of what it takes, which has no room for such a file.
+#[tokio::test]
+async fn manual_removal_keeps_a_file_that_is_too_large_for_a_copy() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    git(&path, &["worktree", "add", "-b", "outer", "../outer"]);
+    let outer = folder.path().join("outer");
+    let large = outer.join("src/main.rs");
+    fs::File::options().write(true).open(&large).unwrap().set_len((16 << 20) + 1).unwrap();
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let removal = json!({ "projectId": project.id, "path": outer, "force": true });
+    let data = core.refused::<worktrees::Remove>(removal.clone()).await.data.unwrap();
+    assert_eq!((&data["says"], &data["file"]), (&json!("worktree-uncopied"), &json!("src/main.rs")));
+    assert_eq!(fs::metadata(&large).unwrap().len(), (16 << 20) + 1);
+    assert!(core.call::<worktrees::Recoveries>(api::Empty {}).await.is_empty());
+
+    write(&outer, "src/main.rs", "small enough");
+    core.ask::<worktrees::Remove>(removal).await;
+    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
+    assert_eq!(git(&path, &["show", &format!("{}:src/main.rs", kept[0].recovery_path)]), "small enough");
+    core.stop().await;
+}
+
+/// Two folders on one branch: a commit in one turns up in the other as a change that takes it back.
+#[tokio::test]
+async fn a_worktree_does_not_come_back_on_a_branch_that_another_folder_has() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let mut core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
+    fs::remove_dir_all(&thread.cwd).unwrap();
+    git(&path, &["worktree", "prune"]);
+    let other = folder.path().join("other");
+    git(&path, &["worktree", "add", "-q", other.to_str().unwrap(), "mine"]);
+
+    let refusals = [
+        core.refused::<turns::Start>(json!({ "threadId": thread.id, "prompt": "hello" })).await,
+        core.refused::<worktrees::RecoverFolder>(json!({ "threadId": thread.id, "action": "worktree" })).await,
+    ];
+    for refused in refusals {
+        let data = refused.data.unwrap();
+        assert_eq!((&data["says"], &data["branch"]), (&json!("branch-elsewhere"), &json!("mine")));
+        assert!(Path::new(data["folder"].as_str().unwrap()).ends_with("other"), "{data}");
+        assert!(!Path::new(&thread.cwd).exists());
+    }
+    // Git still lists the other one, and nobody works there any more.
+    fs::remove_dir_all(&other).unwrap();
+    assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
+    assert_eq!(git(Path::new(&thread.cwd), &["branch", "--show-current"]), "mine");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn new_files_count_whatever_git_was_told_to_say_of_them() {
     let folder = Folder::new();

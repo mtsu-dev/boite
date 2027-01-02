@@ -379,14 +379,22 @@ as written, lies in the project, its worktree folder or a listed worktree.
 
 Settings > Worktrees and Manage project offer the same controls. Removing clean
 worktrees requires no force; plain ignored dependencies and build output leave
-with the directory, while nested worktrees or git repositories refuse removal.
+with the directory, while nested worktrees or git repositories refuse removal,
+with `force` too. So do two kinds of changes (`crates/core/src/worktrees/`): one
+in a file marked assume-unchanged or skip-worktree, which `git status` does not
+show (`emptied::hidden_change` asks a copy of the index without the marks), and
+one that the commit under `refs/boite/kept/` cannot hold, a file over 16 MiB or
+one a filter converts (`Snapshot::large`).
 Dirty or unmerged removal asks first. Archive alone never removes
 a branch or worktree. Restoring a thread whose worktree was removed retains its
 `cwd`. A turn in a thread whose worktree folder is gone, from `turns.start` or
 one the core starts itself (a subagent's result, a resume, a pull-request wake),
 first checks the thread's branch out there again when the branch still exists
 (`restoreThreadCwd` in `threads/cwd.ts`, `Worktrees.recover`), unless the
-core's own cleanup removed it (`worktreeRemoved`, below). A deleted branch is
+core's own cleanup removed it (`worktreeRemoved`, below). When another existing
+folder has the branch checked out, the turn and `threads.recoverFolder` are refused
+with `says: 'branch-elsewhere'`: `git worktree add --force`, needed for a
+registration whose folder is gone, would open it twice. A deleted branch is
 never made again from HEAD: `turns.start` then refuses the missing folder, and
 an automatic turn fails with that sentence instead of the agent's own error
 (Claude Code blames its native binary) and plans no resume.
@@ -598,9 +606,11 @@ none of these keeps it:
 - a Boite project, or a conversation not archived, inside it;
 - a process whose working directory is inside it (Linux, from `/proc`);
 - more than 200,000 entries, or more than 50 repositories;
-- a git repository (found by its `.git` entry, rebuilt folders not entered)
-  with uncommitted changes or untracked files, commits `--all` has that no
-  remote-tracking branch has (stashes included), or a worktree outside it;
+- a git repository (found by its `.git` entry, or bare by its `HEAD`,
+  `objects` and `refs`; rebuilt folders not entered) with uncommitted changes,
+  those in files `git status` skips included, or untracked files, commits
+  `--all` has that no remote-tracking branch has (stashes included), or a
+  worktree outside it;
   a linked worktree of a repository elsewhere only with changes or a
   detached head no branch, tag or remote has, and its registration is
   pruned once the folder is gone.

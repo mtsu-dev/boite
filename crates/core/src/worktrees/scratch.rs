@@ -3,7 +3,10 @@
 //! Each folder in one of them goes after some days without a change, unless its name is kept or something in it can
 //! still be work: a repository with what is nowhere else, a project, a conversation, a program that works there.
 
-use super::listed::key;
+use super::{
+    emptied::{hidden_change, is_repository, staged},
+    listed::key,
+};
 use crate::{
     App, disk,
     error::{Result, log},
@@ -205,13 +208,15 @@ fn search(root: &Path) -> Result<Option<Found>> {
     while let Some(folder) = folders.pop() {
         // One that nobody may read, or that went meanwhile, says nothing.
         let Ok(entries) = fs::read_dir(&folder) else { continue };
+        if is_repository(&folder, true) {
+            found.repositories.push(folder.clone());
+        }
         for entry in entries {
             let entry = entry?;
             let Some(less) = left.checked_sub(1) else { return Ok(None) };
             left = less;
             // Whoever reads a repository changes this folder.
             if entry.file_name() == ".git" {
-                found.repositories.push(folder.clone());
                 continue;
             }
             let Ok(about) = entry.metadata() else { continue };
@@ -232,7 +237,10 @@ async fn is_elsewhere(
 ) -> std::result::Result<(), String> {
     let place = repository.strip_prefix(root).ok().filter(|place| !place.as_os_str().is_empty());
     let place = place.unwrap_or(Path::new(".")).display();
+    // One without files of its own. Told where it is, git does not take the one around it instead.
+    let is_bare = !is_repository(repository, false);
     let git = Git::at(repository);
+    let git = if is_bare { git.with_store(repository.into()) } else { git };
     let run = async |args: &[&str], failed: String| match git.finish(args, &[]).await {
         Ok(output) if output.status.success() => Ok(String::from_utf8_lossy(&output.stdout).trim().to_string()),
         Ok(output) => {
@@ -243,9 +251,14 @@ async fn is_elsewhere(
         Err(error) => Err(format!("{failed}: {}", error.problem().message)),
     };
     let none = |found: String, why: String| if found.is_empty() { Ok(()) } else { Err(why) };
-    let status = ["status", "--porcelain=v1", "--untracked-files=normal"];
-    let changed = run(&status, format!("git could not read the repository at {place}")).await?;
-    none(changed, format!("uncommitted changes in {place}"))?;
+    if !is_bare {
+        let status = ["status", "--porcelain=v1", "--untracked-files=normal"];
+        let unread = format!("git could not read the repository at {place}");
+        none(run(&status, unread.clone()).await?, format!("uncommitted changes in {place}"))?;
+        let hidden = async { hidden_change(&git, repository, &staged(&git, repository).await?.hidden).await }.await;
+        let hidden = hidden.map_err(|error| format!("{unread}: {}", error.problem().message))?.unwrap_or_default();
+        none(hidden.clone(), format!("changes in {place} that git was told not to look at ({hidden})"))?;
+    }
     if repository.join(".git").is_file() {
         // The branch of a worktree stays in its repository.
         let lonely = ["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--tags", "--remotes"];
