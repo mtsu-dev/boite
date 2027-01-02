@@ -57,14 +57,14 @@ const WHERE: Text = Text("Where the gateway runs", "Où tourne la passerelle");
 const REMOTE: Text = Text("Remote gateway", "Passerelle distante");
 const LOCAL_ABOUT: Text = Text(
     "The Douane plugin, installed and run by Boite from Settings > Plugins. The proxy points at its loopback port by itself, and follows it if the port changes.",
-    "Le plugin Douane, installé et lancé par Boite depuis Réglages > Extensions. Le proxy pointe tout seul sur son port local, et le suit si le port change.",
+    "L'extension Douane, installée et lancée par Boite depuis Réglages > Extensions. Le proxy pointe tout seul sur son port local, et le suit si le port change.",
 );
 const MISSING: Text = Text(
     "The Douane plugin is not installed on this machine.",
-    "Le plugin Douane n'est pas installé sur cette machine.",
+    "L'extension Douane n'est pas installée sur cette machine.",
 );
-const STOPPED: Text = Text("The Douane plugin is stopped.", "Le plugin Douane est arrêté.");
-const STARTING: Text = Text("The Douane plugin is starting.", "Le plugin Douane démarre.");
+const STOPPED: Text = Text("The Douane plugin is stopped.", "L'extension Douane est arrêtée.");
+const STARTING: Text = Text("The Douane plugin is starting.", "L'extension Douane démarre.");
 const PLUGINS: Text = Text("Open Plugins", "Ouvrir Extensions");
 const DOUANE: &str = "douane";
 const CLI: &str = "cliproxyapi";

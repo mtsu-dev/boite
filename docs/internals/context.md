@@ -141,7 +141,7 @@ The existing Stop action cancels the maintenance turn. Paired devices may call i
 | ACP | `/compact` when the session advertised that command, else a compaction by summary (below) |
 | echo | `[compact]`, a deterministic test operation; the divider it draws says `manual`, while `[compact]` inside a prompt draws an `auto` one |
 
-Claude summary instructions are optional in Settings, Advanced, Compaction.
+Claude summary instructions are optional in Settings, System, Automatic compaction.
 The common value applies to conversations, subagents and mochis; a customized
 category can keep its own instructions or leave them empty for the native
 summary prompt. Existing customized categories without this field also keep
@@ -211,7 +211,7 @@ again when invoked.
 ## Automatic compaction
 
 `Settings.autoCompact` is `{ tokens, moments }` or null, set by the owner under
-Settings, Advanced. A phone connected as owner has an Automatic compaction row
+Settings, System. A phone connected as owner has an Automatic compaction row
 in its machine settings and can also open the same card through a settings
 link ([phone settings](phone.md#settings-on-a-phone)). Null turns it
 off: each agent keeps its own compaction behaviour.

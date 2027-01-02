@@ -11,6 +11,7 @@ use crate::{
     menu,
     texts::{PAUSED, RECEIVED, Text},
     theme::{Face, TEXT_META, Theme, icon},
+    words::Words,
 };
 use api::{
     letters::{End, Letter, Mode},
@@ -31,6 +32,7 @@ const UNREACHED: Text = Text(
 const SENT_TO: Text = Text("Sent to", "Envoyé à");
 const ONE_OTHER: Text = Text("1 discussion", "1 discussion");
 const OTHERS: Text = Text("{} discussions", "{} discussions");
+const SALON: Text = Text("Council \u{b7} {}", "Conseil \u{b7} {}");
 /// What the page has done by a name, beside what it opens.
 const KEEP: &str = "keep who it is linked with";
 const CONTACTS: &str = "read the contacts";
@@ -56,6 +58,14 @@ fn others(talk: &Talk) -> Vec<Other<'_>> {
         }
     }
     others
+}
+
+/// The title of the other, in the language of the window: the core has the one of a council in English.
+fn called(words: &Words, title: &str, mut ids: impl Iterator<Item = impl AsRef<str>>) -> String {
+    match title.strip_prefix("Council \u{b7} ").filter(|_| ids.any(|id| id.as_ref().starts_with("council:"))) {
+        Some(topic) => words.fill(SALON, topic),
+        None => title.into(),
+    }
 }
 
 #[derive(Default)]
@@ -180,7 +190,8 @@ impl Letters {
 fn list(rows: &mut Rows, view: &View, talk: &Talk) {
     let (words, theme) = (view.set.words, view.set.theme);
     for Other { thread, title, letters } in others(talk) {
-        if !rows.section(title, letters.len()) {
+        let title = called(words, title, letters.iter().map(|(letter, _)| &letter.id));
+        if !rows.section(&title, letters.len()) {
             continue;
         }
         let here = thread.thread().filter(|id| view.store.thread(*id).is_some());
@@ -190,7 +201,7 @@ fn list(rows: &mut Rows, view: &View, talk: &Talk) {
             rows.row(Row {
                 mark: Some(Mark::Icon(mark, theme.muted)),
                 title: way.into(),
-                after: title.into(),
+                after: title.clone(),
                 end: words.ago(letter.created_at),
                 order: here.map(|id| Order::Show(Shown::Thread(id))),
                 tip: format!("{way} {title}, {}", words.moment(letter.created_at)),
@@ -262,5 +273,19 @@ impl Pane for Letters {
                 other => rows.missing(other.as_ref().and_then(|talk| talk.as_ref().err())),
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_council_is_called_so_in_the_language_of_the_window() {
+        let called = |locale: &str, title: &str, id: &str| called(Words::of(locale), title, [id].iter());
+        assert_eq!(called("fr", "Council \u{b7} Review the plan", "council:1"), "Conseil \u{b7} Review the plan");
+        assert_eq!(called("en", "Council \u{b7} Review the plan", "council:1"), "Council \u{b7} Review the plan");
+        // A person called that one so.
+        assert_eq!(called("fr", "Council \u{b7} Review the plan", "ltr_1"), "Council \u{b7} Review the plan");
     }
 }

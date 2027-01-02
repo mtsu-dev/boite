@@ -7,6 +7,7 @@ use crate::{
     mochis::sheet::routines::{MONTHS, WEEK},
     store::{Conversation, News},
     texts::{Text, UNDO},
+    times::quantieme,
     words::Words,
 };
 use api::{
@@ -116,7 +117,7 @@ fn day(words: &Words, after: u64) -> Option<String> {
     let day = Local::now().checked_add_days(Days::new(after))?;
     let name = words.say(WEEK[day.weekday().num_days_from_sunday() as usize].0);
     let month = words.say(MONTHS[day.month0() as usize]);
-    Some(words.either(format!("{name}, {month} {}", day.day()), format!("{name} {} {month}", day.day())))
+    Some(words.either(format!("{name}, {month} {}", day.day()), format!("{name} {} {month}", quantieme(day.day()))))
 }
 
 pub const fn restored(thread_id: ThreadId) -> ArchiveParams {

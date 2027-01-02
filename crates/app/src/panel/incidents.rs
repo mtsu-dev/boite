@@ -35,7 +35,7 @@ const NO_PROJECT: Text = Text(
 );
 const OFF: Text = Text(
     "Incidents are off. Turn them on in Settings, Experiments",
-    "Les incidents sont désactivés. Activez-les dans Réglages, Expériences",
+    "Les incidents sont désactivés. Activez-les dans Réglages, Expérimentations",
 );
 /// What the page has done by a name.
 const READ: &str = "read the incidents";

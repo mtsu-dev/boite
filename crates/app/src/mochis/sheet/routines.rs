@@ -12,6 +12,7 @@ use crate::{
     sheet::{Look, icon_button},
     texts::{DONE, EDIT, PAUSE, PAUSED, REMOVE, RESUME, ROUTINES, Text},
     theme::{CONTROL_HEAD, icon},
+    times::quantieme,
     words::Words,
 };
 use api::{
@@ -31,7 +32,7 @@ pub const NONE: Text = Text("No routine yet.", "Aucune routine pour l'instant.")
 pub const ADD: Text = Text("Add a routine", "Ajouter une routine");
 pub const RUN: Text = Text("Run now", "Lancer maintenant");
 const RUN_BUSY: Text =
-    Text("It is at work: run it again once its turn ends", "Il travaille\u{a0}: relance-la quand son tour est fini");
+    Text("It is at work: run it again once its turn ends", "Il travaille\u{a0}: relancez-la quand son tour est fini");
 pub const CHECKED: Text = Text(
     "Wakes only when its check finds something new: {}",
     "Ne se réveille que si sa vérification trouve du nouveau\u{a0}: {}",
@@ -88,14 +89,17 @@ pub fn describe(words: &Words, schedule: &Schedule) -> String {
         Schedule::Daily { time, days: Some(days), .. } => on_days(words, time, days),
         Schedule::Monthly { day, time, .. } => {
             let time = hour(words, time);
-            words.either(format!("Every month on day {day} at {time}"), format!("Le {day} de chaque mois à {time}"))
+            words.either(
+                format!("Every month on day {day} at {time}"),
+                format!("Le {} de chaque mois à {time}", quantieme((*day).into())),
+            )
         }
         Schedule::Yearly { month, day, time, .. } => {
             let (month, time) =
                 (MONTHS.get(usize::from(*month) - 1).map_or("", |month| words.say(*month)), hour(words, time));
             words.either(
                 format!("Every year on {month} {day} at {time}"),
-                format!("Le {day} {month} de chaque année à {time}"),
+                format!("Le {} {month} de chaque année à {time}", quantieme((*day).into())),
             )
         }
     }

@@ -70,7 +70,7 @@ impl Words {
         let (day, month) = (at.weekday().num_days_from_monday() as usize, at.month0() as usize);
         self.either(
             format!("{} {} {}{year}", DAYS[day], MONTHS[month], at.day()),
-            format!("{} {} {}{year}", JOURS[day], at.day(), MOIS[month]),
+            format!("{} {}{year}", JOURS[day], jour(&at)),
         )
     }
 
@@ -81,7 +81,7 @@ impl Words {
         if named {
             return if self.french { JOURS } else { DAYS }[day].into();
         }
-        self.either(format!("{} {}", MONTHS[month], at.day()), format!("{} {}", at.day(), MOIS[month]))
+        self.either(format!("{} {}", MONTHS[month], at.day()), jour(&at))
     }
 
     /// The time on a clock.
@@ -119,7 +119,7 @@ impl Words {
                     year => format!("{mark} {year}"),
                 };
                 let english = format!("{}, {} {}{}", DAYS[day], MONTHS[month], then.day(), year(","));
-                (english, format!("{} {} {}{}", JOURS[day], then.day(), MOIS[month], year("")))
+                (english, format!("{} {}{}", JOURS[day], jour(&then), year("")))
             }
         };
         self.either(format!("{english} at {time}"), format!("{french} à {time}"))
@@ -189,6 +189,16 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 const MOIS: [&str; 12] =
     ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 
+/// A day and its month in French, whose first is « 1er ».
+fn jour(at: &DateTime<Local>) -> String {
+    format!("{} {}", quantieme(at.day()), MOIS[at.month0() as usize])
+}
+
+/// The number of a day in French.
+pub fn quantieme(day: u32) -> String {
+    format!("{day}{}", if day == 1 { "er" } else { "" })
+}
+
 pub fn local(at: api::Time) -> DateTime<Local> {
     DateTime::from_timestamp_millis(at.0).unwrap_or_default().with_timezone(&Local)
 }
@@ -221,21 +231,23 @@ mod tests {
             (Words::of("en").wakes(at), Words::of("fr").wakes(at))
         };
         let today = Local::now().date_naive();
-        assert_eq!(nine(today), ("9:00 AM".into(), "à 9:00".into()));
-        assert_eq!(nine(today + Days::new(1)), ("tomorrow at 9:00 AM".into(), "demain à 9:00".into()));
+        assert_eq!(nine(today), ("9:00 AM".into(), "à 09:00".into()));
+        assert_eq!(nine(today + Days::new(1)), ("tomorrow at 9:00 AM".into(), "demain à 09:00".into()));
+        let first = NaiveDate::from_ymd_opt(2051, 10, 1).unwrap();
+        assert_eq!(nine(first).1, "dim. 1er oct. 2051 à 09:00");
         let far = NaiveDate::from_ymd_opt(2051, 10, 9).unwrap();
-        assert_eq!(nine(far), ("Mon, Oct 9, 2051 at 9:00 AM".into(), "lun. 9 oct. 2051 à 9:00".into()));
+        assert_eq!(nine(far), ("Mon, Oct 9, 2051 at 9:00 AM".into(), "lun. 9 oct. 2051 à 09:00".into()));
     }
 
     #[test]
-    fn an_hour_has_no_zero_before_it_in_a_plan_and_has_one_where_something_was_said() {
+    fn an_hour_has_a_zero_before_it_but_on_a_clock_of_twelve_in_a_plan() {
         let at = Local::now().date_naive().and_hms_opt(9, 5, 0).unwrap().and_local_timezone(Local).unwrap();
         let both = |words: &Words| [words.hour(at.time()), words.clock(Time(at.timestamp_millis()))];
         let (english, french) = (Words::of("en"), Words::of("fr"));
-        assert_eq!(both(french), ["9:05", "09:05"]);
+        assert_eq!(both(french), ["09:05", "09:05"]);
         assert_eq!(both(english), ["9:05 AM", "09:05 AM"]);
         assert_eq!(both(english.with(Hours::TwentyFour)), ["09:05", "09:05"]);
-        assert_eq!(french.due(Time(at.timestamp_millis())), "aujourd’hui à 9:05");
+        assert_eq!(french.due(Time(at.timestamp_millis())), "aujourd’hui à 09:05");
     }
 
     #[test]

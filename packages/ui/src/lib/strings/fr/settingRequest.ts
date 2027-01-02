@@ -39,7 +39,7 @@ export const fr: Translation = {
     heading: 'Réglage suggéré',
     headingOpen: 'À voir dans les Réglages',
     headingSensitive: 'Réglage sensible',
-    headingPlugin: 'Plugin à ajouter',
+    headingPlugin: 'Extension à ajouter',
     preview: 'Aperçu',
     pluginRef: 'à {ref}',
     previewed: 'Aperçu ouvert',

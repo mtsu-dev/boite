@@ -35,7 +35,7 @@ const NONE_GONE: Text = Text(
     "No deleted conversation to restore on this machine.",
     "Aucune conversation supprimée à restaurer sur cette machine.",
 );
-const BY_PLUGIN: Text = Text("Archived by plugin {}", "Archivé par le plugin {}");
+const BY_PLUGIN: Text = Text("Archived by plugin {}", "Archivé par l'extension {}");
 const DONE: Text = Text("Marked done", "Marqué terminé");
 const BY_HAND: Text =
     Text("Archived by you, kept until you delete it", "Archivé par vous, gardé jusqu'à sa suppression");

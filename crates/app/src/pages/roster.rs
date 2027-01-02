@@ -20,7 +20,7 @@ const ICON: Text = Text("Machine icon", "Icône de la machine");
 const SETTINGS: Text = Text("Settings", "Paramètres");
 const SETTINGS_HINT: Text = Text(
     "The other machines follow the settings of this one: conversations, resources, keyboard and brain switches. A setting changed on another machine stays there and gets a star.",
-    "Les autres machines suivent les réglages de celle-ci\u{a0}: conversations, ressources, clavier et options du brain. Un réglage changé sur une autre machine y reste et prend une étoile.",
+    "Les autres machines suivent les réglages de celle-ci\u{a0}: conversations, ressources, clavier et options du cerveau. Un réglage changé sur une autre machine y reste et prend une étoile.",
 );
 const MOCHIS_HINT: Text = Text(
     "Hosts new mochis and the Contacts mochi, the group's one entry for contacts. Mochis made before stay where they are; move one from its settings.",

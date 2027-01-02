@@ -30,7 +30,10 @@ the shell and stay in English.
 Dates and numbers follow the language the app speaks, in the machine's
 region. An English app on a Swiss machine reads `19:40` and `7 Oct`, the same
 app on a US machine `07:40 PM` and `Oct 7`, and French on a French machine
-`jeu. 21:48` and `31 000`. The desktop shell reads the region from the
+`jeu. 21:48` and `31 000`. Two things `Intl` writes otherwise in French go
+through a function of their own: the first of a month, `1er janvier`
+(`lib/date-format.ts`), and the zero of `09:00` (`hourMinute` in
+`lib/schedule.ts`). The desktop shell reads the region from the
 operating system's regional format
 (`apps/shell/src-tauri/src/platform/region.rs`: Windows' Region settings and
 their short time pattern; elsewhere the first of `LC_ALL`, `LC_TIME` and

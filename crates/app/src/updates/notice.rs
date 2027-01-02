@@ -52,7 +52,7 @@ const TRIGGER: Text = Text("Updates available", "Mises à jour disponibles");
 const ONE: Text = Text("1 update", "1 mise à jour");
 const SOME: Text = Text("{} updates", "{} mises à jour");
 const ALL_DONE: Text = Text("Everything is up to date", "Tout est à jour");
-const FINISH: Text = Text("Boite is ready: restart it to finish.", "Boite est prête\u{a0}: redémarre pour finir.");
+const FINISH: Text = Text("Boite is ready: restart it to finish.", "Boite est prête\u{a0}: redémarrez pour finir.");
 const PROGRESS: Text = Text("Download of {}", "Téléchargement de {}");
 /// When that was not today.
 const PAST: Text = Text("Checked {}", "Vérifié {}");

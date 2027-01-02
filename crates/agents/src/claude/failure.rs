@@ -68,7 +68,7 @@ pub fn outcome(refused: Option<&Refused>, result: &Value, limits: &Limits, model
         let message = "Claude could not compact this conversation: what every request carries refilled the compaction \
                        limit within three turns, three times in a row, so Boite does not resume it. Shrink the \
                        instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise \
-                       the token limit in Settings, Advanced, Automatic compaction, then write to the thread.";
+                       the token limit in Settings, System, Automatic compaction, then write to the thread.";
         return failed(Failure::Full, message.into());
     }
     if result["startup_failure_reason"] == "resume_target_not_found" || ended.starts_with(LOST) {

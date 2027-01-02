@@ -38,6 +38,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { ChevronDown, ChevronRight, RefreshCw, X } from '@lucide/svelte';
   import { fill, strings } from '../lib/strings';
+  import { DateFormat } from '../lib/date-format';
   import { formatLocale } from '../lib/i18n.svelte';
   import { relativeTime } from '../lib/format';
   import { titleSlot } from '../lib/title-slot.svelte';
@@ -450,8 +451,8 @@
   }
 
   // In the language the app speaks, not the system's.
-  const dayName = $derived(new Intl.DateTimeFormat(formatLocale(), { weekday: 'short', day: 'numeric', month: 'short' }));
-  const calendarDate = $derived(new Intl.DateTimeFormat(formatLocale(), { day: 'numeric', month: 'long', year: 'numeric' }));
+  const dayName = $derived(new DateFormat(formatLocale(), { weekday: 'short', day: 'numeric', month: 'short' }));
+  const calendarDate = $derived(new DateFormat(formatLocale(), { day: 'numeric', month: 'long', year: 'numeric' }));
   const percent = $derived(new Intl.NumberFormat(formatLocale(), { style: 'percent', maximumFractionDigits: 0 }));
 </script>
 

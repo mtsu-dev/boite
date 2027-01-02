@@ -59,7 +59,7 @@ export const fr: Translation = {
     prMerged: '#{number} fusionnée',
     prClosed: '#{number} fermée',
     prOpen: '#{number} ouverte',
-    archivedByPlugin: 'Archivé par le plugin {name}',
+    archivedByPlugin: 'Archivé par l\'extension {name}',
     reopenThread: 'Restaurer',
     reopenNamedThread: 'Restaurer « {title} »',
     doneNotice: 'Cette conversation est terminée',

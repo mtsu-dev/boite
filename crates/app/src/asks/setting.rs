@@ -38,7 +38,7 @@ const SENSITIVE_HINT: Text = Text(
     "Vérifiez celui-ci avant de le changer\u{a0}: il protège cet ordinateur, son historique ou ses fichiers.",
 );
 const LOOK_AT: Text = Text("Look in Settings", "À voir dans les Réglages");
-const ADDS: Text = Text("Plugin to add", "Plugin à ajouter");
+const ADDS: Text = Text("Plugin to add", "Extension à ajouter");
 const SHOW: Text = Text("Show in Settings", "Voir dans Réglages");
 const OPENS: Text = Text("Open Settings", "Ouvrir les Réglages");
 const NO_SWITCH: Text = Text(

@@ -219,7 +219,7 @@ The Goal and todos tab has four sections:
   and first failure separately.
 - Agent tasks: the agent's own task list.
 - Project todos: the project's list. Type in Add a todo to add one, up to
-  2,000 characters; a longer one stays in the field with a line saying so. A
+  2,000 characters; a longer one stays in the field with a line asking to shorten it. A
   card marked Awaiting you waits for your confirmation: press Confirm, or Move
   back to open. To remove a todo, open its More actions menu (or right-click
   or long-press it) and choose Remove this todo. Undo restores the text and

@@ -44,7 +44,7 @@ export const fr: Translation = {
       'quota.read-failed': 'Les limites d\'utilisation d\'un compte n\'ont pas pu être lues.',
       'rpc.failed': 'Une requête vers cette machine a échoué.',
       'rpc.slow': 'Une requête vers cette machine a pris beaucoup de temps.',
-      'skills.write-failed': 'Une skill n\'a pas pu être écrite dans le dossier d\'un agent.',
+      'skills.write-failed': 'Une compétence n\'a pas pu être écrite dans le dossier d\'un agent.',
       'startup.listen-failed': 'Boite n\'a pas pu ouvrir son port au démarrage.',
       'turn.failed.stderr': 'Un agent s\'est arrêté sur une erreur.',
       'turn.settlement.abandoned': 'Un tour terminé n\'a pas pu être enregistré en entier.',

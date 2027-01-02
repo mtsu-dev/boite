@@ -17,7 +17,7 @@ use egui::{Align2, Color32, Pos2, Rect, pos2, vec2};
 const ONE: Text = Text("1 choice you didn't ask for", "1 choix que vous n'avez pas demandé");
 const MANY: Text = Text("{} choices you didn't ask for", "{} choix que vous n'avez pas demandés");
 const OR: Text = Text("or", "ou");
-const OTHER: Text = Text("Take the other reading: {}", "Prends l'autre lecture : {}");
+const OTHER: Text = Text("Take the other reading: {}", "Prendre l'autre lecture : {}");
 /// The most that an answer lists, whatever its agent wrote.
 const MOST: usize = 3;
 const PILL: f32 = 28.0;

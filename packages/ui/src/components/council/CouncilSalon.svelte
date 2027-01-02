@@ -4,6 +4,7 @@
   import { councilRoom, faceOf, followCouncil } from '../../lib/council.svelte';
   import { errorText } from '../../lib/errors';
   import { clockTime, count, fullTime } from '../../lib/format';
+  import { keptText } from '../../lib/kept-words';
   import { hasKeyboard } from '../../lib/live-input';
   import type { PaletteItem } from '../../lib/palette';
   import { secureId } from '../../lib/secure-id';
@@ -88,8 +89,8 @@
   const statusLine = $derived.by(() => {
     if (!council) return '';
     if (council.status === 'waiting') return fill(labels.betweenRounds, { round: String(council.round) });
-    if (council.status === 'done') return council.note ?? labels.closed;
-    if (council.status !== 'running') return council.note ?? (council.status === 'failed' ? labels.failed : labels.stopped);
+    if (council.status === 'done') return council.note ? keptText(council.note) : labels.closed;
+    if (council.status !== 'running') return council.note ? keptText(council.note) : council.status === 'failed' ? labels.failed : labels.stopped;
     const writing = council.members.filter(member => member.pending).map(member => member.name);
     return writing.length === 1 ? fill(labels.writingOne, { name: writing[0]! })
       : writing.length > 1 ? fill(labels.writingMany, { names: listNames(writing) })
@@ -287,7 +288,7 @@
         <div class="divider fade" role="separator" data-testid="council-divider" data-round={round}><span>{divider(round)}</span></div>
         {#each entries as post (post.id)}
           {#if post.author === COUNCIL_SYSTEM}
-            <p class="system fade" data-testid="council-system">{post.text}</p>
+            <p class="system fade" data-testid="council-system">{keptText(post.text)}</p>
           {:else}
             {@const own = post.author === COUNCIL_OWNER}
             {@const member = byId.get(post.author)}

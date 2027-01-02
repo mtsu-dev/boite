@@ -10,6 +10,7 @@
   import Menu from './Menu.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { GroupLinks } from '../lib/group-links.svelte';
+  import { DateFormat } from '../lib/date-format';
   import { formatLocale } from '../lib/i18n.svelte';
   import { relativeTime } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -61,7 +62,7 @@
   /** A name sent and not answered yet: the header shows it rather than the old one. */
   let pendingName = $state<string | null>(null);
   let group = $derived(store.group);
-  const deviceDate = $derived(new Intl.DateTimeFormat(formatLocale(), { dateStyle: 'medium', timeStyle: 'short' }));
+  const deviceDate = $derived(new DateFormat(formatLocale(), { dateStyle: 'medium', timeStyle: 'short' }));
   const presence = $derived.by(() => {
     const devices = new Map<string, { addedAt?: number; lastSeenAt?: number; online: boolean }>();
     for (const source of new Set([store, ...workspace.machines.map(machine => machine.store)])) {

@@ -51,14 +51,9 @@ impl Words {
         at.format(if self.is_twelve() { "%I:%M %p" } else { "%H:%M" }).to_string()
     }
 
-    /// The same of what is to come, in a sentence: no zero before the hour, but for the 24 hours of an English clock.
+    /// The same of what is to come, in a sentence: no zero before the hour, but on a clock of 24 hours.
     pub fn hour(&self, at: NaiveTime) -> String {
-        let format = match (self.is_twelve(), self.french) {
-            (true, _) => "%-I:%M %p",
-            (false, true) => "%-H:%M",
-            (false, false) => "%H:%M",
-        };
-        at.format(format).to_string()
+        at.format(if self.is_twelve() { "%-I:%M %p" } else { "%H:%M" }).to_string()
     }
 
     const fn is_twelve(&self) -> bool {

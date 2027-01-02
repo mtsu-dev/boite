@@ -16,6 +16,7 @@
 import { announcementText, announcementUrl, versionNoteId, type AnnouncementsState, type ListedVersionNote, type VersionSection } from '@boite/contracts';
 import { appUpdater } from './app-update.svelte';
 import type { Client } from './client';
+import { DateFormat } from './date-format';
 import { activeLocale, formatLocale } from './i18n.svelte';
 import { fill, strings } from './strings';
 import { UNDO_MS } from './undo.svelte';
@@ -54,7 +55,7 @@ export interface ShownVersion {
 const NIGHTLY = /-nightly\.(\d{4})(\d{2})(\d{2})\.(\d+)/;
 const RELEASE = /^\d+\.\d+\.\d+(?:\+.*)?$/;
 
-const days = new Map<string, Intl.DateTimeFormat>();
+const days = new Map<string, DateFormat>();
 
 /** A day as `December 11` or with its year; a bare date is that day wherever the app runs. */
 function day(at: string, year: boolean): string {
@@ -64,7 +65,7 @@ function day(at: string, year: boolean): string {
   const key = `${formatLocale()} ${year} ${utc}`;
   let format = days.get(key);
   if (!format) {
-    format = new Intl.DateTimeFormat(formatLocale(), { day: 'numeric', month: 'long', ...(year ? { year: 'numeric' } : {}), ...(utc ? { timeZone: 'UTC' } : {}) });
+    format = new DateFormat(formatLocale(), { day: 'numeric', month: 'long', ...(year ? { year: 'numeric' } : {}), ...(utc ? { timeZone: 'UTC' } : {}) });
     days.set(key, format);
   }
   return format.format(time);

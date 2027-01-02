@@ -28,6 +28,7 @@ test('every sentence known by its words is one the core still writes', () => {
     heldPaused: 'It runs once {} resumes.', heldAllPaused: 'It runs once mochis resume.', heldArchived: 'It will not run.',
     heldOff: 'It runs once {} is turned on in Settings > Providers, or {} moves to another model.', heldSpent: 'It runs tomorrow, or once the budget is raised.',
     signInAlone: '{} but the account is not connected. Retry the connection.', codexAlone: '{} but the account is not connected. Retry the connection.',
+    councilStopped: 'Stopped by {}.', councilStoppedAgent: 'Stopped by {}.',
     runsThere: 'is still running there: wait for it to finish',
     mcpDeclined: 'The sign-in did not complete{}', mcpNeedsSecret: 'needs a client secret', mcpTakesNoSecret: 'takes no client secret Boite can send',
     gitFailed: 'git {} failed{}: {}', noRunSaying: 'could not run', noRun: 'could not run',
