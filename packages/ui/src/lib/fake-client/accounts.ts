@@ -253,7 +253,7 @@ export function accountMethods(ctx: FakeContext) {
     },
     'quotas.list': async (params) => {
       if (params.requestId !== undefined && (typeof params.requestId !== 'string' || !params.requestId || params.requestId.length > 128)) {
-        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'quotas.list requestId must be a non-empty string of at most 128 characters' });
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'quotas.list requestId must be a non-empty string of at most 128 characters', data: { field: 'requestId', expected: 'a non-empty string of at most 128 characters' } });
       }
       const rows = quotas(ctx);
       for (const quota of rows) {

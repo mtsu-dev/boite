@@ -166,6 +166,28 @@ async fn what_a_button_meets_has_a_code() {
     core.stop().await;
 }
 
+/// A form puts a refusal beside the field it is about.
+#[tokio::test]
+async fn what_is_refused_names_the_field_it_is_about() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for (method, params, field) in [
+        ("todos.add", json!({ "threadId": id, "text": " " }), "text"),
+        ("todos.add", json!({ "threadId": id, "text": "x".repeat(5_000) }), "text"),
+        ("quotas.list", json!({ "requestId": "" }), "requestId"),
+        ("brain.configure", json!({ "path": null, "enabled": true }), "path"),
+        ("telemetry.export", json!({}), "mode"),
+        ("agents.brain.get", json!({}), "agentId"),
+    ] {
+        let refused = core.client.raw(method, &params).await.expect_err(method);
+        let data = refused.data.unwrap_or_default();
+        assert_eq!(data["field"], field, "{method} {params}: {} {data}", refused.message);
+        assert!(data["expected"].is_string(), "{method}: {data}");
+    }
+    core.stop().await;
+}
+
 /// What several methods have in common is read last, and is named all the same.
 #[tokio::test]
 async fn a_field_that_methods_share_is_named_when_it_is_wrong() {

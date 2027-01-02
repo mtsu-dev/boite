@@ -113,6 +113,7 @@ use api::{
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -340,7 +341,10 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
     let Some(thread) = who.thread_id else {
         return match who.agent_id {
             Some(id) => db.get(id),
-            None => Err(Error::Invalid("agentId or threadId: expected one of them".into())),
+            None => {
+                let data = json!({ "field": "agentId", "expected": "agentId or threadId" });
+                Err(Error::Wrong("agentId or threadId: expected one of them".into(), data))
+            }
         };
     };
     if let Some(mochi) = of_thread(db, pass::reader(db, thread)?)? {

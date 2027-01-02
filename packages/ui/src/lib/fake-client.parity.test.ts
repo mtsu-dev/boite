@@ -260,6 +260,13 @@ test('a paired device knows no incognito conversation but its own, as incognito.
   expect((await client.call('threads.list', {})).map(row => row.id)).toContain(own);
 });
 
+test('a refusal names the field it is about, as todos.rs, limits/mod.rs and telemetry/sent.rs', async () => {
+  const client = await fake();
+  await expect(client.call('todos.add', { threadId: 't-trace', text: ' ' })).rejects.toMatchObject({ data: { field: 'text' } });
+  await expect(client.call('quotas.list', { requestId: '' })).rejects.toMatchObject({ data: { field: 'requestId' } });
+  await expect(client.call('telemetry.export', {})).rejects.toMatchObject({ data: { field: 'mode' } });
+});
+
 test('a cancelled login fails, closes its terminal without signing in, and is read again, as accounts.ts loginCancel', async () => {
   const client = await fake();
   const account = await client.call('accounts.add', { providerId: 'opencode', label: 'Work', useDefaultLocation: false });
