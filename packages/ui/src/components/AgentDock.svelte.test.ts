@@ -35,6 +35,8 @@ test('a subagent between turns stays visible through PR checks and the merge que
   component = mount(AgentDock, { target: document.body, props: { store, threadId: 't-trace' } });
   // Two subagents, and the two steps at work of its workflow.
   await vi.waitFor(() => expect(line()?.dataset.count).toBe('4'));
+  // The line is a live region: the clock in it is not announced each second.
+  expect.soft(line()!.querySelector('[data-testid=agent-elapsed]')!.closest('[aria-live], [role=status]')!.getAttribute('aria-live')).toBe('off');
   const child = store.delegation!.agents.find(agent => agent.thread.id === 't-team-done')!;
   const counted = () => workingChildren([child.thread]).get('t-trace');
   child.thread.requestSince = Date.now() - 10_000;

@@ -195,7 +195,7 @@
   {/if}
 {/snippet}
 {#if turn.status !== 'queued' && !(held && !still && !steps) && !(running && activeTool && !steps && !works && !waiting && !stale && background.length === 0 && !observed && !compacting && !stopping) && !(tucked && settled && !marked)}
-  <div class="summary" class:compacting class:stale class:settled class:pointed class:marked class:resting class:paused={hidden || waiting} data-testid="turn-summary" data-status={turn.status} data-tucked={tucked ? '' : undefined} data-reveal={`turn:${turn.id}`} role="status" aria-label={label} title={label}>
+  <div class="summary" class:compacting class:stale class:settled class:pointed class:marked class:resting class:paused={hidden || waiting} data-testid="turn-summary" data-status={turn.status} data-tucked={tucked ? '' : undefined} data-reveal={`turn:${turn.id}`} role="group" aria-label={label} title={label}>
     {#if compacting}
       <span class="compaction-icon"><Spinner size={16} paused={hidden || waiting} /></span>
       <div class="compaction-copy">
@@ -259,6 +259,8 @@
     {/snippet}
     {#if changes && (steps || works)}{@render changes(afterChanges, endOfLine)}{:else}{@render afterChanges()}{@render endOfLine()}{/if}
     {/if}
+    <!-- The line's clocks run each second: only its phase is announced. -->
+    <span class="visually-hidden" role="status" data-find-skip>{stale ? strings.connection.offline : label}</span>
   </div>
 {/if}
 

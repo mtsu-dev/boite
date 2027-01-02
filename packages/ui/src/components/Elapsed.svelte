@@ -3,13 +3,13 @@
   import { elapsed } from '../lib/format';
   import { strings } from '../lib/strings';
 
-  /** Time since an agent or a workflow started: live while active, frozen once it finished. */
+  /** Time since an agent or a workflow started: live while active, frozen once it finished. Read on demand, never announced each second. */
   let { startedAt, finishedAt, active }: { startedAt: number; finishedAt: number | null; active: boolean } = $props();
   const spent = $derived(active ? secondClock.now - startedAt : finishedAt === null ? null : finishedAt - startedAt);
 </script>
 
 {#if spent !== null}
-  <span class="elapsed ui-label" title={strings.delegation.elapsed} data-testid="agent-elapsed">{elapsed(spent)}</span>
+  <span class="elapsed ui-label" aria-live="off" title={strings.delegation.elapsed} data-testid="agent-elapsed">{elapsed(spent)}</span>
 {/if}
 
 <style>
