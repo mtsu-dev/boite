@@ -26,7 +26,7 @@ use web_time::{Duration, Instant};
 const FILES: usize = 20;
 /// How long after a core that is there could not take a file it is asked again, in seconds.
 const LATER: f64 = 3.0;
-/// How long the window waits for the files that it still reads, as it goes. What was copied is on the disk by then.
+/// How long the window waits for the files that it still reads, as it goes. The next one reads the others.
 const READS: Duration = Duration::from_secs(5);
 
 /// A file in the box of what is shown, by its number.
@@ -480,7 +480,7 @@ impl Composer {
     }
 
     fn waits_until_written(&mut self, link: &Link, is_there: bool, wait: Duration) {
-        // One that is not read yet does not go to the next window, unless it was copied: the disk has that as it came.
+        // The next window reads again what this one did not: that takes as long, and a file may be gone by then.
         let is_reading = self.folders > 0 || self.drafts.is_reading();
         let mut until = Instant::now() + if is_reading { wait.max(READS) } else { wait };
         self.drafts.leave();
@@ -587,7 +587,17 @@ mod tests {
         drop(heard());
 
         let mut composer = Composer::default();
-        composer.attach(&ctx, &link, shown, vec![picture]);
+        fs::create_dir_all(&folder).unwrap();
+        let first = folder.join("first.png");
+        image::RgbImage::new(4, 4).save(&first).unwrap();
+        composer.attach(&ctx, &link, shown, vec![Given::Path(first.clone()), picture]);
+        // The core has the last one already.
+        let last = Named { kind: Kind::Image, mime_type: "image/png".into(), name: None, asset_id: "last".into() };
+        let (written, last) = (composer.drafts.of(shown), File::known(last));
+        let number = last.number;
+        written.files.push(last);
+        let end = written.text.len();
+        written.name(number, end..end);
         let (letter, asked) = composer.drafts.due(f64::MAX).0.remove(0);
         let record =
             Record { key: asked.key, revision: 1, updated_at: Time(1), value: asked.value, private_mode: None };
@@ -597,19 +607,24 @@ mod tests {
         let mut next = Composer::default();
         let held = disk.block_on(next.drafts.left().read(&file, None));
         let mut reads = next.drafts.held(held);
-        assert_eq!(reads.len(), 1, "it is lost");
-        let (place, given) = reads.remove(0);
+        assert_eq!(reads.len(), 2, "one is lost");
+        let ((place, given), (behind, from)) = (reads.remove(1), reads.remove(0));
+        assert!(matches!(from, Given::Path(path) if path == first));
         let read = given.read().unwrap().file;
         let same = image::load_from_memory(&BASE64_STANDARD.decode(read.data).unwrap()).unwrap().to_rgb8();
         assert!((0..6).all(|at| same.get_pixel(at % 3, at / 3).0 == [at as u8, 40 * at as u8, 255 - at as u8]));
         let written = next.drafts.of(shown);
-        assert_eq!((written.files[0].number, written.text.trim()), (place.1, "[Image 1]"));
+        // Each name stands for the same one.
+        let files: Vec<_> = written.files.iter().map(|file| file.number).collect();
+        assert_eq!((files.len(), &files[..2]), (3, &[behind.1, place.1][..]));
+        assert!(written.files[2].is_there());
+        assert_eq!(written.text.split_whitespace().collect::<String>(), "[Image1][Image2][Image3]");
 
         // Once it is read, that one takes the place of the copy.
-        drop(composer.hear(&ctx, (&link, false), *heard()));
+        (0..2).for_each(|_| drop(composer.hear(&ctx, (&link, false), *heard())));
         let light = goes(&mut composer);
-        assert_eq!((raw.len(), light.len()), (1, 1));
-        assert_ne!(raw, light);
+        assert_eq!((raw.len(), light.len()), (1, 2));
+        assert!(!light.contains(&raw[0]));
         drop(link);
         let _ = fs::remove_dir_all(folder);
     }

@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fmt,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
@@ -77,10 +77,19 @@ pub struct File {
     waits: Option<Waits>,
     /// The core is there, and has yet to say that it took it: a window that goes before that keeps it here.
     flight: Option<Waits>,
-    /// A picture that was copied, until it was read: nothing else has it. This is what it is kept under here.
-    copied: Option<(String, Arc<ColorImage>)>,
+    /// What the next window reads, for as long as this one did not.
+    unread: Option<Unread>,
     /// The core took it from this window, and no box there named it since.
     pub is_given: bool,
+}
+
+/// One that a person gave and that is still being read.
+struct Unread {
+    /// What it is kept under here.
+    kept: String,
+    /// Nothing else has one that was copied.
+    copied: Option<Arc<ColorImage>>,
+    path: Option<String>,
 }
 
 /// One that the core was not there for: it is given again once it is back.
@@ -135,13 +144,17 @@ pub struct Waiting {
     /// Its bytes are beside this, and large.
     #[serde(skip)]
     pub whole: Option<Whole>,
+    /// One that was copied. It is let go of once it was read: another write has what came of it.
     #[serde(skip)]
-    copied: Option<Arc<ColorImage>>,
+    copied: Weak<ColorImage>,
     #[serde(skip)]
     pub bytes: Option<Vec<u8>>,
-    /// There was no room for them.
+    /// They are not beside this: there was no room for them, or the window went before it had read them.
     #[serde(default)]
     pub missing: bool,
+    /// Where they are to be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
     /// What stands for them, where the core has them already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sent: Option<Attachment>,
@@ -151,7 +164,7 @@ impl Waiting {
     /// Its bytes, when they are in this window.
     pub fn all(&self) -> Option<Vec<u8>> {
         let whole = self.whole.as_ref().and_then(Whole::all);
-        whole.or_else(|| light::at_once(&given::drawn(self.copied.as_ref()?)?))
+        whole.or_else(|| light::at_once(&given::drawn(&*self.copied.upgrade()?)?))
     }
 }
 
@@ -201,32 +214,35 @@ impl File {
             before: Vec::new(),
             waits: None,
             flight: None,
-            copied: None,
+            unread: None,
             is_given: false,
         }
     }
 
     /// One that a person just gave, which is being read.
     pub fn given(given: &Given) -> Self {
-        let copied = match given {
-            Given::Picture(picture) => Some((MessageId::new().to_string(), picture.clone())),
-            _ => None,
+        let (copied, path) = match given {
+            Given::Picture(picture) => (Some(picture.clone()), None),
+            Given::Path(path) => (None, path.to_str().map(String::from)),
+            _ => (None, None),
         };
-        Self { copied, ..Self::coming(given.name(), given.is_picture()) }
+        let unread = Some(Unread { kept: MessageId::new().to_string(), copied, path });
+        Self { unread, ..Self::coming(given.name(), given.is_picture()) }
     }
 
     /// One that waited in the window before this one, with what is to be read again.
     pub fn waited(waiting: Waiting) -> (Self, Given) {
-        let Waiting { kept, name, is_picture, bytes, sent, .. } = waiting;
+        let Waiting { kept, name, is_picture, bytes, path, sent, .. } = waiting;
         // The core has it: a page that closes before it is read again still knows that.
         let whole = sent.clone().map(|file| Whole { file: Arc::new(file), bytes: None });
-        let waits = Some(Waits { kept, whole, goes: true });
-        let file = Self { waits, ..Self::coming(name.clone(), is_picture) };
+        let waits = Some(Waits { kept: kept.clone(), whole, goes: true });
+        let unread = path.clone().map(|path| Unread { kept, copied: None, path: Some(path) });
+        let file = Self { waits, unread, ..Self::coming(name.clone(), is_picture) };
         let given = match (sent, bytes) {
             // The core may have let go of what it had.
             (_, Some(bytes)) => Given::Bytes(name, bytes),
             (Some(sent), None) => Given::Sent(sent.into()),
-            (None, None) => Given::Lost(name),
+            (None, None) => path.map_or(Given::Lost(name), |path| Given::Path(path.into())),
         };
         (file, given)
     }
@@ -307,23 +323,24 @@ impl File {
     pub fn waiting(&self, at: Option<usize>) -> Option<Waiting> {
         let waits = self.waits.as_ref().or(self.flight.as_ref());
         let whole = waits.and_then(|waits| waits.whole.as_ref());
-        let copied = self.copied.as_ref().filter(|_| waits.is_none());
+        let unread = self.unread.as_ref().filter(|_| whole.is_none());
         Some(Waiting {
-            kept: waits.map(|waits| &waits.kept).or(copied.map(|(kept, _)| kept))?.clone(),
+            kept: waits.map(|waits| &waits.kept).or(unread.map(|unread| &unread.kept))?.clone(),
             at,
             name: self.name.clone().unwrap_or_default(),
             is_picture: self.is_picture,
             whole: whole.cloned(),
-            copied: copied.map(|(_, picture)| picture.clone()),
+            copied: unread.and_then(|unread| unread.copied.as_ref()).map(Arc::downgrade).unwrap_or_default(),
             bytes: None,
-            missing: false,
+            missing: unread.is_some_and(|unread| unread.copied.is_none()),
+            path: unread.and_then(|unread| unread.path.clone()),
             sent: whole.filter(|whole| whole.is_there()).map(|whole| Attachment::clone(&whole.file)),
         })
     }
 
-    /// Whether it was copied and is still being read: it is kept here as it came.
-    pub const fn is_copied(&self) -> bool {
-        self.copied.is_some()
+    /// Whether a person gave it and it is still being read.
+    pub const fn is_unread(&self) -> bool {
+        self.unread.is_some()
     }
 
     /// One the core has already.
@@ -339,7 +356,8 @@ impl File {
 
     /// Takes what was read of it, which tells what it is.
     pub fn show(&mut self, ctx: &egui::Context, read: &mut Read) {
-        self.copied = None;
+        // One of the window before this one stays there by its path until the core has it.
+        self.unread.take_if(|_| self.waits.is_none());
         if let Some(small) = read.small.take() {
             let small = kept::sharp(ctx, small);
             self.picture = Some(ctx.load_texture(format!("file {}", self.number), small, TextureOptions::LINEAR));
@@ -385,7 +403,7 @@ impl File {
         if self.bytes == bytes {
             self.is_given |= self.named.is_none();
             self.before.extend(self.named.replace(named).map(|named| named.asset_id));
-            (self.is_old, self.waits, self.flight) = (false, None, None);
+            (self.is_old, self.waits, self.flight, self.unread) = (false, None, None, None);
         }
     }
 

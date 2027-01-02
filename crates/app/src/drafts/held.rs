@@ -575,7 +575,7 @@ impl Drafts {
         let counts = |(shown, written): &(&Shown, &Written)| {
             let private = written.private || matches!(shown, Shown::Unsent(Unsent { incognito: true, .. }));
             let has_bytes = written.has_bytes();
-            let is_only_in_it = || has_bytes || written.has_flight() || written.has_copied();
+            let is_only_in_it = || has_bytes || written.has_flight() || written.has_unread();
             let changed = || written.is_unsure() || written.sent.is_some() || is_only_in_it();
             // A core that is there may be too busy for a file, or not answer for long.
             let is_late = has_bytes || written.is_lost;
