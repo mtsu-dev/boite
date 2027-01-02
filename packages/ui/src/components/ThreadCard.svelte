@@ -98,6 +98,9 @@
   const pullRequest = $derived(pr.value);
   // A move asked for while the turn runs, until the turn ends and applies it.
   let pending = $derived(pendingLine(thread));
+  // Asked as the row leaves, when its own state no longer reads.
+  let gone = () => false;
+  $effect.pre(() => { const from = owner, { id } = thread; gone = () => from.rowOf(id) === undefined; });
   let doneAllowed = $derived(canMarkDone(owner, thread));
   const meta = $derived(classic && (!!bot || !!where || pullRequest !== null || snoozed !== null));
   const showPlace = $derived(!classic && (!!bot || !!where || chip || snoozed !== null || (detail !== undefined && at !== undefined)));
@@ -303,7 +306,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    out:collapseRow|global={() => owner.rowOf(thread.id) === undefined}
+    out:collapseRow|global={() => gone()}
     class="thread"
     class:open
     class:unread={thread.unread}

@@ -115,6 +115,9 @@
     menu?.querySelector<HTMLButtonElement>('[aria-haspopup=menu]')?.click();
   }
   function swiped(action: string) { closeSwipedRow(); onaction(action); }
+  // Asked as the row leaves, when its own state no longer reads.
+  let gone = () => false;
+  $effect.pre(() => { const from = owner, { id } = thread; gone = () => from.rowOf(id) === undefined; });
 </script>
 
 {#snippet why()}
@@ -130,7 +133,7 @@
   </span>
 {/snippet}
 
-<div class="row" out:collapseRow|global={() => owner.rowOf(thread.id) === undefined} class:reason={reason !== undefined} class:tiled={tile !== undefined} class:two-marks={tile !== undefined && bot !== null} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
+<div class="row" out:collapseRow|global={() => gone()} class:reason={reason !== undefined} class:tiled={tile !== undefined} class:two-marks={tile !== undefined && bot !== null} data-row-card={reason !== undefined ? '' : undefined} data-testid="mobile-row" data-thread-id={thread.id} data-machine-id={machine.id}>
   <!-- Under the row, for a finger that slides it left; the long press offers the same to everyone else. -->
   {#if pin || archive}
     <div class="swipe-actions" data-swipe-actions aria-hidden="true">
