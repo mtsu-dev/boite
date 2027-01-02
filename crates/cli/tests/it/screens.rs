@@ -155,7 +155,7 @@ async fn a_screen_is_filmed_once_for_all_who_watch_it_and_only_then() {
     let [screen] = &told[..] else { panic!("{told:?}") };
     assert_eq!((screen.id.as_str(), &*screen.title, screen.width, &screen.hand), ("a:1", "./game", 640, &None));
     assert_eq!(core.call::<List>(ThreadParams { thread_id: thread }).await.screens, told);
-    let filmed = timeout(Duration::from_millis(200), system.0.accept()).await;
+    let filmed = timeout(Duration::from_millis(200), system.viewed("a:1")).await;
     assert!(filmed.is_err(), "nobody looks yet");
 
     let asked = on(thread, "a:1", json!({}));
