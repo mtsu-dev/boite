@@ -253,6 +253,7 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
     let (here, far) = (format!("{own}/thr_nobody"), format!("{there}/thr_nobody"));
     let (named, long) = (format!("@{huge}"), format!("{huge} {huge}"));
     for (words, told) in [
+        (&["mochi", "notice", "x"][..], "is not a mochi's: only a mochi does this, or the user in Boite\n"),
     ] {
         check(words, 1, told);
     }

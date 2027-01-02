@@ -354,7 +354,7 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
     {
         refuse!("This conversation works for a mochi and speaks only through its answer: put it in your report.");
     }
-    refuse!("{thread} is no mochi's thread")
+    refuse!("this conversation, {thread}, is not a mochi's: only a mochi does this, or the user in Boite")
 }
 
 /// By its id, or by a name that only one has.
