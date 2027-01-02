@@ -1,7 +1,8 @@
 # Mochis
 
 Create a mochi for work that repeats. Give it a role and a model. Name the
-projects in its instructions or in the conversation. A mochi keeps its memory across conversations. A
+projects in its instructions or in the conversation. Two mochis never have the
+same name, unless one of them is archived. A mochi keeps its memory across conversations. A
 routine runs on a schedule. A [trigger](#triggers) wakes it when an event
 occurs.
 

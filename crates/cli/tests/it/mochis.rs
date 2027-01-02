@@ -255,6 +255,31 @@ async fn a_check_that_changes_while_it_runs_is_looked_at_anew() {
     core.stop().await;
 }
 
+/// Two of one name cannot be told apart, and an agent that names one reaches neither.
+#[tokio::test]
+async fn two_mochis_never_have_one_name() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (pixel, _) = born(&mut core, &folder, "Pixel").await;
+    let (ink, _) = born(&mut core, &folder, "Ink").await;
+    let of = async |id: MochiId| snapshot(&core).await.profiles.into_iter().find(|one| one.id == id).unwrap();
+    let change = async |id: MochiId, value: Value| json!({ "id": id, "expectedRevision": of(id).await.revision, "value": value });
+    let new = json!({ "value": { "name": " pixel ", "domain": "", "instructions": "", "avatar": "", "status": "active",
+        "selection": of(pixel).await.own.selection } });
+    for taken in [new, change(ink, json!({ "name": "PIXEL" })).await] {
+        let refused = core.refused::<Save>(taken).await;
+        assert!(refused.message.contains("Another mochi is already named Pixel"), "{}", refused.message);
+        assert_eq!(refused.data.unwrap()["says"], "mochi-name");
+    }
+    // Its own name, in other letters, is not taken, and one that was put away leaves its own.
+    core.ask::<Save>(change(pixel, json!({ "name": "pixel" })).await).await;
+    core.ask::<Save>(change(pixel, json!({ "status": "archived" })).await).await;
+    core.ask::<Save>(change(ink, json!({ "name": "Pixel" })).await).await;
+    let back = core.refused::<Save>(change(pixel, json!({ "status": "active" })).await).await;
+    assert_eq!(back.data.unwrap()["says"], "mochi-name");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn its_conversation_has_no_copy() {
     let folder = Folder::new();

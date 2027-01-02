@@ -207,6 +207,7 @@ export const fr: Translation = {
     'move-back': 'Ce déplacement a été annulé.',
     'mochi-moved': 'Ce mochi a été déplacé.',
     'mochi-archived': '{name} est archivé.',
+    'mochi-name': "Un autre mochi s'appelle déjà {name}. Choisissez un autre nom, ou renommez d'abord celui-là.",
     'remote-mochi': 'Un accès distant reste avec son mochi. Créez-en un autre.',
     'remote-full': '{name} a déjà {max} accès distants, le maximum pour un mochi.',
     'remote-notify': "Donnez une URL de notification avant de l'essayer.",

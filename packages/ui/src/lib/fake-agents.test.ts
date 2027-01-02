@@ -72,6 +72,15 @@ test('creating an agent makes its thread and starts its first turn there, labell
   expect(snapshot.status[0]).toMatchObject({ agentId: agent.id, threadId });
 });
 
+test('two mochis never have one name in the fake, as in the core', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const save = (name: string, rest: object = {}) => client.call('agents.profile.save', { value: { name, domain: '', instructions: '', avatar: '', selection, status: 'active' }, ...rest });
+  const pixel = await save('Pixel one'), ink = await save('Ink one');
+  await expect(save(' pixel ONE ')).rejects.toMatchObject({ data: { says: 'mochi-name', name: 'Pixel one' } });
+  await expect(save('Pixel one', { id: ink.id, expectedRevision: ink.revision })).rejects.toMatchObject({ data: { says: 'mochi-name' } });
+  expect((await save('PIXEL one', { id: pixel.id, expectedRevision: pixel.revision })).name).toBe('PIXEL one');
+});
+
 test('changed instructions wake the agent once; a rename does not', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
   let agent = await client.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: 'Old', avatar: '', selection, status: 'active' } });
@@ -92,7 +101,7 @@ test('an outside event wakes the mochi in the fake as in the core, quoted as dat
   await expect(client.call('agents.event', { agent: 'Scout', key: 'bad key!', text: 'x' })).rejects.toThrow('key');
   const thread = await client.call('threads.get', { threadId });
   expect(promptOf(thread.messages, thread.turns.at(-1)!.id)).toMatchObject({ displayText: 'Outside event ci', text: expect.stringContaining('"Build failed on main"') });
-  // As the core: the text is a JSON quote, cut with a note when quoting outgrows the cap, and a shared name is refused.
+  // As the core: the text is a JSON quote, cut with a note when quoting outgrows the cap.
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).status).toBe('idle'));
   await client.call('agents.event', { agent: 'Scout', key: 'noise', text: '"done"\n' + '\u0001'.repeat(15_000) });
   const noisy = await client.call('threads.get', { threadId });
@@ -100,8 +109,12 @@ test('an outside event wakes the mochi in the fake as in the core, quoted as dat
   expect(text.length).toBeLessThanOrEqual(16_000);
   expect(JSON.parse(/you: ("(?:[^"\\]|\\.)*")/.exec(text)![1]!)).toMatch(/^"done"\n\u0001+$/);
   expect(text).toMatch(/ of 15007 characters\)$/);
-  await client.call('agents.profile.save', { value: { name: 'scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
-  await expect(client.call('agents.event', { agent: 'Scout', text: 'x' })).rejects.toThrow('2 mochis are named');
+});
+
+test('an outside event for a name two older mochis share is refused', () => {
+  const agents = new FakeAgents(() => {}, { create: (agent: AgentProfile) => `t-${agent.id}`, wake: () => { throw new Error('no wakes here'); } });
+  for (const name of ['Scout', 'scout']) agents.seedAgent({ name, domain: '', instructions: '', avatar: '', selection, status: 'active' }, 1);
+  expect(() => agents.call('agents.event', { agent: 'Scout', text: 'x' })).toThrow('2 mochis are named');
 });
 
 test('a routine run is a routine turn on the agent\'s thread, and a quiet answer sets its outcome and leaves nothing unread', async ({ ready }) => {

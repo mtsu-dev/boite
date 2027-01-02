@@ -1,7 +1,7 @@
 //! An agent makes a mochi. Nothing exists until the person agrees on a card, unless the settings let it.
 
 use super::{
-    Mochi, all,
+    Mochi,
     profile::{self, first_rights},
     words::text,
 };
@@ -67,11 +67,7 @@ fn called(view: &View, Selection { provider_id, account_id, model, .. }: &Select
 }
 
 fn refuse_taken(tx: &Tx, name: &str) -> Result<()> {
-    let is_it = |mochi: &Mochi| {
-        let Draft { name: other, status, .. } = &mochi.profile.own;
-        *status != Standing::Archived && other.to_lowercase() == name.to_lowercase()
-    };
-    if let Some(Mochi { profile, .. }) = all(tx)?.into_iter().find(is_it) {
+    if let Some(Mochi { profile, .. }) = profile::named(tx, name, None)? {
         let (id, name) = (profile.id, json!(profile.own.name));
         refuse!(
             { "field": "name" },

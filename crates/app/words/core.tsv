@@ -534,6 +534,7 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #move-back	This move was taken back.	Ce déplacement a été annulé.
 #mochi-moved	This mochi has moved.	Ce mochi a été déplacé.
 #mochi-archived	{name} is archived.	{name} est archivé.
+#mochi-name	Another mochi is already named {name}. Choose another name, or rename that one first.	Un autre mochi s'appelle déjà {name}. Choisissez un autre nom, ou renommez d'abord celui-là.
 #remote-mochi	A remote access stays with its mochi. Make another one.	Un accès distant reste avec son mochi. Créez-en un autre.
 #remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès distants, le maximum pour un mochi.
 #remote-notify	Set a notify URL before testing it.	Donnez une URL de notification avant de l'essayer.

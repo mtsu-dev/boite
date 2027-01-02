@@ -206,6 +206,7 @@ export const strings = {
     'move-back': 'This move was taken back.',
     'mochi-moved': 'This mochi has moved.',
     'mochi-archived': '{name} is archived.',
+    'mochi-name': 'Another mochi is already named {name}. Choose another name, or rename that one first.',
     'remote-mochi': 'A remote access stays with its mochi. Make another one.',
     'remote-full': '{name} has {max} remote accesses, the most a mochi can have.',
     'remote-notify': 'Set a notify URL before testing it.',
