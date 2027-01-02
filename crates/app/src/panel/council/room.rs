@@ -59,14 +59,15 @@ pub fn lay(rows: &mut Rows, view: &View, (council, posts): (&Council, &[Post]), 
             divider(rows, &name);
         }
         if post.author == SYSTEM {
+            let text = words.kept(&post.text);
             let mut said =
-                LayoutJob::single_section(post.text.clone(), Theme::text(Face::Text, TEXT_META, rows.set.theme.subtle));
+                LayoutJob::single_section(text.clone(), Theme::text(Face::Text, TEXT_META, rows.set.theme.subtle));
             said.wrap = TextWrapping::wrap_at_width(rows.wide - 2.0 * INSET);
             said.halign = Align::Center;
             let (mut sheet, said) = (Sheet::default(), rows.set.job(said));
             sheet.told(
                 Rect::from_min_size(pos2(INSET, 4.0), vec2(rows.wide - 2.0 * INSET, said.size().y)),
-                &*post.text,
+                &*text,
                 false,
             );
             sheet.mark(Align2::LEFT_TOP, pos2(rows.wide / 2.0, 4.0), said);

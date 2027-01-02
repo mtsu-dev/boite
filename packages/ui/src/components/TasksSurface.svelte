@@ -117,7 +117,7 @@
                 {:else}
                   <span class="state ui-label-box" class:live={goal.status === 'active'}><span class="ui-label">{strings.activity[goal.status]}</span></span>
                 {/if}
-                <span class="meta ui-label">{fill(strings.tasks.iterations, { count: String(goal.iterations) })}</span>
+                <span class="meta ui-label">{strings.tasks.iterations(goal.iterations)}</span>
               </span>
             </div>
           </div>
@@ -132,7 +132,7 @@
                 {#if activity.loop.nextRunAt}
                   <span class="meta ui-label">{fill(strings.tasks.nextRun, { time: time(activity.loop.nextRunAt) })}</span>
                 {:else}
-                  <span class="meta ui-label">{fill(strings.tasks.iterations, { count: String(activity.loop.iterations) })}</span>
+                  <span class="meta ui-label">{strings.tasks.iterations(activity.loop.iterations)}</span>
                 {/if}
               </span>
             </div>

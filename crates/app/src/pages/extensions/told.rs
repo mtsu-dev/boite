@@ -59,7 +59,7 @@ pub const fn permission(one: Permission) -> (char, Text, Text) {
         ),
         Permission::ProjectsRead => (
             Text("See your projects", "Voir vos projets"),
-            Text("Icons, file lists and the skill menu.", "Icônes, listes de fichiers et menu des skills."),
+            Text("Icons, file lists and the skill menu.", "Icônes, listes de fichiers et menu des compétences."),
         ),
         Permission::ProjectsWrite => (
             Text("Manage your projects", "Gérer vos projets"),

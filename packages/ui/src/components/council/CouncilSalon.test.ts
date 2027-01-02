@@ -7,6 +7,7 @@ const COUNCIL_EXPERIMENT = 'debates' as unknown as ExperimentId;
 import { FakeClient } from '../../lib/fake-client';
 import { RpcFailure } from '../../lib/rpc-error';
 import { openSalonBeside } from '../../lib/council.svelte';
+import { setLocaleSetting } from '../../lib/i18n.svelte';
 import { strings } from '../../lib/strings';
 import { clockTime, dayClock } from '../../lib/format';
 import { Store } from '../../lib/store.svelte';
@@ -353,6 +354,13 @@ test('Stop ends a round under way and closes the composer', async () => {
   expect(calls).toHaveBeenCalledWith('council.stop', { councilId: 'cnl_demo_live' });
   expect(document.querySelector('[data-testid=council-status-line]')).toBeNull();
   expect(all('.closed, .typing').map(node => node.textContent?.trim())).toEqual(['Stopped by the user. The salon takes no more messages.']);
+  // The core keeps why in its own English.
+  await setLocaleSetting('fr');
+  try {
+    flushSync();
+    expect(all('.closed').map(node => node.textContent?.trim())).toEqual(["Vous avez arrêté le conseil. Le salon n'accepte plus de messages."]);
+    expect(all('[data-testid=council-system]').at(-1)?.textContent).toBe('Vous avez arrêté le conseil.');
+  } finally { await setLocaleSetting('en'); }
   expect(document.querySelector('[data-testid=council-stop]')).toBeNull();
 });
 

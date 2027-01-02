@@ -101,6 +101,10 @@ test('a goal shows alone in its section, with no checklist or reviews under it',
     await vi.waitFor(() => expect(document.querySelector('[data-testid=tasks-goal]')!.textContent).toContain('Ship it'));
     expect(document.querySelector('[data-testid=tasks-checklist]')).toBeNull();
     expect(document.querySelector('[data-testid=tasks-review]')).toBeNull();
+    expect(document.querySelector('[data-testid=tasks-goal] .meta')!.textContent).toBe('2 iterations');
+    store.openThread!.activity!.goal!.iterations = 1;
+    flushSync();
+    expect(document.querySelector('[data-testid=tasks-goal] .meta')!.textContent).toBe('1 iteration');
     // The agent reported no task list: no empty section says so.
     expect(document.querySelector('[data-testid=tasks-section-agent]')).toBeNull();
   } finally {
@@ -176,7 +180,7 @@ test('Enter adds a long todo title, and one over the limit stays in the field wi
 
     const over = 'M'.repeat(2001);
     type(over);
-    expect(document.querySelector('[data-testid=todo-too-long]')!.textContent!.trim()).toBe('A todo holds at most 2,000 characters; this one has 2,001.');
+    expect(document.querySelector('[data-testid=todo-too-long]')!.textContent!.trim()).toBe('A todo holds at most 2,000 characters; this one has 2,001. Shorten it to add it.');
     expect(input().getAttribute('aria-invalid')).toBe('true');
     expect(document.querySelector<HTMLButtonElement>('[data-testid=todo-add]')!.disabled).toBe(true);
     const before = texts().length;

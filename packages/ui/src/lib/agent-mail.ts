@@ -1,6 +1,6 @@
 import type { AgentAddress, AgentLetter, AgentProfile, AgentRelation, Message, ThreadStatus, Turn } from '@boite/contracts';
 import type { Store } from './store.svelte';
-import { projectName } from './format';
+import { projectName, threadTitle } from './format';
 
 type MailDirection = 'incoming' | 'outgoing';
 export interface AgentMail {
@@ -111,6 +111,8 @@ export function discussionsOf(mail: AgentMail[], store: Pick<Store, 'threads' | 
     const here = key.startsWith('here/');
     const live = here ? store.threads?.find(thread => thread.id === address.threadId) ?? store.delegation?.agents.find(agent => agent.thread.id === address.threadId)?.thread : undefined;
     const fromLetters = agentOf(heard?.agent);
+    // The core names a council's letters after it (`council:<id>:<round>`): its salon may not be in the thread list.
+    const council = last.letter.id.startsWith('council:') ? last.letter.id : null;
     const relation = entries.findLast(entry => entry.relation)?.relation;
     const resident = relation === 'resident' || entries.some(entry => entry.direction === 'incoming' && entry.letter.origin === 'resident');
     const found = resident && here ? agents?.agentOfThread(address.threadId) : null;
@@ -119,7 +121,7 @@ export function discussionsOf(mail: AgentMail[], store: Pick<Store, 'threads' | 
     const contact = (entries.findLast(entry => entry.letter.contact) ?? history?.findLast(entry => entry.peer === key && entry.letter.contact))?.letter.contact?.name;
     return {
       key, address, self: last.self,
-      title: agent?.name || live?.title || heard?.title || told?.toTitle || address.threadId,
+      title: agent?.name || threadTitle({ title: live?.title || heard?.title || told?.toTitle || address.threadId, councilId: live?.councilId ?? council }),
       project: (live && projectName(store.projects?.find(project => project.id === live.projectId))) || heard?.project || told?.toProject || last.projectName,
       ...(here ? {} : { machine: heard?.machine || told?.toMachine }),
       ...(live ? { providerId: live.providerId, model: live.model ?? undefined } : fromLetters),

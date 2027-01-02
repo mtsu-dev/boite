@@ -14,8 +14,8 @@ use egui::{Id, Rect, Role, Sense, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, v
 
 const ADD_TASK: Text = Text("Add a todo", "Ajouter une tâche");
 const TOO_LONG: Text = Text(
-    "A task holds at most {} characters, and this one has {count}.",
-    "Une tâche compte au plus {} caractères, et celle-ci en a {count}.",
+    "A task holds at most {} characters, and this one has {count}. Shorten it to add it.",
+    "Une tâche compte au plus {} caractères, et celle-ci en a {count}. Raccourcissez-la pour l'ajouter.",
 );
 
 /// The longest task, as the core counts it.

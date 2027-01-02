@@ -1,4 +1,5 @@
 import { fill, formatLocale, strings } from './i18n.svelte';
+import { DateFormat } from './date-format';
 import { whenIdle } from './idle';
 
 /*
@@ -11,10 +12,10 @@ import { whenIdle } from './idle';
  * row drawn after that reads the new one.
  */
 interface Formatters {
-  clock: Intl.DateTimeFormat;
-  dayClock: Intl.DateTimeFormat;
-  calendar: Intl.DateTimeFormat;
-  longDay: Intl.DateTimeFormat;
+  clock: DateFormat;
+  dayClock: DateFormat;
+  calendar: DateFormat;
+  longDay: DateFormat;
   counter: Intl.NumberFormat;
   plain: Intl.NumberFormat;
   /** One digit after the decimal sign, always: `38.0 s`, `38,0 s`. */
@@ -23,13 +24,13 @@ interface Formatters {
   credits: Intl.NumberFormat;
   /** A share with the language's own percent sign and spacing: `19%`, `19 %`. */
   share: Intl.NumberFormat;
-  weekday: Intl.DateTimeFormat;
-  quotaDay: Intl.DateTimeFormat;
-  quotaYear: Intl.DateTimeFormat;
+  weekday: DateFormat;
+  quotaDay: DateFormat;
+  quotaYear: DateFormat;
   /** What `Date.toLocaleString(tag)` writes, built once rather than on every call. */
-  exact: Intl.DateTimeFormat;
+  exact: DateFormat;
   /** The day spelled out and the time to the second: a message's hover title. */
-  full: Intl.DateTimeFormat;
+  full: DateFormat;
 }
 
 const sets = new Map<string, Formatters>();
@@ -61,7 +62,7 @@ function formatters(): Formatters {
   const tag = formatLocale();
   const known = sets.get(tag);
   if (known) return known;
-  const date = (options: Intl.DateTimeFormatOptions) => () => new Intl.DateTimeFormat(tag, options);
+  const date = (options: Intl.DateTimeFormatOptions) => () => new DateFormat(tag, options);
   const number = (options: Intl.NumberFormatOptions = {}) => () => new Grouped(tag, options);
   const made = whenRead<Formatters>({
     clock: date({ hour: '2-digit', minute: '2-digit', second: '2-digit' }),

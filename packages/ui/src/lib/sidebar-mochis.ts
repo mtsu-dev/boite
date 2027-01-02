@@ -9,7 +9,7 @@ import { experimentOn } from './experiments.svelte';
 import { count } from './format';
 import { fill, strings } from './strings';
 import { formatLocale } from './i18n.svelte';
-import { formatDate, localZone } from './schedule';
+import { formatDate, hourMinute, localZone } from './schedule';
 
 /**
  * The Mochis category at the head of the desktop's list (SidebarMochis.svelte):
@@ -144,7 +144,7 @@ export function mochisListed(stores: readonly Store[]): boolean {
 export function wakeShort(at: number, now: number): string {
   const locale = formatLocale();
   const date = new Date(at);
-  const time = formatDate(locale, 'hm', { hour: 'numeric', minute: '2-digit' }, date);
+  const time = hourMinute(date);
   const start = (value: number) => { const day = new Date(value); day.setHours(0, 0, 0, 0); return day.getTime(); };
   const days = Math.round((start(at) - start(now)) / 86_400_000);
   if (days === 0) return time;
@@ -167,6 +167,6 @@ export function wakeFull(at: number, remote: { zone?: string | null } | null): s
   const zone = remote.zone;
   if (!zone || zone === localZone()) return zoned;
   let there: string;
-  try { there = formatDate(locale, 'hm', { hour: 'numeric', minute: '2-digit', timeZone: zone }, at); } catch { return zoned; }
+  try { there = hourMinute(at, zone); } catch { return zoned; }
   return fill(strings.sidebar.mochis.wakeZone, { date: zoned, time: there, zone });
 }

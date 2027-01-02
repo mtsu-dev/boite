@@ -36,8 +36,8 @@ Not moved yet: {why}. It goes once {machine} answers, unless the move is cancell
 {file} is missing. Reinstall {id}.	{file} is missing. Reinstall {id}.	{file} n'est plus là. Réinstallez {id}.
 {why}; starting it again.	{why}; starting it again.	{why} ; Boite le relance.
 {why}; starting it again in {seconds} s.	{why}; starting it again in {seconds} s.	{why} ; Boite le relance dans {seconds} s.
-{why} {times} times in {minutes} minutes; start it again from Settings > Plugins.	{why} {times} times in {minutes} minutes; start it again from Settings > Plugins.	{why} {times} fois en {minutes} minutes ; relancez-le dans Réglages > Plugins.
-{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins.	{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins.	{why} ; il a échoué {times} fois en {minutes} minutes. Relancez-le dans Réglages > Plugins.
+{why} {times} times in {minutes} minutes; start it again from Settings > Plugins.	{why} {times} times in {minutes} minutes; start it again from Settings > Plugins.	{why} {times} fois en {minutes} minutes ; relancez-le dans Réglages > Extensions.
+{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins.	{why}; it failed {times} times in {minutes} minutes. Start it again from Settings > Plugins.	{why} ; il a échoué {times} fois en {minutes} minutes. Relancez-le dans Réglages > Extensions.
 {id} {version} starts once the requests in flight end	{id} {version} starts once the requests in flight end	{id} {version} démarre dès que les requêtes en cours sont finies
 This core runs without a desktop (neither DISPLAY nor WAYLAND_DISPLAY is set), so it cannot open the app's window.	This core runs without a desktop (neither DISPLAY nor WAYLAND_DISPLAY is set), so it cannot open the app's window.	Boite tourne ici sans bureau (ni DISPLAY ni WAYLAND_DISPLAY), donc il ne peut pas ouvrir la fenêtre de l'application.
 The sign-in took too long. Start it again.	The sign-in took too long. Start it again.	La connexion a pris trop de temps. Recommencez-la.
@@ -63,8 +63,8 @@ This machine belongs to no group.	This machine belongs to no group.	Cette machin
 This machine belongs to another group.	This machine belongs to another group.	Cette machine est dans un autre groupe.
 {name} gives no such address that a key may be sent to.	{name} gives no such address that a key may be sent to.	{name} ne donne pas cette adresse, ou une clé ne peut pas y être envoyée.
 The Git work exceeds {most} MiB in a machine move. Push the local commits or reduce the uncommitted changes before trying again.	The Git work exceeds {most} MiB in a machine move. Push the local commits or reduce the uncommitted changes before trying again.	Le travail Git dépasse {most} Mio pour un déplacement entre machines. Poussez les commits locaux ou réduisez les changements non commités, puis réessayez.
-The brain of {who} cannot go: {why}. Change it in {folder}, then move {again} again.	The brain of {who} cannot go: {why}. Change it in {folder}, then move {again} again.	Le brain de {who} ne peut pas partir : {why}. Corrigez-le dans {folder}, puis déplacez {again} à nouveau.
-The brain of {who} changed while it was read: {why}. Move {again} again.	The brain of {who} changed while it was read: {why}. Move {again} again.	Le brain de {who} a changé pendant sa lecture : {why}. Déplacez {again} à nouveau.
+The brain of {who} cannot go: {why}. Change it in {folder}, then move {again} again.	The brain of {who} cannot go: {why}. Change it in {folder}, then move {again} again.	Le cerveau de {who} ne peut pas partir : {why}. Corrigez-le dans {folder}, puis déplacez {again} à nouveau.
+The brain of {who} changed while it was read: {why}. Move {again} again.	The brain of {who} changed while it was read: {why}. Move {again} again.	Le cerveau de {who} a changé pendant sa lecture : {why}. Déplacez {again} à nouveau.
 This device was removed from the group. It needs a new key.	This device was removed from the group. It needs a new key.	Cet appareil a été retiré du groupe. Il lui faut une nouvelle clé.
 {here} could not verify the agent link to {name} at {url}. Check that both machines can reach each other's HTTPS address.	{here} could not verify the agent link to {name} at {url}. Check that both machines can reach each other's HTTPS address.	{here} n'a pas pu vérifier le lien des agents vers {name} à {url}. Vérifiez que chaque machine atteint l'adresse HTTPS de l'autre.
 This machine does not know {operation}. Update it.	This machine does not know {operation}. Update it.	Cette machine ne connaît pas {operation}. Mettez-la à jour.
@@ -173,18 +173,18 @@ The destination checkout changed during the move	The destination checkout change
 {machine} did not say that it has the mochi ({reason}); it is asked again until it does, and the mochi waits here	{machine} did not say that it has the mochi ({reason}); it is asked again until it does, and the mochi waits here	{machine} n'a pas dit avoir reçu le mochi ({reason}) ; Boite redemande jusqu'à sa réponse, et le mochi attend ici
 The mochi has not moved	The mochi has not moved	Le mochi n'a pas été déplacé
 {name} comes to {weight} bytes, more than a move carries; shorten its instructions first	{name} comes to {weight} bytes, more than a move carries; shorten its instructions first	{name} pèse {weight} octets, plus qu'un déplacement n'en porte ; raccourcissez d'abord ses instructions
-First update Boite on {machine} to move {name} there: its brain holds more than its memory and rules, and that one takes nothing else	First update Boite on {machine} to move {name} there: its brain holds more than its memory and rules, and that one takes nothing else	Mettez d'abord Boite à jour sur {machine} pour y déplacer {name} : son brain contient plus que sa mémoire et ses règles, et cette version ne prend rien d'autre
+First update Boite on {machine} to move {name} there: its brain holds more than its memory and rules, and that one takes nothing else	First update Boite on {machine} to move {name} there: its brain holds more than its memory and rules, and that one takes nothing else	Mettez d'abord Boite à jour sur {machine} pour y déplacer {name} : son cerveau contient plus que sa mémoire et ses règles, et cette version ne prend rien d'autre
 Update Boite on {machine}: it cannot take a mochi from another machine yet	Update Boite on {machine}: it cannot take a mochi from another machine yet	Mettez Boite à jour sur {machine} : cette version ne sait pas recevoir un mochi d'une autre machine
 {machine} takes none of the files of the mochi	{machine} takes none of the files of the mochi	{machine} ne prend aucun des fichiers du mochi
 {machine} already has its own contacts mochi; reset or pause one of them, a machine runs one of each built-in mochi	{machine} already has its own contacts mochi; reset or pause one of them, a machine runs one of each built-in mochi	{machine} a déjà son propre mochi des contacts ; réinitialisez ou mettez en pause l'un des deux, une machine n'en fait tourner qu'un de chaque sorte
-remoteAccess is off. Turn on Remote access in Settings, Experiments.	remoteAccess is off. Turn on Remote access in Settings, Experiments.	L'accès distant est désactivé. Activez-le dans Réglages, Expériences.
+remoteAccess is off. Turn on Remote access in Settings, Experiments.	remoteAccess is off. Turn on Remote access in Settings, Experiments.	L'accès à distance est désactivé. Activez-le dans Réglages, Expérimentations.
 the folder {folder} of project {name} does not exist	the folder {folder} of project {name} does not exist	le dossier {folder} du projet {name} n'existe pas
 Cancel the move to another machine before moving this thread to another project	Cancel the move to another machine before moving this thread to another project	Annulez le déplacement vers une autre machine avant de changer cette conversation de projet
 thread {id} is already in project {name}	thread {id} is already in project {name}	la conversation {id} est déjà dans le projet {name}
 sub-thread {id} has a turn running or queued; stop it before moving the thread	sub-thread {id} has a turn running or queued; stop it before moving the thread	le sous-agent {id} de cette conversation travaille ou attend ; arrêtez-le avant de la déplacer
 thread {id} moved to {folder} meanwhile	thread {id} moved to {folder} meanwhile	la conversation {id} est passée dans {folder} entre-temps
 a mochi's thread stays its own and cannot move to a project	a mochi's thread stays its own and cannot move to a project	la conversation d'un mochi reste la sienne et ne va dans aucun projet
-a sub-thread moves with its parent; move the parent thread instead	a sub-thread moves with its parent; move the parent thread instead	un sous-agent se déplace avec sa conversation ; déplacez plutôt celle-ci
+a sub-thread moves with its parent; move the parent thread instead	a sub-thread moves with its parent; move the parent thread instead	un sous-agent se déplace avec la conversation qui l'a lancé ; déplacez plutôt cette dernière
 cannot move an archived thread	cannot move an archived thread	une conversation archivée ne se déplace pas
 an incognito conversation cannot be moved: it is erased when it is left	an incognito conversation cannot be moved: it is erased when it is left	une conversation privée ne se déplace pas : elle est effacée quand on la quitte
 Cancel the move to another project before moving this thread to another machine	Cancel the move to another project before moving this thread to another machine	Annulez le déplacement vers un autre projet avant de changer cette conversation de machine
@@ -257,7 +257,7 @@ Boite skips {version} until a newer release	Boite skips {version} until a newer 
 {name} is not on this machine any more	{name} is not on this machine any more	{name} n'est plus sur cette machine
 {name} printed no version	{name} printed no version	{name} n'a donné aucune version
 {name} named no latestVersion when asked for updates	{name} named no latestVersion when asked for updates	{name} n'a pas dit quelle est sa dernière version
-{name}, which this plugin runs with, could not be downloaded: {why}	{name}, which this plugin runs with, could not be downloaded: {why}	{name}, dont ce plugin a besoin, n'a pas pu être téléchargé : {why}
+{name}, which this plugin runs with, could not be downloaded: {why}	{name}, which this plugin runs with, could not be downloaded: {why}	{name}, dont cette extension a besoin, n'a pas pu être téléchargé : {why}
 could not remove {folder}: another program still uses it ({why}).	could not remove {folder}: another program still uses it ({why}).	{folder} n'a pas pu être supprimé : un autre programme s'en sert encore ({why}).
 git init failed in {folder}: {why}	git init failed in {folder}: {why}	git n'a pas pu préparer {folder} : {why}
 git could not fetch {at} from {url}: {why}	git could not fetch {at} from {url}: {why}	git n'a pas pu télécharger {at} depuis {url} : {why}
@@ -293,7 +293,15 @@ the host ended	the host ended	le programme de Boite qui porte les agents s'est a
 The MCP server could not run: {error}	The MCP server could not run: {error}	Le serveur MCP n'a pas pu tourner : {error}
 {host} cannot be reached: {why}	{host} cannot be reached: {why}	{host} est injoignable : {why}
 The MCP server wrote an oversized response	The MCP server wrote an oversized response	Le serveur MCP a écrit une réponse trop longue
-Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, Advanced, Automatic compaction, then write to the thread.	Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, Advanced, Automatic compaction, then write to the thread.	Claude n'a pas pu compacter cette conversation : ce que porte chaque demande a rempli la limite de compactage en trois tours, trois fois de suite, donc Boite ne la reprend pas. Raccourcissez les fichiers d'instructions que l'agent charge (AGENTS.md, CLAUDE.md) ou ce qu'il lit d'un coup, ou relevez la limite de jetons dans Réglages, Avancé, Compactage automatique, puis écrivez dans la conversation.
+Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, System, Automatic compaction, then write to the thread.	Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, System, Automatic compaction, then write to the thread.	Claude n'a pas pu compacter cette conversation : ce que porte chaque demande a rempli la limite de compaction en trois tours, trois fois de suite, donc Boite ne la reprend pas. Raccourcissez les fichiers d'instructions que l'agent charge (AGENTS.md, CLAUDE.md) ou ce qu'il lit d'un coup, ou relevez la limite de jetons dans Réglages, Système, Compaction automatique, puis écrivez dans la conversation.
+Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, Advanced, Automatic compaction, then write to the thread.	Claude could not compact this conversation: what every request carries refilled the compaction limit within three turns, three times in a row, so Boite does not resume it. Shrink the instruction files the agent loads (AGENTS.md, CLAUDE.md) or what it reads at once, or raise the token limit in Settings, System, Automatic compaction, then write to the thread.	Claude n'a pas pu compacter cette conversation : ce que porte chaque demande a rempli la limite de compaction en trois tours, trois fois de suite, donc Boite ne la reprend pas. Raccourcissez les fichiers d'instructions que l'agent charge (AGENTS.md, CLAUDE.md) ou ce qu'il lit d'un coup, ou relevez la limite de jetons dans Réglages, Système, Compaction automatique, puis écrivez dans la conversation.
+Stopped by the user.	Stopped by the user.	Vous avez arrêté le conseil.
+Stopped by the agent that started it.	Stopped by the agent that started it.	L'agent qui a lancé le conseil l'a arrêté.
+Stopped with the subagents of the thread that started it.	Stopped with the subagents of the thread that started it.	Arrêté avec les sous-agents de la conversation qui l'a lancé.
+The thread that started it was archived.	The thread that started it was archived.	La conversation qui a lancé le conseil a été archivée.
+The thread that started it was deleted.	The thread that started it was deleted.	La conversation qui a lancé le conseil a été supprimée.
+Boite restarted during the round, so it stopped.	Boite restarted during the round, so it stopped.	Boite a redémarré pendant le conseil, qui s'est donc arrêté.
+Stopped when the thread was deleted or its project removed.	Stopped when the thread was deleted or its project removed.	Arrêté quand la conversation a été supprimée ou son projet retiré.
 Claude could not authenticate this account. Sign in again to reconnect.	Claude could not authenticate this account. Sign in again to reconnect.	Claude n'a pas reconnu ce compte. Reconnectez-le.
 Claude refused this request; the account is still signed in.	Claude refused this request; the account is still signed in.	Claude a refusé cette demande ; le compte reste connecté.
 The organisation of this login does not allow Claude Code.	The organisation of this login does not allow Claude Code.	L'organisation de ce compte n'autorise pas Claude Code.
@@ -357,12 +365,12 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #archived-write	This conversation is archived. Bring it back to write in it.	Cette conversation est archivée. Restaurez-la pour y écrire.
 #archived-project	The project of this conversation is archived. Bring it back to write in it.	Le projet de cette conversation est archivé. Restaurez-le pour y écrire.
 #edit-other	Only a message you sent can be edited.	Seul un message que vous avez envoyé peut être modifié.
-#fork-project	Only a conversation of a project can be forked into a worktree.	Seule la conversation d'un projet peut être dupliquée dans un worktree.
+#fork-project	Only a conversation of a project can be forked into a worktree.	Seule la conversation d'un projet peut bifurquer dans un worktree.
 #fork-commit	{folder} has no commit to start from.	{folder} n'a aucun commit d'où partir.
-#fork-writing	This message is still being written. Fork once it is complete.	Ce message est encore en cours d'écriture. Dupliquez la conversation une fois qu'il est terminé.
+#fork-writing	This message is still being written. Fork once it is complete.	Ce message est encore en cours d'écriture. Bifurquez une fois qu'il est terminé.
 #archived-fork	This conversation is archived. Bring it back to go on from it.	Cette conversation est archivée. Restaurez-la pour repartir d'elle.
-#fork-incognito	An incognito conversation cannot be forked: the copy would outlive it.	Une conversation incognito ne peut pas être dupliquée : la copie lui survivrait.
-#fork-mochi	The conversation of a mochi has no project to fork into.	La conversation d'un mochi n'a pas de projet où la dupliquer.
+#fork-incognito	An incognito conversation cannot be forked: the copy would outlive it.	Une conversation incognito ne peut pas bifurquer : la copie lui survivrait.
+#fork-mochi	The conversation of a mochi has no project to fork into.	La conversation d'un mochi n'a pas de projet où bifurquer.
 #thread-running	{name} is running. Stop it first.	{name} est en cours. Arrêtez-la d'abord.
 #selection-changed	The account or the model of this conversation has just changed. Check them, then send it again.	Le compte ou le modèle de cette conversation vient de changer. Vérifiez-les, puis envoyez à nouveau.
 #account-removed	The account of this message was removed. Choose another one, then write it again.	Le compte de ce message a été supprimé. Choisissez-en un autre, puis écrivez-le à nouveau.
@@ -408,10 +416,10 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #login-one	{name} has one login on this machine, the one it already uses.	{name} n'a qu'une connexion sur cette machine, celle qu'il utilise déjà.
 #artifact-gone	This file is no longer on this machine.	Ce fichier n'est plus sur cette machine.
 #brain-folder	{root}: the folder of your instructions cannot be read. Choose it again in the settings.	{root} : le dossier de vos instructions est illisible. Choisissez-le à nouveau dans les réglages.
-#brain-checkout	The brain has to be the root of a Git checkout to synchronize.	Le brain doit être la racine d'un dépôt Git pour être synchronisé.
-#brain-changes	Brain has local file changes. Commit or resolve them before synchronizing; Boite leaves them untouched.	Le brain a des fichiers modifiés ici. Validez-les ou réglez-les avant de synchroniser ; Boite n'y touche pas.
-#brain-moved	Brain branch, upstream or HEAD changed during synchronization. Retry from the intended branch.	La branche, l'amont ou le HEAD du brain a changé pendant la synchronisation. Réessayez depuis la bonne branche.
-#brain-diverged	Brain has local changes or diverging commits. Resolve them before synchronizing; Boite does not merge conflicts.	Le brain a des modifications ici ou des commits qui divergent. Réglez-les avant de synchroniser ; Boite ne fusionne pas les conflits.
+#brain-checkout	The brain has to be the root of a Git checkout to synchronize.	Le cerveau doit être la racine d'un dépôt Git pour être synchronisé.
+#brain-changes	Brain has local file changes. Commit or resolve them before synchronizing; Boite leaves them untouched.	Le cerveau a des fichiers modifiés ici. Validez-les ou réglez-les avant de synchroniser ; Boite n'y touche pas.
+#brain-moved	Brain branch, upstream or HEAD changed during synchronization. Retry from the intended branch.	La branche, l'amont ou le HEAD du cerveau a changé pendant la synchronisation. Réessayez depuis la bonne branche.
+#brain-diverged	Brain has local changes or diverging commits. Resolve them before synchronizing; Boite does not merge conflicts.	Le cerveau a des modifications ici ou des commits qui divergent. Réglez-les avant de synchroniser ; Boite ne fusionne pas les conflits.
 #design-slug	Invalid design slug: {slug}. It takes small letters, digits, - and _.	Nom de design invalide : {slug}. Il prend des lettres minuscules, des chiffres, - et _.
 #design-large	The design {name} is over 2 MB.	Le design {name} dépasse 2 Mo.
 #design-larger	The design {name} would be over 2 MB.	Le design {name} dépasserait 2 Mo.
@@ -461,17 +469,17 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #plugin-sha	{id} download sha256 does not match the one its manifest publishes.	Le sha256 du téléchargement de {id} n'est pas celui que publie son manifeste.
 #plugin-failed	{id} download failed: {error}.	Le téléchargement de {id} a échoué : {error}.
 #plugin-http	{id} download returned HTTP {status}.	Le téléchargement de {id} a répondu HTTP {status}.
-#plugin-large	{id} download is {size} bytes, past the 64 MB a plugin may take.	Le téléchargement de {id} pèse {size} octets, au-delà des 64 Mo permis à un plugin.
+#plugin-large	{id} download is {size} bytes, past the 64 MB a plugin may take.	Le téléchargement de {id} pèse {size} octets, au-delà des 64 Mo permis à une extension.
 #plugin-stalled	{id} download stalled: no data for {seconds} seconds after {size} bytes.	Le téléchargement de {id} s'est figé : aucune donnée pendant {seconds} secondes après {size} octets.
 #plugin-broke	{id} download broke after {size} bytes: {error}.	Le téléchargement de {id} s'est coupé après {size} octets : {error}.
-#plugin-larger	{id} download exceeds the 64 MB a plugin may take.	Le téléchargement de {id} dépasse les 64 Mo permis à un plugin.
-#plugin-busy-before	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
-#plugin-busy	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
+#plugin-larger	{id} download exceeds the 64 MB a plugin may take.	Le téléchargement de {id} dépasse les 64 Mo permis à une extension.
+#plugin-busy-before	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les extensions.
+#plugin-busy	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les extensions.
 #plugin-manifest	{id} has no manifest to reinstall from. Remove it, then add it again from its URL.	{id} n'a plus de manifeste d'où le réinstaller. Retirez-le, puis ajoutez-le à nouveau par son URL.
-#plugin-install-first	Install {id} first: only an installed plugin turns off and on.	Installez d'abord {id} : seul un plugin installé s'active et se désactive.
+#plugin-install-first	Install {id} first: only an installed plugin turns off and on.	Installez d'abord {id} : seule une extension installée s'active et se désactive.
 #plugin-settings-first	Install {id} first: its settings come from its manifest.	Installez d'abord {id} : ses réglages viennent de son manifeste.
 #plugin-first	Install {id} first.	Installez d'abord {id}.
-#plugin-runtime	There is no {runtime} for {os} on {arch}, which this plugin runs with.	Il n'y a pas de {runtime} pour {os} sur {arch}, dont ce plugin a besoin.
+#plugin-runtime	There is no {runtime} for {os} on {arch}, which this plugin runs with.	Il n'y a pas de {runtime} pour {os} sur {arch}, dont cette extension a besoin.
 #panel-apps	Panel apps are an experiment of the Nightly.	Les apps de panneau sont une expérience de la Nightly.
 #draft-folder	The folder of this draft cannot be made in {folder}: {error}.	Le dossier de ce brouillon ne peut pas être créé dans {folder} : {error}.
 #provider-absent	{name} is not installed on this machine. Install it in Settings, Providers.	{name} n'est pas installé sur cette machine. Installez-le dans Réglages, Fournisseurs.
@@ -534,8 +542,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #move-back	This move was taken back.	Ce déplacement a été annulé.
 #mochi-moved	This mochi has moved.	Ce mochi a été déplacé.
 #mochi-archived	{name} is archived.	{name} est archivé.
-#remote-mochi	A remote access stays with its mochi. Make another one.	Un accès distant reste avec son mochi. Créez-en un autre.
-#remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès distants, le maximum pour un mochi.
+#remote-mochi	A remote access stays with its mochi. Make another one.	Un accès à distance reste avec son mochi. Créez-en un autre.
+#remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès à distance, le maximum pour un mochi.
 #remote-notify	Set a notify URL before testing it.	Donnez une URL de notification avant de l'essayer.
 #mail-sign-in	The sign-in of {name} could not begin.	La connexion de {name} n'a pas pu commencer.
 #setting-folder	{folder} is not the path of a folder on this machine.	{folder} n'est pas le chemin d'un dossier de cette machine.
@@ -576,7 +584,7 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #model-silent	{name} did not say what {model} takes.	{name} n'a pas dit ce que {model} accepte.
 #web-signin	{server} answers HTTP {status}: the link needs a sign-in, which Boite does not send.	{server} répond HTTP {status} : ce lien demande une connexion, que Boite n'envoie pas.
 #web-status	{server} answers HTTP {status}.	{server} répond HTTP {status}.
-#brain-git	Git could not {what}. Check the upstream of the brain and how git signs in on this machine.	Git n'a pas pu faire {what}. Vérifiez le dépôt distant du brain et la connexion de git sur cette machine.
+#brain-git	Git could not {what}. Check the upstream of the brain and how git signs in on this machine.	Git n'a pas pu faire {what}. Vérifiez le dépôt distant du cerveau et la connexion de git sur cette machine.
 #import-nightly	This version of Boite does not bring in conversations yet: only the Nightly does.	Cette version de Boite n'importe pas encore les conversations : seule la Nightly le fait.
 #home-none	This machine has no home folder: set BOITE_DRAFTS_DIR.	Cette machine n'a pas de dossier personnel : définissez BOITE_DRAFTS_DIR.
 #draft-thread-gone	This conversation was deleted.	Cette conversation a été supprimée.
@@ -622,8 +630,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #device-screen	The screen of {name} could not be captured: {why}	L'écran de {name} n'a pas pu être capturé : {why}
 #device-ios	iOS Simulators are view-only here: the agent drives them with xcrun simctl.	Les simulateurs iOS se regardent seulement ici : l'agent les pilote avec xcrun simctl.
 #device-turn	Without the live stream, only an emulator rotates from here.	Sans l'image en direct, seul un émulateur pivote d'ici.
-#brain-revised	This brain changed meanwhile. Reload it before saving.	Ce brain a changé entre-temps. Rechargez-le avant d'enregistrer.
-#brains-at-work	Agents are at work. Move their brains once they finish.	Des agents travaillent. Déplacez leurs brains une fois qu'ils ont fini.
+#brain-revised	This brain changed meanwhile. Reload it before saving.	Ce cerveau a changé entre-temps. Rechargez-le avant d'enregistrer.
+#brains-at-work	Agents are at work. Move their brains once they finish.	Des agents travaillent. Déplacez leurs cerveaux une fois qu'ils ont fini.
 #routine-busy	{name} is at work. Run the routine once it is free.	{name} travaille. Lancez la routine quand il a fini.
 #tidy-busy	{name} is at work, or reviews its memory. Run the tidy once it ends.	{name} travaille ou revoit sa mémoire. Lancez le rangement ensuite.
 #tidy-pass	A review of the memory is running. Undo the tidy once it ends.	La mémoire est en cours de révision. Annulez le rangement ensuite.

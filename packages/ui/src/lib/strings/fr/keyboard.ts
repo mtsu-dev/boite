@@ -29,7 +29,7 @@ export const fr: Translation = {
     add: 'Ajouter un autre raccourci',
     when: 'Où il fonctionne',
     whenValues: { everywhere: 'Partout', terminal: 'Dans un terminal', 'outside-terminal': 'Hors d\'un terminal' },
-    conflict: '{chord} lance déjà "{command}". Le déplacer ici ?',
+    conflict: '{chord} lance déjà « {command} ». Le déplacer ici ?',
     replace: 'Le déplacer ici',
     needsModifier: "Tenez Ctrl, Alt ou Win avec la touche. Une touche seule, ou avec Maj seulement, sert à taper du texte.",
     wheelNeedsModifier: 'Tenez Ctrl, Alt ou Win en tournant la molette. La molette seule, ou avec Maj seulement, fait défiler.',

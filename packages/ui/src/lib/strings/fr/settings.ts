@@ -73,7 +73,7 @@ export const fr: Translation = {
       focusGuard: 'Une fenêtre ouverte par un agent reste derrière celle que vous utilisez',
       muteAgents: 'Les sons joués par les agents restent muets',
       launchAtLogin: 'Boite attend dans la zone de notification, prêt à faire tourner des agents',
-      telemetryBasic: 'Boite envoie des comptes anonymes de lancements, de conversations et d\'issues de tours',
+      telemetryBasic: 'Boite envoie des comptes anonymes de lancements, de conversations et de résultats de tours',
       telemetryEnhanced: 'Les modèles, les durées et les volumes de jetons partent avec un identifiant d\'installation aléatoire',
       memoryProtection: 'Au-delà d\'une limite de mémoire, le plus gros arbre de processus lancé par un agent est arrêté.',
       reapOrphans: 'Un processus laissé par un agent s\'arrête dix secondes après le tour.',

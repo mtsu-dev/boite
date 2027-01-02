@@ -74,7 +74,7 @@ const TRUST: Text = Text(
 );
 const TRUST_TEXT: Text = Text(
     "This plugin runs no program. Its skills, guide lines and slash commands are text your agents read: install it only if you agree with what it tells them.",
-    "Cette extension ne lance aucun programme. Ses skills, lignes de guide et commandes slash sont du texte que vos agents lisent\u{a0}: ne l'installez que si vous êtes d'accord avec ce qu'elle leur dit.",
+    "Cette extension ne lance aucun programme. Ses compétences, lignes de guide et commandes slash sont du texte que vos agents lisent\u{a0}: ne l'installez que si vous êtes d'accord avec ce qu'elle leur dit.",
 );
 const REFUSED: Text = Text("Boite refused this plugin", "Boite a refusé cette extension");
 const FILE: Text = Text("File", "Fichier");

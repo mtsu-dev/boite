@@ -12,7 +12,7 @@ use egui::{Color32, Frame, Id, Margin, Modal, Rect, Role, Sense, StrokeKind, Vec
 const ADDS: Text = Text("Adds", "Ajoute");
 const ADDS_ABOUT: Text = Text(
     "Agent commands run in the agent's folder, skills and guide lines reach every new agent session, slash commands appear in the / menu.",
-    "Les commandes d'agent tournent dans le dossier de l'agent, les skills et les lignes de guide arrivent dans chaque nouvelle session d'agent, les commandes slash apparaissent dans le menu /.",
+    "Les commandes d'agent tournent dans le dossier de l'agent, les compétences et les lignes de guide arrivent dans chaque nouvelle session d'agent, les commandes slash apparaissent dans le menu /.",
 );
 
 /// A dialog over the page, as tall as what is in it when the window has the room. Says whether it stays.

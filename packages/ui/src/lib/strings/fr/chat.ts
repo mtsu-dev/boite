@@ -407,7 +407,7 @@ export const fr: Translation = {
       many: '{count} choix que vous n\'avez pas demandés',
       or: 'ou',
       takeOther: 'Prendre l\'autre lecture',
-      prompt: 'Prends l\'autre lecture : {other}'
+      prompt: 'Prendre l\'autre lecture : {other}'
     },
     /** A Mermaid block of an answer, drawn (`lib/rich-markdown.ts`). */
     diagram: {

@@ -18,7 +18,7 @@ export const fr: Translation = {
     headUrgentOne: '1 urgent',
     project: 'Projet {name}',
     noProject: "Cette conversation n'a pas de projet, donc pas d'incidents",
-    off: 'Les incidents sont désactivés. Activez-les dans Réglages, Expériences',
+    off: 'Les incidents sont désactivés. Activez-les dans Réglages, Expérimentations',
     loading: 'Lecture des incidents',
     failed: 'Impossible de lire les incidents',
     retry: 'Réessayer',

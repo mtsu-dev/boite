@@ -81,8 +81,8 @@ const FAMILIES: [(Text, &[(Rule, Text)]); 5] = [
         (Rule::QuotaReads, Text("Quota reads", "Lecture des quotas")),
     ]),
     (Text("Tools", "Outils"), &[
-        (Rule::PluginsInstall, Text("Plugin installs", "Installation de plugins")),
-        (Rule::PluginsRecommended, Text("Recommended plugin checks", "Vérification des plugins recommandés")),
+        (Rule::PluginsInstall, Text("Plugin installs", "Installation d'extensions")),
+        (Rule::PluginsRecommended, Text("Recommended plugin checks", "Vérification des extensions recommandées")),
         (Rule::Mcp, Text("Boite-managed MCP servers", "Serveurs MCP gérés par Boite")),
         (Rule::AgentBrowser, Text("Agent browser", "Navigateur des agents")),
         (Rule::AgentBrowserSearchUrl, Text("Address bar search", "Recherche de la barre d'adresse")),

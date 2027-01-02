@@ -49,7 +49,7 @@ const EVENTS: &[(&str, Text)] = &[
     ("quota.read-failed", Text("An account's usage limits could not be read.", "Les limites d'utilisation d'un compte n'ont pas pu être lues.")),
     ("rpc.failed", Text("A request to this machine failed.", "Une requête vers cette machine a échoué.")),
     ("rpc.slow", Text("A request to this machine took a long time.", "Une requête vers cette machine a pris beaucoup de temps.")),
-    ("skills.write-failed", Text("A skill could not be written to an agent's folder.", "Une skill n'a pas pu être écrite dans le dossier d'un agent.")),
+    ("skills.write-failed", Text("A skill could not be written to an agent's folder.", "Une compétence n'a pas pu être écrite dans le dossier d'un agent.")),
     ("startup.listen-failed", Text("Boite could not open its port at startup.", "Boite n'a pas pu ouvrir son port au démarrage.")),
     ("turn.failed.stderr", Text("An agent stopped with an error.", "Un agent s'est arrêté sur une erreur.")),
     ("turn.settlement.abandoned", Text("A finished turn could not be recorded completely.", "Un tour terminé n'a pas pu être enregistré en entier.")),

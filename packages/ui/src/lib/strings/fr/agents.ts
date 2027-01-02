@@ -56,7 +56,7 @@ export const fr: Translation = {
       rotateBody: 'L\'ancien secret cesse de fonctionner immédiatement.',
       dropSecretTitle: 'Supprimer le secret du webhook ?',
       dropSecretBody: 'Changer la source de ce déclencheur supprime immédiatement le secret de son webhook.',
-      deleteTitle: 'Supprimer "{name}" ?',
+      deleteTitle: 'Supprimer « {name} » ?',
       deleteBody: 'Cet événement ne réveillera plus le mochi.',
       copy: 'Copier',
       copied: 'Copié',
@@ -354,7 +354,7 @@ export const fr: Translation = {
     model: 'Modèle', noAccount: 'Connectez un agent dans Réglages, Fournisseurs avant de créer un mochi.', permissions: 'Permissions',
     noApprovals: 'Ce fournisseur ne permet pas de valider les outils en direct. Ses permissions de lancement s\'appliquent.',
     paused: 'En pause', pause: 'Mettre en pause', resume: 'Reprendre', archive: 'Archiver', active: 'Actif', archived: 'Archivé',
-    archiveTitle: 'Archiver "{name}" ?', archiveBody: 'L\'archivage arrête ce mochi et le retire de la liste. Sa conversation reste lisible dans Conversations archivées, dans Réglages, Général, où Restaurer le ramène. Saisissez son nom actuel exactement pour confirmer.', archiveName: 'Nom du mochi',
+    archiveTitle: 'Archiver « {name} » ?', archiveBody: 'L\'archivage arrête ce mochi et le retire de la liste. Sa conversation reste lisible dans Conversations archivées, dans Réglages, Général, où Restaurer le ramène. Saisissez son nom actuel exactement pour confirmer.', archiveName: 'Nom du mochi',
     archivedNotice: 'Ce mochi est archivé. Sa conversation reste ici, en lecture.',
     newConversation: {
       menu: 'Nouvelle session',

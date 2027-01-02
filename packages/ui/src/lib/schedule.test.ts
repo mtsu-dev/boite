@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { AgentRoutine } from '@boite/contracts';
-import { describeSchedule, localZone, nextWakeLine, previewNext, routineName, routineState, routineTitle } from './schedule';
+import { dateTime, describeSchedule, localZone, nextWakeLine, previewNext, routineName, routineState, routineTitle } from './schedule';
 import { setLocaleSetting } from './i18n.svelte';
 
 const zone = localZone();
@@ -57,5 +57,11 @@ test('the next wake reads its time first, without the closing period of a name, 
   try {
     expect(routineTitle('Morning brief')).not.toBe('Morning brief');
     expect(nextWakeLine({ label: 'Morning brief', at: now + 60_000 })).toMatch(/^Réveil à 10.01.*, /);
+    // French drops the zero of a 'numeric' hour, and has a word for the first of a month.
+    expect(describeSchedule({ kind: 'daily', time: '09:00', timezone: zone })).toContain('09:00');
+    expect(dateTime(new Date(2027, 0, 1, 9, 5).getTime(), now)).toBe('ven. 1er janv. 2027 à 09:05');
+    expect(dateTime(new Date(2027, 0, 11, 9, 5).getTime(), now)).toBe('lun. 11 janv. 2027 à 09:05');
+    expect(describeSchedule({ kind: 'yearly', month: 5, day: 1, time: '18:00', timezone: zone })).toContain('1er mai');
+    expect(describeSchedule({ kind: 'monthly', day: 1, time: '18:00', timezone: zone })).toBe('Le 1er de chaque mois à 18:00');
   } finally { await setLocaleSetting('system'); }
 });

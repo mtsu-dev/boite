@@ -21,7 +21,9 @@ proxy](#the-subscription-proxy).
    code Boite shows you on the ChatGPT sign-in page instead.
 
 For OpenCode, choose **Set up**, then **Install** to use the free models
-without an account. Sign in only to use your own plan or key.
+without an account. On Linux, where Boite does not install it, choose
+**Install guide**, install OpenCode, then press **Check again**. Sign in only to
+use your own plan or key.
 If Boite reports that installed files are missing, choose **Reinstall**.
 
 If Boite is waiting for a gateway account, choose **Check again** to refresh

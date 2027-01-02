@@ -1,5 +1,6 @@
 <script lang="ts">
   import { strings } from '../lib/strings';
+  import { DateFormat } from '../lib/date-format';
   import { formatLocale } from '../lib/i18n.svelte';
   import { longDay } from '../lib/format';
   import { formatTick, niceScale, reportedValue, type UsageBucket, type UsageMetric } from '../lib/usage';
@@ -30,7 +31,7 @@
 
   // In the language the app speaks, not the system's.
   const weekday = $derived(new Intl.DateTimeFormat(formatLocale(), { weekday: 'short' }));
-  const dayMonth = $derived(new Intl.DateTimeFormat(formatLocale(), { day: 'numeric', month: 'short' }));
+  const dayMonth = $derived(new DateFormat(formatLocale(), { day: 'numeric', month: 'short' }));
 
   let dateTicks = $state<SVGGElement>();
   const dates = $derived.by(() => {

@@ -165,3 +165,17 @@ test('a subagent in the drafts names them in the reader\'s language, as the side
     expect(discussionsOf(mail, store)[0]!.project).toBe('Brouillons');
   } finally { await setLocaleSetting('en'); }
 });
+
+test('the letter of a council names its salon in the reader\'s language, listed here or not', async () => {
+  const salon = { ...contact, coreId: 'core-local', threadId: 't-salon', title: 'Council · Review the plan' };
+  const mail = letter('council:cnl_1:1', 1, true, { from: salon, origin: 'result' });
+  const store = (threads: unknown[]) => ({ coordination: { self, config: { mode: 'brief', resources: '', remote: true, paused: false }, messages: [mail], sent: 0, sendLimit: null, wakes: 0, wakeLimit: null },
+    delegation: null, threads, projects: [] }) as unknown as Store;
+  const title = (threads: unknown[]) => discussionsOf(agentMailFor(store(threads), self.threadId), store(threads))[0]!.title;
+  await setLocaleSetting('fr');
+  try {
+    expect(title([])).toBe('Conseil · Review the plan');
+    expect(title([{ id: 't-salon', projectId: null, title: salon.title, councilId: 'cnl_1' }])).toBe('Conseil · Review the plan');
+  } finally { await setLocaleSetting('en'); }
+  expect(title([])).toBe('Council · Review the plan');
+});

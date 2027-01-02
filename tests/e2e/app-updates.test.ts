@@ -107,7 +107,7 @@ test('installation confirms in both languages and cancelling keeps the downloade
     await page.click(id('confirm-cancel'));
     await page.waitFor(`document.querySelector('${id('confirm-cancel')}') === null`);
     expect(await disabled('updates-run-all')).toBe(false);
-    expect(await page.text(id('app-update-status'))).toContain(locale === 'en' ? 'Restart to finish' : 'Redémarre pour finir');
+    expect(await page.text(id('app-update-status'))).toContain(locale === 'en' ? 'Restart to finish' : 'Redémarrez pour finir');
   }
   expect((await page.text(id('updates-run-all'))).trim()).toBe('Redémarrer');
   await page.click(id('updates-run-all'));

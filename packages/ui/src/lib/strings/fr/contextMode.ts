@@ -10,7 +10,7 @@ export const fr: Translation = {
     without: 'Démarré sans : {parts}.',
     partly: "Démarré avec une partie de ses {parts} : l'agent ne peut pas retirer le reste.",
     instructions: "fichiers d'instructions",
-    guides: 'guides Boite et brain',
+    guides: 'guides Boite et cerveau',
     mcp: 'serveurs MCP',
     hooks: 'hooks',
     tools: 'Outils : {tools}.',

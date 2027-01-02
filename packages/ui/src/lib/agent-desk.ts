@@ -1,3 +1,4 @@
+import { DateFormat } from './date-format';
 import { formatLocale } from './i18n.svelte';
 import type { AgentStatus, AgentWatch, Message, MessagePart, Thread } from '@boite/contracts';
 import { count } from './format';
@@ -103,7 +104,7 @@ function plain(line: string): string {
 /** `12 Oct`, or `12 Oct 2025` in another year: the day a bot was made, on its desk. */
 export function calendarDay(at: number, now = Date.now()): string {
   const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
-  return new Intl.DateTimeFormat(formatLocale(), sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' }).format(at);
+  return new DateFormat(formatLocale(), sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' }).format(at);
 }
 
 /**

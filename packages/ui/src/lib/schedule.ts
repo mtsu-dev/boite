@@ -1,4 +1,5 @@
 import { AGENT_MORNING_NAME, nextAgentOccurrence, type AgentRoutine, type AgentSchedule } from '@boite/contracts';
+import { DateFormat, dayOfMonth } from './date-format';
 import { formatLocale } from './i18n.svelte';
 import { fill, strings } from './strings';
 
@@ -15,16 +16,22 @@ const WEEKEND: number[] = [0, 6];
 /** The intervals a person picks from, in minutes. */
 export const INTERVALS: number[] = [15, 30, 60, 120, 360, 720, 1440];
 
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+const dateFormatters = new Map<string, DateFormat>();
 /** Reuse the same date formatter across routine and sidebar rows. */
 export function formatDate(locale: string, key: string, options: Intl.DateTimeFormatOptions, value: Date | number): string {
   const fullKey = `${locale}\0${key}\0${options.timeZone ?? localZone()}`;
   let formatter = dateFormatters.get(fullKey);
   if (!formatter) {
     if (dateFormatters.size >= 32) dateFormatters.clear();
-    dateFormatters.set(fullKey, formatter = new Intl.DateTimeFormat(locale, options));
+    dateFormatters.set(fullKey, formatter = new DateFormat(locale, options));
   }
   return formatter.format(value);
+}
+
+/** "9:00 AM", or "09:00" on a clock of 24 hours, where French alone drops the zero. */
+export function hourMinute(value: Date | number, timeZone?: string): string {
+  const time = formatDate(formatLocale(), 'hm', { hour: 'numeric', minute: '2-digit', ...(timeZone ? { timeZone } : {}) }, value);
+  return /^\d:\d\d$/.test(time) ? `0${time}` : time;
 }
 
 /** A weekday's name in the language of the moment, 0 being Sunday. */
@@ -70,7 +77,7 @@ export function describeSchedule(schedule: AgentSchedule): string {
   if (schedule.kind === 'interval') return everyName(schedule.everyMinutes);
   const time = clock(schedule.time);
   if (schedule.kind === 'monthly' || schedule.kind === 'yearly') {
-    const base = schedule.kind === 'monthly' ? fill(t.monthly, { day: String(schedule.day), time })
+    const base = schedule.kind === 'monthly' ? fill(t.monthly, { day: dayOfMonth(formatLocale(), schedule.day), time })
       : fill(t.yearly, { date: formatDate(formatLocale(), 'md-utc', { month: 'long', day: 'numeric', timeZone: 'UTC' }, Date.UTC(2000, schedule.month - 1, schedule.day)), time });
     return schedule.timezone === localZone() ? base : `${base} (${schedule.timezone})`;
   }
@@ -85,7 +92,7 @@ export function describeSchedule(schedule: AgentSchedule): string {
 /** An `HH:mm` wall time the way this language writes it: "9:00 AM", "09:00". */
 export function clock(time: string): string {
   const [h = 0, m = 0] = time.split(':').map(Number);
-  return formatDate(formatLocale(), 'hm', { hour: 'numeric', minute: '2-digit' }, new Date(2026, 0, 1, h, m));
+  return hourMinute(new Date(2026, 0, 1, h, m));
 }
 
 /** A routine's name as read: the morning brief Boite named in English reads in the language of the moment. */
@@ -96,19 +103,15 @@ export function routineTitle(name: string): string {
 /** "Next: 9:00 AM, Morning brief", "Next: tomorrow at 09:00, Morning brief": the time first, so a line cut on a phone keeps it; a closing period of the name dropped. */
 export function nextWakeLine(wake: { label: string; at: number }, now = Date.now()): string {
   const name = routineTitle(wake.label).replace(/[\s.]+$/, '');
-  if (dayOffset(wake.at, now) === 0) return fill(strings.agents.nextWakeToday, { time: hour(wake.at), name });
+  if (dayOffset(wake.at, now) === 0) return fill(strings.agents.nextWakeToday, { time: hourMinute(wake.at), name });
   return fill(strings.agents.nextWake, { when: dateTime(wake.at, now), name });
-}
-
-function hour(at: number): string {
-  return formatDate(formatLocale(), 'hm', { hour: 'numeric', minute: '2-digit' }, at);
 }
 
 /** "today at 09:00", "tomorrow at 09:00", "Mon, Oct 12 at 09:00". */
 export function dateTime(at: number, now = Date.now()): string {
   const t = strings.agents.when;
   const locale = formatLocale();
-  const time = hour(at);
+  const time = hourMinute(at);
   const day = dayOffset(at, now);
   if (day === 0) return fill(t.today, { time });
   if (day === 1) return fill(t.tomorrow, { time });

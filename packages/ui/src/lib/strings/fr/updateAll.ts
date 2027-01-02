@@ -12,8 +12,8 @@ export const fr: Translation = {
     restarts: 'Boite télécharge sa version, puis demande à redémarrer. Les conversations reprennent où elles en étaient.',
     summary: (count: number) => count === 1 ? '1 mise à jour' : `${count} mises à jour`,
     downloading: (percent: number | null) => percent === null ? 'Téléchargement' : `Téléchargement ${percent} %`,
-    ready: 'Redémarre pour finir',
-    restartsNext: 'Redémarre une fois les agents à jour',
+    ready: 'Redémarrez pour finir',
+    restartsNext: 'Redémarrez une fois les agents à jour',
     waiting: 'Attend la fin du travail',
     installing: 'Redémarrage',
     updating: 'Mise à jour',
@@ -22,7 +22,7 @@ export const fr: Translation = {
     failed: 'Échec',
     done: 'À jour',
     allDone: 'Tout est à jour',
-    finish: 'Boite est prête : redémarre pour finir.',
+    finish: 'Boite est prête : redémarrez pour finir.',
     restart: 'Redémarrer'
   }
 };

@@ -5,7 +5,7 @@ export const strings = {
     goalSection: 'Goal and loop',
     noActivity: 'No goal and no loop on this conversation: /goal sets an objective, /loop repeats a prompt',
     nextRun: 'Next run {time}',
-    iterations: '{count} iterations',
+    iterations: (count: number) => `${count} ${count === 1 ? 'iteration' : 'iterations'}`,
     agentSection: 'Agent tasks',
     todoSection: 'Project todos',
     noTodos: 'No todo on this project',
@@ -17,7 +17,7 @@ export const strings = {
     addPlaceholder: 'Add a todo',
     add: 'Add',
     /** Under the field while its title is over the limit: Enter and + add nothing until it is shorter. */
-    tooLong: 'A todo holds at most {max} characters; this one has {count}.',
+    tooLong: 'A todo holds at most {max} characters; this one has {count}. Shorten it to add it.',
     // The chip on a claimed card. Short enough to leave the card's own text
     // readable on a narrow panel; the whole sentence is its tooltip.
     awaiting: 'Awaiting you',

@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import { ChevronRight } from '@lucide/svelte';
   import { errorText } from '../lib/errors';
+  import { DateFormat } from '../lib/date-format';
   import { formatLocale } from '../lib/i18n.svelte';
   import { relativeTime } from '../lib/format';
   import { RpcFailure } from '../lib/rpc-error';
@@ -97,7 +98,7 @@
   let modelPeak = $derived(tally?.models[0]?.count ?? 0);
 
   const number = $derived(new Intl.NumberFormat(formatLocale()));
-  const dayMonth = $derived(new Intl.DateTimeFormat(formatLocale(), { day: 'numeric', month: 'short' }));
+  const dayMonth = $derived(new DateFormat(formatLocale(), { day: 'numeric', month: 'short' }));
 
   function plural(forms: { one: string; many: string }, count: number): string {
     return fill(count === 1 ? forms.one : forms.many, { count: number.format(count), days: String(range) });
