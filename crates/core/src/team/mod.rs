@@ -223,6 +223,7 @@ fn children(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
 fn near(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
     let filter = "WHERE parent = ?1 AND data ->> 'councilId' IS NULL AND NOT EXISTS
                     (SELECT 1 FROM documents WHERE id = 'child/' || threads.id
+                       AND json_valid(documents.data)
                        AND (documents.data ->> 'council' IS NOT NULL OR documents.data ->> 'pass'))
                   ORDER BY data ->> 'createdAt', rowid";
     db.rows(filter, [root])
@@ -310,7 +311,8 @@ pub fn has_work(db: &Db, root: ThreadId) -> Result<bool> {
 /// Whether somebody here still works for a conversation, which has more to say then. Nobody waits for a pass of a mochi.
 pub fn is_awaiting(db: &Db, root: ThreadId) -> Result<bool> {
     let children = "WHERE parent = ?1 AND NOT archived AND NOT EXISTS
-                      (SELECT 1 FROM documents WHERE id = 'child/' || threads.id AND documents.data ->> 'pass')";
+                      (SELECT 1 FROM documents WHERE id = 'child/' || threads.id AND json_valid(documents.data)
+                         AND documents.data ->> 'pass')";
     Ok(db.rows::<Thread>(children, [root])?.iter().any(is_at_work))
 }
 

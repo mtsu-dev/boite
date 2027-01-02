@@ -1,13 +1,19 @@
-//! Another program holds the journal, as one that looks into it or copies it may.
+//! The journal and the keys as a core finds them: held by another program, as one that looks into them or copies them may,
+//! damaged, or copied without their log.
 
 use crate::core::{Core, Folder};
 use api::{
+    announcements::List,
     code, messages,
+    settings::Set,
     threads::{Get, Update},
     turns::TurnStatus,
 };
 use serde_json::json;
-use std::time::{Duration, Instant};
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
 use tokio::time::sleep_until;
 
 #[tokio::test]
@@ -36,5 +42,43 @@ async fn a_turn_outlasts_a_program_that_holds_the_journal() {
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread).await, words, "every word, once");
     assert_eq!(core.change(thread, json!({ "title": "In time" })).await.title, "In time");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_document_that_nobody_can_read_keeps_no_core_from_starting() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.ask::<Set>(json!({ "muteAgents": false })).await;
+    core.stop().await;
+
+    let torn: [(&str, &[u8]); 3] = [("settings", b"{corrompu"), ("holds", b"{\"wrong\": tru"), ("group", b"[\xff\xfe")];
+    let journal = folder.journal();
+    let put =
+        "INSERT INTO documents VALUES (?1, CAST(?2 AS TEXT)) ON CONFLICT (id) DO UPDATE SET data = CAST(?2 AS TEXT)";
+    for (id, was) in torn {
+        journal.execute(put, (id, was)).unwrap();
+    }
+    // What a start or a list looks for among the documents of everything.
+    for name in ["copying", "removed", "left", "talk", "child", "model", "templates", "rewound", "changing"] {
+        journal.execute(put, (format!("{name}/{thread}"), b"{corrompu")).unwrap();
+    }
+    for name in ["paused", "providers", "projects", "categories", "removedAccounts", "announcements", "mochis"] {
+        journal.execute(put, (name, b"{corrompu")).unwrap();
+    }
+    drop(journal);
+
+    let core = Core::start(&folder).await;
+    assert_eq!(core.row(thread).await.id, thread, "its conversations are there");
+    let set = core.ask::<Set>(json!({ "muteAgents": true })).await;
+    assert!(set.mute_agents, "{set:?}");
+    let kept = fs::read_dir(folder.data().join("unreadable")).unwrap().flatten().map(|file| file.path());
+    let kept: Vec<_> =
+        kept.filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("settings-")).collect();
+    assert_eq!(kept.iter().map(|path| fs::read(path).unwrap()).collect::<Vec<_>>(), [b"{corrompu"]);
+    let told = json!(core.ask::<List>(json!({})).await).to_string();
+    let place = json!(folder.data().join("unreadable")).to_string();
+    assert!(told.contains("local:unreadable-") && told.contains(place.trim_matches('"')), "{told}");
     core.stop().await;
 }

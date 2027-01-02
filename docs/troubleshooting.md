@@ -80,6 +80,19 @@ whether Boite itself failed and draft an issue about it. It reads the
 anonymized view only, and only records about its own conversation and the
 ones it started. Turn the switch off on the same page to stop it.
 
+## When saved data is damaged
+
+A full disk, a power cut or an edit by hand can damage a file of Boite's data
+folder. Boite never repairs, replaces or deletes that file by itself. It tells
+you which one it is and leaves it as it was. Close Boite before you move or
+copy any of these files.
+
+- "Some of what Boite had saved cannot be read", in
+  [News from Boite](announcements.md): one record, such as your settings, no
+  longer reads. Boite starts with its default for it, so look over your
+  settings. What was there is kept in the `unreadable` folder of the data
+  folder. Delete that folder once you no longer need it.
+
 ## Common problems on macOS
 
 - If Boite says that this Mac has no Git, run `xcode-select --install` in a

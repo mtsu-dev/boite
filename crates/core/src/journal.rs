@@ -102,7 +102,8 @@ impl Page<'_> {
 fn home(db: &Db, name: impl Display) -> Result<Option<String>> {
     let sql = "SELECT id FROM threads WHERE id = ?1 UNION ALL SELECT id FROM trash WHERE id = ?1
                UNION ALL SELECT id FROM shelved WHERE id = ?1
-               UNION ALL SELECT substr(id, 9) FROM documents WHERE id GLOB 'rewound/*' AND data ->> 'under' = ?1";
+               UNION ALL SELECT substr(id, 9) FROM documents WHERE id GLOB 'rewound/*' AND json_valid(data)
+                 AND data ->> 'under' = ?1";
     db.one(sql, [name.to_string()])
 }
 

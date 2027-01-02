@@ -392,6 +392,10 @@ the document (`schema.sql`).
   ([the next Boite](#the-next-boite)). A step is one transaction,
   changes nothing but the journal, and leaves each document readable by the
   structs of the day. A journal newer than the program is refused.
+- A document that nobody can read is worth its default, for one of them would keep
+  the core from starting (`store/aside.rs`). What it was goes to the byte into a file
+  of the folder `unreadable` before anything can be written over it, and a person is
+  told. SQL that looks into documents asks `json_valid` first.
 - Another program may hold the file: a backup, a database viewer. A request gives
   up after a few seconds and says so (`UNAVAILABLE`). What the core writes by
   itself waits, for as long as it takes: a turn loses nothing of what was said.

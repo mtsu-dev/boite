@@ -4,6 +4,7 @@
 //! change implies happens when it commits and not before: events reach the clients, live state moves, and what
 //! [`Tx::then`] was given acts on the world.
 
+mod aside;
 mod document;
 mod kept;
 #[cfg(test)]
@@ -15,6 +16,7 @@ mod view;
 #[cfg(debug_assertions)]
 mod walks;
 
+pub use aside::{forget as forget_aside, notice};
 pub use document::Document;
 pub use kept::Kept;
 pub use row::Row;
@@ -385,11 +387,20 @@ impl Db {
         Ok(())
     }
 
-    /// The document of this name, or its default while nobody has written it. One that there are many of, each for a
-    /// conversation or another thing, is a [`Document`].
+    /// The document of this name, or its default while nobody has written it, or [nobody can read it](aside). One that
+    /// there are many of, each for a conversation or another thing, is a [`Document`].
     pub fn document<D: DeserializeOwned + Default>(&self, id: &str) -> Result<D> {
-        let text = self.one::<String>("SELECT data FROM documents WHERE id = ?1", [id])?;
-        Ok(text.map(|text| serde_json::from_str(&text)).transpose()?.unwrap_or_default())
+        // As bytes: one that is torn may not even be text.
+        let Some(text) = self.one::<Vec<u8>>("SELECT CAST(data AS BLOB) FROM documents WHERE id = ?1", [id])? else {
+            return Ok(D::default());
+        };
+        match serde_json::from_slice(&text) {
+            Ok(document) => Ok(document),
+            Err(why) => {
+                let dir = self.0.path().and_then(|path| Path::new(path).parent()).unwrap_or(Path::new(""));
+                aside::keep(dir, id, &text, &why).map(|()| D::default())
+            }
+        }
     }
 }
 

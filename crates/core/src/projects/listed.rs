@@ -56,7 +56,7 @@ fn gone(db: &Db, folder: &str) -> Result<Option<Away>> {
 
 /// The folders of those.
 fn all_gone(db: &Db) -> Result<Vec<String>> {
-    let paths = "SELECT data ->> '$.project.path' FROM documents WHERE id GLOB 'removed/*'";
+    let paths = "SELECT data ->> '$.project.path' FROM documents WHERE id GLOB 'removed/*' AND json_valid(data)";
     db.all(paths, [], |row| row.get(0))
 }
 
