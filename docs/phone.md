@@ -193,7 +193,17 @@ cloud storage and work folders such as `~/.worktrees` remain readable.
 The app gets the notifications of the machine it was installed from, and
 through it those of every other machine of the group. A finished turn waits
 while you watch that conversation on another device, and reaches the phone at
-most 45 seconds after you stop. Questions and approvals arrive at once
+most 45 seconds after you stop.
+
+While you use the desktop app with another conversation of the same machine in
+front of you, the Finished alert waits up to two minutes. It comes sooner once
+you leave the computer, and not at all if you read the conversation first.
+Boite in a computer's browser does not count, nor does a second phone: then
+the alert comes at once. One that still waits when Boite stops comes after its
+next start.
+
+Errors, Direct messages, questions and approvals never wait for that.
+Questions and approvals arrive at once
 unless you're already reading the conversation on this phone. If you
 answer elsewhere, the alert clears when the phone gets the answer or
 refreshes the list of requests.

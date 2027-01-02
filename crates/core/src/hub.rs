@@ -390,6 +390,13 @@ impl State {
         self.clients.values().any(|client| client.unsent.as_ref().is_none_or(|unsent| unsent.contains(&thread)))
     }
 
+    /// Until when somebody is at a computer of the owner with a conversation before their eyes, whichever that is. A
+    /// phone may say that it is a desktop app too, but it comes in as a guest.
+    pub fn at_computer(&self) -> Option<Time> {
+        let computers = self.clients.values().filter(|it| it.desktop.is_some() && it.caller.may(api::OWNER));
+        computers.filter_map(|client| Some(client.look?.1)).max()
+    }
+
     /// Who has a conversation before their eyes, and until when.
     pub fn looking(&self, thread: ThreadId) -> impl Iterator<Item = (Caller, Time)> {
         let now = Time::now();

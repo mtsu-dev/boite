@@ -8,7 +8,7 @@ use crate::{
 use api::{
     ById, Empty, Time, code,
     core::Hello,
-    devices::{List, Pair, PairParams},
+    devices::{Focus, FocusParams, List, Pair, PairParams},
     group::{Get, GetTicket, Invite, Join, JoinParams, RevokeDevice, TicketParams},
     push::{self, Kind},
 };
@@ -91,6 +91,16 @@ async fn news_reach_a_phone_through_the_machine_it_listens_to() {
     guest.turn(thread, "Say this back").await;
     let news = browser.open(&delivery(&service, 201).await.1);
     assert_eq!((news.thread_id, news.core, news.kind), (Some(thread), Some(own), Some(Kind::Finished)));
+
+    // The machine where the turn ended holds it back, for whoever is at a computer there.
+    let (desk, _, _events) = Client::connect(&guest.url, &guest.token, "shell").await.unwrap();
+    let shown = Some(guest.thread(&folders[1]).await.id);
+    desk.call::<Focus>(&FocusParams { thread_id: shown, attentive: true, ..FocusParams::default() }).await.unwrap();
+    let browser = Browser::new();
+    client.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
+    guest.turn(thread, "Say this too").await;
+    guest.turn(thread, "/fail no").await;
+    assert_eq!(browser.open(&delivery(&service, 201).await.1).kind, Some(Kind::Errors));
 }
 
 /// A phone without a key hears of every machine through the one that has its page.

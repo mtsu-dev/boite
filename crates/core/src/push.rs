@@ -2,13 +2,14 @@
 //!
 //! News is a row, written in the change it tells of and taken away in the one that hands it over, so it goes out
 //! once or not at all. A request goes at once: nobody waits longer than they have to. The end of a turn waits for as
-//! long as somebody looks at its conversation, on any screen, and is forgotten if they touch it.
+//! long as somebody looks at its conversation, on any screen, and is forgotten if they touch it. One that went well
+//! also waits [a while](AT_COMPUTER) for a person who is at a computer, in whichever conversation.
 
 mod seal;
 
 use crate::{
     App, asks,
-    devices::{self, Paired},
+    devices::{self, LOOK, Paired},
     error::{Error, Result, log, refuse},
     group,
     logs::story,
@@ -45,12 +46,16 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::time::Duration;
 use tokio::time::sleep;
 
 /// The services of the browsers there are. An address of a device is somewhere this core sends to, so it cannot be
 /// just anywhere.
 const SERVICES: [&str; 2] = ["fcm.googleapis.com", "updates.push.services.mozilla.com"];
 const FAMILIES: [&str; 2] = [".push.apple.com", ".notify.windows.com"];
+
+/// How long what is done waits, from the end of its turn, for a person at a computer to see it there.
+const AT_COMPUTER: Duration = Duration::from_secs(2 * 60);
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Status>(|view, _| {
@@ -133,6 +138,9 @@ struct News {
     /// None for what is about no conversation.
     thread_id: Option<ThreadId>,
     at: Time,
+    /// When the turn began that it is the end of.
+    #[serde(default)]
+    since: Option<Time>,
     /// Without its title and its count, which can change until it leaves.
     note: Notification,
     /// Somebody has to answer.
@@ -177,7 +185,7 @@ fn request(tx: &mut Tx, thread: ThreadId, tag: String, what: &str, kind: Kind) -
         body => (body, None),
     };
     let note = note(Some(thread), tag, body, label, Some(kind));
-    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: true, covered: vec![] })
+    tell(tx, News { thread_id: Some(thread), at: tx.now, since: None, note, urgent: true, covered: vec![] })
 }
 
 /// A plan is nearly used up.
@@ -194,7 +202,7 @@ pub fn limit(tx: &mut Tx, alert: &QuotaAlert) -> Result<()> {
         values: Some(Values { percent: percent.to_string() }),
         ..note(None, tag, body, Some(label), Some(Kind::Limits))
     };
-    tell(tx, News { thread_id: None, at: tx.now, note, urgent: true, covered: vec![] })
+    tell(tx, News { thread_id: None, at: tx.now, since: None, note, urgent: true, covered: vec![] })
 }
 
 /// A turn is over. A stop is the person's own doing, and the result of a helper is for the agent that asked.
@@ -227,7 +235,7 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
         (last.unwrap_or_else(|| "Done".into()), label, kind, covered)
     };
     let note = note(Some(thread), format!("turn-{id}"), body, label, Some(kind));
-    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: false, covered })
+    tell(tx, News { thread_id: Some(thread), at: tx.now, since: turn.started_at, note, urgent: false, covered })
 }
 
 fn is_heard(tx: &Tx) -> Result<bool> {
@@ -252,11 +260,30 @@ fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
     Ok(())
 }
 
+/// Somebody says that they read a conversation, and hears no more of what ended there. Who is asked still is.
+pub fn read(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.execute("DELETE FROM news WHERE thread = ?1 AND NOT data ->> 'urgent'", [thread])?;
+    Ok(())
+}
+
+impl News {
+    /// Until when it waits. `watched` is how long its conversation is looked at, and `at_computer` any other.
+    fn waits(&self, now: Time, watched: Option<Time>, at_computer: Option<Time>) -> Option<Time> {
+        if self.urgent {
+            return None;
+        }
+        let at_computer = at_computer.filter(|_| self.note.kind == Some(Kind::Finished));
+        let at_computer = at_computer.map(|until| until.min(self.at + AT_COMPUTER));
+        watched.max(at_computer).filter(|until| *until > now)
+    }
+}
+
 /// Hands over what is due, whenever there is news or a look at a conversation is over.
 pub fn start(app: &'static App) {
+    let began = Time::now();
     host::task::spawn(async move {
         loop {
-            let next = hand_over(app).unwrap_or_else(|error| {
+            let next = hand_over(app, began).unwrap_or_else(|error| {
                 log!("notifications: {error:?}");
                 None
             });
@@ -268,8 +295,8 @@ pub fn start(app: &'static App) {
     });
 }
 
-/// Gives the moment to look again, if somebody looks at a conversation that has news.
-fn hand_over(app: &'static App) -> Result<Option<Time>> {
+/// Gives the moment to look again, if something waits for somebody who looks.
+fn hand_over(app: &'static App, began: Time) -> Result<Option<Time>> {
     if app.read(|view| view.one::<i64>("SELECT 1 FROM news LIMIT 1", []))?.is_none() {
         return Ok(None);
     }
@@ -283,7 +310,16 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
             let shown = [news.thread_id, news.note.thread_id].into_iter().flatten();
             let looks: Vec<_> =
                 shown.flat_map(|thread| tx.app.hub.lock().looking(thread).collect::<Vec<_>>()).collect();
-            if let Some(until) = looks.iter().map(|(_, until)| *until).max().filter(|_| !news.urgent) {
+            // Whoever was at a computer when the last core ended has yet to come back to this one.
+            let returning = (news.since.unwrap_or(news.at) < began).then(|| began + LOOK);
+            let at_computer = tx.app.hub.lock().at_computer().max(returning);
+            let watched = looks.iter().map(|(_, until)| *until).max();
+            // A core that ends sends its clients away. Nobody left for that: the next one has what waits. It says that
+            // it ends before they go, so this is asked once they were counted.
+            if !news.urgent && app.ending.borrow().is_some() {
+                continue;
+            }
+            if let Some(until) = news.waits(tx.now, watched, at_computer) {
                 next = Some(next.map_or(until, |next| next.min(until)));
                 continue;
             }
@@ -415,6 +451,25 @@ async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_is_done_waits_for_a_person_at_a_computer_and_not_for_long() {
+        let news = |kind, urgent| {
+            let note = note(None, String::new(), String::new(), None, Some(kind));
+            News { thread_id: None, at: Time(0), since: None, note, urgent, covered: vec![] }
+        };
+        let after = |seconds: i64| Time(seconds * 1000);
+        let done = news(Kind::Finished, false);
+        assert_eq!(done.waits(after(1), None, None), None);
+        assert_eq!(done.waits(after(1), None, Some(after(25))), Some(after(25)));
+        assert_eq!(done.waits(after(26), None, Some(after(25))), None, "they left");
+        assert_eq!(done.waits(after(119), None, Some(after(144))), Some(after(120)));
+        assert_eq!(done.waits(after(120), None, Some(after(145))), None, "that is long enough");
+        assert_eq!(done.waits(after(120), Some(after(145)), None), Some(after(145)), "they look at it");
+        for (kind, urgent) in [(Kind::Errors, false), (Kind::Direct, false), (Kind::Questions, true)] {
+            assert_eq!(news(kind, urgent).waits(after(1), None, Some(after(25))), None, "{kind:?}");
+        }
+    }
 
     #[test]
     fn a_notification_counts_those_that_wait_without_opening_the_others() {

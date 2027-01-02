@@ -751,8 +751,23 @@ every 5 seconds. Otherwise the push goes when nobody watches the thread any
 more: the page looks away, goes 45 seconds without use, disconnects, or lets
 its lease run out. Someone who sends from the PC and walks away gets the reply
 on the phone at most 45 seconds after their last input. A locked phone, an app
-in the background, a window behind another one, a PC left alone or another
-thread on screen never hold anything back. The filter lives in the core: iOS
+in the background, a window behind another one or a PC left alone never hold
+anything back.
+
+Another thread on screen holds back `finished` alone, and only on a computer:
+a client that says `shell` in its hello and has the rights of the owner
+(`State::at_computer` in `crates/core/src/hub.rs`), since a phone comes in as
+a guest and a browser on a computer cannot be told from one on a phone. It
+waits two minutes at most from the end of the turn (`AT_COMPUTER` in
+`crates/core/src/push.rs`), and `threads.markRead` drops it as a use of the
+thread does. Each alert that waits is a row of `news`, and a core that ends
+hands none over, so it outlives the core. For a turn that began before its
+start, the next one gives the desktop app 25 seconds to come back before it
+takes nobody to be there. The machine where the turn ended decides, for the devices
+it reaches through another member too: a computer that shows a thread of one
+machine holds back nothing of the others.
+
+The filter lives in the core: iOS
 may revoke the subscription of a service worker that receives a push and shows
 nothing.
 The title is the thread's title. A finished turn's body is the start of the
