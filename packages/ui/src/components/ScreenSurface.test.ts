@@ -19,8 +19,8 @@ const key = (type: 'keydown' | 'keyup', code: string, more: KeyboardEventInit = 
   document.body.dispatchEvent(event);
   return event.defaultPrevented;
 };
-const pointer = (type: string, clientX: number, clientY: number, buttons: number, to = $('view')!) =>
-  to.dispatchEvent(new PointerEvent(type, { clientX, clientY, buttons, pointerId: 1, isPrimary: true, bubbles: true }));
+const pointer = (type: string, clientX: number, clientY: number, buttons: number, to = $('view')!, pointerId = 1) =>
+  to.dispatchEvent(new PointerEvent(type, { clientX, clientY, buttons, pointerId, isPrimary: pointerId === 1, bubbles: true }));
 const keyboard = (query: string) => ({ matches: query.startsWith('not all'), addEventListener() {}, removeEventListener() {} });
 
 beforeEach(async () => {
@@ -196,6 +196,49 @@ test('on a phone a finger is the mouse, its keys are held and its text field wri
   ]);
   expect(play.inputs.slice(4)).toEqual([{ kind: 'key', key: 'Left', down: false }, { kind: 'text', text: 'Léa' }, { kind: 'key', key: 'Return', down: true }, { kind: 'key', key: 'Return', down: false }]);
   expect(field.value).toBe('');
+});
+
+test('on a phone a thumb holds a key while another finger is on the picture, whichever comes first', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  await click('take');
+  const sent = async () => { await settle(50); return (play.inputs as { kind: string; key?: string; button?: number; down?: boolean }[]).splice(0).map(({ kind, key, button, down }) => [key ?? button ?? kind, down]); };
+  const thumb = (type: string, name: string, id: number) => pointer(type, 0, 0, type === 'pointerdown' ? 1 : 0, $(`key-${name}`)!, id);
+  thumb('pointerdown', 'Left', 1); await settle(2000);
+  expect(await sent()).toEqual([['Left', true]]);
+  pointer('pointerdown', 150, 200, 1, undefined, 2); pointer('pointermove', 180, 200, 1, undefined, 2); await settle(50);
+  thumb('pointerdown', 'space', 3); thumb('pointerup', 'space', 3);
+  // A third finger on the picture is nobody's mouse.
+  pointer('pointerdown', 120, 200, 1, undefined, 4); pointer('pointerup', 120, 200, 0, undefined, 4);
+  expect(await sent()).toEqual([[1, true], ['move', undefined], ['space', true], ['space', false]]);
+  thumb('pointerup', 'Left', 1); pointer('pointerup', 180, 200, 0, undefined, 2);
+  expect(await sent()).toEqual([['Left', false], [1, false]]);
+  pointer('pointerdown', 150, 200, 1); thumb('pointerdown', 'Left', 2); await settle(2000); thumb('pointerup', 'Left', 2); pointer('pointerup', 150, 200, 0);
+  expect(await sent()).toEqual([[1, true], ['Left', true], ['Left', false], [1, false]]);
+
+  // A tablet may have a real keyboard: its keys come up once it writes elsewhere, and the thumb keeps its own.
+  pointer('pointerdown', 150, 200, 1); pointer('pointerup', 150, 200, 0);
+  key('keydown', 'KeyW'); thumb('pointerdown', 'Left', 1);
+  expect(await sent()).toEqual([[1, true], [1, false], ['w', true], ['w', false], ['Left', true]]);
+  window.dispatchEvent(new Event('blur'));
+  expect(await sent()).toEqual([['Left', false]]);
+});
+
+test('a screen reader presses the keys of a phone, and a finger does not press them twice', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  await click('take');
+  const names = ['Escape', 'space', 'Return', 'BackSpace', 'Left', 'Up', 'Down', 'Right'];
+  for (const name of names) $(`key-${name}`)!.click();
+  await settle(50);
+  const pressed = names.flatMap((name) => [true, false].map((down) => ({ kind: 'key', key: name, down })));
+  expect((play.inputs as unknown[]).splice(0)).toEqual(pressed);
+  const space = $('key-space')!;
+  pointer('pointerdown', 0, 0, 1, space); pointer('pointerup', 0, 0, 0, space);
+  space.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true })); await settle(50);
+  expect(play.inputs).toEqual(pressed.slice(2, 4));
 });
 
 test('the first play of a conversation brings the Screen tab forward, and the next ones leave the panel as it is', async () => {

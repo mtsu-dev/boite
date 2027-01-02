@@ -32,6 +32,10 @@
   let typing = $state(false);
   let canvas = $state<HTMLCanvasElement>(), viewer = $state<HTMLElement>(), surface = $state<HTMLButtonElement>(), text = $state('');
   let hand: ScreenHand | null = null, release: (() => void) | null = null, keyboard: LiveInput | null = null, alive = true;
+  /** The one that is the mouse: others may hold the keys of a phone meanwhile. */
+  let finger: number | null = null;
+  /** What the real keyboard holds. The keys drawn here come up with their own finger. */
+  const typed = new Set<string>();
   const desk = hasKeyboard();
 
   const screen = $derived(screens.find((one) => one.id === picked) ?? screens.at(-1) ?? null);
@@ -43,7 +47,8 @@
   /** The person only watches from now on. */
   function drop(): void {
     hand?.stop();
-    hand = release = null;
+    hand = release = finger = null;
+    typed.clear();
     mine = null;
     keyboard?.arm(false);
   }
@@ -123,10 +128,12 @@
   }
 
   function pointer(event: PointerEvent): void {
-    if (!hand || !canvas || !shown || !event.isPrimary) return;
+    if (!hand || !canvas || !shown || (finger === null ? event.type !== 'pointerdown' && event.buttons : event.pointerId !== finger)) return;
+    if (event.type === 'pointerup' || event.type === 'pointercancel') finger = null;
     const at = screenPoint(canvas.getBoundingClientRect(), shown.picture, event, hand.pressed);
     if (!at) return;
     if (event.type === 'pointerdown') {
+      finger = event.pointerId;
       surface?.setPointerCapture?.(event.pointerId);
       // Its mousedown moves no focus, and a field that kept it would keep the keys too.
       surface?.focus({ preventScroll: true });
@@ -147,6 +154,10 @@
     node.addEventListener('wheel', wheel, { passive: false });
     return () => node.removeEventListener('wheel', wheel);
   });
+  function untype(): void {
+    for (const name of typed) hand?.key(name, false);
+    typed.clear();
+  }
   function sendText(enter: boolean): void {
     if (text) hand?.text(text);
     text = '';
@@ -163,19 +174,20 @@
       key(event) {
         const name = hand && screenKey(event.code);
         if (!hand || !name) return false;
-        if (!event.repeat) hand.key(name, true);
+        if (!event.repeat) { hand.key(name, true); typed.add(name); }
         return true;
       },
       up(event) {
         const name = hand && screenKey(event.code);
         if (!hand || !name) return false;
         // A Mac never says which keys came up while Command was down.
-        if (name.startsWith('Super')) hand.lift();
+        if (name.startsWith('Super')) untype();
         hand.key(name, false);
+        typed.delete(name);
         return true;
       },
       paste() {},
-      armed(on) { typing = on; if (!on) hand?.lift(); },
+      armed(on) { typing = on; if (!on) untype(); },
       left: give,
     });
     // The keys that come up in another window are never heard here.
@@ -193,11 +205,12 @@
   });
 </script>
 
-{#snippet held(name: string, label: string, Glyph: typeof Space)}
-  <!-- Down for as long as the finger is: a game holds its keys. -->
+{#snippet held(name: string, label: string, Glyph?: typeof Space)}
+  <!-- Down for as long as the finger is: a game holds its keys. A screen reader only clicks, with no count. -->
   <button type="button" class="ui-chip" aria-label={label} title={label} data-testid="screen-key-{name}"
     onpointerdown={(event) => { event.currentTarget.setPointerCapture?.(event.pointerId); hand?.key(name, true); }}
-    onpointerup={() => hand?.key(name, false)} onpointercancel={() => hand?.key(name, false)} oncontextmenu={(event) => event.preventDefault()}><Glyph size={16} /></button>
+    onpointerup={() => hand?.key(name, false)} onpointercancel={() => hand?.key(name, false)} oncontextmenu={(event) => event.preventDefault()}
+    onclick={(event) => { if (event.detail === 0) { hand?.key(name, true); hand?.key(name, false); } }}>{#if Glyph}<Glyph size={16} />{:else}<span class="ui-label">{label}</span>{/if}</button>
 {/snippet}
 
 <section class="agent-screen" data-testid="screen-surface" aria-label={strings.rightPanel.screen}>
@@ -252,8 +265,7 @@
       {:else}
         <div class="keys">
           <div>
-            <button type="button" class="ui-chip" data-testid="screen-key-Escape" onpointerdown={(event) => { event.currentTarget.setPointerCapture?.(event.pointerId); hand?.key('Escape', true); }}
-              onpointerup={() => hand?.key('Escape', false)} onpointercancel={() => hand?.key('Escape', false)}><span class="ui-label">{strings.screenPanel.escape}</span></button>
+            {@render held('Escape', strings.screenPanel.escape)}
             {@render held('space', strings.screenPanel.space, Space)}
             {@render held('Return', strings.devicePanel.enter, CornerDownLeft)}
             {@render held('BackSpace', strings.devicePanel.backspace, Delete)}
