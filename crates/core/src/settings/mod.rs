@@ -120,9 +120,13 @@ fn in_force(mut chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
     for (name, _, value) in rules.decided(&chosen) {
         chosen.insert(name.into(), value);
     }
+    let mut cleans = true;
     loop {
         match check::read(&chosen) {
             Ok(mut settings) => {
+                if !cleans {
+                    settings.storage_cleanup = storage::no_cleanup();
+                }
                 storage::settle(&mut settings, chosen.contains_key(storage::NAME));
                 return Ok(settings);
             }
@@ -131,6 +135,7 @@ fn in_force(mut chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
                 if chosen.remove(name).is_none() {
                     return Err(Error::Internal(anyhow::anyhow!("settings: {}", wrong.message)));
                 }
+                cleans &= name != storage::CLEANUP;
             }
         }
     }
@@ -291,4 +296,44 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
         threads::hasten(tx)?;
     }
     if is_kept_alike { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{
+        rules::Whole,
+        settings::{KeepWhen, StorageCleanup},
+    };
+
+    /// A newer Boite may have written it: what this one does by itself could delete what the person chose to keep.
+    #[test]
+    fn a_choice_of_what_to_clean_that_does_not_read_cleans_nothing() {
+        let cleanup = |mut chosen: Value| {
+            chosen["focusGuard"] = json!(false);
+            let Value::Object(chosen) = chosen else { unreachable!("it has a name") };
+            let settings = in_force(chosen, &Rules::default()).unwrap();
+            assert!(!settings.focus_guard, "the other settings stay");
+            settings.storage_cleanup
+        };
+        let usual = StorageCleanup::default();
+        let chosen = StorageCleanup { worktree_idle_days: Whole(3), ..usual.clone() };
+        let nothing = StorageCleanup {
+            worktree_keep_when: KeepWhen::AnyLocalFiles,
+            worktree_idle_days: Whole(0),
+            ..usual.clone()
+        };
+        assert_eq!(cleanup(json!({ "warmProcessMinutes": "long" })), usual, "nobody chose");
+        assert_eq!(cleanup(json!({ "storageCleanup": chosen, "warmProcessMinutes": "long" })), chosen);
+        for unread in [
+            json!({ "worktreeIdleDays": 0, "ofTomorrow": true }),
+            json!({ "worktreeIdleDays": 3651, "scratchFolders": ["/scratch"] }),
+            json!({ "worktreeKeepWhen": "of-tomorrow", "scratchFolders": ["/scratch"] }),
+            json!({ "scratchFolders": ["/scratch", 1] }),
+            json!("never"),
+        ] {
+            let kept = json!({ "storageCleanup": unread, "warmProcessMinutes": "long" });
+            assert_eq!(cleanup(kept), nothing, "{unread}");
+        }
+    }
 }

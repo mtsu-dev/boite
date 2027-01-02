@@ -93,6 +93,35 @@ async fn a_choice_is_checked_kept_and_told() {
     core.stop().await;
 }
 
+/// It goes back to an older Boite: what it chose to clean waits there for the newer one, and nothing is cleaned meanwhile.
+#[tokio::test]
+async fn a_choice_of_what_to_clean_waits_for_the_version_that_reads_it() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    set(&core, json!({ "storageCleanup": { "worktreeIdleDays": 30 } })).await.unwrap();
+    core.stop().await;
+    let of_tomorrow = json!({ "worktreeIdleDays": 30, "scratchFolders": ["/scratch"], "ofTomorrow": true });
+    let sql = "UPDATE documents SET data = json_set(data, '$.storageCleanup', json(?1)) WHERE id = 'settings'";
+    assert_eq!(folder.journal().execute(sql, [of_tomorrow.to_string()]).unwrap(), 1);
+    let in_journal = || {
+        let sql = "SELECT data ->> '$.storageCleanup' FROM documents WHERE id = 'settings'";
+        let kept = folder.journal().query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
+        serde_json::from_str::<Value>(&kept).unwrap()
+    };
+
+    let core = Core::start(&folder).await;
+    let cleans = |settings: &Settings| {
+        let cleanup = &settings.storage_cleanup;
+        (cleanup.worktree_idle_days.0, cleanup.scratch_folders.0.len())
+    };
+    assert_eq!(cleans(&core.call::<Get>(Empty {}).await), (0, 0));
+    let settings = set(&core, json!({ "focusGuard": false })).await.unwrap();
+    assert_eq!((cleans(&settings), in_journal()), ((0, 0), of_tomorrow), "another setting leaves it there");
+    let settings = set(&core, json!({ "storageCleanup": { "worktreeIdleDays": 5 } })).await.unwrap();
+    assert_eq!((cleans(&settings), &in_journal()["worktreeIdleDays"]), ((5, 0), &json!(5)), "a new choice counts");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn two_writers_keep_what_each_of_them_wrote() {
     let folder = Folder::new();
