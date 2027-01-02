@@ -4,7 +4,7 @@ mod asks;
 pub mod told;
 
 use crate::{
-    boite::{Boite, Said, word},
+    boite::{Boite, Said, refused, word},
     usage,
 };
 use anyhow::{Result, bail};
@@ -229,16 +229,38 @@ pub async fn read(boite: &Boite) -> Result<Said> {
 
 pub async fn log(boite: Boite) -> Result<Said> {
     let typed = boite.word(0, "a thread from boite threads")?;
-    let to = resolve(typed, &around(&boite, typed).await?)?;
+    let around = around(&boite, typed).await?;
+    let to = resolve(typed, &around)?;
     let Talk { own, messages, .. } = own(&boite).await?;
-    let is_theirs = |Seen { letter: it, .. }: &&Seen| {
-        it.to == to || (&it.from.core_id, &it.from.thread_id) == (&to.core_id, &to.thread_id)
-    };
-    let letters = messages.iter().filter(is_theirs).collect::<Vec<_>>();
+    let letters = messages.iter().filter(|seen| is_with(seen, &to)).collect::<Vec<_>>();
     if letters.is_empty() {
+        exists(&boite, &around, &to).await?;
         return Said::new([format!("no message exchanged with {typed} yet")], &letters);
     }
     Said::new(letters.iter().map(|seen| letter(seen, &own)), &letters)
+}
+
+fn is_with(Seen { letter, .. }: &Seen, other: &Address) -> bool {
+    letter.to == *other || (&letter.from.core_id, &letter.from.thread_id) == (&other.core_id, &other.thread_id)
+}
+
+/// Refuses an address that no conversation has: [`around`] asks nobody for a whole one, and silence would pass for an
+/// answer that is still to come. One that may not be read is there all the same.
+async fn exists(boite: &Boite, around: &Around, other: &Address) -> Result<()> {
+    if around.find(other).is_some() {
+        return Ok(());
+    }
+    let page = Page { limit: Some(1), ..Page::default() };
+    let params = ReadParams { thread_id: boite.thread()?, target: other.clone(), page };
+    let Err(problem) = boite.ask::<Read>(&params).await else { return Ok(()) };
+    let is_there = if other.core_id == around.own.core_id {
+        problem.message != NOT_HERE
+    } else {
+        let address = format!("{}/{}", other.core_id, other.thread_id);
+        let found = within_reach(boite, Some(address)).await?.agents;
+        found.iter().any(|one| one.core_id == other.core_id && one.thread_id == other.thread_id)
+    };
+    if is_there { Ok(()) } else { Err(refused(problem)) }
 }
 
 pub async fn inbox(boite: Boite) -> Result<Said> {
@@ -255,10 +277,17 @@ pub async fn inbox(boite: Boite) -> Result<Said> {
 }
 
 pub async fn wait(boite: Boite) -> Result<Said> {
-    let typed = boite.args.words.first();
-    let around = around(&boite, typed.map_or("@", |typed| typed)).await?;
-    let from = typed.map(|typed| resolve(typed, &around)).transpose()?;
-    let (lines, letters) = answers(&boite, from, &around.own).await?;
+    let Talk { own, messages, .. } = own(&boite).await?;
+    let mut from = None;
+    if let Some(typed) = boite.args.words.first() {
+        let around = around(&boite, typed).await?;
+        let to = resolve(typed, &around)?;
+        if !messages.iter().any(|seen| is_with(seen, &to)) {
+            exists(&boite, &around, &to).await?;
+        }
+        from = Some(to);
+    }
+    let (lines, letters) = answers(&boite, from, &own).await?;
     Said::new(lines, &letters)
 }
 

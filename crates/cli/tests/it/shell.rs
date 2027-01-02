@@ -254,6 +254,11 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
     let (named, long) = (format!("@{huge}"), format!("{huge} {huge}"));
     for (words, told) in [
         (&["mochi", "notice", "x"][..], "is not a mochi's: only a mochi does this, or the user in Boite\n"),
+        (&["threads", "log", "@thr_nobody"], lost),
+        (&["threads", "log", &here], lost),
+        (&["threads", "log", &far], "error: "),
+        (&["threads", "wait", "@thr_nobody", "--timeout", "0"], lost),
+        (&["threads", "wait", &far, "--timeout", "0"], "error: "),
     ] {
         check(words, 1, told);
     }
