@@ -30,10 +30,11 @@ pub enum Came {
 
 impl Pieces {
     pub fn take(&mut self, said: Bytes) -> Came {
-        if said.starts_with(&[PIECE_MARK as u8]) && said.ends_with(b"\n") {
-            return Came::Heard;
-        }
-        let Some((bit, start)) = head(&said) else { return Came::Whole(said) };
+        // The text of a piece may end its line as well: what it is, the line before it says.
+        let Some((bit, start)) = head(&said) else {
+            let is_heard = said.starts_with(&[PIECE_MARK as u8]) && said.ends_with(b"\n");
+            return if is_heard { Came::Heard } else { Came::Whole(said) };
+        };
         let id = bit.id.get();
         let is_one_more = self.0.len() == AT_ONCE && !self.0.contains_key(id);
         if is_one_more || self.0.values().map(Vec::len).sum::<usize>() + said.len() > MOST {
@@ -136,6 +137,15 @@ mod tests {
         assert!(matches!(pieces.take("{}".into()), Came::Whole(_)));
         assert_eq!(say(&mut pieces, r#"{"id":7,"more":false}"#, "whole"), Some("a photo, whole".into()));
         assert!(pieces.0.is_empty());
+        for (text, whole) in [("{}\n", "{}\n"), ("", "")] {
+            assert_eq!(
+                say(&mut pieces, r#"{"id":9,"more":false}"#, text).as_deref(),
+                Some(whole),
+                "its last line ends"
+            );
+        }
+        let heard = "\u{1e}{\"id\":7,\"bytes\":3,\"total\":9,\"paced\":true}\n";
+        assert!(matches!(pieces.take(heard.into()), Came::Heard));
     }
 
     #[test]
