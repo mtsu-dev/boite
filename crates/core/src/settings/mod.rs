@@ -8,8 +8,8 @@ pub mod storage;
 pub mod there;
 
 use crate::{
-    bounds, browser, contacts, desktop,
-    error::{Error, Result, refuse},
+    App, bounds, browser, contacts, desktop,
+    error::{Error, Result, log, refuse},
     gateway, guide,
     logs::story,
     mobiles, plugins,
@@ -30,7 +30,7 @@ use api::{
     threads::Thread,
 };
 use serde_json::{Map, Value, json};
-use std::{path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 pub const DOCUMENT: &str = "settings";
 
@@ -114,8 +114,24 @@ fn is_here(name: &str) -> bool {
     experiments::runs(name) && !RETIRED.contains(&name)
 }
 
+/// Says once what the journal has that this version does not read.
+pub fn start(app: &'static App) -> Result<()> {
+    let chosen = app.read(|view| view.document(DOCUMENT))?;
+    let tell = &mut |wrong: &check::Wrong, _| log!("settings: {}; it waits for a version that reads it", wrong.message);
+    sift(chosen, &policy::read(), tell).map(drop)
+}
+
 /// What a person chose, with these rules. A value that this version refuses waits in the journal for one that takes it.
-fn in_force(mut chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
+fn in_force(chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
+    sift(chosen, rules, &mut |_, _| {})
+}
+
+/// The same, which tells what it leaves out: an item of a list, or a whole setting.
+fn sift(
+    mut chosen: Map<String, Value>,
+    rules: &Rules,
+    left: &mut dyn FnMut(&check::Wrong, Option<Value>),
+) -> Result<Settings> {
     chosen.retain(|name, _| is_here(name));
     for (name, _, value) in rules.decided(&chosen) {
         chosen.insert(name.into(), value);
@@ -131,8 +147,14 @@ fn in_force(mut chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
                 return Ok(settings);
             }
             Err(wrong) => {
-                let name = wrong.field.split('.').next().unwrap_or_default();
-                if chosen.remove(name).is_none() {
+                let name = wrong.setting();
+                let list = chosen.get_mut(name).and_then(Value::as_array_mut);
+                if let Some((item, list)) = wrong.item().zip(list) {
+                    // The others count: a program that no agent may see stays hidden.
+                    left(&wrong, Some(list.remove(item)));
+                } else if chosen.remove(name).is_some() {
+                    left(&wrong, None);
+                } else {
                     return Err(Error::Internal(anyhow::anyhow!("settings: {}", wrong.message)));
                 }
                 cleans &= name != storage::CLEANUP;
@@ -141,10 +163,10 @@ fn in_force(mut chosen: Map<String, Value>, rules: &Rules) -> Result<Settings> {
     }
 }
 
-/// A client marks the setting, whichever part of it is wrong.
+/// A client marks the setting.
 fn refused(wrong: check::Wrong) -> Error {
-    let name = wrong.field.split(['.', '[']).next().unwrap_or_default();
-    Error::Wrong(wrong.message, json!({ "field": name }))
+    let field = json!({ "field": wrong.setting() });
+    Error::Wrong(wrong.message, field)
 }
 
 /// Which of two lists of favorites stays: the greater.
@@ -225,9 +247,20 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
             });
         }
     }
+    let mut unread = HashMap::<_, Vec<_>>::new();
+    sift(chosen.clone(), &Rules::default(), &mut |wrong, item| {
+        unread.entry(wrong.setting().to_string()).or_default().extend(item);
+    })?;
     for name in change.into_iter().map(|(name, _)| name) {
         match wanted.remove(&name) {
-            Some(value) => chosen.insert(name, value),
+            Some(mut value) => {
+                // Who writes the list was not told of these.
+                if let (Value::Array(list), Some(unread)) = (&mut value, unread.remove(&name)) {
+                    check::beside(&name, list, &unread).map_err(refused)?;
+                    list.extend(unread);
+                }
+                chosen.insert(name, value)
+            }
             None => chosen.remove(&name),
         };
     }
@@ -305,6 +338,32 @@ mod tests {
         rules::Whole,
         settings::{KeepWhen, StorageCleanup},
     };
+
+    /// A newer Boite may have written it, and what reads stays.
+    #[test]
+    fn an_item_that_does_not_read_costs_no_other() {
+        let read = |mut chosen: Value| {
+            chosen["focusGuard"] = json!(false);
+            let Value::Object(chosen) = chosen else { unreachable!("it has a name") };
+            let settings = in_force(chosen, &Rules::default()).unwrap();
+            assert!(!settings.focus_guard, "the other settings stay");
+            settings
+        };
+        let settings = read(json!({
+            "windowCaptureExclusions": [1, "a", { "ofTomorrow": true }, "b"],
+            "browserProfiles": [
+                { "id": "p-1", "name": "One", "engine": "of-tomorrow" },
+                { "id": "p-2", "name": "Two" },
+                { "id": "p-3", "name": "Three", "userAgent": { "mode": "of-tomorrow", "value": "x" } },
+            ],
+            "browserDefaultProfile": "p-1",
+        }));
+        assert_eq!(json!(settings.window_capture_exclusions), json!(["a", "b"]));
+        let ids: Vec<_> = settings.browser_profiles.0.iter().map(|profile| &*profile.id.0).collect();
+        assert_eq!((ids, &*settings.browser_default_profile.0), (vec!["p-2"], "default"));
+        let settings = read(json!({ "modelFavorites": { "at": 1, "items": [1] } }));
+        assert_eq!(settings.model_favorites.items.0.len(), 0);
+    }
 
     /// A newer Boite may have written it: what this one does by itself could delete what the person chose to keep.
     #[test]

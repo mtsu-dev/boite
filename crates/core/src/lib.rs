@@ -403,6 +403,7 @@ impl App {
         let old = import::open(self, import)?;
         providers::installs::settle(&self.dir);
         providers::start(self)?;
+        settings::start(self)?;
         bounds::start(self)?;
         accounts::start(self)?;
         let survivors = terminals::recover(self, survivors)?;

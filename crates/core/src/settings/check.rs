@@ -23,6 +23,34 @@ pub struct Wrong {
     pub message: String,
 }
 
+impl Wrong {
+    /// The name of its setting, whichever part of it is wrong.
+    pub fn setting(&self) -> &str {
+        self.field.split(['.', '[']).next().unwrap_or_default()
+    }
+
+    /// Which item it is, of a setting that is a list.
+    pub fn item(&self) -> Option<usize> {
+        self.field[self.setting().len()..].strip_prefix('[')?.split(']').next()?.parse().ok()
+    }
+}
+
+/// Whether these can be one list with those of it that this version does not read. One that reads them all would refuse
+/// the whole for an id or a name that comes twice.
+pub fn beside(field: &str, list: &[Value], unread: &[Value]) -> Result<(), Wrong> {
+    for key in ["id", "name"] {
+        let taken: HashSet<_> = unread.iter().filter_map(|one| Some(one[key].as_str()?.to_lowercase())).collect();
+        let mut wanted = list.iter().filter_map(|one| one[key].as_str());
+        if let Some(twice) = wanted.find(|one| taken.contains(&one.to_lowercase())) {
+            return wrong(
+                field,
+                &format!("a list without {twice}, which a newer Boite wrote and this one cannot read"),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn wrong<T>(field: impl Into<String>, expected: &str) -> Result<T, Wrong> {
     let field = field.into();
     Err(Wrong { message: format!("{field} must be {expected}"), field })

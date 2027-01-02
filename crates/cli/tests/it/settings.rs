@@ -122,6 +122,27 @@ async fn a_choice_of_what_to_clean_waits_for_the_version_that_reads_it() {
     core.stop().await;
 }
 
+/// Who writes the list was not told of it, and does not say that it goes.
+#[tokio::test]
+async fn an_item_that_does_not_read_stays_when_its_list_is_written() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    set(&core, json!({ "windowCaptureExclusions": ["a"] })).await.unwrap();
+    core.stop().await;
+    let sql =
+        "UPDATE documents SET data = json_insert(data, '$.windowCaptureExclusions[#]', json('{\"ofTomorrow\":1}'))
+               WHERE id = 'settings'";
+    assert_eq!(folder.journal().execute(sql, []).unwrap(), 1);
+
+    let core = Core::start(&folder).await;
+    let settings = set(&core, json!({ "windowCaptureExclusions": ["b"] })).await.unwrap();
+    assert_eq!(told(&settings)["windowCaptureExclusions"], json!(["b"]));
+    core.stop().await;
+    let sql = "SELECT data ->> '$.windowCaptureExclusions' FROM documents WHERE id = 'settings'";
+    let kept = folder.journal().query_row(sql, [], |row| row.get::<_, String>(0)).unwrap();
+    assert_eq!(kept, r#"["b",{"ofTomorrow":1}]"#);
+}
+
 #[tokio::test]
 async fn two_writers_keep_what_each_of_them_wrote() {
     let folder = Folder::new();
