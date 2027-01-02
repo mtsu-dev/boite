@@ -107,8 +107,11 @@ must keep, beside the default profile's, goes in a profile of its own:
 already listed answers that profile), then `open <url> --profile "Account B"`.
 An agent can add a profile, never rename or delete one: that stays in Settings.
 `tab list` names each tab's profile, `tab new <url>` opens another,
-`tab <id>` makes one current and `--tab <id>` aims a single command at it. The
-agent cannot select a tab from another conversation.
+`tab <id>` makes one current and `--tab <id>` aims a single command at it:
+`open <url> --tab <id>` goes to the page in that tab, whichever is current.
+With `--profile` as well, the profile must be that tab's, else the command is
+refused; so is `tab new` with `--tab`. An unknown tab is refused and nothing
+moves. The agent cannot select a tab from another conversation.
 
 `boite browser show` reveals the current tab to viewers of the conversation.
 Use `boite browser show --tab <id>` to reveal a specific tab. Opening a page

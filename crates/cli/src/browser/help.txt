@@ -19,8 +19,9 @@ target of fill, type and select, a dialog's answer and eval's code are taken as 
 --json before the target there. --tab <id>, or a last word browser:<id>, names the tab.
 
 Pages
-  open <url> [--profile <name>]   go to url in the current tab, or open one (--profile: a new tab in
-                                  that profile: default, private or a name from profiles)
+  open <url> [--profile <name>]   go to url in the tab named, else the current one, or open one
+                                  (--profile: a new tab in that profile: default, private or a
+                                  name from profiles; with --tab, it must be that tab's profile)
   snapshot [-i] [-c] [-d <n>] [-s <css>] [-u] [--full]
                                   the page tree with refs: -i interactive elements only, -c no
                                   containers, -d depth, -s scope, -u link urls; repeated on the same

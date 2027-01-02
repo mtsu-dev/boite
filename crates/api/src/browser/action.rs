@@ -21,7 +21,7 @@ pub enum Action {
         url: String,
         #[serde(default, skip_serializing_if = "none")]
         profile: Option<String>,
-        /// In the active tab, when there is one.
+        /// In the tab of the command, else in the active one, when there is one.
         #[serde(default, skip_serializing_if = "is_false")]
         reuse: bool,
         /// A person typed the address: the tab stays when it does not open, for them to correct it.

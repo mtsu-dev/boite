@@ -1056,7 +1056,9 @@ the first one goes to the conversation's current tab. `page.open` does not take
 the tab that another running script is in: it takes one that a script opened its
 page in earlier and that no script is in now, else it opens a tab
 (`crates/core/src/browser/tabs.rs`). The tab stays when its script ends, so
-two scripts at a time leave two tabs, however often they run.
+two scripts at a time leave two tabs, however often they run. A script run with
+`--tab <id>` takes every step there, `page.open` included, until it asks for
+another tab: `page.tab(id)`, `page.open(url, { profile })` or `tab new`.
 
 `boite browser recipe run <name> [--tab <id>] [args...]` runs the script as
 `browser run` would and records the result on the recipe. A run that fails

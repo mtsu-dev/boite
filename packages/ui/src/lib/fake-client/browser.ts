@@ -200,10 +200,18 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       ctx.emit('settings.updated', ctx.settingsInForce());
       return { value: { ...profile, created: true } };
     }
-    const current = browser?.tabs.find(one => one.tabId === browser.active);
-    if (action.kind === 'open' && action.reuse && action.profile === undefined && browser && current) {
+    const current = browser?.tabs.find(one => one.tabId === (params.tabId ?? browser.active));
+    if (action.kind === 'open' && params.tabId !== undefined) {
+      // As the core: a named tab is the one that moves, or nothing does.
+      if (!current) throw refusal(`no browser tab ${params.tabId} in this conversation; browser status lists them`);
+      if (!action.reuse) throw refusal('a new browser tab has no name yet: leave out --tab');
+      const wanted = action.profile === undefined ? current.profile : findBrowserProfile(browserProfilesOf(ctx.settings).profiles, action.profile);
+      if (wanted === null) throw refusal(`no browser profile is named ${action.profile}; browser profiles lists them`);
+      if (wanted !== current.profile) throw refusal(`browser tab ${current.tabId} is in profile ${current.profile}, not ${wanted}`);
+    }
+    if (action.kind === 'open' && action.reuse && (action.profile === undefined || params.tabId !== undefined) && browser && current) {
       // agent-browser's `open` drives the current tab, as the core's does.
-      go(browser, current, action.url); changed(threadId);
+      go(browser, current, action.url); browser.active = current.tabId; changed(threadId);
       return { tabId: current.tabId, url: current.url, title: current.title, profile: current.profile, value: { ok: true, navigated: true, url: current.url, title: current.title } };
     }
     if (action.kind === 'open') {

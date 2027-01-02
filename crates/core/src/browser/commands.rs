@@ -73,9 +73,10 @@ async fn in_a_tab(
         let own = app.browsers.tab_of(thread, script).ok().filter(|_| *reuse && wanted.is_none());
         let taken =
             own.as_ref().filter(|own| app.browsers.is_taken(thread, own, script)).map(|own| own.profile.clone());
-        let free = match &taken {
-            Some(profile) => app.browsers.spare(thread, script, profile),
-            None => own,
+        let free = match (tab, &taken) {
+            (Some(tab), _) => Some(named(app, thread, tab, wanted.as_deref(), *reuse)?),
+            (None, Some(profile)) => app.browsers.spare(thread, script, profile),
+            (None, None) => own,
         };
         if let Some(held) = free {
             yields(&held, action)?;
@@ -108,6 +109,25 @@ async fn in_a_tab(
         return Ok(Reply { tab_id: Some(held.name), ..value(json!({ "ok": true }))? });
     }
     act(app, thread, &held, action, running).await
+}
+
+/// The tab that an address is opened in by its name, unless what else was asked goes against it.
+fn named(app: &'static App, thread: ThreadId, tab: &str, profile: Option<&str>, reuse: bool) -> Result<Held> {
+    let held = app.browsers.held(thread, Some(tab))?;
+    if !reuse {
+        refuse!(
+            "a new browser tab has no name yet: leave out --tab, or go to {tab} with browser open <url> --tab {tab}"
+        );
+    }
+    if let Some(wanted) = profile.filter(|wanted| *wanted != held.profile) {
+        let names = profiles::names(app);
+        let [is, wanted] = [&*held.profile, wanted].map(|id| names.get(id).map_or(id, |name| name));
+        refuse!(
+            "browser tab {tab} is in profile {is}, not {wanted}: leave out --profile to open the page there, or --tab \
+             to open it in a new tab of {wanted}"
+        );
+    }
+    Ok(held)
 }
 
 /// The tab named last is the one meant when none is.
