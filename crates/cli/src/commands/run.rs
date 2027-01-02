@@ -15,6 +15,10 @@ use std::{
     process::ExitCode,
 };
 
+/// The longest word that a message quotes whole, and how much it has of a longer one, in characters.
+const LONGEST: usize = 300;
+const SHOWN: usize = 100;
+
 pub fn run(typed: Vec<String>) -> ExitCode {
     // The fleet runs this one: it speaks bytes, and ends with codes of its own.
     if let [family, action, words @ ..] = &typed[..]
@@ -24,7 +28,9 @@ pub fn run(typed: Vec<String>) -> ExitCode {
     {
         return builds::link(words);
     }
-    let (args, read) = Args::read(msys::undone(typed));
+    let typed = msys::undone(typed);
+    let long: Vec<_> = typed.iter().map(|word| quoted(word)).filter(|word| is_long(word)).map(String::from).collect();
+    let (args, read) = Args::read(typed);
     let (words, is_json) = (args.words.clone(), args.has("--json"));
     let read =
         read.map_err(|error| if words.first().is_some_and(|word| word == "design") { plain(error) } else { error });
@@ -32,8 +38,8 @@ pub fn run(typed: Vec<String>) -> ExitCode {
         Ok(Said { value, errors, code, .. }) if is_json => (format!("{value}\n"), errors, code),
         Ok(Said { output, errors, code, .. }) => (output, errors, code),
         Err(error) => match error.downcast_ref::<Usage>() {
-            Some(usage) => (String::new(), told(usage, &words), 2),
-            None => (String::new(), format!("error: {error:#}\n"), 1),
+            Some(usage) => (String::new(), cut(told(usage, &words), &long), 2),
+            None => (String::new(), cut(format!("error: {error:#}\n"), &long), 1),
         },
     };
     // Whoever reads may have had enough, as `head` does.
@@ -51,6 +57,24 @@ fn of_its_family(error: Error, words: &[String]) -> Error {
         _ => false,
     };
     if is_theirs { plain(error) } else { error }
+}
+
+/// What a message quotes of a word: its value when it is an option, without the `@` of a conversation.
+fn quoted(word: &str) -> &str {
+    let value = word.strip_prefix("--").and_then(|option| option.split_once('='));
+    value.map_or(word, |(_, value)| value).trim().trim_start_matches('@')
+}
+
+fn is_long(word: &str) -> bool {
+    word.chars().count() > LONGEST
+}
+
+/// A message with only the beginning of the long words that it quotes: an agent reads all of it.
+fn cut(message: String, long: &[String]) -> String {
+    long.iter().fold(message, |message, word| {
+        let begins: String = word.chars().take(SHOWN).collect();
+        message.replace(word.as_str(), &format!("{begins}... ({} characters)", word.chars().count()))
+    })
 }
 
 fn plain(error: Error) -> Error {

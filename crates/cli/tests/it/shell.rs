@@ -267,6 +267,8 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
         (&["threads", "log", &far], "error: "),
         (&["threads", "wait", "@thr_nobody", "--timeout", "0"], lost),
         (&["threads", "wait", &far, "--timeout", "0"], "error: "),
+        (&["task", "start", &huge], "error: no task zzz"),
+        (&["task", "start", &long], "error: no task zzz"),
         (&["show", "project/a.txt:abc"], "project/a.txt:abc names no line of project/a.txt: expected <file>:<line>"),
         (&["show", "project/a.txt:+1"], "project/a.txt:+1 names no line of project/a.txt"),
         (&["show", "project/a.txt:99999999999"], "project/a.txt:99999999999 names no line of project/a.txt"),
