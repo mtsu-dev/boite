@@ -152,10 +152,8 @@ fn a_person_watches_what_an_agent_plays_and_takes_the_hand() {
     window.see("You are watching");
     let screen = picture(&window.harness, "maze").unwrap();
     assert!((screen.width() / screen.height() - 640.0 / 360.0).abs() < 0.02, "as wide as it is there: {screen}");
-    // A pixel of it may be less than one of the window.
-    let on = |x: f32, y: f32| screen.min + vec2((x + 0.5) / 640.0, (y + 0.5) / 360.0) * screen.size();
-    window.mouse(on(320.0, 180.0), PointerButton::Primary, true);
-    window.mouse(on(320.0, 180.0), PointerButton::Primary, false);
+    window.mouse(screen.center(), PointerButton::Primary, true);
+    window.mouse(screen.center(), PointerButton::Primary, false);
     window.wait();
     assert!(system.heard.lock().unwrap().is_empty(), "who only watches plays");
     let rests = (0..3).any(|_| left_alone(&mut window, std::time::Duration::from_secs(4)) <= 1);
@@ -164,6 +162,9 @@ fn a_person_watches_what_an_agent_plays_and_takes_the_hand() {
     window.click("Take control");
     window.see("You have control");
     window.see("Press Escape twice to give control back.");
+    // The line that says so took some of its room. A pixel of it may be less than one of the window.
+    let screen = picture(&window.harness, "maze").unwrap();
+    let on = |x: f32, y: f32| screen.min + vec2((x + 0.5) / 640.0, (y + 0.5) / 360.0) * screen.size();
     // A key is down for as long as it is held, and no shortcut of the window has it: this one closes a tab.
     window.keyboard(Key::ControlLeft, true, Modifiers::CTRL);
     window.keyboard(Key::W, true, Modifiers::CTRL);

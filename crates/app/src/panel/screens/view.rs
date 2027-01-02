@@ -15,8 +15,8 @@ use crate::{
 };
 use api::screens::{Act, Screen};
 use egui::{
-    Align2, Color32, Id, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind, TextureOptions, Ui, Vec2, WidgetInfo,
-    emath::GuiRounding, pos2, vec2,
+    Align, Align2, Color32, Id, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind, TextureOptions, Ui, Vec2,
+    WidgetInfo, emath::GuiRounding, pos2, text::LayoutJob, vec2,
 };
 
 const EMPTY: Text = Text(
@@ -91,8 +91,9 @@ impl Screens {
             (_, None, _, Some(last)) => words.fill(ENDED, &last.title),
             (_, None, _, None) => words.say(EMPTY).into(),
         };
-        let text =
-            set.text(&*said, Theme::text(Face::Text, TEXT_META, set.theme.foreground), room.width().min(388.0) - 48.0);
+        let mut job = LayoutJob::single_section(said.clone(), Theme::text(Face::Text, TEXT_META, set.theme.foreground));
+        (job.wrap.max_width, job.halign) = (room.width().min(388.0) - 48.0, Align::Center);
+        let text = set.job(job);
         let place = Align2::CENTER_CENTER.align_size_within_rect(text.size(), room);
         if watched.is_none() && self.last.is_none() {
             let mark = set.icon(icon::MONITOR, 22.0, set.theme.muted);
@@ -101,7 +102,7 @@ impl Screens {
         }
         let held = ui.interact(place, Id::unique("screen says"), Sense::hover());
         held.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
-        ui.painter().galley(place.min, text, set.theme.foreground);
+        ui.painter().galley(place.center_top(), text, set.theme.foreground);
     }
 
     /// The programs that run at once.
@@ -233,11 +234,15 @@ impl Screens {
             None if has => (words.say(hint).to_owned(), set.theme.muted),
             None => return 0.0,
         };
-        let text = set.text(&*said, Theme::text(Face::Text, TEXT_META, ink), room.width() - 28.0);
+        let write = |said: &str| set.text(said, Theme::text(Face::Text, TEXT_META, ink), room.width() - 28.0);
+        let text = write(&said);
         let keys = if has && touched { 2.0 * (TALL + 8.0) } else { 0.0 };
-        let tall = text.size().y + 20.0 + keys;
+        // The picture stays where it is, whoever has the keys: the click that takes them back lands where it aims.
+        let hints: &[Text] = if has && !touched { &[DESK, AWAY] } else { &[] };
+        let most = hints.iter().map(|hint| write(words.say(*hint)).size().y).fold(text.size().y, f32::max);
+        let tall = most + 20.0 + keys;
         let foot = room.with_min_y(room.bottom() - tall);
-        let at = Rect::from_min_size(foot.left_bottom() + vec2(14.0, -10.0 - text.size().y), text.size());
+        let at = Rect::from_min_size(foot.left_top() + vec2(14.0, keys + 10.0), text.size());
         let held = ui.interact(at, Id::unique("screen told"), Sense::hover());
         held.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
         ui.painter().galley(at.min, text, ink);

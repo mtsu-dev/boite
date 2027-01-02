@@ -243,7 +243,12 @@
 
   {#if inHand}
     <footer>
-      {#if desk}<small data-testid="screen-hint">{typing ? strings.screenPanel.desk : strings.screenPanel.away}</small>
+      {#if desk}
+        <!-- Both keep their room, so that the picture stays under the click that takes the keys back. -->
+        <small class="hints">
+          <span data-testid="screen-hint">{typing ? strings.screenPanel.desk : strings.screenPanel.away}</span>
+          <span class="other" aria-hidden="true">{typing ? strings.screenPanel.away : strings.screenPanel.desk}</span>
+        </small>
       {:else}
         <div class="keys">
           <div>
@@ -303,6 +308,7 @@
   .keys .ui-chip { min-height: var(--control); min-width: 0; padding-inline: 4px; justify-content: center; touch-action: none; -webkit-user-select: none; user-select: none; }
   form { display: flex; gap: 8px; } input { min-width: 0; flex: 1; font-size: 16px; min-height: var(--control); }
   small { color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .hints { display: grid; } .hints span { grid-area: 1 / 1; } .other { visibility: hidden; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .tabs, .bar, footer { padding-inline: 12px; } }
   @media (pointer: coarse) { .bar button, .keys .ui-chip, form .ui-chip, .tabs .ui-chip, input { min-height: var(--touch-target); } form .ui-chip { min-width: var(--touch-target); } }
 </style>
