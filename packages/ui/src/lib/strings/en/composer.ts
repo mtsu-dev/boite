@@ -127,8 +127,8 @@ export const strings = {
     sendWhenLoaded: 'Sends once the files are ready',
     stop: 'Stop',
     queued: 'Sent after the next tool, or when the turn ends',
-    /** A refused send held the pending messages until the user sends again. */
-    queuedPaused: 'Held after a refused send',
+    /** After a refused send, a restart or an archive undone: nothing leaves until the user says so. A refusal gives its reason on its own message. */
+    queuedPaused: 'Held until you send it',
     sendNow: 'Send now',
     sendNowHint: 'Stops the current turn and sends pending messages. Enter in the empty composer does the same.',
     retryQueuedHint: 'Sends all pending messages together again. Enter in the empty composer does the same.',

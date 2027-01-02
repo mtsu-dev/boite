@@ -250,7 +250,8 @@ fn refuse_busy(db: &Db, thread: &Thread) -> Result<()> {
 }
 
 fn stats(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<StatsAnswer> {
-    let compactions = "SELECT count(*) FROM messages JOIN parts ON message = messages.seq
+    let compactions = "SELECT count(*) FROM messages
+                        JOIN parts INDEXED BY parts_counted ON message = messages.seq
                         WHERE thread = ?1 AND head LIKE '{\"type\":\"compaction\"%'";
     Ok(StatsAnswer {
         thread_id,

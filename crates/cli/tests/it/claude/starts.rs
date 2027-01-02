@@ -169,6 +169,19 @@ async fn a_program_that_ends_before_it_confirms_ends_the_turn() {
     core.stop().await;
 }
 
+/// As when a thousand agents start at once: the others end, and then there is room.
+#[tokio::test]
+async fn an_agent_that_the_system_has_no_room_for_starts_once_it_has() {
+    let full = "if [ \"$(grep -c start 'NOTES')\" -lt 3 ]; then
+        echo 'failed to spawn thread: Resource temporarily unavailable (os error 11)' >&2; exit 101; fi";
+    let (folder, mut core) = played("$((window - 33000))", full).await;
+    let thread = core.thread_with(&folder, "played").await.id;
+    let turn = core.turn(thread, "hello").await;
+    assert_eq!((turn.status, turn.error), (TurnStatus::Done, None), "one turn, which waited");
+    assert_eq!(notes(&folder), ["start 233000", "start 233000", "start 233000", "prompt 233000"]);
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn it_has_the_limit_of_the_person() {
     let script = ["Nice to meet you.", "You are Ada."].map(|text| vec![Say::Text(text)]);

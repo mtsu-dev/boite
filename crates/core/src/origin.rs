@@ -101,15 +101,22 @@ pub fn sign(tx: &Tx, parts: &mut [Part], from: Option<SentFrom>) {
     }
 }
 
+/// How far back a prompt is looked for that says where the person was. A conversation may have thousands of messages
+/// and none that does, and an agent that has not heard of it for so long is told again.
+const NEAR: usize = 100;
+
 /// What an agent is told ahead of a prompt: where the person is, when it does not know or they moved since.
 pub fn note(tx: &Tx, thread: &Thread, message: i64, is_new: bool) -> Result<String> {
-    let last = "SELECT head -> 'sentFrom' FROM messages JOIN parts ON message = messages.seq AND idx = 0
-        WHERE thread = (SELECT thread FROM messages WHERE seq = ?1) AND head ->> 'sentFrom' IS NOT NULL";
     let read = |which: &str| -> Result<Option<SentFrom>> {
-        let found = tx.one::<String>(
-            &format!("{last} AND messages.seq {which} ?1 ORDER BY messages.seq DESC LIMIT 1"),
-            [message],
-        )?;
+        let near = format!(
+            "SELECT seq FROM messages WHERE thread = (SELECT thread FROM messages WHERE seq = ?1) AND seq {which} ?1
+                ORDER BY seq DESC LIMIT {NEAR}"
+        );
+        let sql = format!(
+            "SELECT head -> 'sentFrom' FROM parts WHERE message IN ({near}) AND idx = 0
+                AND head ->> 'sentFrom' IS NOT NULL ORDER BY message DESC LIMIT 1"
+        );
+        let found = tx.one::<String>(&sql, [message])?;
         Ok(found.map(|from| serde_json::from_str(&from)).transpose()?)
     };
     let Some(from) = read("=")?.filter(|from| !is_script(from)).filter(|_| guide::is_told(tx, thread).unwrap_or(true))
