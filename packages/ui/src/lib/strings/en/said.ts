@@ -350,6 +350,8 @@ export const strings = {
     'category-taken': 'A category is already called {name}.',
     'icon-slow': 'The folder of the project did not answer in time. Its icon stays the same.',
     'import-no-prompt': 'This session has no prompt to import.',
+    'import-subagent': 'This session is the work of a subagent. Import the session that started it.',
+    'import-damaged': 'The file of this session is damaged. Choose another session.',
     'import-account': 'Only a Claude or Codex account keeps sessions Boite can import.',
     'translate-nobody': 'No agent is available here to translate.',
     'push-home':

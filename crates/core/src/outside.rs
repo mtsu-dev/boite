@@ -8,7 +8,7 @@ mod shape;
 use crate::{
     App, accounts,
     attachments::{in_background, settle},
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     files, messages, order,
     router::{Ctx, Routes},
     settings::experiments,
@@ -156,8 +156,8 @@ async fn list(ctx: Ctx, ProjectParams { project_id }: ProjectParams) -> Result<V
                     continue;
                 }
                 let known = found.entry(file).or_insert_with(|| glance(protocol, &kept, &folder, &titles, &account));
-                if known.is_some() {
-                    sessions.insert(kept.session);
+                if let Some(known) = known {
+                    sessions.insert(known.session_id.clone());
                 }
                 if let Some(known) = known.as_mut().filter(|known| !known.account_ids.contains(&account.id)) {
                     known.account_ids.push(account.id);
@@ -174,6 +174,53 @@ async fn list(ctx: Ctx, ProjectParams { project_id }: ProjectParams) -> Result<V
     .await
 }
 
+/// What the first line of a file of Codex says of its conversation, or what is wrong with it: the field, and what it
+/// had to be.
+fn opening(file: &Path) -> Result<Past, String> {
+    let (mut line, mut past) = (vec![], Past::default());
+    let read = File::open(file).and_then(|file| BufReader::new(file.take(HEAD)).read_until(b'\n', &mut line));
+    read.map_err(|error| error.to_string())?;
+    let Some(line) = api::json::read::<Value>(&line).ok().filter(|line| line["type"] == "session_meta") else {
+        return Err("line 1: expected a session_meta record".into());
+    };
+    Protocol::Codex.past().expect("its files are read").line(&line, &mut past);
+    match (&past.id, &past.cwd) {
+        (None, _) => Err("payload.id: expected the name of the session".into()),
+        (_, None) => Err("payload.cwd: expected the folder of the session".into()),
+        _ => Ok(past),
+    }
+}
+
+/// The files of this session. What the first line of one of Codex says counts, and the name of the file nearly always
+/// says the same: the others are opened only when it does not.
+fn files_of(protocol: Protocol, kept: Vec<Kept>, session: &str) -> Result<Vec<Kept>> {
+    let (named, others): (Vec<_>, Vec<_>) = kept.into_iter().partition(|kept| kept.session == session);
+    if protocol != Protocol::Codex {
+        return Ok(named);
+    }
+    let is_it = |kept: &Kept| opening(&kept.file).map(|past| past.id.as_deref() == Some(session));
+    let (mut found, mut flaw) = (vec![], None);
+    for kept in named {
+        match is_it(&kept) {
+            Ok(true) => found.push(kept),
+            Ok(false) => {}
+            Err(why) => flaw = Some(why),
+        }
+    }
+    if found.is_empty() {
+        found.extend(others.into_iter().filter(|kept| is_it(kept).unwrap_or(false)));
+    }
+    match flaw.filter(|_| found.is_empty()) {
+        Some(flaw) => refuse!({ "says": "import-damaged" }, "the file of this session cannot be read: {flaw}"),
+        None => Ok(found),
+    }
+}
+
+/// Whether an agent can be told to go on with a session of this name.
+fn is_name(session: &str) -> bool {
+    !session.is_empty() && session.chars().all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter))
+}
+
 /// What the list says of a conversation, if a person had it in this folder.
 fn glance(
     protocol: Protocol,
@@ -182,6 +229,21 @@ fn glance(
     titles: &HashMap<String, String>,
     account: &Account,
 ) -> Option<Importable> {
+    let session = if protocol == Protocol::Codex {
+        match opening(&kept.file) {
+            Ok(past) if is_ours(&past, folder) => past.id?,
+            Ok(_) => return None,
+            Err(flaw) => {
+                log!("import: {} is left out: {flaw}", kept.file.display());
+                return None;
+            }
+        }
+    } else {
+        kept.session.clone()
+    };
+    if !is_name(&session) {
+        return None;
+    }
     let mut file = File::open(&kept.file).ok()?;
     let about = file.metadata().ok()?;
     let mut past = read(protocol, (&file).take(HEAD), |past| past.asked().is_some() || !folder.has(past)).ok()?;
@@ -192,12 +254,12 @@ fn glance(
     file.seek(SeekFrom::Start(about.len().saturating_sub(TAIL))).ok()?;
     past.title = read(protocol, &file, |_| false).ok()?.title.or(past.title);
     let subject = past.subject()?;
-    let title = titles.get(&kept.session).cloned().or(past.title.clone());
+    let title = titles.get(&session).cloned().or(past.title.clone());
     Some(Importable {
         provider_id: account.provider_id.clone(),
         account_id: account.id,
         account_ids: vec![account.id],
-        session_id: kept.session.clone(),
+        session_id: session,
         file: kept.file.to_string_lossy().into(),
         title: title.or_else(|| titles::from_prompt(subject)).unwrap_or_else(|| threads::UNTITLED.into()),
         started_at: moment(&past.exchanges.first()?.asked_at),
@@ -227,6 +289,9 @@ fn read(protocol: Protocol, file: impl Read, enough: impl Fn(&Past) -> bool) -> 
 
 async fn run(ctx: Ctx, asked: RunParams) -> Result<Json<Thread>> {
     allowed()?;
+    if !is_name(&asked.session_id) {
+        refuse!("a session id is letters, digits, dashes and underscores");
+    }
     let app = ctx.app;
     in_background(move || {
         let (project, account) = app.read(|view| {
@@ -237,14 +302,25 @@ async fn run(ctx: Ctx, asked: RunParams) -> Result<Json<Thread>> {
             refuse!({ "says": "import-account" }, "only a Claude or Codex account keeps sessions Boite can import");
         };
         let (home, folder) = (accounts::home(app, &account)?, Folder::of(&project));
-        let files = kept(protocol, &home, Some([&folder.path, &folder.real]));
-        let mut files = files.into_iter().filter(|kept| kept.session == asked.session_id).peekable();
-        if files.peek().is_none() {
+        let files = files_of(protocol, kept(protocol, &home, Some([&folder.path, &folder.real])), &asked.session_id)?;
+        if files.is_empty() {
             return Err(Error::missing("session", asked.session_id));
         }
-        let mut pasts = files.map(|kept| read(protocol, File::open(&kept.file)?, |_| false));
-        let Some(past) = pasts.find(|past| past.as_ref().map_or(true, |past| is_ours(past, &folder))).transpose()?
-        else {
+        let mut is_subagent = false;
+        let mut pasts = files.iter().map(|kept| read(protocol, File::open(&kept.file)?, |_| false));
+        let is_one = |past: &io::Result<Past>| {
+            past.as_ref().map_or(true, |past| {
+                is_subagent |= past.is_subagent;
+                is_ours(past, &folder)
+            })
+        };
+        let Some(past) = pasts.find(is_one).transpose()? else {
+            if is_subagent {
+                refuse!(
+                    { "says": "import-subagent" },
+                    "this session is the work of a subagent: import the one that started it"
+                );
+            }
             refuse!("transcript cwd: expected {}", project.path);
         };
         let session = asked.session_id;
