@@ -127,7 +127,8 @@ the chat. The gear opens [Settings](images/phone/menu.png).
   or a merge alone lets the screen sleep. The screen may turn off again
   when the work ends, when the turn waits on your answer, when something
   covers the conversation, or when Boite goes to the background or loses its
-  machine; it comes back on when you return to work still running. The web
+  machine; it comes back on when you return to work still running. A
+  [dictation](voice.md#dictate) in the native window keeps it on by itself. The web
   app needs HTTPS and a browser that can keep the screen on (Safari 18.4 for a
   Home Screen app). If the phone refuses, often under battery saver, the switch says
   so and Boite asks again at the next start of work.

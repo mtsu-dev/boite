@@ -1,5 +1,5 @@
-//! The screen that stays lit while the open conversation works, on a device that wants it so. The machine that runs the
-//! agents has its own hold, which never lights this one.
+//! The screen that stays lit while the open conversation works, on a device that wants it so, and while a phone records
+//! somebody. The machine that runs the agents has its own hold, which never lights this one.
 
 use crate::{app::Shown, form::Form, store::Store, team::State, texts::Text};
 use api::threads::{BackgroundWait, ThreadStatus};
@@ -39,9 +39,11 @@ pub fn card(form: &mut Form) {
     });
 }
 
-/// After a frame, given whether the conversation is what it showed.
-pub fn tend(store: &Store, shown: Shown, is_seen: bool) {
-    super::lights(is_seen && store.connected && is_on() && shown.thread().is_some_and(|thread| works(store, thread)));
+/// After a frame, given whether the conversation is what it showed, and whether somebody is recorded. Nobody touches a
+/// phone while they speak, and one that goes dark closes the microphone: it stays lit then, whatever the person chose.
+pub fn tend(store: &Store, shown: Shown, is_seen: bool, records: bool) {
+    let works = || store.connected && is_on() && shown.thread().is_some_and(|thread| works(store, thread));
+    super::lights(records && super::is_touched() || is_seen && works());
 }
 
 /// Whether it is at work, or one that it gave work to. What waits for the person lets the screen sleep.

@@ -184,6 +184,7 @@ impl App {
             // No pill is here to say that somebody is heard.
             self.composer.cover(&self.link);
             self.rest_beside();
+            crate::browser::lights(false);
             crate::over::rest(&ctx, theme.frame);
             self.keep_written(&ctx);
             return;
@@ -299,7 +300,8 @@ impl App {
         {
             let is_in = self.sidebar.listed_alone() != Some(true);
             crate::browser::page::is_in(is_in);
-            crate::browser::screen::tend(&self.store, self.shown, is_in && !self.is_covered(&ctx));
+            let is_seen = is_in && !self.is_covered(&ctx);
+            crate::browser::screen::tend(&self.store, self.shown, is_seen, self.records(&ctx));
         }
         self.composer.stays(&ctx);
         crate::over::rest(&ctx, theme.frame);
