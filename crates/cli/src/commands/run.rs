@@ -70,15 +70,21 @@ fn is_long(word: &str) -> bool {
 }
 
 /// A message with only the beginning of the long words that it quotes, as they were typed or between quotes: an agent
-/// reads all of it.
+/// reads all of it. The core itself ends a very long message early, in the middle of such a word.
 fn cut(message: &str, long: &[String]) -> String {
     let inside = |quotes: String| quotes[1..quotes.len() - 1].to_string();
     let forms = |text: &str| [text.to_string(), inside(format!("{text:?}")), inside(json!(text).to_string())];
+    let start = |word: &str, most| forms(&word.chars().take(most).collect::<String>());
     long.iter().fold(message.into(), |message, word| {
-        let begins: String = word.chars().take(SHOWN).collect();
-        let forms = forms(word).into_iter().zip(forms(&begins));
-        forms.fold(message, |message, (whole, begins)| {
-            message.replace(&whole, &format!("{begins}... ({} characters)", word.chars().count()))
+        let forms = forms(word).into_iter().zip(start(word, LONGEST)).zip(start(word, SHOWN));
+        forms.fold(message, |message, ((whole, known), begins)| {
+            let (mut said, mut rest) = (String::new(), &*message);
+            while let Some((before, from)) = rest.find(&known).map(|at| rest.split_at(at)) {
+                let same = from.chars().zip(whole.chars()).take_while(|(one, other)| one == other);
+                rest = &from[same.map(|(one, _)| one.len_utf8()).sum::<usize>()..];
+                said += &format!("{before}{begins}... ({} characters)", word.chars().count());
+            }
+            said + rest
         })
     })
 }
@@ -139,4 +145,23 @@ fn help_of_desktops(args: &Args) -> Result<String> {
         text
     });
     Ok(text.trim_end().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_word_is_short_in_a_message_that_has_all_of_it_or_its_beginning() {
+        let word = "é\"".repeat(200);
+        let begins = "é\"".repeat(50);
+        let long = [word.clone()];
+        for said in [&*word, &word[..word.len() - 30]] {
+            let message = cut(&format!("no task {said}, nor {said}."), &long);
+            assert_eq!(message, format!("no task {begins}... (400 characters), nor {begins}... (400 characters)."));
+        }
+        let quoted = cut(&format!("no task {word:?}"), &long);
+        assert_eq!(quoted, format!("no task \"{}... (400 characters)\"", "é\\\"".repeat(50)));
+        assert_eq!(cut("no task é\"", &long), "no task é\"");
+    }
 }
