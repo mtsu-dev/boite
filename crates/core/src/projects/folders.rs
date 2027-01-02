@@ -204,7 +204,7 @@ pub(super) fn browse(ctx: Ctx, path: Option<String>) -> Result<Browsed> {
     let mut directories: Vec<_> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| names.may_browse(&entry.path()).is_ok())
+        .filter(|entry| names.has_folder(&entry.file_name()))
         .map(|entry| Folder {
             name: entry.file_name().to_string_lossy().into(),
             path: entry.path().to_string_lossy().into(),

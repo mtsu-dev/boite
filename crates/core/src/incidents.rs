@@ -160,7 +160,7 @@ fn actor(tx: &Tx, is_far: bool) -> Result<Actor> {
                 "" => "Agent",
                 title => title,
             };
-            Actor { thread_id: Some(thread).filter(|_| !is_private), model, ..of(ActorKind::Agent, label) }
+            Actor { thread_id: (!is_private).then_some(thread), model, ..of(ActorKind::Agent, label) }
         }
     })
 }

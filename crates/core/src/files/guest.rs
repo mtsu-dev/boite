@@ -15,6 +15,7 @@ use serde_json::json;
 use std::{
     collections::HashMap,
     env,
+    ffi::OsStr,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -238,6 +239,11 @@ impl Kept {
             || self.stores.iter().any(|store| folder.starts_with(store) || target.starts_with(store))
     }
 
+    /// Whether a folder is none that a device browses. `target` is where it leads.
+    fn is_kept(&self, folder: &Path, target: &Path) -> bool {
+        target.starts_with(&self.data) || self.has_login(folder, target) || has_keys(target)
+    }
+
     /// The parts of a path in the home folder, unless nobody keeps a login there.
     fn in_home(&self, target: &Path) -> Option<Vec<String>> {
         let inside = target.strip_prefix(&self.home).ok().filter(|_| !target.starts_with(&self.temporary))?;
@@ -293,8 +299,7 @@ impl Names {
     /// Refuses a folder that is or is in one of logins. The home folder is none: what a device may add is in there.
     pub fn may_browse(&self, folder: &Path) -> Result<()> {
         let Some(Told { kept, .. }) = &self.0 else { return Ok(()) };
-        let target = real(folder);
-        if target.starts_with(&kept.data) || kept.has_login(folder, &target) || has_keys(&target) {
+        if kept.is_kept(folder, &real(folder)) {
             let expected = "a folder outside boite's data folder and the folders that hold logins";
             return Err(Error::Because(
                 format!("a paired device does not browse {}; open it on the owner's machine", folder.display()),
@@ -302,6 +307,13 @@ impl Names {
             ));
         }
         Ok(())
+    }
+
+    /// Whether a folder that is in this one, and no link, is named. Nothing looks at it: a drive of the network that
+    /// answers no more would hold up all the others.
+    pub fn has_folder(&self, name: &OsStr) -> bool {
+        let Some(Told { folder, base, kept }) = &self.0 else { return true };
+        !kept.is_kept(&folder.join(name), &base.join(name))
     }
 
     /// The files of a project that are named, given from its folder. Each folder is looked at once.

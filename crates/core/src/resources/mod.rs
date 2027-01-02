@@ -72,7 +72,7 @@ impl Watched {
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(|ctx, _| list(ctx.app));
-    routes.call::<Usage, _>(|ctx, asked| usage(ctx, asked));
+    routes.call::<Usage, _>(usage);
     routes.call::<Machine, _>(|ctx, _| machine::snapshot(ctx.app));
     routes.call::<Memory, _>(|ctx, _| memory(ctx.app));
     routes.call::<KillTree, _>(|Ctx { app, .. }, asked| async move {

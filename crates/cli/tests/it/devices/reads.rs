@@ -5,7 +5,7 @@ use crate::core::{Core, Folder, git, write};
 use api::{
     Method, Problem, browser, code,
     devices::{Pair, PairParams, Role},
-    files, git as repository,
+    files, git as repository, panel_apps,
     projects::{self, Added},
     settings, threads, todos,
 };
@@ -259,6 +259,15 @@ async fn a_device_knows_no_incognito_conversation_but_its_own() {
     };
     let theirs = ask::<todos::Add>(&phone, json!({ "threadId": own, "text": "Buy milk" })).await.unwrap();
     assert_eq!((cards(&core.client).await.len(), cards(&phone).await), (2, vec!["Buy milk".into()]));
+    // A page that is pinned shows in all of them too.
+    core.ask::<settings::Set>(json!({ "panelApps": true })).await;
+    let page = json!({ "threadId": thread, "name": "Gifts", "mission": text, "html": "<b>1</b>" });
+    let page = core.ask::<panel_apps::Create>(page).await.summary.id;
+    core.ask::<panel_apps::Pin>(json!({ "threadId": thread, "id": page, "pinned": true })).await;
+    let pages = json!({ "threadId": own });
+    assert_eq!(core.ask::<panel_apps::List>(pages.clone()).await.len(), 1);
+    assert!(ask::<panel_apps::List>(&phone, pages).await.unwrap().is_empty());
+    ask::<panel_apps::Read>(&phone, json!({ "threadId": own, "id": page })).await.unwrap_err();
     // What it changes of a card stays for who had it, and what it wrote goes with it.
     core.ask::<todos::Update>(json!({ "threadId": thread, "todoId": theirs.id, "text": "Buy oats" })).await;
     assert_eq!(cards(&phone).await, ["Buy oats"]);

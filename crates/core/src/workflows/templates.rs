@@ -112,6 +112,11 @@ pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<Removed> {
 
 fn put(tx: &mut Tx, thread_id: ThreadId, project: Option<ProjectId>, all: &[Template]) -> Result<()> {
     tx.put_document(&document(project), &all)?;
-    tx.emit(&TemplatesChanged { thread_id, run_id: String::new(), templates_project_id: project });
+    let changed = TemplatesChanged { thread_id, run_id: String::new(), templates_project_id: project };
+    // Which conversation changed them is nothing to those who read them, and there may be none for a device.
+    tx.emit_without(changed, |told, hidden| {
+        let thread_id = if hidden.contains(&told.thread_id) { ThreadId::new() } else { told.thread_id };
+        TemplatesChanged { thread_id, ..told.clone() }
+    });
     Ok(())
 }
