@@ -201,12 +201,14 @@ fn focus(
     let look = thread_id.filter(|_| looks).map(|thread| (thread, tx.now + LOOK));
     let is_writing = thread_id.is_some_and(|thread| protected_thread_ids.contains(&thread.to_string()));
     let client = tx.client;
+    if let Some(client) = client {
+        // Before the answer leaves, for what another program asks next goes by it.
+        let mut hub = tx.app.hub.lock();
+        hub.look(client, look);
+        hub.writes(client, (!protect_all_threads).then_some(protected_thread_ids));
+    }
     tx.then(move |app| {
         if let Some(client) = client {
-            let mut hub = app.hub.lock();
-            hub.look(client, look);
-            hub.writes(client, (!protect_all_threads).then_some(protected_thread_ids));
-            drop(hub);
             turns::show(app, client, thread_id, is_writing);
         }
         look.inspect(|(thread, _)| designs::look(app, *thread));
