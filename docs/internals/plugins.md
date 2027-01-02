@@ -25,9 +25,9 @@ description or author) and a filter: All, On or Off.
   app, an update) takes one line on the card, its detail behind an "i".
 - The plugins on this core come first, then the recommended ones: those Boite
   ships a manifest for and that are not installed yet, in the order Boite lists
-  them. Today that is [Bots](https://github.com/Skollheim/bots), the desktop
-  companion, and [Douane](https://github.com/klNuno/douane), the subscription
-  gateway. Their card carries a Recommended chip and Install instead of a switch.
+  them. Today that is [Douane](https://github.com/klNuno/douane) alone, the
+  subscription gateway. Its card carries a Recommended chip and Install
+  instead of a switch.
 - From a URL, beside the filter, opens the form that reads any repository with
   a `boite-plugin.json` at its root and shows it before installing.
 - The gear opens the plugin's dialog: its [settings](#settings), what its
@@ -38,8 +38,9 @@ description or author) and a filter: All, On or Off.
   bottom sheet.
 
 A plugin installed as recommended that a later Boite no longer lists, such as
-kebacc-switcher before 2026-10-16, stays in the grid with its pools until the
-owner uninstalls it; it no longer receives updates.
+kebacc-switcher before 2026-10-16 or Bots before 2027-01-02, stays in the grid
+with its pools until the owner uninstalls it; it no longer receives updates.
+Its id is free again: adding its repository from a URL takes over the install.
 
 Plugins are administration of the machine that hosts the core, so every
 `plugins.*` method is owner only, except `plugins.command`, which an agent
@@ -1071,7 +1072,7 @@ A recommended entry may name an update source, so a plugin release reaches
 installed copies without a Boite release:
 
 ```json
-"updates": { "repository": "https://github.com/Skollheim/bots", "ref": "main" }
+"updates": { "repository": "https://github.com/klNuno/douane", "ref": "main" }
 ```
 
 The field sits in Boite's reviewed list only. A plugin's own
@@ -1120,7 +1121,7 @@ announced by `plugins.updated`. An older core sends no `updates` field, and the
 UI then shows no check.
 
 When a check finds a release, the owner's conversation view shows a notice in
-its top right corner: « B.O.T.S 0.1.10 est disponible », with Plus tard and
+its top right corner: « Douane 0.4.0 est disponible », with Plus tard and
 Mettre à jour. It waits while Settings are open, where the Plugins page shows
 the same update. It
 shows once per version and machine: either answer holds until a newer version.
@@ -1294,5 +1295,5 @@ six hours or at the owner's Check for updates. Without one, updating is the
 same pull request with a new `version`, URLs and digests. A pinned entry newer
 than what the source offers wins. Bump the entry now and then anyway: a fresh
 install never reads the source by itself until the plugin is installed.
-`BOITE_E2E_PLUGIN_INSTALL=1` runs the real download of Bots and its
+`BOITE_E2E_PLUGIN_INSTALL=1` runs the real download of Douane and its
 uninstall in a temporary data directory ([development](development.md)).

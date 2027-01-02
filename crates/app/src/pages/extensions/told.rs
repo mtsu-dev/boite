@@ -31,10 +31,6 @@ const GUIDE: Text = Text("Guide lines", "Lignes de guide");
 const INTERFACE: Text = Text("Interface", "Interface");
 
 /// The plugins that Boite ships are described in English by their manifests.
-const BOTS: Text = Text(
-    "Little robots on your desktop that follow your Boite agents, answer your questions and keep you company while you work.",
-    "De petits robots sur votre bureau qui suivent vos agents Boite, répondent à vos questions et vous tiennent compagnie pendant que vous travaillez.",
-);
 const DOUANE: Text = Text(
     "Local gateway for AI coding subscriptions: pools Claude, Codex, Grok, Copilot and API key accounts behind one OpenAI and Anthropic compatible endpoint, with quota tracking and a dashboard.",
     "Passerelle locale pour les abonnements de code par IA\u{a0}: elle regroupe les comptes Claude, Codex, Grok, Copilot et à clé d'API derrière un seul point d'accès compatible OpenAI et Anthropic, avec le suivi des quotas et un tableau de bord.",
@@ -184,7 +180,6 @@ pub fn author(plugin: &Plugin) -> Option<String> {
 
 pub fn about<'a>(words: &Words, plugin: &'a Plugin) -> &'a str {
     match (plugin.origin, &*plugin.id) {
-        (Origin::Recommended, "bots") => words.say(BOTS),
         (Origin::Recommended, "douane") => words.say(DOUANE),
         _ => &plugin.description,
     }

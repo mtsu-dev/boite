@@ -25,6 +25,6 @@ test('every recommended plugin the core ships has its description in the app\'s 
 
 test('a recommended plugin reads in French, and one added from a URL keeps its manifest\'s words', async () => {
   await setLocaleSetting('fr');
-  expect(pluginDescription(plugin('bots', 'recommended', 'Little robots on your desktop.'))).toMatch(/^De petits robots/);
-  expect(pluginDescription(plugin('bots', 'url', 'Little robots on your desktop.'))).toBe('Little robots on your desktop.');
+  expect(pluginDescription(plugin('douane', 'recommended', 'Local gateway.'))).toMatch(/^Passerelle locale/);
+  expect(pluginDescription(plugin('douane', 'url', 'Local gateway.'))).toBe('Local gateway.');
 });

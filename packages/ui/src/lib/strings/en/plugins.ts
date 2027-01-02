@@ -184,7 +184,6 @@ export const strings = {
     chipRecommended: 'Recommended',
     /** The recommended plugins Boite ships, by id: their manifests say it in English. */
     recommendedDescriptions: {
-      bots: 'Little robots on your desktop that follow your Boite agents, answer your questions and keep you company while you work.',
       douane: 'Local gateway for AI coding subscriptions: pools Claude, Codex, Grok, Copilot and API key accounts behind one OpenAI and Anthropic compatible endpoint, with quota tracking and a dashboard.',
     },
     chipAccounts: 'Accounts',

@@ -127,28 +127,12 @@ describe('the plugin manifest', () => {
 });
 
 describe('the recommended list', () => {
-  test('is Bots, then Douane', () => {
-    expect(recommendedPlugins().map((manifest) => manifest.id)).toEqual(['bots', 'douane']);
+  test('is Douane alone', () => {
+    expect(recommendedPlugins().map((manifest) => manifest.id)).toEqual(['douane']);
   });
 
-  test('Bots is a desktop app, from its v0.1.21 release assets and digests', () => {
-    const bots = recommendedPlugins().find((manifest) => manifest.id === 'bots')!;
-    const artifacts = bots.artifacts!;
-    expect(bots.version).toBe('0.1.21');
-    expect(bots.executable).toBe('bots');
-    expect(bots.provides).toEqual({ desktopApp: {} });
-    expect(artifacts['win32-x64']).toEqual({
-      url: 'https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-x86_64-pc-windows-msvc.exe',
-      sha256: '9f61d698caced34868dbff574731f1a74ff7e7ac1ba95da112ef70bc3d79c67d',
-    });
-    expect(artifacts['linux-arm64']?.sha256).toBe('5c94539580c975b54d447cc5c58ddf2e0cf5ee6f066d61e3b47366222016a501');
-    expect(Object.keys(artifacts)).toHaveLength(6);
-    for (const artifact of Object.values(artifacts)) expect(artifact?.url).toMatch(/^https:\/\/github\.com\/Skollheim\/bots\/releases\/download\/v0\.1\.21\/bots-/);
-  });
-
-  test('Bots and Douane find their newer releases on their own repositories', () => {
+  test('Douane finds its newer releases on its own repository', () => {
     expect(recommendedUpdates()).toEqual({
-      bots: { url: 'https://github.com/Skollheim/bots', ref: 'main' },
       douane: { url: 'https://github.com/klNuno/douane', ref: 'main' },
     });
   });
