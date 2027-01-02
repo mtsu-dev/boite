@@ -681,20 +681,23 @@ gateway's answer (`gateway/quotas.rs`). A conversation on its first wait
   it does not know what the provider refuses. A failed, empty or partial
   reading, or one that leaves the spent window out, moves nothing;
 - no window that applies to its model is used up, in `room::known`;
+- nothing would drop it now: the owner paused its team, or its mochi may begin
+  no turn. The pause can be over when the reset comes;
 - it has resumed early fewer than three times (`EARLY`). The count lasts until
   the latest reset it did not wait for, and is dropped with the retry count
   above.
 
 It then takes the road of a banked reset: due now, spaced from the others, and
 `room::known` is read again when it fires. If the room is gone or unknown by
-then, or the provider refuses without naming a reset, the announced time is
-planned again. The spent windows, the count and that time are `Trouble.ahead`,
+then, the parent of a far subagent does not want it now, or the provider
+refuses without naming a reset, the announced time is planned again. A refusal
+after that time has come gets the bounded retries above. The spent windows, the count and that time are `Trouble.ahead`,
 in SQLite.
 
 Claude says nothing of its plan while it works, and nobody may have Limits
 open, so `Timer::Plans` reads the plans that somebody waits for: when a wait
-begins, then every 15 minutes (`LOOK`), one request per account however many
-conversations wait on it, and one for a gateway. It stops when nobody waits
+begins, then every 15 minutes (`LOOK`). Each account has its own timer, however
+many conversations wait on it, and a gateway has one. It stops when nobody waits
 for a reset still to come. It goes through `limits::read`, so an account whose
 monitoring is off and the `quotaReads` rule are left alone, a reading under a
 minute old is not asked again, and a failure waits five minutes. None of these

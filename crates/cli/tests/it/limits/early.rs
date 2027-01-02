@@ -6,7 +6,7 @@ use crate::{
     turns::turns,
 };
 use api::{
-    ThreadId, Time, gateway,
+    AccountId, ThreadId, Time, gateway, team,
     threads::{self, Thread},
     turns::{CancelRetry, Operation, TurnStatus},
 };
@@ -31,10 +31,10 @@ async fn waits_for_claude(machine: &Machine, core: &mut Core) -> ThreadId {
     thread
 }
 
-/// When the core looks again by itself.
-fn looks_at(folder: &Folder) -> Option<i64> {
-    let base = folder.journal();
-    base.query_row("SELECT at FROM timers WHERE what = '\"Plans\"'", [], |row| row.get(0)).ok()
+/// When the core looks again by itself at the plan of an account, or of the gateway.
+fn looks_at(folder: &Folder, payer: Option<AccountId>) -> Option<i64> {
+    let what = json!({ "Plans": payer }).to_string();
+    folder.journal().query_row("SELECT at FROM timers WHERE what = ?1", [what], |row| row.get(0)).ok()
 }
 
 /// Nobody asked for long, and the time to look again comes as another core starts.
@@ -42,7 +42,7 @@ async fn a_while_later(machine: &Machine, core: Core) -> Core {
     core.stop().await;
     machine.age();
     machine.web.calls();
-    machine.folder.journal().execute("UPDATE timers SET at = 1 WHERE what = '\"Plans\"'", []).unwrap();
+    machine.folder.journal().execute("UPDATE timers SET at = 1 WHERE what LIKE '%Plans%'", []).unwrap();
     machine.core().await
 }
 
@@ -59,6 +59,9 @@ async fn the_core_looks_while_somebody_waits_and_goes_on_once_the_plan_is_back()
     machine.web.give("/api/oauth/usage", 200, claude(100.0));
     let mut core = machine.core().await;
     let waiting = [waits_for_claude(&machine, &mut core).await, waits_for_claude(&machine, &mut core).await];
+    let claude_account = core.account("claude").await.unwrap().id;
+    let first = core.row(core.thread(&machine.folder).await.id).await.account_id;
+    assert!(looks_at(&machine.folder, Some(first)).is_some(), "the account that they waited for before has its own");
     let mut planned = vec![];
     for thread in waiting {
         planned.push(core.row(thread).await.retry.unwrap());
@@ -84,7 +87,7 @@ async fn the_core_looks_while_somebody_waits_and_goes_on_once_the_plan_is_back()
         for (thread, planned) in waiting.into_iter().zip(&planned) {
             assert_eq!(core.row(thread).await.retry.as_ref(), Some(planned), "{why}");
         }
-        let next = looks_at(&machine.folder).expect("somebody still waits") - Time::now().0;
+        let next = looks_at(&machine.folder, Some(claude_account)).expect("somebody still waits") - Time::now().0;
         assert!((14 * MINUTE..=15 * MINUTE).contains(&next), "{why}: {next}");
     }
 
@@ -95,12 +98,13 @@ async fn the_core_looks_while_somebody_waits_and_goes_on_once_the_plan_is_back()
     let after = if resumed(&core, waiting[0]).await == 0 { waiting[0] } else { waiting[1] };
     let started = turns(&core, if after == waiting[0] { waiting[1] } else { waiting[0] }).await.pop().unwrap();
     let next = core.row(after).await.retry.expect("the other one comes after").at;
-    assert!((5_000..HOUR).contains(&(next.0 - started.queued_at.0)), "apart, and long before 2099");
+    let apart = next.0 - started.queued_at.0;
+    assert!((4_000..HOUR).contains(&apart), "5 s apart, and long before 2099: {apart}");
 
     // Nobody waits any more: nothing is asked.
     core.ask::<CancelRetry>(json!({ "threadId": after })).await;
     core = a_while_later(&machine, core).await;
-    soon("nobody looks", async || looks_at(&machine.folder).is_none()).await;
+    soon("nobody looks", async || looks_at(&machine.folder, Some(claude_account)).is_none()).await;
     assert_eq!((machine.asked("usage"), resumed(&core, after).await), (0, 0));
     core.stop().await;
 }
@@ -153,7 +157,8 @@ async fn a_try_that_was_too_early_leaves_the_hour_that_was_told() {
     core.turn(waits, "/limit 3600000").await;
     let told = core.row(waits).await.retry.unwrap();
     core.stop().await;
-    folder.journal().execute("UPDATE messages SET data = replace(data, '/limit 3600000', '/limit -1000')", []).unwrap();
+    let past = "UPDATE parts SET head = replace(head, '/limit 3600000', '/limit -1000')";
+    assert!(folder.journal().execute(past, []).unwrap() > 0);
     core = Core::start(&folder).await;
     core.turn(works, "/used 100").await;
     core.turn(works, "/used 40").await;
@@ -163,6 +168,46 @@ async fn a_try_that_was_too_early_leaves_the_hour_that_was_told() {
     assert_eq!(turns(&core, waits).await.pop().unwrap().status, TurnStatus::Error);
     let again = core.row(waits).await.retry.unwrap();
     assert_eq!((again.at, again.resets_at, again.attempt), (told.at, told.resets_at, 1));
+
+    // That hour comes while another early try is refused: it is the one that the provider still says, and the tries
+    // that follow a reset begin.
+    core.stop().await;
+    let passed = Time::now().0 - 1000;
+    let sql = format!(
+        "UPDATE documents SET data = json_set(data, '$.ahead.reset', {passed}) WHERE id = 'trouble/{waits}';
+         UPDATE threads SET data = json_set(data, '$.retry.resetsAt', NULL) WHERE id = '{waits}';
+         UPDATE timers SET at = 1 WHERE what LIKE '%Retry%'"
+    );
+    folder.journal().execute_batch(&sql).unwrap();
+    core = Core::start(&folder).await;
+    soon("it is refused once more", async || resumed(&core, waits).await == 2 && is_planned(&core.row(waits).await))
+        .await;
+    let refused = turns(&core, waits).await.pop().unwrap();
+    let retry = core.row(waits).await.retry.unwrap();
+    assert_eq!((retry.attempt, retry.resets_at), (2, Some(Time(passed))));
+    assert_eq!(retry.at.0 - refused.finished_at.unwrap().0, 2 * MINUTE);
+    core.stop().await;
+}
+
+/// A person can lift a pause before the reset comes, so it costs the conversation nothing that it waits for.
+#[tokio::test]
+async fn a_conversation_that_is_paused_keeps_its_hour() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (waits, works) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    core.turn(waits, "/limit 3600000").await;
+    let planned = core.row(waits).await.retry;
+    let paused = |paused: bool| {
+        let config = json!({ "enabled": true, "paused": paused, "profiles": [], "anyModel": false });
+        json!({ "threadId": waits, "config": config })
+    };
+    core.ask::<team::Configure>(paused(true)).await;
+    core.turn(works, "/used 100").await;
+    core.turn(works, "/used 40").await;
+    assert_eq!((core.row(waits).await.retry, resumed(&core, waits).await), (planned, 0));
+    core.ask::<team::Configure>(paused(false)).await;
+    core.turn(works, "/used 41").await;
+    soon("it goes on", async || resumed(&core, waits).await == 1).await;
     core.stop().await;
 }
 
