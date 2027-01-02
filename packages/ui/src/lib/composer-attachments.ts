@@ -9,7 +9,7 @@ import { closeDraftUndo } from './composer-editing';
 import { insertImageReference, removeImageReferences } from './composer-images';
 import type { ComposerState } from './composer-queue';
 import { loadedFrom, readSettled, readyAttachments, tileKey, type DraftAttachment } from './draft-attachments';
-import { bytes } from './format';
+import { bytes, shortFileName } from './format';
 import { IMAGE_SOURCE_MAX_BYTES, isReducible, prepareImageAway, type ImageCodec } from './image-prepare';
 import { fill, strings } from './strings';
 import { errorText } from './errors';
@@ -66,7 +66,7 @@ export function takeDroppedFiles(event: DragEvent, take: (files: File[]) => void
 /** Why a file cannot even start: `stop` when no later file can either. */
 function admission(file: File, held: Attachment[], imageRefusal: string | null): { refused: string; stop: boolean } | null {
   if (held.length >= ATTACHMENTS_PER_TURN) {
-    return { refused: fill(strings.composer.attachTooMany, { name: file.name, max: String(ATTACHMENTS_PER_TURN) }), stop: true };
+    return { refused: fill(strings.composer.attachTooMany, { name: shortFileName(file.name), max: String(ATTACHMENTS_PER_TURN) }), stop: true };
   }
   if (imageRefusal !== null && isImageMimeType(file.type)) {
     return { refused: imageRefusal, stop: false };
@@ -85,16 +85,16 @@ async function readFile(file: File, held: () => Attachment[], images: boolean, c
   let ready = file;
   if (images && !isNativeFile(file) && isReducible(file)) {
     const prepared = await prepareImageAway(file, codec);
-    if (prepared.kind === 'tooLarge') return { refused: fill(strings.media.sourceTooLarge, { name: file.name, size: bytes(file.size), max: bytes(IMAGE_SOURCE_MAX_BYTES) }) };
+    if (prepared.kind === 'tooLarge') return { refused: fill(strings.media.sourceTooLarge, { name: shortFileName(file.name), size: bytes(file.size), max: bytes(IMAGE_SOURCE_MAX_BYTES) }) };
     ready = prepared.file;
   }
-  if (ready.size > ATTACHMENT_MAX_BYTES) return { refused: fill(strings.composer.attachTooLarge, { name: file.name, max: bytes(ATTACHMENT_MAX_BYTES) }) };
+  if (ready.size > ATTACHMENT_MAX_BYTES) return { refused: fill(strings.composer.attachTooLarge, { name: shortFileName(file.name), max: bytes(ATTACHMENT_MAX_BYTES) }) };
   try {
     const attachment = await readAttachmentFile(ready);
     const result = acceptAttachments(held(), [attachment], { fit: true });
     return result.refused !== null ? { refused: result.refused } : { attachment };
   } catch {
-    return { refused: fill(strings.composer.attachReadError, { name: file.name }) };
+    return { refused: fill(strings.composer.attachReadError, { name: shortFileName(file.name) }) };
   }
 }
 
@@ -188,7 +188,7 @@ export function receiveFiles(
   const incognito = store.draft ? store.draft.incognito : store.openThread?.incognito;
   const inlineLimit = (file: File, reason: 'incognito' | 'shared') => fill(
     reason === 'incognito' ? strings.composer.attachIncognito : strings.composer.attachShared,
-    { name: file.name, max: bytes(ATTACHMENT_MAX_BYTES), total: bytes(ATTACHMENTS_TOTAL_MAX_BYTES) }
+    { name: shortFileName(file.name), max: bytes(ATTACHMENT_MAX_BYTES), total: bytes(ATTACHMENTS_TOTAL_MAX_BYTES) }
   );
   const stream = (file: File) => {
     if (!file.size || !client || !store.core?.features?.chunkedUploads) return false;
@@ -217,7 +217,7 @@ export function receiveFiles(
   const admitWaiting = () => { while (over.length > 0 && admit(over[0]!)) over.shift(); };
   const refuseOver = () => {
     const [first] = over;
-    if (first) refuse(fill(strings.composer.attachTooMany, { name: first.name, max: String(ATTACHMENTS_PER_TURN) }));
+    if (first) refuse(fill(strings.composer.attachTooMany, { name: shortFileName(first.name), max: String(ATTACHMENTS_PER_TURN) }));
   };
   const others = (placeholder: Attachment) => receiver.attachments.filter(item => item !== placeholder);
   /** Files read past the byte total, each still behind its loading placeholder. */
@@ -231,7 +231,7 @@ export function receiveFiles(
     batch.forEach(({ placeholder, name }, at) => {
       const attachment = fitted.incoming[at]!;
       if (!passesTotal(others(placeholder), attachment)) { receiver.settle(placeholder, attachment); return; }
-      refuse(fill(strings.composer.attachTotalTooLarge, { name, max: bytes(ATTACHMENTS_TOTAL_MAX_BYTES) }));
+      refuse(fill(strings.composer.attachTotalTooLarge, { name: shortFileName(name), max: bytes(ATTACHMENTS_TOTAL_MAX_BYTES) }));
       receiver.settle(placeholder, null);
     });
   });
@@ -254,7 +254,7 @@ export function receiveFiles(
           } catch (error) {
             const reason = error instanceof RpcFailure ? (error.data as { inlineOnly?: unknown })?.inlineOnly : null;
             if (selected()) refuse(reason === 'incognito' || reason === 'shared' ? inlineLimit(file, reason)
-              : error instanceof Error ? errorText(error) : fill(strings.composer.attachReadError, { name: file.name }));
+              : error instanceof Error ? errorText(error) : fill(strings.composer.attachReadError, { name: shortFileName(file.name) }));
           }
           receiver.settle(placeholder, ready);
           admitWaiting();
@@ -262,7 +262,7 @@ export function receiveFiles(
         }
         // A read that throws still settles its placeholder: no tile waits forever.
         const result = await readFile(file, () => others(placeholder), images, codec)
-          .catch(() => ({ refused: fill(strings.composer.attachReadError, { name: file.name }) }));
+          .catch(() => ({ refused: fill(strings.composer.attachReadError, { name: shortFileName(file.name) }) }));
         if ('refused' in result) {
           refuse(result.refused);
           receiver.settle(placeholder, null);
