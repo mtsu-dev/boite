@@ -163,7 +163,7 @@ mod recall;
 mod regions;
 #[path = "window/rows.rs"]
 mod rows;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[path = "window/screens.rs"]
 mod screens;
 #[path = "window/settings.rs"]
