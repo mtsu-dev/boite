@@ -274,6 +274,7 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
         (&["show", "project/a.txt:99999999999"], "project/a.txt:99999999999 names no line of project/a.txt"),
         (&["show", "project/a.txt:1:2"], "project/a.txt:1:2 names no line of project/a.txt"),
         (&["show", "project/b.txt:abc"], "does not exist"),
+        (&["thread", "move", "zzz"], "error: no project zzz in Boite; boite projects lists them\n"),
     ] {
         check(words, 1, told);
     }
