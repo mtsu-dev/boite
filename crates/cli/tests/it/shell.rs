@@ -280,6 +280,17 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
         (&["threads", "reply", "nothing", "x"], reply),
         (&["threads", "reply"], "usage: boite threads reply <message-id> <text>"),
         (&["delegate", "send"], "usage: boite delegate send <thread-id> <text>\n"),
+        (&["threads", "send", " ", "x"], an_address),
+        (
+            &["threads", "send", "@", "x"],
+            "thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>",
+        ),
+        (&["threads", "read", " "], "usage: boite threads read <thread>"),
+        (&["threads", "read", "@"], "thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>"),
+        (&["threads", "wait", " ", "--timeout", "0"], "thread: expected <thread-id>"),
+        (&["threads", "read", &named], "thread: expected <thread-id>"),
+        (&["send", " ", "x"], to),
+        (&["send", "@", "x"], to),
     ] {
         check(words, 2, told);
     }

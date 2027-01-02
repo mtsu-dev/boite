@@ -23,7 +23,8 @@ use api::{
 
 pub async fn send(boite: Boite) -> Result<Said> {
     let missing = "send needs an address: a thread id, <machine>/<thread-id>, a subagent, your parent or a message id";
-    let Some(typed) = boite.args.words.first().filter(|word| !word.is_empty()).cloned() else { usage!("{missing}") };
+    let is_one = |word: &&String| !word.trim().trim_start_matches('@').is_empty();
+    let Some(typed) = boite.args.words.first().filter(is_one).cloned() else { usage!("{missing}") };
     let text = boite.text(1, "send needs message text after the address")?;
     if boite.is_owner() {
         return thread::send(boite).await;
