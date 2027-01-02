@@ -481,6 +481,50 @@ async fn a_long_conversation_opens_like_a_short_one() {
     core.stop().await;
 }
 
+#[tokio::test]
+async fn what_a_conversation_was_asked_is_counted_without_reading_it() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let (light, heavy) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let fill = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO messages (data) SELECT json_object('id', printf('msg_%08d%012d', ?2, i), 'threadId', ?1,
+            'turnId', printf('trn_%020d', i), 'role', iif(i % 2, 'user', 'assistant'), 'state', 'complete',
+            'createdAt', i) FROM n";
+    let say = "INSERT INTO parts (message, idx, head) SELECT seq, 0, ?2 FROM messages WHERE thread = ?1";
+    let mut journal = folder.journal();
+    let tx = journal.transaction().unwrap();
+    for (number, (id, words)) in [(light, 1), (heavy, 4000)].into_iter().enumerate() {
+        tx.execute(fill, params![id.to_string(), number as i64]).unwrap();
+        let text = json!({ "type": "text", "text": "word ".repeat(words) }).to_string();
+        tx.execute(say, params![id.to_string(), text]).unwrap();
+        // Two that do not count as asked, and two compactions.
+        let those = "(SELECT seq FROM messages WHERE thread = ?1 AND data ->> 'role' = ?2 ORDER BY seq LIMIT 2)";
+        for (role, head) in [
+            ("user", r#"{"type":"text","text":"again","activity":{"kind":"loop","iteration":2}}"#),
+            ("assistant", r#"{"type":"compaction","trigger":"auto","preTokens":2,"postTokens":1}"#),
+        ] {
+            let sql = format!("UPDATE parts SET head = ?3 WHERE message IN {those}");
+            tx.execute(&sql, params![id.to_string(), role, head]).unwrap();
+        }
+    }
+    tx.commit().unwrap();
+
+    let time = async |id| {
+        let mut times = vec![];
+        for _ in 0..15 {
+            let start = Instant::now();
+            let stats = core.call::<threads::Stats>(ThreadParams { thread_id: id }).await;
+            assert_eq!((stats.prompts, stats.compactions), (998, 2));
+            times.push(start.elapsed());
+        }
+        times.sort();
+        times[7]
+    };
+    let (light, heavy) = (time(light).await, time(heavy).await);
+    assert!(heavy < light * 2 + Duration::from_millis(5), "{heavy:?} for 40 MB, {light:?} for 100 kB");
+    core.stop().await;
+}
+
 /// What a client asks beside it as it starts waits behind the first page.
 #[tokio::test]
 async fn a_long_list_begins_with_a_short_page() {
