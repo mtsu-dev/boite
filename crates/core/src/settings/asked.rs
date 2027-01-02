@@ -75,6 +75,32 @@ const ASKABLE: [(&str, &str, &str, bool); 40] = [
     ("contacts", "experiments", "contacts", true),
 ];
 
+/// What those that are more than a word or a number are like, and the other words that they take.
+const FORMS: [(&str, &str, &str); 6] = [
+    (
+        "autoCompact",
+        r#"{"tokens":200000,"moments":["cache-expiry"]}"#,
+        "tokens is 1000 to 10000000 or null, and the moments are turn-end, background and cache-expiry",
+    ),
+    (
+        "compactionByType",
+        r#"{"bot":{"autoCompact":{"tokens":200000,"moments":[]},"backgroundCompaction":true}}"#,
+        "the types are agent, subagent and bot, and autoCompact may be null",
+    ),
+    ("cacheKeepalive", r#"{"hours":1}"#, "hours is 1 to 24, and null turns it off"),
+    ("titleModel", r#"{"providerId":"claude","model":"haiku"}"#, "null leaves the choice to Boite"),
+    (
+        "worktreeStorage",
+        r#"{"mode":"project","directory":null}"#,
+        "the modes are project and shared, and shared needs the absolute path of a directory",
+    ),
+    (
+        "storageCleanup",
+        r#"{"worktreeKeepWhen":"uncommitted-changes","worktreeIdleDays":14,"scratchFolders":[]}"#,
+        "worktreeKeepWhen is uncommitted-changes or any-local-files",
+    ),
+];
+
 /// Those a card can point at.
 const PAGES: [&str; 14] = [
     "general",
@@ -235,8 +261,12 @@ fn change(
                 return no(why.into(), json!({ "field": "key", "key": key }));
             }
             let read = check::read(&Map::from_iter([(key.into(), wanted)]));
-            let wanted =
-                read.or_else(|wrong| no(wrong.message, json!({ "field": "value", "setting": wrong.field })))?;
+            let wanted = read.or_else(|wrong| {
+                let form = FORMS.iter().find(|(name, ..)| *name == key);
+                let form = form.map(|(_, like, rest)| format!("; it is written like {like}, where {rest}"));
+                let message = wrong.message + &form.unwrap_or_default();
+                no(message, json!({ "field": "value", "setting": wrong.field }))
+            })?;
             let previous = match there {
                 Some((_, stand)) => json!(stand.value),
                 None => value(&values(&settings(tx)?)?, key),
@@ -408,5 +438,20 @@ pub fn words(setting: &SettingAsk, answer: &QuestionAnswer) -> String {
         }
         SettingAsk::Bot { bot, .. } if outcome == "applied" => mochis::approved(&bot.name, now),
         SettingAsk::Bot { bot, .. } => mochis::declined(&bot.name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_form_that_is_shown_is_one_that_is_taken() {
+        for (key, like, _) in FORMS {
+            assert!(ASKABLE.iter().any(|(name, ..)| *name == key), "{key}");
+            let wanted = api::json::read::<Value>(like).unwrap();
+            let read = check::read(&Map::from_iter([(key.into(), wanted)]));
+            assert_eq!(read.err().map(|wrong| wrong.message), None, "{key}");
+        }
     }
 }
