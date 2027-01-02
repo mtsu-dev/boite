@@ -51,6 +51,7 @@ export const fr: Translation = {
       waiting: 'permission question demande réponse attente',
       projectStep: 'suivant précédent projet dossier',
       taskManager: 'cpu gpu ram mémoire disque stockage réseau processus utilisation',
+      stopAgents: 'stopper interrompre annuler couper tours tout',
       archived: 'archive restaurer désarchiver anciens masqués',
       reopen: 'annuler fermé restaurer désarchiver dernier',
       providers: 'comptes connexion installer',
@@ -85,6 +86,15 @@ export const fr: Translation = {
     tasks: 'Afficher les tâches',
     subagents: 'Afficher les sous-agents',
     agents: 'Ouvrir les mochis',
+    stopAgents: 'Arrêter tous les agents',
+    stopEvery: {
+      title: 'Arrêter tous les agents ?',
+      one: '1 tour est en cours.',
+      many: '{count} tours sont en cours.',
+      stays: 'Chacun s\'arrête là où il en est, sous-agents compris, sur toutes les machines connectées. Les conversations restent, et vous pouvez les reprendre.',
+      confirm: 'Arrêter',
+      none: 'Aucun agent ne travaille.'
+    },
     pin: 'Épingler cette conversation',
     unpin: 'Désépingler cette conversation',
     rename: 'Renommer cette conversation',

@@ -23,6 +23,11 @@ panel.
    that conversation stops, and its turn ends as with Stop: it does not resume
    by itself.
 
+To stop all the agents at once, on every connected machine, open the command
+palette (Ctrl+K, or the magnifying glass on a phone) and choose Stop every agent.
+It says how many turns are under way and asks before it stops them, subagents
+included. The conversations stay, and you can go on in them.
+
 The view updates every 2 seconds while it is on screen. On a paired phone you
 can read the same numbers and open the agent's conversation, but not stop
 processes. A machine with an older Boite asks you to update it.
