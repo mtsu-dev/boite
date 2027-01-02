@@ -117,6 +117,7 @@ impl Boite {
         mut tab: Option<String>,
     ) -> Result<Ran> {
         let start = format!("{SCOPE}\nstart({}, {}, {})", json!(source), json!(name), json!(args));
+        let is_aimed = tab.is_some();
         let (mut next, mut sites) = (Script { start: Some(start), ..Script::default() }, BTreeSet::new());
         let over = loop {
             let told = self.act(None, Action::Script(next)).await?.value.unwrap_or_default();
@@ -131,7 +132,7 @@ impl Boite {
                     Ask::Say { to, text } if to == "err" => eprintln!("{text}"),
                     Ask::Say { text, .. } => println!("{text}"),
                     Ask::Step { id, label, words, action, output, tab: own } => {
-                        let done = match asked(&words, action, output, own.or_else(|| tab.clone())) {
+                        let done = match asked(&words, action, output, own.or_else(|| tab.clone()), is_aimed) {
                             Ok(asked) => {
                                 let asked = Asked { script: script.clone(), ..asked };
                                 self.perform(&label, &asked, &mut tab, &mut sites).await
@@ -228,14 +229,25 @@ impl Boite {
     }
 }
 
-fn asked(words: &[String], action: Value, output: Option<String>, tab: Option<String>) -> Result<Asked> {
+fn asked(
+    words: &[String],
+    action: Value,
+    output: Option<String>,
+    tab: Option<String>,
+    is_aimed: bool,
+) -> Result<Asked> {
     let mut asked = if action.is_null() {
         parse::read(words)?
     } else {
         Asked { action: typed::read(&action).map_err(Error::msg)?, tab: None, script: None, output, quiet: false }
     };
-    // A step that asks for a new tab, or for one of a profile, does not go to the one that its script is aimed at.
-    if !matches!(asked.action, Action::Open { reuse: false, .. } | Action::Open { profile: Some(_), .. }) {
+    let goes_there = match &asked.action {
+        // One that asks for a new tab has it. Without a tab to begin in, the core knows which one is free: another
+        // script may be in this one.
+        Action::Open { reuse, profile, .. } => is_aimed && *reuse && profile.is_none(),
+        _ => true,
+    };
+    if goes_there {
         asked.tab = asked.tab.or(tab);
     }
     // A script reads whole pages, and leaves what the agent last saw as it is.

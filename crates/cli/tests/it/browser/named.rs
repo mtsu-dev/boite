@@ -137,6 +137,46 @@ async fn a_script_opens_its_pages_in_the_tab_it_is_aimed_at() {
     core.stop().await;
 }
 
+/// It began in none: where it opens a page is for the core to say, as another script may be in the tab it went to.
+#[tokio::test]
+async fn a_script_that_only_goes_to_a_tab_leaves_it_to_another() {
+    let folder = Folder::new();
+    let Some(core) = start(&folder).await else { return };
+    let typed = Typed { folder: &folder, thread: core.thread(&folder).await.id };
+    let site = serve();
+    let [form, second, around, live] = ["form", "second", "around", "live"].map(|page| format!("{site}/{page}"));
+    let first = typed.another(&[&form]).await;
+    typed.another(&[&second]).await;
+    let script = "
+      const [tab, address, own, other] = args;
+      const met = async mark => {
+        await page.eval(`localStorage['${own}${mark}'] = 1`);
+        while (!await page.eval(`localStorage['${other}${mark}'] ?? 0`)) await sleep(20);
+      };
+      await page.tab(tab);
+      await met(1);
+      await page.open(address);
+      await met(2);
+      return page.get('title');
+    ";
+    let [one, two] = [["run", "-", &first, &around, "a", "b"], ["run", "-", &first, &live, "b", "a"]];
+    let (one, two) = tokio::join!(typed.run(&one, script), typed.run(&two, script));
+    for (ran, title) in [(one, "Around"), (two, "Live")] {
+        let ran = ran.unwrap();
+        assert_eq!(ran.lines().last(), Some(title), "{ran}");
+    }
+
+    let closes = "
+      await page.tab(args[0]);
+      await page.command('close');
+      await page.open(args[1]);
+      return page.get('title');
+    ";
+    let ran = typed.run(&["run", "-", &first, &form], closes).await.unwrap();
+    assert_eq!(ran.lines().last(), Some("Form"), "{ran}");
+    core.stop().await;
+}
+
 /// Or a page meant for one account opens with the sign-ins of another.
 #[tokio::test]
 async fn a_named_tab_keeps_its_profile() {

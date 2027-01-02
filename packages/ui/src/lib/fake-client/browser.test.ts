@@ -50,7 +50,7 @@ test('the agent opens, drives and closes its tabs; subscribed viewers hear each 
     await expect(client.call('browser.command', { threadId, tabId: 'browser:nowhere', action: open })).rejects.toThrow('no browser tab browser:nowhere');
     await expect(client.call('browser.command', { threadId, tabId: docs.tabId, action: { ...open, reuse: false } })).rejects.toThrow('has no name yet');
     await expect(client.call('browser.command', { threadId, tabId: docs.tabId, action: { ...open, profile: 'private' } })).rejects.toThrow('is in profile default, not private');
-    expect(changes.at(-1)!.tabs.map(tab => tab.url)).toEqual([open.url, 'https://shop.example/']);
+    expect(changes.at(-1)!.tabs.map(tab => [tab.url, tab.active])).toEqual([[open.url, true], ['https://shop.example/', false]]);
 
     await client.call('browser.command', { threadId, tabId: shop.tabId, action: { kind: 'close' } });
     expect(await client.call('browser.remoteStatus', { threadId })).toMatchObject({ live: true, tabs: [{ tabId: docs.tabId, active: true }] });

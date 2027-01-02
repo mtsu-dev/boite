@@ -211,7 +211,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
     }
     if (action.kind === 'open' && action.reuse && (action.profile === undefined || params.tabId !== undefined) && browser && current) {
       // agent-browser's `open` drives the current tab, as the core's does.
-      go(browser, current, action.url); changed(threadId);
+      go(browser, current, action.url); browser.active = current.tabId; changed(threadId);
       return { tabId: current.tabId, url: current.url, title: current.title, profile: current.profile, value: { ok: true, navigated: true, url: current.url, title: current.title } };
     }
     if (action.kind === 'open') {
