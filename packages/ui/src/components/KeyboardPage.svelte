@@ -163,11 +163,27 @@
     held = [];
   }
 
-  /** Stopped from the row itself, which keeps the keyboard. */
+  /** Given up on the row itself: it keeps the keyboard and says that nothing changed. */
   function cancel() {
     const row = recording;
     stop();
-    if (row) void keepKeyboard(row.id, row.index);
+    if (!row) return;
+    problem = null;
+    cancelled = row.id;
+    void keepKeyboard(row.id, row.index);
+  }
+
+  /** "Reset all" and its question take each other's place, and the keyboard with them: to this button, else to the page. */
+  async function keepBar(testid: string) {
+    await tick();
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    (page?.querySelector<HTMLElement>(`[data-testid=${testid}]`) ?? page)?.focus({ preventScroll: true });
+  }
+
+  function askReset(asked: boolean) {
+    confirmingReset = asked;
+    cancelled = null;
+    void keepBar(asked ? 'keybindings-reset-cancel' : 'keybindings-reset-all');
   }
 
   /** Who else answers to this key where it would apply: the table's own rule decides, so `mod+k` and `ctrl+k` meet here. */
@@ -254,6 +270,7 @@
       problem = failure === null ? null : { id: 'new-thread', message: failure };
     } finally {
       busy = false;
+      void keepBar('keybindings-reset-all');
     }
   }
 
@@ -266,7 +283,7 @@
         event.stopImmediatePropagation();
         const asked = conflict?.id;
         conflict = null;
-        confirmingReset = false;
+        if (confirmingReset) askReset(false);
         if (asked) void keepKeyboard(asked);
       }
       return;
@@ -279,8 +296,6 @@
     const bare = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
     if (event.key === 'Escape' && bare) {
       cancel();
-      problem = null;
-      cancelled = id;
       return;
     }
     const text = chordFromEvent(event, mac);
@@ -381,7 +396,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onkeydown} onkeyupcapture={onkeyup} onpointerdowncapture={onoutside} onfocusincapture={onoutside} onblur={stop} />
+<svelte:window onkeydowncapture={onkeydown} onkeyupcapture={onkeyup} onpointerdowncapture={onoutside} onfocusincapture={onoutside} onblur={cancel} />
 
 {#snippet capture(wheel: boolean)}
   <span class="capture" data-testid="keybinding-capture" role="status" tabindex="-1">
@@ -394,7 +409,7 @@
   <button class="quiet small" onclick={cancel}><span class="ui-label">{strings.common.cancel}</span></button>
 {/snippet}
 
-<div class="page" data-testid="keyboard-page" bind:this={page}>
+<div class="page" data-testid="keyboard-page" tabindex="-1" bind:this={page}>
   <!-- Reset all shares the filter's line: coming or going, it never moves the rows under the pointer. -->
   <div class="bar">
     <!-- On the page before it speaks: the row's own line comes with its words, which a screen reader does not announce. -->
@@ -404,7 +419,7 @@
         <span class="ui-label">{fill(customCount === 1 ? strings.keyboard.resetAllAskOne : strings.keyboard.resetAllAsk, { count: String(customCount) })}</span>
         <span class="note-actions">
           <button class="primary small" data-testid="keybindings-reset-all-confirm" disabled={busy} onclick={() => void resetAll()}><span class="ui-label">{strings.keyboard.resetAll}</span></button>
-          <button class="quiet small" onclick={() => (confirmingReset = false)}><span class="ui-label">{strings.common.cancel}</span></button>
+          <button class="quiet small" data-testid="keybindings-reset-cancel" onclick={() => askReset(false)}><span class="ui-label">{strings.common.cancel}</span></button>
         </span>
       </div>
     {:else}
@@ -413,7 +428,7 @@
         <input bind:value={filter} placeholder={strings.keyboard.search} aria-label={strings.keyboard.search} spellcheck="false" data-testid="keybindings-filter" />
       </label>
       {#if anyCustom}
-        <button class="quiet small reset-all" data-testid="keybindings-reset-all" disabled={busy} onclick={() => { confirmingReset = true; cancelled = null; }}><RotateCcw size={14} /><span class="ui-label">{strings.keyboard.resetAll}</span></button>
+        <button class="quiet small reset-all" data-testid="keybindings-reset-all" disabled={busy} onclick={() => askReset(true)}><RotateCcw size={14} /><span class="ui-label">{strings.keyboard.resetAll}</span></button>
       {/if}
     {/if}
   </div>
@@ -546,6 +561,8 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+    /* It takes the keyboard only when the button that had it is gone. */
+    outline: none;
   }
   /* One measure for every block, the settings cards' own. */
   .page > :global(*) {

@@ -65,6 +65,7 @@ export const fr: Translation = {
     reach: {
       loopback: "Ce lien ne fonctionne que sur cet ordinateur : Boite n'écoute pas encore le réseau local.",
       button: 'Rendre accessible sur le réseau local',
+      stuck: "Le réseau local est activé, mais Boite ne répond encore que sur cet ordinateur. Redémarrez-le, sans l'option --host s'il a été lancé avec.",
       restarting: "Boite redémarre pour écouter le réseau local. Les agents en cours continuent leur travail.",
       failed: "Boite n'est pas revenu sur le réseau local. Quittez-le depuis la zone de notification, rouvrez-le, puis ajoutez le téléphone."
     },

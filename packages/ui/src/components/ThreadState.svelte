@@ -191,7 +191,7 @@
   .state :global(.pulse) { flex: none; animation: pulse 1.6s var(--loop-ease-out-quint-48) infinite var(--loops); }
   /* The user's turn is an amber dot; generic background work is a smaller accent dot; a failure has its own shape (FailMark.svelte); a stop is neutral, never red. */
   .dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-live); }
-  .bg-dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: currentColor; }
+  .bg-dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-accent); }
   .state :global(svg) { flex: none; }
   .interrupted :global(svg) { color: var(--color-subtle); }
   /* Still under reduced motion, as Spinner.svelte. */

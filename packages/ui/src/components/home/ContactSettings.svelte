@@ -113,6 +113,7 @@
   .policy[data-policy='restricted'] { --tone: var(--color-success); }
   .policy[data-policy='open'] { --tone: var(--color-live-text); }
   .pip { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .policy[data-policy='open'] .pip { background: var(--color-live); }
   .configure { flex: none; gap: 4px; }
   .configure :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
   .configure :global(svg.turned) { transform: rotate(180deg); }

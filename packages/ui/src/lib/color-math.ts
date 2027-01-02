@@ -138,11 +138,11 @@ export function colorTools() {
     }
     const live = tokens['--color-live'];
     if (live) tokens['--color-on-live'] = readable(p.background, [live]);
-    // The light theme's deep inks are for light paper: over dark grounds words keep the lively tone.
+    // Words take the deep inks of the light theme (themes.css) on light paper and keep the lively tone over dark grounds, in whichever theme the palette is worn.
     const darkGround = contrast('#ffffff', p.background) > contrast('#000000', p.background);
-    if (live || darkGround) tokens['--color-live-text'] = 'var(--color-live)';
+    tokens['--color-live-text'] = live || darkGround ? 'var(--color-live)' : '#784e04';
     if (p.accent) tokens['--color-accent-text'] = readableInk(p.accent, [hover, active, ...(d.accentSoft ? [d.accentSoft] : [])]);
-    else if (darkGround) tokens['--color-accent-text'] = 'var(--color-accent)';
+    else tokens['--color-accent-text'] = darkGround ? 'var(--color-accent)' : 'oklch(41% 0.141 var(--accent-hue))';
     if (tokens['--color-danger']) {
       const danger = tokens['--color-danger']!;
       const dangerHover = mixColor(danger, p.foreground, .1);

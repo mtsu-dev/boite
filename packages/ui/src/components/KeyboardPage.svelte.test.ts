@@ -93,6 +93,33 @@ test('Reset all asks first and resets only once confirmed', async () => {
   expect(store.resetKeybindings).toHaveBeenCalledTimes(1);
 });
 
+test('the keyboard follows Reset all to its question and back, and stays on the page once all is reset', async () => {
+  const store = page({ pin: 'mod+shift+p' });
+  await settle();
+  const button = (testid: string) => document.querySelector<HTMLButtonElement>(`[data-testid=${testid}]`)!;
+  const ask = async () => {
+    button('keybindings-reset-all').focus();
+    button('keybindings-reset-all').click();
+    await settle();
+    expect(document.activeElement).toBe(button('keybindings-reset-cancel'));
+  };
+  await ask();
+  button('keybindings-reset-cancel').click();
+  await settle();
+  expect(document.activeElement).toBe(button('keybindings-reset-all'));
+  await ask();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.activeElement).toBe(button('keybindings-reset-all'));
+  await ask();
+  store.resetKeybindings.mockImplementationOnce(async () => { store.keybindings = { ...store.keybindings, bindings: {} }; return null; });
+  button('keybindings-reset-all-confirm').focus();
+  button('keybindings-reset-all-confirm').click();
+  await settle();
+  expect(button('keybindings-reset-all')).toBeNull();
+  expect(document.activeElement).toBe(button('keyboard-page'));
+});
+
 test('two file entries on the same keys show one of them under Refused', async () => {
   page({ palette: 'mod+p', sidebar: 'mod+p' });
   await settle();
@@ -317,4 +344,18 @@ test('a cancelled recording is announced by a status that was already on the pag
   await settle();
   expect(document.querySelector('[data-testid=keybinding-said]')).toBe(status);
   expect(status?.textContent).toBe('Recording cancelled. The shortcut did not change.');
+  // Its Cancel button and another window say the same, and give the keyboard back.
+  for (const leave of [
+    () => document.querySelector<HTMLButtonElement>('[data-recording] button.quiet')!.click(),
+    () => window.dispatchEvent(new Event('blur'))
+  ]) {
+    row('rename').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+    await settle();
+    expect(status?.textContent).toBe('');
+    leave();
+    await settle();
+    expect(row('rename').textContent).toContain('Recording cancelled.');
+    expect(status?.textContent).toBe('Recording cancelled. The shortcut did not change.');
+    expect(document.activeElement).toBe(row('rename').querySelector('[data-testid=keybinding-edit]'));
+  }
 });

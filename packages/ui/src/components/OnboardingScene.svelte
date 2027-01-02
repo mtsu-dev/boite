@@ -288,7 +288,7 @@
   .recording-live, .recording-done { display: flex; gap: 7px; align-items: center; justify-content: center; }
   .recording-live { animation: first var(--demo-duration) both; color: var(--color-accent-text); }
   .recording-done { position: absolute; inset: 8px 0 auto; animation: second var(--demo-duration) both; color: var(--color-success); }
-  .record-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .record-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); }
   .waveform { display: block; width: 100%; height: var(--space-8); margin-top: var(--space-1); overflow: visible; }
   .waveform rect { fill: var(--color-accent); transform-box: fill-box; transform-origin: center; animation: waveform calc(var(--demo-step) * 3) 5 alternate both; animation-delay: var(--beat); }
   .wave-axis { stroke: var(--color-edge); stroke-width: 1; }

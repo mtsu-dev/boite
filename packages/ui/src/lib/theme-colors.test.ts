@@ -69,7 +69,7 @@ test('built-in palettes have readable text in both appearances and opposite grou
         }
       }
       // The accent and the amber as words; Default's own are held in contrast.test.ts.
-      const inks = { accent: tokens['--color-accent-text'], amber: tokens['--color-live-text'] === 'var(--color-live)' ? tokens['--color-live'] : undefined };
+      const inks = { accent: tokens['--color-accent'] && tokens['--color-accent-text'], amber: tokens['--color-live'] };
       for (const [name, ink] of Object.entries(inks)) {
         if (!ink) continue;
         for (const ground of [...grounds, '--color-hover', '--color-active']) expect(contrast(ink, tokens[ground]!), `${mode}/${id}: ${name} on ${ground}`).toBeGreaterThanOrEqual(4.5);

@@ -92,6 +92,23 @@ test('a core the desktop app did not start opens the network without a restart, 
   expect(store.addDevice).toHaveBeenCalledTimes(drawn);
 });
 
+test('a core that opens no listener after the setting is told to restart, in place of a button that does nothing', async () => {
+  const { store } = card(false);
+  await settle();
+  const button = () => document.querySelector<HTMLButtonElement>('[data-testid=lan-reach-button]');
+  button()!.click();
+  await settle();
+  // For a moment the listeners may still open.
+  expect(button()!.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(5100);
+  await settle();
+  expect(button()).toBeNull();
+  expect(document.querySelector('[data-testid=lan-reach]')?.textContent).toContain(strings.group.reach.stuck);
+  store.listen();
+  await settle();
+  expect(document.querySelector('[data-testid=lan-reach]')).toBeNull();
+});
+
 test('a link left on show is drawn again when the local network is turned on in Settings', async () => {
   const { store } = card(false);
   await settle();

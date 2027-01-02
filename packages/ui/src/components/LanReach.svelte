@@ -53,6 +53,17 @@
     untrack(() => void store.addDevice());
   });
 
+  /** The setting is on, and the link waits for the core to open its listeners. */
+  const opening = $derived(!canRestart && loopback && store.settings?.listenOnLan === true && store.connection === 'ready');
+  /** It opened none in a few seconds, as a core started with an address of its own does: the button has nothing left to do. */
+  let stuck = $state(false);
+  $effect(() => {
+    stuck = false;
+    if (!opening) return;
+    const timer = setTimeout(() => { stuck = true; }, 5000);
+    return () => clearTimeout(timer);
+  });
+
   /**
    * Restarts the core so it listens as the setting now says, and waits until
    * the address it is bound to agrees: the old core keeps answering through
@@ -104,12 +115,12 @@
     {:else if phase === 'failed'}
       <p class="hint warn">{text.failed}</p>
     {:else}
-      <p class="hint warn">{text.loopback}</p>
-      {#if !canRestart}<p class="hint">{strings.group.lanHint}</p>{/if}
+      <p class="hint warn">{stuck ? text.stuck : text.loopback}</p>
+      {#if !canRestart && !stuck}<p class="hint">{strings.group.lanHint}</p>{/if}
     {/if}
-    {#if phase !== 'restarting' && loopback}
+    {#if phase !== 'restarting' && loopback && !stuck}
       <div class="actions">
-        <button type="button" class="primary" data-testid="lan-reach-button" disabled={store.connection !== 'ready' || lockedBy(store.policy, 'network.lan') !== null} onclick={() => void reach()}>
+        <button type="button" class="primary" data-testid="lan-reach-button" disabled={opening || store.connection !== 'ready' || lockedBy(store.policy, 'network.lan') !== null} onclick={() => void reach()}>
           <span class="ui-label">{text.button}</span>
         </button>
       </div>

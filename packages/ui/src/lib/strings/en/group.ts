@@ -66,6 +66,7 @@ export const strings = {
     reach: {
       loopback: 'This link only works on this computer: Boite does not listen on the local network yet.',
       button: 'Make it reachable on the local network',
+      stuck: 'The local network is on, but Boite still answers on this computer only. Restart it, without the --host option if it was started with one.',
       restarting: 'Boite is restarting to listen on the local network. Running agents keep working.',
       failed: 'Boite did not come back on the local network. Quit it from the tray, open it again, then add the phone.'
     },

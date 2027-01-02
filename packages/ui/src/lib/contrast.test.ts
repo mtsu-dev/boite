@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { appCss } from '../test/app-css';
-import { accentHex, contrast, mixColor } from './color-math';
+import { accentHex, contrast, mixColor, paletteTokens } from './color-math';
 
 const css = appCss();
 
@@ -224,6 +224,12 @@ describe.each([
     }
     expect(under).toEqual([]);
   });
+
+  test('a palette with no accent or amber of its own takes the same inks', () => {
+    const [paper, ink] = theme === 'light' ? ['#ffffff', '#111111'] : ['#111111', '#ffffff'];
+    const tokens = paletteTokens({ background: paper, frame: paper, surface: paper, foreground: ink });
+    for (const name of ['--color-accent-text', '--color-live-text']) expect(tokens[name], name).toBe(value(name));
+  });
 });
 
 /** A switch that is on reads as on at a glance, without the accent: the filled foreground track, a primary's ink as the knob. */
@@ -433,7 +439,7 @@ describe('text in the components stays at or above the subtle tier', () => {
   const FADES = new Set(['.pinned-quota', '.spectrum.still', '.omnibox.secure .site', "[data-ring='queued'] .track"]);
   const exempt = (selector: string) => /disabled|placeholder/.test(selector);
   /** Rules that colour a drawing and no word: an icon, a check, a spinner. They keep the lively accent and amber. */
-  const GLYPH = /svg(?::first-child)?\)|\.(?:turning|spinner|check|glyph|ring|mark|task-mark|logo|sync-mark|received|bell|bolt-mark|spectrum|microphone|draft|pin-go|speed)(?![\w-])/;
+  const GLYPH = /svg(?::first-child)?\)|\.(?:turning|spinner|check|glyph|ring|mark|task-mark|logo|sync-mark|received|bell|bolt-mark|spectrum|microphone|draft|pin-go|bolt)(?![\w-])/;
   const LIVELY = new Set(['--color-accent', '--color-live']);
 
   function sources(dir: string): string[] {

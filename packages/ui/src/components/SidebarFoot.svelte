@@ -335,7 +335,7 @@
   }
   .part { display: inline-flex; align-items: center; gap: 5px; }
   .part.helpers { color: color-mix(in oklch, var(--color-accent-text) 60%, var(--color-foreground)); }
-  .work-ring { box-sizing: border-box; width: 13px; height: 13px; border: 2px solid currentColor; border-top-color: transparent; border-radius: var(--radius-full); transform: rotate(45deg); }
+  .work-ring { box-sizing: border-box; width: 13px; height: 13px; border: 2px solid var(--color-accent); border-top-color: transparent; border-radius: var(--radius-full); transform: rotate(45deg); }
 
   /* Tooltip cards open above the button, aligned to its left edge so nothing clips off the window's left edge. */
   .rail-name {
