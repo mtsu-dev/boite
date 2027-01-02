@@ -213,6 +213,8 @@ const store = {
   permissionRequests: {},
   answer: async () => {},
   messagesBefore: null,
+  messagesAfter: null,
+  messagePlacement: () => ({ first: null, gaps: new Map() }),
   loadingOlder: false,
   loadOlder: async () => 0,
   releaseOlder: () => 0,
