@@ -13,7 +13,11 @@ use api::{
 use base64::prelude::{BASE64_STANDARD as BASE64, Engine};
 use client::Client;
 use serde_json::{Value, json};
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -315,10 +319,42 @@ async fn a_program_that_ends_leaves_its_place_to_the_next() {
     let failed = until(&core, second.clone(), Playing::Failed).await;
     assert_eq!(failed.reason.as_deref(), Some("no view: four are open"));
 
-    // The system starts again: nothing is there until it says so.
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_system_that_is_away_ends_no_program_until_it_stays_away() {
+    let folder = Folder::new();
+    let (system, mut watch, mut core, thread) = System::with_core(&folder).await;
+    let list = async |core: &Core| core.call::<List>(ThreadParams { thread_id: thread }).await.screens;
+    watch.lists(&[("a:1", json!(thread), true)]).await;
+    core.hear::<Changed>(|it| !it.screens.is_empty()).await;
+    let asked = on(thread, "a:1", json!({}));
+    let (_, mut view) = tokio::join!(core.ask::<Stream>(asked.clone()), system.films("a:1"));
+    until(&core, asked.clone(), Playing::Live).await;
+    core.ask::<Take>(asked.clone()).await;
+    core.hear::<Changed>(|it| it.screens[0].hand.is_some()).await;
+
+    // It starts again, in the middle of a picture: the program goes on, and nobody has its mouse any more.
+    view.says(json!({ "frame": { "seq": 2, "key": true, "pts_us": 9, "bytes": 99 } })).await;
+    drop((view, watch));
+    core.hear::<Changed>(|it| it.screens[0].hand.is_none()).await;
+    let away = until(&core, asked.clone(), Playing::Failed).await;
+    assert_eq!(away.reason.as_deref(), Some("BoiteOS does not answer"));
+    assert_eq!(list(&core).await.len(), 1);
+    // Whoever watches is told once it is back, though the list is the same, and has the picture again at once.
+    let mut watch = system.watched().await;
+    watch.lists(&[("a:1", json!(thread), false)]).await;
+    assert_eq!(core.hear::<Changed>(|_| true).await.screens, list(&core).await);
+    let (_, _view) = tokio::join!(core.ask::<Stream>(asked.clone()), system.films("a:1"));
+    until(&core, asked.clone(), Playing::Live).await;
+
+    // It takes the next call and says nothing more.
+    let left = Instant::now();
     drop(watch);
-    assert!(core.hear::<Changed>(|_| true).await.screens.is_empty());
-    assert_eq!(core.ask::<Stream>(second).await.state, Playing::Ended);
+    let empty = core.hear::<Changed>(|it| it.screens.is_empty()).await;
+    assert!(left.elapsed() > Duration::from_secs(14), "{empty:?} after {:?}", left.elapsed());
+    assert_eq!(core.ask::<Stream>(asked).await.state, Playing::Ended);
     let mut watch = system.watched().await;
     watch.lists(&[("a:3", json!(thread), false)]).await;
     assert_eq!(core.hear::<Changed>(|_| true).await.screens[0].id.as_str(), "a:3");

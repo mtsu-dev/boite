@@ -30,13 +30,21 @@ use hand::Hand;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::time::sleep;
 use view::View;
 
 /// How long a failure is told before the next request tries again.
 const SULKS: Duration = Duration::from_secs(15);
 /// What the system says of a hand may be from before it was taken.
 const SETTLES: Duration = Duration::from_secs(2);
+/// How long the programs are still there after the system stops answering, as it does for a moment when it starts again.
+/// It is called again 1, 3, 7 and 15 seconds after.
+const AWAY: Duration = Duration::from_secs(17);
 
 #[derive(Default)]
 pub struct Screens(Mutex<All>);
@@ -47,6 +55,8 @@ struct All {
     there: Vec<There>,
     /// Those that somebody watches, or did a moment ago.
     views: HashMap<ScreenId, Arc<View>>,
+    /// Since when it does not answer.
+    lost: Option<Instant>,
 }
 
 /// A screen that is there, for a conversation of this core or of another.
@@ -86,11 +96,41 @@ pub fn start(app: &'static App) {
                 Some(Value::Array(all)) => all.into_iter().filter_map(written).collect(),
                 _ => return,
             },
-            boiteos::News::Lost => vec![],
+            boiteos::News::Lost => return lost(app),
         };
-        if let Err(error) = heard(app, there) {
-            log!("the screens of the programs: {error:?}");
+        change(app, |tx| heard(tx, there));
+    });
+}
+
+fn change(app: &'static App, does: impl FnOnce(&mut Tx)) {
+    let done = app.write(|tx| {
+        does(tx);
+        Ok(())
+    });
+    if let Err(error) = done {
+        log!("the screens of the programs: {error:?}");
+    }
+}
+
+/// The system says nothing any more, which is no end of its programs: whoever watches one is told why it does not show.
+fn lost(app: &'static App) {
+    let since = Instant::now();
+    {
+        let mut all = app.screens.0.lock();
+        all.views.values().for_each(|view| view.film.end(Some(boiteos::SILENT.into())));
+        if all.lost.is_some() || all.there.is_empty() {
+            return;
         }
+        all.lost = Some(since);
+    }
+    host::task::spawn(async move {
+        sleep(AWAY).await;
+        change(app, |tx| {
+            let is_lost = tx.app.screens.0.lock().lost == Some(since);
+            if is_lost {
+                heard(tx, vec![]);
+            }
+        });
     });
 }
 
@@ -103,33 +143,33 @@ fn written(said: Value) -> Option<There> {
 }
 
 /// These are all the screens now.
-fn heard(app: &'static App, there: Vec<There>) -> Result<()> {
-    app.write(|tx| {
-        let mut all = app.screens.0.lock();
-        let mut before: HashMap<ThreadId, Vec<Screen>> = HashMap::new();
-        for thread in all.there.iter().chain(&there).map(|one| one.thread) {
-            before.entry(thread).or_insert_with(|| all.of(thread));
+fn heard(tx: &mut Tx, there: Vec<There>) {
+    let mut all = tx.app.screens.0.lock();
+    let is_back = all.lost.take().is_some();
+    let mut before: HashMap<ThreadId, Vec<Screen>> = HashMap::new();
+    for thread in all.there.iter().chain(&there).map(|one| one.thread) {
+        before.entry(thread).or_insert_with(|| all.of(thread));
+    }
+    for old in all.there.iter().filter(|old| old.is_held) {
+        let new = there.iter().find(|new| new.screen.id == old.screen.id);
+        // The system takes back a hand that does nothing for long.
+        if let (Some(There { is_held: false, .. }), Some(view)) = (new, all.views.get(&old.screen.id)) {
+            view.hand.lock().take_if(|hand| hand.since.elapsed() > SETTLES);
         }
-        for old in all.there.iter().filter(|old| old.is_held) {
-            let new = there.iter().find(|new| new.screen.id == old.screen.id);
-            // The system takes back a hand that does nothing for long.
-            if let (Some(There { is_held: false, .. }), Some(view)) = (new, all.views.get(&old.screen.id)) {
-                view.hand.lock().take_if(|hand| hand.since.elapsed() > SETTLES);
-            }
+    }
+    all.views.retain(|id, view| {
+        let is_there = there.iter().any(|one| one.screen.id == *id);
+        if !is_there {
+            view.film.end(None);
         }
-        all.views.retain(|id, view| {
-            let is_there = there.iter().any(|one| one.screen.id == *id);
-            if !is_there {
-                view.film.end(None);
-            }
-            is_there
-        });
-        all.there = there;
-        before.retain(|thread, before| all.of(*thread) != *before);
-        drop(all);
-        before.into_keys().for_each(|thread| tell(tx, thread));
-        Ok(())
-    })
+        // What failed while the system was away is tried again at once.
+        is_there && !(is_back && view.film.ended().is_some())
+    });
+    all.there = there;
+    // Whoever reads that the system is away is told that it is back, with the same programs or not.
+    before.retain(|thread, before| is_back || all.of(*thread) != *before);
+    drop(all);
+    before.into_keys().for_each(|thread| tell(tx, thread));
 }
 
 impl All {

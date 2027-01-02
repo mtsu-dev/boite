@@ -5,7 +5,7 @@ use crate::error::log;
 use anyhow::ensure;
 use serde_json::{Value, json};
 use std::{
-    env,
+    env, io,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -15,6 +15,8 @@ use tokio::{
     time::sleep,
 };
 
+/// What a person reads while it is away.
+pub const SILENT: &str = "BoiteOS does not answer";
 const SOCKET: &str = "/run/boiteos/agents.sock";
 /// It comes with BoiteOS, whose socket is away for a moment when the system starts again.
 const SHIM: &str = "/usr/lib/boiteos/agents/shim";
@@ -85,6 +87,6 @@ async fn follow(socket: &Path, what: &str, hear: &impl Fn(News), wait: &mut Dura
 pub async fn line(reads: &mut (impl AsyncBufRead + Unpin)) -> anyhow::Result<Value> {
     let mut line = vec![];
     reads.take(LONGEST).read_until(b'\n', &mut line).await?;
-    ensure!(line.ends_with(b"\n"), "BoiteOS closed the connection");
+    ensure!(line.ends_with(b"\n"), io::Error::from(io::ErrorKind::UnexpectedEof));
     Ok(serde_json::from_slice(&line)?)
 }

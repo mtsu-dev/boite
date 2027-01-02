@@ -1,13 +1,19 @@
 //! One screen that is watched: a connection to the system, which films it for as long as that is open.
 
 use super::{Hand, pictures, tell};
-use crate::{App, boiteos, error::log, reel::Roll, words};
+use crate::{
+    App,
+    boiteos::{self, SILENT},
+    error::log,
+    reel::Roll,
+    words,
+};
 use anyhow::{Context, Result, bail, ensure};
 use api::{ThreadId, mobiles::Size, screens::ScreenId};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{future::pending, sync::Arc};
+use std::{future::pending, io, sync::Arc};
 use tokio::{
     io::{AsyncBufRead, AsyncReadExt, AsyncWriteExt, BufReader, split},
     sync::mpsc,
@@ -115,7 +121,10 @@ impl View {
         let why = tokio::select! {
             () = async { drop(reel.wait_for(|reel| reel.end.is_some()).await) } => None,
             () = self.forgotten(app) => None,
-            ended = self.follow(told) => ended.err().map(|error| words::start(&format!("{error:#}"), 300)),
+            ended = self.follow(told) => ended.err().map(|error| {
+                // A connection that breaks, in the middle of a picture or not, only says that it is away.
+                if error.is::<io::Error>() { SILENT.into() } else { words::start(&format!("{error:#}"), 300) }
+            }),
         };
         if let Some(why) = &why {
             log!("{}: its screen {} cannot be watched: {why}", self.thread, self.id);
@@ -144,7 +153,7 @@ impl View {
 
     async fn follow(&self, mut told: mpsc::UnboundedReceiver<Value>) -> Result<()> {
         let socket = boiteos::socket().context("BoiteOS is not there any more")?;
-        let (reads, mut writes) = split(host::dial(&socket).await.context("BoiteOS does not answer")?);
+        let (reads, mut writes) = split(host::dial(&socket).await?);
         let ask = json!({ "do": "view", "id": self.id, "max_fps": FASTEST, "max_side": SIDE });
         writes.write_all(format!("{}\n", json!({ "op": "screen", "screen": ask })).as_bytes()).await?;
         let tell = async {

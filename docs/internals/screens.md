@@ -24,6 +24,11 @@ off. Each connection begins with a line of JSON.
   screen, whatever the size of the film. The wheel turns by whole notches, and the
   keys have their X11 names.
 
+When this connection ends, nobody knows what runs. The list stays for about 17
+seconds, longer than BoiteOS takes to start again, and whoever watches reads that
+BoiteOS does not answer. Once it is back, `screens.changed` is sent even if the
+list is the same, for the clients to watch again. If it is not, the list empties.
+
 A system from before this answers something else than `watching`. It is asked again
 ten minutes later.
 
@@ -37,6 +42,9 @@ ten minutes later.
   three seconds after the last question. Nothing is filmed before.
 - A view that fails says why for fifteen seconds. The next question after that opens
   another.
+- A client reads `screens.list` again each time its connection comes back: a program
+  may have ended or begun meanwhile. Until the next picture, the last one is not
+  live.
 - A client that plays no H.264 sends `pictures: true` and gets JPEG
   (`pictures.rs`): `ffmpeg` on the machine of the conversation makes them, one for
   each picture of the film. It runs while such a client asks. Without `ffmpeg` the
@@ -49,6 +57,9 @@ ten minutes later.
   need. The last one who takes it has it, and what the one before held comes up.
   `Screen.hand` says to everybody who watches whose it is. Only the client that took
   it can use it: from any other one it is refused, and its release does nothing.
+- A client whose connection was cut may read its own hand in `Screen.hand` until the
+  core lets go of it. It keeps the id of its last hand and does not say that
+  another device has the control.
 - The system marks a screen as held at the first input. The core sends one that does
   nothing as a hand is taken, a Shift that goes up, for the agent to know at once.
 - The core keeps which keys and buttons are down (`hand.rs`). It lets go of them when
