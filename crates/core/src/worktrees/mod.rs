@@ -217,7 +217,7 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
         );
     }
     if dirty || unmerged {
-        keep(app, &project, one, dirty).await?;
+        keep(app, &project, one, dirty.then_some(&left)).await?;
     }
     if !missing {
         go(one, force).await?;
@@ -308,13 +308,14 @@ fn refuse_nested(project: &Project, one: &Listed, nested: &str) -> Result<()> {
 
 /// Commits everything that a removal by force would lose where only [`recoveries`] shows it. Refuses what has no room
 /// in a commit of ours.
-async fn keep(app: &'static App, project: &Project, one: &Listed, dirty: bool) -> Result<()> {
+async fn keep(app: &'static App, project: &Project, one: &Listed, left: Option<&Leftovers>) -> Result<()> {
     let git = Git::at(&project.path);
-    let tree = if dirty {
+    let tree = if let Some(left) = left {
         let repository = Repository::open(Path::new(&one.path)).await?;
         let _alone = app.repositories.lock(repository.store.clone()).await;
         let snapshot = repository.snapshot().await?;
-        if let Some(file) = snapshot.large.keys().next() {
+        // One that is committed has a copy, whatever our own index has of it.
+        if let Some(file) = snapshot.large.keys().find(|file| left.names(file)) {
             let max = LARGE >> 20;
             refuse!(
                 {

@@ -51,6 +51,7 @@ pub fn side(path: &Path) -> io::Result<Side> {
 pub fn compare(path: String, old_path: Option<String>, status: GitChangeStatus, old: Side, new: Side) -> GitDiff {
     let [old, new] = [old, new].map(|side| if let Side::Some(bytes) = side { Some(bytes) } else { None });
     let binary = [&old, &new].into_iter().flatten().any(|bytes| Letters::of(bytes).is_none());
+    let differ = matches!((&old, &new), (Some(old), Some(new)) if old != new);
     let mut truncated = false;
     let [old_text, new_text] = [old, new].map(|bytes| {
         let mut bytes = bytes.filter(|_| !binary)?;
@@ -61,6 +62,19 @@ pub fn compare(path: String, old_path: Option<String>, status: GitChangeStatus, 
         }
         Some(letters.read(&bytes).0)
     });
+    // The same letters written in another way: no line of it is another.
+    if differ && !truncated && old_text == new_text {
+        return GitDiff {
+            path,
+            old_path,
+            status,
+            old_text: None,
+            new_text: None,
+            binary: true,
+            truncated,
+            executable: None,
+        };
+    }
     GitDiff { path, old_path, status, old_text, new_text, binary, truncated, executable: None }
 }
 

@@ -344,6 +344,12 @@ impl Leftovers {
         }
         Ok(found)
     }
+
+    /// Whether git calls this file changed or new, by how it is shown. A new folder stands for all that is in it.
+    pub fn names(&self, file: &str) -> bool {
+        let is_it = |name: &PathBuf| Path::new(file).starts_with(&*name.to_string_lossy());
+        self.changed.iter().any(|(_, name)| is_it(name)) || self.untracked.iter().any(is_it)
+    }
 }
 
 fn is_there(folder: &Path, name: &[u8]) -> bool {

@@ -2,7 +2,7 @@
 
 use crate::{
     App, contacts,
-    error::{Result, log, refuse},
+    error::{Error, Result, log, refuse},
     git::Git,
     projects,
     router::Ctx,
@@ -400,6 +400,11 @@ async fn refuse_elsewhere(project: &Project, thread: &Thread, branch: &str) -> R
         "the branch {branch} of this conversation is checked out in {}: switch that folder to another branch first",
         other.path
     );
+}
+
+/// Whether that is why a worktree did not come back.
+pub(super) fn is_elsewhere(error: &Error) -> bool {
+    error.problem().data.is_some_and(|data| data["says"] == "branch-elsewhere")
 }
 
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the

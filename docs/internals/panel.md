@@ -456,7 +456,8 @@ since the write would create its target.
 Git names a folder it knows nothing of once, and not its files
 (`--untracked-files=normal`), so `git.status` asks `git ls-files --others` for
 those of each such folder (`crates/core/src/git/status.rs`): 1,000 new files at
-most in one answer, and 5 seconds. A folder that does not fit, and a repository
+most in one answer, and 3 seconds. Past that time the folders stay one entry each
+for 10 minutes, so that no later answer waits for them. A folder that does not fit, and a repository
 inside this one, stay one entry that ends with `/`, or `./` for the thread's own
 folder. `git.diff` refuses these two with `diff-folder` and `diff-repository`. A
 submodule that stands at another commit compares two `Subproject commit` lines,

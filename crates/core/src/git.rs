@@ -6,7 +6,7 @@
 mod diff;
 mod status;
 
-pub use status::look;
+pub use status::{Vast, look};
 
 use crate::{
     error::{Error, Result, log, refuse},
@@ -316,7 +316,9 @@ impl Git {
         let code = output.status.code().unwrap_or(-1);
         let why = line.map_or_else(|| format!("exit {code}"), Into::into);
         let of = self.thread.map_or_else(String::new, |thread| format!(" on thread {thread}"));
-        let mut data = if is_broken(&said) {
+        let mut data = if is_full(&said) {
+            json!({ "says": "disk-full", "subcommand": what, "code": code })
+        } else if is_broken(&said) {
             json!({ "says": "git-broken", "subcommand": what, "code": code })
         } else {
             json!({ "says": "git-failed", "subcommand": what, "code": code, "why": why })
@@ -368,9 +370,19 @@ fn is_outside(said: &str) -> bool {
     said.to_lowercase().contains("not a git repository")
 }
 
+/// Whether the disk took no more of what it wrote.
+fn is_full(said: &str) -> bool {
+    let said = said.to_lowercase();
+    ["no space left on device", "quota exceeded"].iter().any(|why| said.contains(why))
+}
+
 /// Whether it misses what the repository itself should hold.
 fn is_broken(said: &str) -> bool {
     let said = said.to_lowercase();
+    // It names the same files when it may not read or write them.
+    if is_full(&said) || said.contains("permission denied") {
+        return false;
+    }
     let lost = ["bad object head", "bad tree object", "unable to read tree", "unable to read sha1 file"];
     let odd = ["object file", "loose object", "packfile", "index file corrupt", "index file smaller"];
     lost.iter().chain(&odd).any(|why| said.contains(why))
@@ -421,9 +433,16 @@ mod tests {
         {
             assert!(is_broken(said), "{said}");
         }
-        for said in ["fatal: bad object 1234567", "error: failed to push some refs", "fatal: not a git repository"] {
+        for said in [
+            "fatal: bad object 1234567",
+            "error: failed to push some refs",
+            "fatal: not a git repository",
+            "error: unable to write loose object file: No space left on device",
+            "error: unable to open loose object ab12: Permission denied",
+        ] {
             assert!(!is_broken(said), "{said}");
         }
+        assert!(is_full("error: unable to write loose object file: No space left on device"));
     }
 
     #[test]

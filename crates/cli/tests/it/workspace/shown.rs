@@ -210,6 +210,11 @@ async fn a_text_in_utf_16_is_read_compared_and_saved_as_it_is() {
         core.ask::<files::Write>(json!({ "threadId": id, "path": "notes.txt", "text": "th\u{e9}\r\n" })).await;
         assert_eq!(fs::read(path.join("notes.txt")).unwrap(), written("th\u{e9}\r\n", mark, is_big));
     }
+    // One that only changed its letters for others has no line to show.
+    let was = fs::read_to_string(path.join("src/main.rs")).unwrap();
+    write(&path, "src/main.rs", written(&was, "\u{feff}", false));
+    let same = diff(&core, id, "src/main.rs").await.unwrap();
+    assert!(same.binary && sides(&same) == (None, None), "{same:?}");
     core.stop().await;
 }
 

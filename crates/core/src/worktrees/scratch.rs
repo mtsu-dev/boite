@@ -161,6 +161,9 @@ async fn keeps(
         return Ok(Some(format!("{} git repositories: too many to check", found.repositories.len())));
     }
     for repository in &found.repositories {
+        if is_committed(&found.repositories, repository).await? {
+            continue;
+        }
         if let Err(why) = is_elsewhere(path, repository, linked).await {
             return Ok(Some(why));
         }
@@ -227,6 +230,17 @@ fn search(root: &Path) -> Result<Option<Found>> {
         }
     }
     Ok(Some(found))
+}
+
+/// Whether the files of a repository without files of its own are files of the one around it, for a test of that one:
+/// what is said of the one around is said of both.
+async fn is_committed(all: &[PathBuf], repository: &Path) -> Result<bool> {
+    let around = all.iter().filter(|around| repository.starts_with(around) && around.as_path() != repository);
+    let Some(around) = around.max_by_key(|around| around.as_os_str().len()) else { return Ok(false) };
+    if is_repository(repository, false) {
+        return Ok(false);
+    }
+    Ok(staged(&Git::at(around), around).await?.tracks_bare(repository.strip_prefix(around)?))
 }
 
 /// Says what a repository has that is nowhere else.

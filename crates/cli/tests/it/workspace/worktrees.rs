@@ -568,6 +568,28 @@ async fn manual_removal_keeps_a_file_that_is_too_large_for_a_copy() {
     core.stop().await;
 }
 
+/// The copies that Boite makes at each turn know nothing of a large file, committed since or not.
+#[tokio::test]
+async fn a_large_file_that_is_committed_keeps_no_worktree() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
+    assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
+    let cwd = Path::new(&thread.cwd);
+    fs::File::create(cwd.join("large.bin")).unwrap().set_len((16 << 20) + 1).unwrap();
+    git(cwd, &["add", "."]);
+    git(cwd, &["commit", "-q", "-m", "a large one"]);
+    write(cwd, "src/main.rs", "changed");
+    archive(&core, thread.id).await;
+    core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": thread.cwd, "force": true })).await;
+    assert!(!cwd.exists());
+    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
+    assert_eq!(git(&path, &["show", &format!("{}:src/main.rs", kept[0].recovery_path)]), "changed");
+    core.stop().await;
+}
+
 /// Two folders on one branch: a commit in one turns up in the other as a change that takes it back.
 #[tokio::test]
 async fn a_worktree_does_not_come_back_on_a_branch_that_another_folder_has() {
@@ -591,6 +613,7 @@ async fn a_worktree_does_not_come_back_on_a_branch_that_another_folder_has() {
         assert!(Path::new(data["folder"].as_str().unwrap()).ends_with("other"), "{data}");
         assert!(!Path::new(&thread.cwd).exists());
     }
+    assert!(core.row(thread.id).await.folder_gone.is_some(), "a person can choose another folder");
     // Git still lists the other one, and nobody works there any more.
     fs::remove_dir_all(&other).unwrap();
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);

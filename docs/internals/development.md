@@ -393,7 +393,7 @@ first checks the thread's branch out there again when the branch still exists
 (`restoreThreadCwd` in `threads/cwd.ts`, `Worktrees.recover`), unless the
 core's own cleanup removed it (`worktreeRemoved`, below). When another existing
 folder has the branch checked out, the turn and `threads.recoverFolder` are refused
-with `says: 'branch-elsewhere'`: `git worktree add --force`, needed for a
+with `says: 'branch-elsewhere'`, and the turn leaves the choice of another folder (`folderGone`): `git worktree add --force`, needed for a
 registration whose folder is gone, would open it twice. A deleted branch is
 never made again from HEAD: `turns.start` then refuses the missing folder, and
 an automatic turn fails with that sentence instead of the agent's own error

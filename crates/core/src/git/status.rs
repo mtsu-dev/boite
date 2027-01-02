@@ -9,13 +9,23 @@ use api::{
     ThreadId,
     git::{GitChange, GitChangeStatus, GitStatus},
 };
-use std::{collections::HashMap, path::Path, time::Duration};
+use parking_lot::Mutex;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 use tokio::try_join;
 
 /// How many files of new folders are listed. A folder with more than what is left of them stays one line.
 const LISTED: usize = 1000;
 /// How long git may look into new folders: one that holds all that a build fetched is not worth more.
-const INTO: Duration = Duration::from_secs(5);
+const INTO: Duration = Duration::from_secs(3);
+/// How long they stay one line each after that, before git is asked again.
+const AGAIN: Duration = Duration::from_secs(10 * 60);
+
+/// The folders whose new ones git could not get through in time, and when that was.
+pub type Vast = Mutex<HashMap<PathBuf, Instant>>;
 
 /// What changed in the folder of a conversation since its last commit, each file of a new folder by its name. However
 /// many ask at once, git is asked once.
@@ -30,7 +40,7 @@ pub(super) async fn of(app: &'static App, thread: ThreadId, cwd: &Path) -> Resul
                 "the working directory of thread {thread} is ignored by the git repository around it"
             );
         }
-        let new = new_files(&git, &found).await;
+        let new = new_files(app, &git, cwd, &found).await;
         Ok(read_status(&found, &new))
     };
     app.statuses.get(cwd.into(), find).await
@@ -56,17 +66,28 @@ async fn is_ignored(git: &Git) -> Result<bool> {
 }
 
 /// The files of the folders that git knows nothing of, from the root of the repository and in order.
-async fn new_files(git: &Git, told: &Told) -> Vec<Vec<u8>> {
+async fn new_files(app: &App, git: &Git, cwd: &Path, told: &Told) -> Vec<Vec<u8>> {
     let is_folder = |record: &&[u8]| record.starts_with(b"? ") && record.ends_with(b"/");
     let folders: Vec<_> =
         records(&told.status).filter(is_folder).map(|record| from(&told.prefix, &record[2..])).collect();
-    if folders.is_empty() || folders.len() > LISTED {
+    let is_vast = || {
+        let mut vast = app.vast.lock();
+        vast.retain(|_, since| since.elapsed() < AGAIN);
+        vast.contains_key(cwd)
+    };
+    if folders.is_empty() || folders.len() > LISTED || is_vast() {
         return vec![];
     }
     let args = ["ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--"].map(Into::into);
     let args = args.into_iter().chain(folders.iter().map(|folder| host::path_of(folder)));
+    let began = Instant::now();
     // Without an answer each folder stays one line.
-    let files = git.clone().within(INTO).run(args).await.unwrap_or_default();
+    let files = git.clone().within(INTO).run(args).await.unwrap_or_else(|_| {
+        if began.elapsed() >= INTO {
+            app.vast.lock().insert(cwd.into(), Instant::now());
+        }
+        vec![]
+    });
     let mut files: Vec<_> = records(&files).map(Vec::from).collect();
     files.sort_unstable();
     files
