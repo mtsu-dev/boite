@@ -150,3 +150,8 @@ export function chunkText(text: string, pieces: number, chunkSize?: number): str
   for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
   return out;
 }
+
+/** As the core's `words::is_blank`: a title of spaces and of characters drawn as nothing, such as U+200B. */
+export function blankTitle(title: string): boolean {
+  return /^[\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]*$/u.test(title);
+}

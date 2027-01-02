@@ -190,7 +190,8 @@ Below them, Inactive gathers the projects where no conversation runs and nothing
 waits on you; fold it to hide them. The project of the conversation you have
 open stays among the others until you leave it. When no project has anything
 running or waiting, they stay at the top instead. No conversations, closed at launch, lists the
-projects without a single conversation: choose one to start a conversation there. Archived
+projects without a single conversation: choose one to start a conversation there. A project
+whose conversations are all hidden until later counts as Inactive, and its card says so. Archived
 projects come last, closed too: choosing one restores it and starts a conversation
 there, and a toast says it was restored, with Undo. A project in either list keeps its menu (Rename,
 Copy path, Manage project) on the dots at the end of its row; Copy path says in

@@ -7,7 +7,7 @@ import { checkCwd, checkEffort, checkModel, defaultModel } from './checks';
 import { modelsOf, checkSpeed, discoverSelection } from './provider-catalog';
 import { requireFakeFolder, archiveProject } from './project-archive';
 import { registerFakeWorktree } from './worktrees';
-import { DATA_DIR, fakeWorktree, fakeDraftFolder, refusal, toSummary } from './shared';
+import { DATA_DIR, blankTitle, fakeWorktree, fakeDraftFolder, refusal, toSummary } from './shared';
 
 /** Build the same workspace for preparation and ordinary creation. */
 export async function createFakeThread(ctx: FakeContext, params: RpcParams<'threads.create'>): Promise<Thread> {
@@ -36,7 +36,7 @@ export async function createFakeThread(ctx: FakeContext, params: RpcParams<'thre
   }
   if (params.cwd !== undefined && params.cwd.length > 0 && params.worktree === undefined) checkCwd(project.path, params.cwd);
   const at = ctx.now();
-  const title = params.title !== undefined && params.title.length > 0 ? params.title : 'New thread';
+  const title = params.title !== undefined && !blankTitle(params.title) ? params.title : 'New thread';
   // The core's own placement: a short temporary branch and the
   // worktree in the configured storage. No git here, only the two strings.
   if (params.worktree !== undefined && project.kind === 'drafts') throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a draft has no worktree: the drafts folder is not a git repository', data: { projectId: project.id } });

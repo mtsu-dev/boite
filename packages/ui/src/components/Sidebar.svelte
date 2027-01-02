@@ -31,7 +31,7 @@
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { categoryDragKey, projectDrag, reorders, startProjectDrag } from '../lib/project-drag.svelte';
   import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryKeys, categoryMenu, categoryCounts, looseGroup, moveCategory, placeProject, type CategoryGroup } from '../lib/project-categories.svelte';
-  import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
+  import { activeProject, allSnoozed, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
   import ProjectViews from './ProjectViews.svelte';
   import SharedProjectThreads from './shared/SharedProjectThreadsLoader.svelte';
   import RecentGroup from './RecentGroup.svelte';
@@ -485,7 +485,7 @@
                 <RecentDone kind="archived" entries={[entry]} {scrollRoot} {now} open={archivedOpen && !collapsed} header={false} cap={10}
                   onrows={doneObserver(entry, 'archived')} />
               </div>
-              {#if lists.attention.length === 0 && lists.working.length === 0 && !project.archivedThreads && draftsHere.length === 0}<!-- svelte-ignore a11y_no_noninteractive_element_interactions --><p class="none" oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>{strings.sidebar.noThreads}</p>{/if}
+              {#if lists.attention.length === 0 && lists.working.length === 0 && (!project.archivedThreads || allSnoozed(entry)) && draftsHere.length === 0}<!-- svelte-ignore a11y_no_noninteractive_element_interactions --><p class="none" oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>{allSnoozed(entry) ? strings.sidebar.allSnoozed : strings.sidebar.noThreads}</p>{/if}
               </SharedProjectThreads>
             </div>
           </div>

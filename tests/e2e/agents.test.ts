@@ -249,6 +249,17 @@ real('Open on a sign-in card shows the browser in the panel beside the conversat
   expect(boxes.panel).toBeGreaterThan(300);
   expect(boxes.chatRight).toBeLessThanOrEqual(boxes.panelLeft + 1);
   await capture('browser-open-desktop.png');
+
+  // Maximized, the panel covers the conversation, which takes no press and no key until the panel is put back.
+  const behind = `(() => { const main = document.querySelector('${id('agents-page')}'); return { inert: main.inert, clip: getComputedStyle(main).clipPath, press: getComputedStyle(main).pointerEvents }; })()`;
+  await page.click(`${id('right-panel')} ${id('panel-maximize')}`);
+  await page.waitFor(`document.querySelector('${id('panel-maximize')}')?.ariaPressed === 'true'`);
+  await page.settleAnimations();
+  expect(await page.evaluate<Record<string, unknown>>(behind)).toEqual({ inert: true, clip: 'inset(0px 100% 0px 0px)', press: 'none' });
+  await page.click(`${id('right-panel')} ${id('panel-maximize')}`);
+  await page.waitFor(`document.querySelector('${id('panel-maximize')}')?.ariaPressed === 'false'`);
+  await page.settleAnimations();
+  expect(await page.evaluate<Record<string, unknown>>(behind)).toEqual({ inert: false, clip: 'none', press: 'auto' });
 }, 90_000);
 
 real('three mochis in the sidebar; a phone shows the list, then the conversation full screen, then its browser', async () => {

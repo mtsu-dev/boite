@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { matchThreadFields, type ThreadField } from './palette-search';
+import { matchThreadFields, SearchText, ThreadMatcher, type ThreadField } from './palette-search';
 
 const fields: ThreadField[] = [
   { field: 'title', text: 'Fix VS Code sidePanel' },
@@ -39,6 +39,12 @@ test('tolerates one edit or a swap and keeps pull request numbers exact', () => 
   expect(matchThreadFields('#123', fields)?.matchHint?.field).toBe('pr');
   expect(matchThreadFields('#12', fields)).toBeNull();
   expect(matchThreadFields('#124', fields)).toBeNull();
+});
+
+test('a word found one letter away is a guess, alone or joined to others by a hyphen', () => {
+  const texts = fields.map(({ field, text }) => new SearchText(field, text));
+  const guessed = (query: string) => new ThreadMatcher(query).guessed(texts);
+  expect([guessed('arasoft'), guessed('claude-opus'), guessed('arasoat'), guessed('claude-opsu')]).toEqual([false, false, true, true]);
 });
 
 test('matches pasted branch paths and model IDs, including their separators', () => {
