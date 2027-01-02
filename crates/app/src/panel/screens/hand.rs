@@ -4,7 +4,8 @@ use super::keys::{Keys, name};
 use crate::pan;
 use api::screens::{Act, Point};
 use egui::{
-    Context, Event, Id, ImeEvent, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Response, Ui, Vec2,
+    Context, Event, Id, ImeEvent, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Response, TouchId,
+    TouchPhase, Ui, Vec2,
 };
 use std::mem;
 
@@ -30,7 +31,11 @@ pub struct Hand {
     keys: Vec<String>,
     /// Those of them that egui told by what they do: it may not say that they came up.
     named: Vec<String>,
+    /// The keys drawn on the screen that are down, each with the finger on it, or the mouse.
+    thumbs: Vec<(Option<TouchId>, &'static str)>,
     buttons: Vec<PointerButton>,
+    /// The finger that is the mouse: others may hold the keys of a phone meanwhile.
+    finger: Option<TouchId>,
     at: Point,
     /// How far the wheel went since its last whole notch.
     turned: Vec2,
@@ -51,6 +56,11 @@ const fn number(button: PointerButton) -> Option<u8> {
         PointerButton::Secondary => Some(3),
         PointerButton::Extra1 | PointerButton::Extra2 => None,
     }
+}
+
+/// Whether nothing covers it there.
+fn is_on(what: &Response, at: Pos2) -> bool {
+    what.interact_rect.contains(at) && what.ctx.layer_id_at(at).is_none_or(|layer| layer == what.layer_id)
 }
 
 /// A text in as many parts as it needs.
@@ -78,12 +88,32 @@ impl Hand {
     }
 
     fn points(&mut self, ui: &Ui, held: &Response, place: Rect, size: Vec2) -> Vec<Act> {
-        let (events, is_down) = ui.input(|input| (input.events.clone(), input.pointer.any_down()));
+        let (events, is_down, touches) =
+            ui.input(|input| (input.events.clone(), input.pointer.any_down(), input.any_touches()));
+        // egui makes a pointer of the first finger alone, which may be elsewhere.
+        let by_fingers = touches || events.iter().any(|event| matches!(event, Event::Touch { .. }));
         // Something else may be drawn over the picture, which has the pointer then.
         let takes = held.contains_pointer() || held.is_pointer_button_down_on() || held.clicked();
         let mut done = Vec::new();
         for event in events {
             match event {
+                Event::Touch { id, phase: TouchPhase::Start, pos, .. } if self.finger.is_none() && is_on(held, pos) => {
+                    held.request_focus();
+                    self.finger = Some(id);
+                    self.at = pixel(place, size, pos);
+                    self.buttons.push(PointerButton::Primary);
+                    done.push(Act::Button { button: 1, down: true, at: self.at });
+                }
+                Event::Touch { id, phase, pos, .. } if self.finger == Some(id) => {
+                    self.at = pixel(place, size, pos);
+                    if phase == TouchPhase::Move {
+                        done.push(Act::Move(self.at));
+                    } else {
+                        self.finger = None;
+                        self.lets_go(|_| true, &mut done);
+                    }
+                }
+                Event::PointerMoved(_) | Event::PointerButton { .. } if by_fingers => {}
                 Event::PointerMoved(at) if !self.buttons.is_empty() || takes && place.contains(at) => {
                     self.at = pixel(place, size, at);
                     done.push(Act::Move(self.at));
@@ -109,7 +139,9 @@ impl Hand {
                 _ => {}
             }
         }
-        if !is_down {
+        let is_held = if self.finger.is_some() { touches } else { is_down };
+        if !is_held {
+            self.finger = None;
             self.lets_go(|_| true, &mut done);
         }
         // The pointer may have come up over there, which only hears of whole notches.
@@ -128,12 +160,13 @@ impl Hand {
         }
     }
 
+    /// What the keyboard holds comes up.
     fn lift(&mut self, done: &mut Vec<Act>) {
         self.named.clear();
         done.extend(mem::take(&mut self.keys).into_iter().map(|key| Act::Key { key, down: false }));
     }
 
-    pub fn key(&mut self, key: String, down: bool, done: &mut Vec<Act>) {
+    fn key(&mut self, key: String, down: bool, done: &mut Vec<Act>) {
         // One that is held comes again and again, and one may come up that went down elsewhere.
         if down == self.keys.contains(&key) {
             return;
@@ -145,6 +178,42 @@ impl Hand {
             self.named.retain(|one| *one != key);
         }
         done.push(Act::Key { key, down });
+    }
+
+    /// A key drawn on the screen, down for as long as a finger is on it, wherever the others are. egui follows only the
+    /// first one, and lets go of a button by itself when it is held for long.
+    pub fn thumb(&mut self, button: &Response, key: &'static str, done: &mut Vec<Act>) {
+        let holds = |hand: &Self| hand.thumbs.iter().any(|(_, held)| *held == key);
+        let was_down = holds(self);
+        // A screen reader clicks and holds nothing, and a touch may come and go within a frame.
+        let mut came = button.clicked();
+        let (events, is_pressed, touches) =
+            button.ctx.input(|input| (input.events.clone(), input.pointer.any_down(), input.any_touches()));
+        for event in events {
+            match event {
+                Event::Touch { id, phase: TouchPhase::Start, pos, .. } if is_on(button, pos) => {
+                    self.thumbs.push((Some(id), key));
+                    came = true;
+                }
+                Event::Touch { id, phase: TouchPhase::End | TouchPhase::Cancel, .. } => {
+                    self.thumbs.retain(|held| *held != (Some(id), key));
+                }
+                Event::WindowFocused(false) => self.thumbs.retain(|(_, held)| *held != key),
+                _ => {}
+            }
+        }
+        let is_mouse = is_pressed && !touches;
+        self.thumbs.retain(|(finger, held)| *held != key || if finger.is_some() { touches } else { is_mouse });
+        if is_mouse && button.is_pointer_button_down_on() && !holds(self) {
+            self.thumbs.push((None, key));
+        }
+        let is_down = holds(self);
+        if !was_down && (is_down || came) {
+            done.push(Act::Key { key: key.into(), down: true });
+        }
+        if !is_down && (was_down || came) {
+            done.push(Act::Key { key: key.into(), down: false });
+        }
     }
 
     /// Says whether the person asked for the keyboard back.
@@ -202,7 +271,8 @@ impl Hand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{pos2, vec2};
+    use TouchPhase::{End, Move, Start};
+    use egui::{RawInput, Sense, TouchDeviceId, pos2, vec2};
 
     fn press(key: Key, pressed: bool) -> Event {
         Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }
@@ -238,6 +308,159 @@ mod tests {
         let up = typed(&mut hand, 3.0, &[press(Key::ControlLeft, false)]).0;
         assert_eq!(up, [is("c", false), is("Control_L", false)]);
         assert_eq!(typed(&mut hand, 4.0, &[Event::Text("né".into())]).0, [is("né", true)], "a phone has no keys");
+    }
+
+    /// A window with the picture over two keys, one under the other, as a phone has them.
+    struct Phone {
+        ctx: Context,
+        hand: Hand,
+        time: f64,
+        /// The finger that the pointer of egui follows, the first one.
+        first: Option<u64>,
+        done: Vec<Act>,
+    }
+
+    const PICTURE: Pos2 = pos2(100.0, 50.0);
+    const LEFT: Pos2 = pos2(50.0, 125.0);
+    const SPACE: Pos2 = pos2(50.0, 175.0);
+
+    impl Phone {
+        fn new() -> Self {
+            let (ctx, hand) = (Context::default(), Hand::default());
+            let mut phone = Self { ctx, hand, time: 0.0, first: None, done: Vec::new() };
+            phone.frame(vec![]);
+            phone
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            let size = vec2(200.0, 200.0);
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+            self.time += 1.0 / 60.0;
+            let input = RawInput { screen_rect, time: Some(self.time), focused: true, events, ..RawInput::default() };
+            let (hand, done) = (&mut self.hand, &mut self.done);
+            let mut output = self.ctx.run_ui(input, |ui| {
+                for (key, at) in [("Left", LEFT), ("space", SPACE)] {
+                    let ground = Rect::from_center_size(at, vec2(80.0, 40.0));
+                    hand.thumb(&ui.interact(ground, Id::unique(key), Sense::click()), key, done);
+                }
+                let place = Rect::from_center_size(PICTURE, vec2(200.0, 100.0));
+                let held = ui.interact(place, screen(), Sense::click_and_drag());
+                if held.clicked_elsewhere() {
+                    held.surrender_focus();
+                }
+                done.extend(hand.does(ui, &held, place, place.size()).0);
+            });
+            output.textures_delta.clear();
+        }
+
+        /// What one finger does in a frame, as the window of a phone tells it: each of them, and the first as a mouse.
+        fn finger(&mut self, id: u64, steps: &[(TouchPhase, Pos2)]) {
+            let mut events = Vec::new();
+            for (phase, pos) in steps.iter().copied() {
+                events.push(Event::Touch { device_id: TouchDeviceId(0), id: TouchId(id), phase, pos, force: None });
+                if *self.first.get_or_insert(id) != id {
+                    continue;
+                }
+                let button = |pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                match phase {
+                    Start => events.extend([Event::PointerMoved(pos), button(true)]),
+                    Move => events.push(Event::PointerMoved(pos)),
+                    _ => {
+                        events.extend([button(false), Event::PointerGone]);
+                        self.first = None;
+                    }
+                }
+            }
+            self.frame(events);
+        }
+
+        fn rests(&mut self, seconds: f64) {
+            for _ in 0..(seconds * 60.0) as u32 {
+                self.frame(vec![]);
+            }
+        }
+
+        /// In short, without the moves but the last.
+        fn did(&mut self) -> Vec<String> {
+            let acts = mem::take(&mut self.done).into_iter().map(|act| match act {
+                Act::Key { key, down } => format!("{key} {down}"),
+                Act::Button { button, down, at } => format!("{button} {down} {},{}", at.x, at.y),
+                Act::Move(at) => format!("to {},{}", at.x, at.y),
+                other => panic!("{other:?}"),
+            });
+            acts.collect()
+        }
+    }
+
+    #[test]
+    fn a_thumb_holds_a_key_while_another_finger_is_on_the_picture() {
+        let mut phone = Phone::new();
+        phone.finger(1, &[(Start, LEFT)]);
+        phone.rests(2.0);
+        assert_eq!(phone.did(), ["Left true"], "however long it is");
+        phone.finger(2, &[(Start, PICTURE)]);
+        phone.finger(2, &[(Move, PICTURE + vec2(20.0, 10.0))]);
+        phone.finger(3, &[(Start, SPACE)]);
+        phone.finger(3, &[(End, SPACE)]);
+        phone.finger(2, &[(End, PICTURE + vec2(20.0, 10.0))]);
+        let drags = ["1 true 100,50", "to 120,60", "space true", "space false", "1 false 120,60"];
+        assert_eq!(phone.did(), drags);
+        phone.finger(1, &[(End, LEFT)]);
+        phone.rests(0.1);
+        assert_eq!(phone.did(), ["Left false"]);
+        // Nobody says that they came up once the window is behind another.
+        phone.finger(1, &[(Start, LEFT)]);
+        phone.finger(2, &[(Start, SPACE)]);
+        phone.frame(vec![Event::WindowFocused(false)]);
+        assert_eq!(phone.did(), ["Left true", "space true", "Left false", "space false"]);
+    }
+
+    #[test]
+    fn a_finger_drags_on_the_picture_while_others_are_on_the_keys() {
+        let mut phone = Phone::new();
+        phone.finger(1, &[(Start, PICTURE)]);
+        phone.finger(2, &[(Start, LEFT)]);
+        phone.rests(1.0);
+        phone.finger(2, &[(End, LEFT)]);
+        phone.finger(1, &[(Move, PICTURE - vec2(20.0, 10.0))]);
+        phone.finger(1, &[(End, PICTURE - vec2(20.0, 10.0))]);
+        assert_eq!(phone.did(), ["1 true 100,50", "Left true", "Left false", "to 80,40", "1 false 80,40"]);
+        // One that comes and goes within a frame was there.
+        phone.finger(1, &[(Start, SPACE), (End, SPACE)]);
+        phone.finger(1, &[(Start, PICTURE), (End, PICTURE)]);
+        phone.rests(0.1);
+        assert_eq!(phone.did(), ["space true", "space false", "1 true 100,50", "1 false 100,50"]);
+    }
+
+    #[test]
+    fn a_mouse_and_a_screen_reader_press_the_keys_as_well() {
+        let mut phone = Phone::new();
+        let mouse = |pressed| {
+            let button = PointerButton::Primary;
+            vec![
+                Event::PointerMoved(LEFT),
+                Event::PointerButton { pos: LEFT, button, pressed, modifiers: Modifiers::NONE },
+            ]
+        };
+        phone.frame(mouse(true));
+        phone.rests(2.0);
+        assert_eq!(phone.did(), ["Left true"]);
+        phone.frame(mouse(false));
+        phone.rests(0.1);
+        assert_eq!(phone.did(), ["Left false"]);
+        phone.frame(vec![Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: Id::unique("space").accesskit_id(),
+            data: None,
+        })]);
+        phone.rests(0.1);
+        assert_eq!(phone.did(), ["space true", "space false"]);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use api::{
     mobiles::After,
     screens::{
         Act, Changed, Film, HandParams, Input, InputParams, List, MOST, Playing, Release, Screen, ScreenId,
-        ScreenParams, Stream, StreamParams, Take,
+        ScreenParams, Stream, StreamParams, Take, Taken,
     },
     threads::ThreadParams,
 };
@@ -180,7 +180,7 @@ impl Screens {
     }
 
     fn anew(&mut self) {
-        (self.asked, self.wait, self.run) = (None, Duration::ZERO, self.run + 1);
+        (self.asked, self.wait, self.run, self.takes) = (None, Duration::ZERO, self.run + 1, false);
         (self.failed, self.problem) = (None, None);
     }
 
@@ -248,20 +248,20 @@ impl Screens {
             return;
         };
         (self.takes, self.problem) = (true, None);
-        let params = ScreenParams { thread_id: asks.thread, screen_id };
-        asks.ask::<Self, Take>(params.clone(), move |pane, answer, asks| {
+        let (thread_id, run, gives) = (asks.thread, self.run, asks.link.teller::<Release>());
+        let params = ScreenParams { thread_id, screen_id: screen_id.clone() };
+        // It is a turn from the moment it comes: nobody may be there to have it, and then it goes back.
+        let begins = move |answer: Result<Taken, String>| {
+            let with = HandParams { thread_id, screen_id, hand: answer?.hand };
+            Ok(Turn { with, gives: Box::new(gives), waiting: Vec::new(), flying: 0 })
+        };
+        asks.read::<Self, Take, _>(params, begins, move |pane, answer: Result<_, String>, _| {
+            if pane.run != run {
+                return;
+            }
             pane.takes = false;
-            let ScreenParams { thread_id, screen_id } = params;
             match answer {
-                Ok(taken) => {
-                    let with = HandParams { thread_id, screen_id, hand: taken.hand };
-                    let gives = Box::new(asks.link.teller::<Release>());
-                    let turn = Turn { with, gives, waiting: Vec::new(), flying: 0 };
-                    // Another program may be in view by now: what was taken goes back.
-                    if pane.watched().is_some_and(|one| one.id == turn.with.screen_id) {
-                        (pane.turn, pane.hand, pane.lands) = (Some(turn), Hand::default(), true);
-                    }
-                }
+                Ok(turn) => (pane.turn, pane.hand, pane.lands) = (Some(turn), Hand::default(), true),
                 Err(problem) => pane.problem = Some(problem),
             }
         });
@@ -278,8 +278,9 @@ impl Screens {
             asks.ask::<Self, Input>(InputParams { with, inputs }, move |pane, answer, asks| {
                 let Some(turn) = pane.turn.as_mut().filter(|turn| turn.with.hand == hand) else { return };
                 turn.flying -= 1;
-                if let Err(problem) = answer {
-                    pane.problem = Some(problem);
+                // Somebody else has it, or the program is over.
+                if answer.is_err() {
+                    return pane.give();
                 }
                 pane.send(asks);
             });
@@ -335,7 +336,39 @@ impl Pane for Screens {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::Time;
+    use crate::{
+        desk::Desk,
+        link::Link,
+        store::{News, Store},
+    };
+    use api::{Time, screens::Point};
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn a_hand_that_is_refused_once_is_given_up() {
+        // Nothing says there where a core listens, so each question is refused.
+        let folder = std::env::temp_dir().join(format!("boite-refused-{}", std::process::id()));
+        let (link, store) = (Link::new(&Desk::plain(folder), || {}).unwrap(), Store::default());
+        let asks = Asks { link: &link, store: &store, thread: ThreadId::new(), of: &Surface::Screen };
+        let with = HandParams { thread_id: asks.thread, screen_id: "a:1".parse().unwrap(), hand: "mine".into() };
+        let (gives, given) = channel();
+        let gives = Box::new(move |with: HandParams| gives.send(with.hand).unwrap());
+        let turn = Some(Turn { with, gives, waiting: Vec::new(), flying: 0 });
+        let mut pane = Screens { turn, ..Screens::default() };
+        for at in 0..2 {
+            pane.act(Deed::Did(vec![Act::Move(Point { x: at, y: 0 })]), &asks);
+        }
+        for _ in 0..2 {
+            let answer = loop {
+                if let News::Panel(heard) = link.news.recv_timeout(Duration::from_secs(60)).expect("an answer") {
+                    break heard.then;
+                }
+            };
+            answer(&mut pane, &asks);
+        }
+        assert!(pane.turn.is_none(), "it has every key still");
+        assert_eq!(given.try_iter().collect::<Vec<_>>(), ["mine"]);
+    }
 
     #[test]
     fn only_the_first_play_of_a_conversation_comes_to_the_front() {

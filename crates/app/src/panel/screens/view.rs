@@ -63,6 +63,11 @@ const BUTTON: f32 = 30.0;
 /// What a finger needs.
 const TALL: f32 = 44.0;
 
+/// Whether fingers do it, which have keys drawn for them.
+fn is_touched(ui: &Ui) -> bool {
+    phone::is_on(ui.ctx()) || over::is_touched()
+}
+
 impl Screens {
     pub(super) fn draw(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
         let (set, words, mut room) = (view.set, view.set.words, ui.max_rect());
@@ -197,9 +202,9 @@ impl Screens {
             held.request_focus();
             late::expected(ui.ctx());
         }
-        // The line is whole while the keys go there too.
+        // The line is whole while the keys go there too. A phone has its own, which always do.
         let (line, around) = (Stroke::new(2.0, view.set.theme.accent), place.expand(1.0));
-        if held.has_focus() {
+        if held.has_focus() || is_touched(ui) {
             ui.painter().rect_stroke(place, 0, line, StrokeKind::Outside);
         } else {
             let corners = [around.left_top(), around.right_top(), around.right_bottom(), around.left_bottom()];
@@ -223,7 +228,7 @@ impl Screens {
     /// What helps whoever has control, and why the last thing was not done. Says how tall it is.
     fn foot(&mut self, ui: &mut Ui, view: &View, room: Rect, orders: &mut Vec<Order>) -> f32 {
         let (set, words, has) = (view.set, view.set.words, self.turn.is_some());
-        let touched = phone::is_on(ui.ctx()) || over::is_touched();
+        let touched = is_touched(ui);
         let hint = match () {
             () if touched => TOUCH,
             () if super::is_on_screen(ui.ctx()) => DESK,
@@ -271,12 +276,7 @@ impl Screens {
                 None => set.line(name, Theme::text(Face::Text, 12.0, theme.foreground), wide - 8.0),
             };
             ui.painter().galley(ground.center() - sign.size() / 2.0, sign, theme.foreground);
-            // A touch may come and go within a frame.
-            let is_down = pressed.is_pointer_button_down_on();
-            self.hand.key(key.into(), is_down || pressed.clicked(), &mut done);
-            if !is_down {
-                self.hand.key(key.into(), false, &mut done);
-            }
+            self.hand.thumb(&pressed, key, &mut done);
         }
         let line =
             Rect::from_min_size(pos2(place.left() + 12.0, place.top() + TALL + 10.0), vec2(place.width() - 24.0, TALL));

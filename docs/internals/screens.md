@@ -47,7 +47,8 @@ ten minutes later.
 
 - `screens.take` gives a hand, an id that `screens.input` and `screens.release`
   need. The last one who takes it has it, and what the one before held comes up.
-  `Screen.hand` says to everybody who watches whose it is.
+  `Screen.hand` says to everybody who watches whose it is. Only the client that took
+  it can use it: from any other one it is refused, and its release does nothing.
 - The system marks a screen as held at the first input. The core sends one that does
   nothing as a hand is taken, a Shift that goes up, for the agent to know at once.
 - The core keeps which keys and buttons are down (`hand.rs`). It lets go of them when
@@ -58,6 +59,10 @@ ten minutes later.
 - `screens.input` and `screens.release` run in the order they were sent
   (`router::in_turn`), four of them on their way at most. The moves of one frame
   become one.
+- Where there is no keyboard, both panels draw keys. One finger on the picture is the
+  mouse, the first that lands there, while others hold these keys: each comes up with
+  its own finger, and not when the picture loses the keyboard.
+- A client gives its hand up at the first input that is refused.
 - Why the system refused an input is not logged, for it may quote what was typed.
 
 These calls need the scope that Device needs. An agent has none of them, and a

@@ -245,3 +245,20 @@ fn a_person_watches_what_an_agent_plays_and_takes_the_hand() {
     window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C);
     system.did(&mut window, &json!({ "release": true }));
 }
+
+#[test]
+fn a_hand_that_comes_once_its_panel_is_left_goes_back() {
+    let Some((system, core)) = System::with_core("leaves") else { return };
+    let thread = core.conversation("The maze", "Here");
+    let mut window = core.window();
+    window.click("The maze");
+    window.see("Worked for");
+    system.runs(thread, &["maze"]);
+    window.until("its screen", |window| picture(window, "maze").is_some());
+    core.stalled(|| {
+        window.click("Take control");
+        window.key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C);
+    });
+    let release = json!({ "release": true });
+    assert_eq!(system.did(&mut window, &release), [release]);
+}
