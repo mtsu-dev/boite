@@ -12,6 +12,7 @@ mod view;
 use crate::{
     App, boiteos,
     error::{Result, log, refuse},
+    reel::Roll,
     router::{Ctx, Routes, in_turn},
     store::Tx,
 };
@@ -187,23 +188,28 @@ fn watched(app: &'static App, thread: ThreadId, id: &ScreenId) -> Option<Arc<Vie
 
 async fn stream(ctx: Ctx, asked: StreamParams) -> Result<Film> {
     check(ctx, asked.thread_id)?;
-    let told =
-        |state, reason| Film { screen_id: asked.screen_id.clone(), state, reason, picture: None, chunks: vec![] };
     let Some(view) = watched(ctx.app, asked.thread_id, &asked.screen_id) else {
-        return Ok(told(Playing::Ended, None));
+        let (screen_id, state) = (asked.screen_id, Playing::Ended);
+        return Ok(Film { screen_id, state, reason: None, picture: None, chunks: vec![] });
     };
     view.looks(ctx.client);
     let roll = if asked.pictures == Some(true) { view.pictures().await } else { view.film.clone() };
     roll.wait(asked.after.as_ref()).await;
-    let reel = roll.reel.borrow();
-    if let Some(end) = &reel.end {
-        let is_there = ctx.app.screens.0.lock().has(asked.thread_id, &asked.screen_id);
-        let why = end.why.clone().filter(|_| is_there);
-        return Ok(told(if why.is_some() { Playing::Failed } else { Playing::Ended }, why));
+    Ok(film(&ctx.app.screens, &roll, asked))
+}
+
+/// What the roll has for this client.
+fn film(screens: &Screens, roll: &Roll, StreamParams { thread_id, screen_id, after, .. }: StreamParams) -> Film {
+    let told = |state, reason| Film { screen_id: screen_id.clone(), state, reason, picture: None, chunks: vec![] };
+    if let Some(end) = roll.ended() {
+        let is_there = screens.0.lock().has(thread_id, &screen_id);
+        let why = end.why.filter(|_| is_there);
+        return told(if why.is_some() { Playing::Failed } else { Playing::Ended }, why);
     }
-    let Some(picture) = reel.picture() else { return Ok(told(Playing::Starting, None)) };
-    let chunks = reel.news(asked.after.as_ref()).cloned().collect();
-    Ok(Film { picture: Some(picture), chunks, ..told(Playing::Live, None) })
+    let reel = roll.reel.borrow();
+    let Some(picture) = reel.picture() else { return told(Playing::Starting, None) };
+    let chunks = reel.news(after.as_ref()).cloned().collect();
+    Film { picture: Some(picture), chunks, ..told(Playing::Live, None) }
 }
 
 async fn take(ctx: Ctx, asked: ScreenParams) -> Result<Taken> {
@@ -255,4 +261,35 @@ fn give_back(app: &'static App, view: &View, hand: &str) -> Result<()> {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc::channel, thread};
+
+    /// The end of a play comes as a list and as the end of its film, at once.
+    #[test]
+    fn a_client_told_of_an_end_stops_nobody_who_ends_a_film() {
+        let (screens, roll) = (Arc::new(Screens::default()), Arc::new(Roll::default()));
+        roll.end(None);
+        let screen_id = "a:1".parse().unwrap();
+        let asked = StreamParams { thread_id: ThreadId::new(), screen_id, pictures: None, after: None };
+        let heard = screens.0.lock();
+        let told = thread::spawn({
+            let (screens, roll) = (screens.clone(), roll.clone());
+            move || film(&screens, &roll, asked).state
+        });
+        // It waits for the screens by now.
+        thread::sleep(Duration::from_millis(200));
+        let (ends, ended) = channel();
+        thread::spawn(move || {
+            roll.end(None);
+            ends.send(()).unwrap();
+        });
+        let ended = ended.recv_timeout(Duration::from_secs(5));
+        drop(heard);
+        assert!(ended.is_ok(), "both wait for ever");
+        assert_eq!(told.join().unwrap(), Playing::Ended);
+    }
 }

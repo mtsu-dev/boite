@@ -46,6 +46,7 @@ pub struct Reel {
     seq: u64,
 }
 
+#[derive(Clone)]
 pub struct End {
     pub at: Instant,
     /// `None` when somebody ended it.
@@ -88,6 +89,12 @@ impl Roll {
             }
             is_first
         });
+    }
+
+    /// How it ended, if it did. Whoever looks for it in the list of films next has to hold none: that list is locked
+    /// first, and a film after it, never the other way round.
+    pub fn ended(&self) -> Option<End> {
+        self.reel.borrow().end.clone()
     }
 
     /// Waits for something that is not told yet.

@@ -86,22 +86,21 @@ pub async fn play(ctx: Ctx, asked: StreamParams) -> Result<mobiles::Film> {
     let mut film = current(ctx.app, asked.thread_id, &target, side)?;
     loop {
         film.roll.wait(asked.after.as_ref()).await;
-        let reel = film.roll.reel.borrow();
-        let Some(end) = &reel.end else {
+        let Some(end) = film.roll.ended() else {
+            let reel = film.roll.reel.borrow();
             let Some(picture) = reel.picture() else { return told(Playing::Starting, None) };
             let news = reel.news(asked.after.as_ref()).cloned().collect();
             let film = told(Playing::Live, None)?;
             return Ok(mobiles::Film { picture: Some(picture), chunks: news, ..film });
         };
-        if let Some(why) = &end.why {
-            return told(Playing::Failed, Some(why.clone()));
+        if end.why.is_some() {
+            return told(Playing::Failed, end.why);
         }
         // A larger one may have taken its place.
         let next = ctx.app.mobiles.all.lock().known.get(&asked.device_id).and_then(|device| device.film.clone());
         let Some(next) = next.filter(|next| !Arc::ptr_eq(next, &film)) else {
             return told(Playing::Off, Some("the live stream stopped".into()));
         };
-        drop(reel);
         film = next;
     }
 }
