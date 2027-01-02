@@ -396,6 +396,10 @@ the document (`schema.sql`).
   the core from starting (`store/aside.rs`). What it was goes to the byte into a file
   of the folder `unreadable` before anything can be written over it, and a person is
   told. SQL that looks into documents asks `json_valid` first.
+- A journal that SQLite or a row says is damaged is for a person (`store/damage.rs`):
+  the core ends with one sentence that both apps know, and the log has the error.
+  Nothing writes to the file. Without one, or with an empty one, SQLite would erase
+  the log beside it, so a log that has something keeps the core from opening it.
 - Another program may hold the file: a backup, a database viewer. A request gives
   up after a few seconds and says so (`UNAVAILABLE`). What the core writes by
   itself waits, for as long as it takes: a turn loses nothing of what was said.

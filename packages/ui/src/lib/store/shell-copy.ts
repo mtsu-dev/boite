@@ -1,5 +1,6 @@
 import { confirm } from '../confirm.svelte';
 import { fromTauri, recordedShellEndpoint, resolveEndpoint, shellEndpointError, type Endpoint } from '../endpoint';
+import { keptText } from '../kept-words';
 import { desktopShell, mobileApp } from '../shell-platform';
 import { fill, strings } from '../strings';
 import type { Connection } from './connection.svelte';
@@ -59,7 +60,7 @@ function keepCopy(connection: Connection, ctx: StoreContext, drawn: Endpoint | n
   else connection.startup.stop();
   connection.connection = 'closed';
   const refusal = desktopShell() ? shellEndpointError() : null;
-  if (refusal) ctx.store.error = fill(strings.errors.coreStart, { reason: refusal });
+  if (refusal) ctx.store.error = fill(strings.errors.coreStart, { reason: keptText(refusal) });
 }
 
 /**

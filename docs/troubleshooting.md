@@ -92,6 +92,10 @@ copy any of these files.
   longer reads. Boite starts with its default for it, so look over your
   settings. What was there is kept in the `unreadable` folder of the data
   folder. Delete that folder once you no longer need it.
+- "boite.db is damaged, so Boite cannot open your conversations": Boite does
+  not start. Move `boite.db` to another folder, with `boite.db-wal` and
+  `boite.db-shm` if they are there, and keep them. Then put a copy you saved
+  in its place. Without a copy, Boite starts with no conversations.
 
 ## Common problems on macOS
 

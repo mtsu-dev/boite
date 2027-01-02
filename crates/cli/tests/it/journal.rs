@@ -1,7 +1,10 @@
 //! The journal and the keys as a core finds them: held by another program, as one that looks into them or copies them may,
 //! damaged, or copied without their log.
 
-use crate::core::{Core, Folder};
+use crate::{
+    core::{Core, Folder},
+    import::refused,
+};
 use api::{
     announcements::List,
     code, messages,
@@ -45,6 +48,11 @@ async fn a_turn_outlasts_a_program_that_holds_the_journal() {
     core.stop().await;
 }
 
+/// The files of the journal, to the byte.
+fn journal_files(folder: &Folder) -> Vec<Vec<u8>> {
+    ["boite.db", "boite.db-wal"].map(|name| fs::read(folder.data().join(name)).unwrap_or_default()).to_vec()
+}
+
 #[tokio::test]
 async fn a_document_that_nobody_can_read_keeps_no_core_from_starting() {
     let folder = Folder::new();
@@ -81,4 +89,33 @@ async fn a_document_that_nobody_can_read_keeps_no_core_from_starting() {
     let place = json!(folder.data().join("unreadable")).to_string();
     assert!(told.contains("local:unreadable-") && told.contains(place.trim_matches('"')), "{told}");
     core.stop().await;
+}
+
+#[tokio::test]
+async fn a_damaged_journal_is_left_as_it_is_and_a_person_is_told() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    core.thread(&folder).await;
+    core.stop().await;
+    folder.journal().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+    let path = folder.data().join("boite.db");
+    let sentence = format!("boite-core: {} is damaged, so Boite cannot open your conversations.", path.display());
+
+    let whole = fs::read(&path).unwrap();
+    let lone = (Vec::new(), b"all that was said".to_vec());
+    let halves = (whole[..whole.len() / 2].to_vec(), Vec::new());
+    let other = (b"something else altogether, and long enough for a header of SQLite".repeat(99), Vec::new());
+    for (file, log) in [halves, other, lone] {
+        fs::write(&path, file).unwrap();
+        fs::write(folder.data().join("boite.db-wal"), log).unwrap();
+        let before = journal_files(&folder);
+        let said = refused(&folder).await;
+        assert!(said.lines().any(|line| line.starts_with(&sentence)), "{said}");
+        let last = said.lines().last().unwrap();
+        assert!(!last.contains("malformed") && !last.contains("Error code"), "{last}");
+        assert!(journal_files(&folder) == before, "it was written to");
+    }
+    fs::write(&path, whole).unwrap();
+    fs::write(folder.data().join("boite.db-wal"), "").unwrap();
+    Core::start(&folder).await.stop().await;
 }

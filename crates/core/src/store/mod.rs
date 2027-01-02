@@ -5,6 +5,7 @@
 //! [`Tx::then`] was given acts on the world.
 
 mod aside;
+mod damage;
 mod document;
 mod kept;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod view;
 mod walks;
 
 pub use aside::{forget as forget_aside, notice};
+pub use damage::told;
 pub use document::Document;
 pub use kept::Kept;
 pub use row::Row;
@@ -26,6 +28,7 @@ pub use view::View;
 
 use crate::error::{Error, Result, log};
 use api::{Json, Time};
+use damage::Unread;
 use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
 use serde::de::DeserializeOwned;
@@ -70,7 +73,16 @@ pub struct Store {
 }
 
 impl Store {
+    /// One that is damaged is left as it is, and the error is [for a person](told).
     pub fn open(path: &Path) -> Result<Self> {
+        damage::refuse_lone_log(path)?;
+        Self::opened(path).map_err(|error| {
+            let error = error.into_anyhow().context(format!("could not open the journal {}", path.display()));
+            told(path, error).into()
+        })
+    }
+
+    fn opened(path: &Path) -> Result<Self> {
         let own = "PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
             PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;";
         let writer = Db::open(path, &format!("{own} {LOG}"))?;
@@ -106,9 +118,7 @@ impl Store {
     }
 
     fn log(&self) -> PathBuf {
-        let mut log = self.path.clone().into_os_string();
-        log.push("-wal");
-        log.into()
+        log_of(&self.path)
     }
 
     fn wrote(&self) {
@@ -160,6 +170,12 @@ impl Store {
             readers.push(db);
         }
     }
+}
+
+fn log_of(journal: &Path) -> PathBuf {
+    let mut log = journal.to_path_buf().into_os_string();
+    log.push("-wal");
+    log.into()
 }
 
 /// Makes sure of what was committed, then moves it from the log into the file, on its own thread so that nobody waits
@@ -302,7 +318,7 @@ impl Db {
     pub fn find<R: Row>(&self, id: R::Id) -> Result<Option<R>> {
         let written = || -> Result<Option<R>> {
             let text = self.one::<String>(&format!("SELECT data FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])?;
-            Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
+            Ok(text.map(|text| serde_json::from_str(&text)).transpose().map_err(Unread::of::<R>)?)
         };
         if let Some(row) = R::kept(&id, &self.1) {
             // Whoever writes one in another way than `put` would be read by nobody.
@@ -326,7 +342,10 @@ impl Db {
     /// The rows a condition selects: `db.rows::<Turn>("WHERE thread = ?1 ORDER BY queued", [thread])`.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn rows<R: Row>(&self, filter: &str, params: impl Params) -> Result<Vec<R>> {
-        self.texts::<R>(filter, params)?.iter().map(|text| Ok(serde_json::from_str(text)?)).collect()
+        self.texts::<R>(filter, params)?
+            .iter()
+            .map(|text| Ok(serde_json::from_str(text).map_err(Unread::of::<R>)?))
+            .collect()
     }
 
     /// The same rows as the JSON they are stored as.
