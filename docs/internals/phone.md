@@ -267,6 +267,10 @@ settings. Methods absent from the list remain owner-only, including newly
 added methods. A refusal names the method, such as
 `settings.set is for the owner only`.
 
+An incognito conversation is hidden from every paired device but the one that
+started it, in lists, counts, events and notifications
+([drafts](drafts.md#incognito)).
+
 A paired device adds projects with the same Add a project form, on the machine
 it picks in it, once that machine's core says so (`CoreInfo.features.deviceProjects`;
 an older core offers no button, and the form names it as too old). It browses folder

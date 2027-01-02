@@ -1,6 +1,7 @@
 import type { Message, RpcParams, Thread, Turn } from '@boite/contracts';
 import { RpcErrorCode, resolveModelSelection } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { notePrivateThread } from './private-threads';
 import type { FakeContext } from './context';
 import { fakeContextMode } from './context-mode';
 import { checkCwd, checkEffort, checkModel, defaultModel } from './checks';
@@ -84,6 +85,7 @@ export async function createFakeThread(ctx: FakeContext, params: RpcParams<'thre
 export function publishFakeThread(ctx: FakeContext, thread: Thread, subscribe = false) {
   if (subscribe) ctx.bus.subscribed.add(thread.id);
   ctx.threads.set(thread.id, thread);
+  if (thread.incognito) notePrivateThread(ctx, thread.id);
   ctx.emit('thread.created', structuredClone(toSummary(thread)));
   const project = ctx.projects.find(p => p.id === thread.projectId);
   if (project?.archived === true) archiveProject(ctx, project.id, false);

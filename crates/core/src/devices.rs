@@ -84,6 +84,13 @@ pub struct Paired {
     pub push: Option<Subscription>,
 }
 
+impl Paired {
+    /// It, as one that asks.
+    pub fn caller(&self) -> Caller {
+        Caller::Paired(self.session.id, self.session.role)
+    }
+}
+
 impl Row for Paired {
     const TABLE: &'static str = "sessions";
     const NAME: &'static str = "paired device";

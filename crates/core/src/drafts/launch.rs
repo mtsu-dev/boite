@@ -9,7 +9,7 @@ use crate::{
     App,
     attachments::in_background,
     error::{Error, Result, log, refuse},
-    projects, references,
+    incognito, projects, references,
     router::Ctx,
     store::Tx,
     threads, turns, worktrees,
@@ -105,6 +105,9 @@ fn hand_over(tx: &mut Tx, draft: Key, sent: &str, thread: ThreadId) -> Result<()
         draft.value = None;
     }
     let empty = find(tx, key_of(thread))?;
+    if let Some(client) = private::owner(tx, &draft.key)? {
+        incognito::note_for(tx, thread, client);
+    }
     let mut record = private::give(tx, &draft.key, empty)?;
     record.value = Some(moved);
     save(tx, &mut record)?;

@@ -11,6 +11,7 @@ use api::{
     devices::{Focus, FocusParams, Pair, PairParams},
     push::{self, Keys, Kind, Label, Notification, Subscription, Wanted},
     questions::Asked,
+    threads,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use client::Client;
@@ -22,7 +23,7 @@ use ring::{
     rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -168,10 +169,16 @@ async fn a_phone_is_notified_of_what_nobody_looks_at() {
     // What is incognito says no more than that it is there.
     let browser = Browser::new();
     phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
-    let hidden = core.incognito("echo").await.id;
-    core.turn(hidden, "Say nothing of this").await;
+    let hidden = core.incognito("echo").await;
+    core.turn(hidden.id, "Say nothing of this").await;
+    // That one is not told of at all: the phone did not start it.
+    let asked = json!({ "projectId": hidden.project_id, "providerId": "echo", "accountId": hidden.account_id,
+        "incognito": true });
+    let own = phone.call::<threads::Create>(&serde_json::from_value(asked).unwrap()).await.unwrap().read().unwrap().id;
+    let turn = core.turn(own, "Nor of this").await;
     let done = browser.open(&delivery(&service, 201).await.1);
     assert_eq!((done.title.as_str(), done.body.as_str()), ("Boite", "Incognito conversation"));
+    assert_eq!(done.tag, format!("turn-{}", turn.id));
 
     let (sent, _) = tokio::join!(phone.call::<push::Test>(&Empty {}), delivery(&service, 410));
     assert!(!sent.unwrap_err().message.contains("this-device"));

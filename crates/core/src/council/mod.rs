@@ -334,8 +334,10 @@ fn list(view: &View, AboutParams { thread_id }: AboutParams) -> Result<Councils>
     let thread = if let Caller::Agent(own) = view.caller { Some(own) } else { thread_id };
     // Those of a deleted conversation come back with it.
     let latest = "WHERE (?1 IS NULL OR thread = ?1) AND thread IN (SELECT id FROM threads)
+                  AND thread NOT IN (SELECT value FROM json_each(?3))
                   ORDER BY data ->> 'createdAt' DESC, rowid DESC LIMIT ?2";
-    Ok(Councils { councils: view.rows(latest, (thread, SHOWN))? })
+    let hidden = json!(view.live.hidden(view.caller)).to_string();
+    Ok(Councils { councils: view.rows(latest, (thread, SHOWN, hidden))? })
 }
 
 fn again(tx: &mut Tx, asked: AgainParams) -> Result<Council> {

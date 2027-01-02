@@ -43,10 +43,13 @@ async fn a_phone_reads_the_work_and_no_key() {
     let refused = renamed.unwrap_err().message;
     assert!(refused.contains("does not read credential files"), "{refused}");
 
-    // The drafts are in the data folder, and have the files of their own there. An incognito one is in none of them.
-    let hidden = core.incognito("echo").await;
-    let asked = json!({ "projectId": hidden.project_id, "providerId": "echo", "accountId": hidden.account_id });
-    let draft = core.ask::<threads::Create>(asked).await.read().unwrap();
+    // The drafts are in the data folder, and have the files of their own there. An incognito one is in none of them,
+    // whoever started it.
+    let theirs = core.incognito("echo").await;
+    let mut asked = json!({ "projectId": theirs.project_id, "providerId": "echo", "accountId": theirs.account_id });
+    let draft = core.ask::<threads::Create>(asked.clone()).await.read().unwrap();
+    asked["incognito"] = json!(true);
+    let hidden = phone.call::<threads::Create>(&serde_json::from_value(asked).unwrap()).await.unwrap().read().unwrap();
     let idea = async |draft: &Thread| {
         write(std::path::Path::new(&draft.cwd), "idea.txt", "mine\n");
         let own = json!({ "threadId": draft.id, "path": "idea.txt" });
@@ -58,5 +61,6 @@ async fn a_phone_reads_the_work_and_no_key() {
         refused.starts_with("a paired device reads only inside the thread's project or its worktrees, not "),
         "{refused}"
     );
+    assert_eq!(idea(&theirs).await.unwrap_err(), format!("unknown thread {}", theirs.id));
     core.stop().await;
 }

@@ -289,23 +289,37 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
             }
             tx.execute("DELETE FROM news WHERE seq = ?1", [seq])?;
             let note = match news.thread_id {
-                None => Notification { badge: Some(badge(tx, None)?), ..news.note },
+                None => news.note,
                 Some(id) => {
                     let Some(thread) = tx.find::<Thread>(id)? else { continue };
                     let title = if thread.is_private() { news.note.title } else { words::start(&thread.title, 200) };
-                    Notification { title, badge: Some(badge(tx, Some(id))?), ..news.note }
+                    Notification { title, ..news.note }
                 }
+            };
+            // A device hears nothing of an incognito conversation of somebody else, and counts none.
+            let note_for = |paired: &Paired| -> Result<Option<Notification>> {
+                let (live, who) = (tx.app.hub.lock().live().clone(), paired.caller());
+                if news.thread_id.is_some_and(|thread| live.hides(thread, who)) {
+                    return Ok(None);
+                }
+                let badge = badge(tx, news.thread_id, &live.hidden(who))?;
+                Ok(Some(Notification { badge: Some(badge), ..note.clone() }))
             };
             for paired in tx.rows::<Paired>("WHERE data ->> 'push' IS NOT NULL", [])? {
                 let looks = looks.iter().any(|(who, _)| devices::is(*who, paired.id()));
                 let wants = paired.push.as_ref().is_some_and(|push| wants(&push.wanted, note.kind, &news.covered));
-                if wants && !looks {
-                    due.push((paired, note.clone()));
+                if wants
+                    && !looks
+                    && let Some(note) = note_for(&paired)?
+                {
+                    due.push((paired, note));
                 }
             }
             for away in group::away(tx, tx.app)? {
-                if !looks.iter().any(|(who, _)| devices::is(*who, away.paired.id())) {
-                    through.push((away, note.clone(), news.covered.clone()));
+                if !looks.iter().any(|(who, _)| devices::is(*who, away.paired.id()))
+                    && let Some(note) = note_for(&away.paired)?
+                {
+                    through.push((away, note, news.covered.clone()));
                 }
             }
         }
@@ -324,7 +338,8 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
 pub fn relayed(app: &'static App, from: &str, paired: Paired, note: Notification, covered: &[Kind]) -> Result<bool> {
     let Some(push) = &paired.push else { return Ok(false) };
     if wants(&push.wanted, note.kind, covered) {
-        let badge = note.badge.unwrap_or_default() + app.read(|view| badge(view, None))?;
+        let badge =
+            note.badge.unwrap_or_default() + app.read(|view| badge(view, None, &view.live.hidden(paired.caller())))?;
         // It never takes the place of news of this machine.
         let tag = format!("{}:{}", &from[..16], note.tag);
         let note = Notification { tag, badge: Some(badge), core: Some(from.into()), ..note };
@@ -337,11 +352,12 @@ pub fn relayed(app: &'static App, from: &str, paired: Paired, note: Notification
 const WAITING: &str = "SELECT count(*) FROM (
     SELECT id FROM threads INDEXED BY threads_calling
       WHERE NOT archived AND (data ->> 'unread' OR data ->> 'status' = 'waiting')
-    UNION SELECT id FROM threads WHERE NOT archived AND id IN (SELECT ?1 UNION ALL SELECT thread FROM questions))";
+    UNION SELECT id FROM threads WHERE NOT archived AND id IN (SELECT ?1 UNION ALL SELECT thread FROM questions))
+    WHERE id NOT IN (SELECT value FROM json_each(?2))";
 
-/// How many conversations wait for the person, this one with them if there is one.
-fn badge(db: &Db, thread: Option<ThreadId>) -> Result<u32> {
-    Ok(db.one(WAITING, [thread])?.unwrap_or_default())
+/// How many conversations wait for the person, this one with them if there is one, and none of the hidden ones.
+fn badge(db: &Db, thread: Option<ThreadId>, hidden: &[ThreadId]) -> Result<u32> {
+    Ok(db.one(WAITING, (thread, serde_json::to_string(hidden)?))?.unwrap_or_default())
 }
 
 fn wants(wanted: &Wanted, kind: Option<Kind>, covered: &[Kind]) -> bool {
@@ -414,9 +430,10 @@ mod tests {
         put("threads", asks, json!({ "archived": false, "status": "running" }));
         put("threads", away, json!({ "archived": true, "unread": true, "status": "idle" }));
         put("questions", asks, json!({ "threadId": asks }));
-        assert_eq!(badge(&db, None).unwrap(), 3);
-        assert_eq!(badge(&db, Some(read)).unwrap(), 4);
-        assert_eq!([unread, asks, away].map(|thread| badge(&db, Some(thread)).unwrap()), [3; 3]);
+        assert_eq!(badge(&db, None, &[]).unwrap(), 3);
+        assert_eq!(badge(&db, Some(read), &[]).unwrap(), 4);
+        assert_eq!(badge(&db, None, &[unread]).unwrap(), 2);
+        assert_eq!([unread, asks, away].map(|thread| badge(&db, Some(thread), &[]).unwrap()), [3; 3]);
         let plan = db.plan(WAITING);
         assert!(plan.contains("INDEX threads_calling"), "{plan}");
         assert_eq!(plan.matches("SCAN threads").count(), 1, "{plan}");

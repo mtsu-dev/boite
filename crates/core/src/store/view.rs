@@ -6,6 +6,7 @@ use crate::{
     error::Result,
     hub::{Live, State},
 };
+use api::ThreadId;
 use std::{ops::Deref, sync::Arc};
 
 pub struct View {
@@ -35,6 +36,11 @@ impl View {
         let live = hub.live().clone();
         drop(hub);
         Ok((Self { app, caller, live, db: Some(db) }, at))
+    }
+
+    /// Whether whoever asks is not to know of a conversation.
+    pub fn hides(&self, thread: ThreadId) -> bool {
+        self.live.hides(thread, self.caller)
     }
 }
 

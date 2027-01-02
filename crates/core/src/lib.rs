@@ -423,6 +423,7 @@ impl App {
         providers::tidy(self);
         providers::updates::start(self)?;
         incognito::forget_all(self);
+        self.read(|view| incognito::know_left(self, view))?;
         incognito::erase_all(self);
         threads::sweep(self)?;
         titles::recover(self)?;

@@ -1,7 +1,7 @@
 //! What an agent did in a turn, as steps: enough to draw a turn, and nothing of what was said in it.
 
 use crate::{
-    Audience::Everyone,
+    Audience::About,
     DEVICE, MessageId, ThreadId, Time, TurnId,
     call::{events, methods},
     messages::{Part, ToolStatus},
@@ -125,7 +125,7 @@ pub struct Work {
 
 events! {
     /// A step that starts, changes or ends, for whoever shows a conversation without its messages.
-    Stepped = "turn.step", |_| Everyone, DEVICE;
+    Stepped = "turn.step", |event| About(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
