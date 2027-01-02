@@ -388,41 +388,6 @@ async fn a_copy_goes_as_any_worktree_and_what_came_late_is_kept() {
     core.stop().await;
 }
 
-/// A core is killed while nobody can write in a copy that goes, or right after that is gone.
-#[tokio::test]
-async fn the_next_core_goes_on_with_the_removal_of_a_copy() {
-    let folder = Folder::new();
-    let path = repository(&folder);
-    if !is_instant(&folder) {
-        return;
-    }
-    let core = start(&folder, "").await;
-    let project = add_project(&core, &path).await;
-    seeded(&core, &project).await;
-    let (still, gone) = (on(&core, &project, "still").await, on(&core, &project, "gone").await);
-    core.crash().await;
-    for thread in [&still, &gone] {
-        let own = Path::new(&thread.cwd).with_file_name(format!(".boite-removing-{}", thread.branch.as_ref().unwrap()));
-        fs::create_dir(&own).unwrap();
-        let aside = own.join("checkout");
-        git(&path, &["worktree", "move", &thread.cwd, aside.to_str().unwrap()]);
-        if thread.id == still.id {
-            host::subvolume::freeze(&aside, true).unwrap();
-        } else {
-            host::subvolume::remove(&aside, &host::subvolume::id(&aside).unwrap()).unwrap();
-        }
-    }
-    let core = start(&folder, "").await;
-    core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await;
-    write(Path::new(&still.cwd), "new.txt", "it can be written in again");
-    assert!(is_copy(&still) && !Path::new(&gone.cwd).exists());
-    let list = git(&path, &["worktree", "list"]);
-    assert!(list.lines().count() == 3 && !list.contains(".boite-removing-"), "{list}");
-    let left = fs::read_dir(path.join(".boite/worktrees")).unwrap().flatten();
-    assert!(!left.map(|one| sh(&one.path())).any(|one| one.contains(".boite-removing-")));
-    core.stop().await;
-}
-
 /// The one call that removes a copy takes nothing with it that somebody else put there, nor what a link leads to.
 #[tokio::test]
 async fn what_others_have_in_a_copy_is_judged_as_in_any_worktree() {

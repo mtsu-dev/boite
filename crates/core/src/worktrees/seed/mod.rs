@@ -265,30 +265,6 @@ pub(super) fn remove(folder: &Path) -> bool {
     own(folder).is_some_and(|id| subvolume::remove(folder, &id).is_ok())
 }
 
-/// Lets everybody write again in a worktree that a core was about to remove.
-pub(super) fn thaw(folder: &Path) {
-    if own(folder).is_some() {
-        let _ = subvolume::freeze(folder, false);
-    }
-}
-
-/// A worktree that is a copy made here, in which nobody writes for as long as this is there.
-pub(super) struct Still(PathBuf);
-
-impl Still {
-    pub fn of(folder: &Path) -> Option<Self> {
-        own(folder)?;
-        subvolume::freeze(folder, true).ok()?;
-        Some(Self(folder.into()))
-    }
-}
-
-impl Drop for Still {
-    fn drop(&mut self) {
-        let _ = subvolume::freeze(&self.0, false);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

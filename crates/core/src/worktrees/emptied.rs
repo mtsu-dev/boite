@@ -1,10 +1,6 @@
 //! What is in a worktree besides its commit, and how it is emptied.
 
-use super::{
-    CHECKOUT,
-    removal::SAVED,
-    seed::{self, Still},
-};
+use super::{CHECKOUT, removal::SAVED};
 use crate::{
     disk,
     error::{Result, refuse},
@@ -49,18 +45,6 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
             let found = found.strip_prefix(&folder).unwrap_or(&found).display();
             refuse!("what git ignores in it holds a git repository ({found})");
         }
-        let own: HashSet<_> = tracked.iter().map(String::as_str).collect();
-        let goes = |name: &Path, found: &Metadata| {
-            let name = name.to_str().unwrap_or_default();
-            own.contains(name) && !fuller.contains(name) && written(found) < since
-        };
-        // No file comes late any more once it is still, and one that did has the rest go one by one.
-        if let Some(_still) = Still::of(&folder)
-            && all_go(&folder, &left.ignored, goes)?
-            && seed::remove(&folder)
-        {
-            return Ok(());
-        }
         for name in &left.ignored {
             // Files of another person of this computer, for one: only they can take them away.
             if let Err(error) = drop_all(&folder.join(name)) {
@@ -73,27 +57,6 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
         sweep(&folder)
     })
     .await?
-}
-
-/// Whether every file of a worktree goes, besides those that git ignores.
-fn all_go(root: &Path, ignored: &[PathBuf], goes: impl Fn(&Path, &Metadata) -> bool) -> io::Result<bool> {
-    let ignored: HashSet<_> = ignored.iter().map(PathBuf::as_path).collect();
-    let mut folders = vec![root.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder)? {
-            let (path, found) = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?)))?;
-            let name = path.strip_prefix(root).unwrap_or(&path);
-            if name == ".git" || ignored.contains(name) {
-                continue;
-            }
-            if found.is_dir() {
-                folders.push(path);
-            } else if !goes(name, &found) {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
 }
 
 /// When a file was last written, or took the place of another.

@@ -349,13 +349,11 @@ directory drops its registration and then, like any manual removal, its
 branch: `git branch -d` when git sees it merged, `-D` with `force`. The
 automatic one refuses a missing directory.
 
-A worktree that is a snapshot goes in one call, after the same checks and if
-the subvolume's id is the one noted in `boite-snapshot`, in the folder that Git
-has for that worktree. The automatic removal first makes it read-only and has a
-last look at what was written since: if that finds anything, it can be written in
-again. A manual one is never read-only, so a core that ends meanwhile leaves no
-worktree that refuses to be written in. Without the mount option
-`user_subvol_rm_allowed` it goes file by file.
+By hand, a worktree that is a snapshot goes in one call, after the same checks
+and if the subvolume's id is the one noted in `boite-snapshot`, in the folder
+that Git has for that worktree. Without the mount option
+`user_subvol_rm_allowed` it goes file by file. So does any that the cleanup
+removes, where nobody waits and each file is looked at once more.
 `branchDeleted: false` records when Git keeps the branch.
 Both RPCs trace Git under `worktrees:<projectId>`. The list describes four
 worktrees at once and keeps git's order. Its reads go through the Changes

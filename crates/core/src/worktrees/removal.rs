@@ -10,7 +10,6 @@ use super::{
     emptied::{Leftovers, clear},
     gate, key,
     listed::{self, Listed},
-    seed,
     undo::unlock,
     vacant,
 };
@@ -227,20 +226,10 @@ pub(super) async fn resume(app: &'static App, project: &Project, all: &[Listed])
         let own = Path::new(&one.path).parent().unwrap_or(Path::new(&one.path));
         let name = own.file_name().unwrap_or_default().to_string_lossy().replacen(ASIDE, "", 1);
         let path = own.with_file_name(name).to_string_lossy().into_owned();
-        if app.worktrees.leaving.lock().contains(&key(&path)) {
+        if app.worktrees.leaving.lock().contains(&key(&path)) || !Path::new(&one.path).join(".git").is_file() {
             continue;
         }
         let git = Git::at(&project.path).of_person().within(CHECKOUT);
-        // All of it went at once.
-        if own.is_dir() && fs::symlink_metadata(&one.path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
-            finish(&git, &path, one.head.as_deref(), own, &one.path).await?;
-            any = true;
-            continue;
-        }
-        if !Path::new(&one.path).join(".git").is_file() {
-            continue;
-        }
-        seed::thaw(Path::new(&one.path));
         let at = Git::at(&one.path);
         let left = Leftovers::of(&at).await?;
         let began = !left.changed.is_empty() && left.changed.iter().all(|(state, _)| state == " D");
