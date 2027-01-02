@@ -78,6 +78,18 @@ pub fn copied(picture: DynamicImage) -> Option<Made> {
     in_turn(|| lighter(&picture, true))
 }
 
+/// One that was copied, as it is and with no wait: for a window that goes before it was made lighter.
+pub fn at_once(picture: &DynamicImage) -> Option<Vec<u8>> {
+    let quick = |picture: &DynamicImage| {
+        let mut bytes = Vec::new();
+        let how = PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Up);
+        picture.write_with_encoder(how).ok()?;
+        Some(bytes)
+    };
+    // The next window would not open one that is over this.
+    quick(picture).and_then(|bytes| if bytes.len() > MOST { quick(&within(picture, SIDE)) } else { Some(bytes) })
+}
+
 /// The lightest way to send a picture at the size an agent is given. Its holes stay, unless they make it too heavy.
 fn lighter(picture: &DynamicImage, can_be_png: bool) -> Option<Made> {
     let small = within(picture, SIDE);
