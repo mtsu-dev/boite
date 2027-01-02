@@ -12,11 +12,11 @@
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
   import { addedOnly, fitHeight, growHeight, selfSizing, stableGutter } from '../lib/composer-size';
-  import { sendAfterKeys } from '../lib/send-after-keys';
+  import { pressLeaves, sendAfterKeys } from '../lib/send-after-keys';
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
   import { editComposerInput, imageRefusalOf, imageReferencesOnly, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
-  import { boxSelection, closeDraftUndo, copySelection, nativeInsertion, offerDraftUndo, pasteImages, travel, type EditingHost } from '../lib/composer-editing';
+  import { boxSelection, closeDraftUndo, copySelection, nativeInsertion, offerDraftUndo, pasteImages, travel, undoKey, type EditingHost } from '../lib/composer-editing';
   import { ComposerMentions } from '../lib/composer-mentions.svelte';
   import { mentionDropTarget } from '../lib/composer-mention.svelte';
   import { isLoading, unresolvedAssetId } from '../lib/draft-attachments';
@@ -298,8 +298,8 @@
   $effect(() => { void slashItems; slashAt = 0; });
 
   let grown = ''; // Last value measured.
-  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing.
-  $effect(() => { void key; return () => keys.cancel(); }); // Another box, or none: a click waiting for this one's keys sends nothing.
+  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing, or goes at once when a press or an app shortcut may leave this box.
+  $effect(() => { void key; void store.draft?.id; return () => keys.cancel(); }); // Another box, or none: a click still waiting for this one's keys never sends that one.
   let pointedAt = Number.NEGATIVE_INFINITY; // When the latest press of a pointer was made: the click on Send's own time.
   /** `added`, a literal true and not a frame's time: the edit only put text in, so a key the box still fits lays nothing out. */
   function grow(added?: unknown) {
@@ -715,7 +715,7 @@
     const letter = event.key?.toLowerCase();
     if (meta && !event.altKey && (letter === 'z' || letter === 'y') && !store.isKey(event, 'send-and-draft') && !store.isKey(event, 'stash')) {
       event.preventDefault();
-      travel(editing(), letter === 'z' && !event.shiftKey);
+      undoKey(editing(), letter === 'z' && !event.shiftKey, event.repeat);
       return;
     }
     // The two composer chords come from the keyboard table, like the app's.
@@ -776,7 +776,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; }} />
+<svelte:window onkeydowncapture={(event) => { viaKeys = true; if (store.commandForKey(event)) keys.hurry(); }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; if (pressLeaves(event.target, shell)) keys.hurry(); }} />
 <PasteKeyDialog bind:this={pasteDialog} {store} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
@@ -873,9 +873,9 @@
   .composer-wrap { --deck-gap: 6px; --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-meta); }
   .speech-error { margin: 0; padding: 0 14px 6px; font-size: var(--text-xs); color: var(--color-danger); overflow-wrap: anywhere; }
   @media (max-width: 720px), (max-height: 720px) {
-    /* A phone, or a short window, keeps the conversation: the whole card, rows,
-       chips and field, stays under 45% of the screen. The deck gives way first. */
-    .composer { --composer-cap: 45dvh; max-height: var(--composer-cap); }
+    /* A phone, or a short window, keeps the conversation: the whole card stays under 45% of the screen, the deck giving
+       way first, but never under its controls and one line of field (52px with the borders): zoomed to 400% they hung off screen. */
+    .composer { --composer-cap: max(45dvh, var(--bar-height) + 52px); max-height: var(--composer-cap); }
     /* A question keeps its own cap, half the conversation (ThreadDecision), and the field and chips stay whole under it. */
     .composer:has(> :global(.deck > .thread-decision)) { max-height: none; }
     /* So does an image the user enlarged: under the cap it pushed the field and chips off the screen. */

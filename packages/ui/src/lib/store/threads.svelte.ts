@@ -776,10 +776,11 @@ export class Threads {
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
     if (!client) return false;
+    const undoable = !(this.rowOf(threadId) ?? (this.openThread?.id === threadId ? this.openThread : null))?.incognito;
     try {
       await client.call('threads.remove', { threadId });
       if (!this.ctx.currentClient(client, clientGeneration)) return false;
-      await this.removed(threadId);
+      await this.removed(threadId, undoable);
       return true;
     } catch (error) {
       if (!this.ctx.currentClient(client, clientGeneration)) return false;
@@ -802,11 +803,12 @@ export class Threads {
     } catch (error) { if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error); return null; }
   }
 
-  /** Applied to this machine only, for both RPC answers and removal events. */
-  async removed(threadId: ThreadId): Promise<void> {
+  /** Applied to this machine only, for both RPC answers and removal events. `undoable`: it can come back, and its box with it. */
+  async removed(threadId: ThreadId, undoable = false): Promise<void> {
     this.ctx.threadReads.change(threadId, null);
     const s = this.ctx.store;
     const openingOther = this.loadingThreadId !== null && this.loadingThreadId !== threadId;
+    const row = this.rowOf(threadId);
     this.threads = this.threads.filter(t => t.id !== threadId);
     this.ctx.connection.startup.changed();
     forgetArchivedThread(s, threadId);
@@ -814,7 +816,7 @@ export class Threads {
     if (this.#openTarget === threadId) this.invalidateNavigation(false);
     if (s.delegationThread?.id === threadId) s.delegationThread = null;
     if (this.openThread?.id === threadId && !openingOther) s.startDraft(this.openThread.projectId, { refresh: false });
-    this.forgetThread(threadId);
+    this.forgetThread(threadId, undoable ? row ?? {} : undefined);
   }
 
   // -------------------------------------------------------------------------
@@ -836,8 +838,8 @@ export class Threads {
     this.ctx.connection.startup.heard('threads', summary.id);
   }
 
-  /** Drops reading state. An archived conversation keeps its draft for restoration. */
-  forgetThread(threadId: ThreadId, archive?: ThreadSummary): void {
+  /** Drops reading state. A conversation archived, or deleted with a way back, keeps its draft for restoration. */
+  forgetThread(threadId: ThreadId, archive?: Pick<ThreadSummary, 'archiveReason' | 'incognito'>): void {
     const { store: s, composer } = this.ctx;
     const preservePanel = archive?.archiveReason?.type === 'pr-merged';
     if (archive && !archive.incognito) {
