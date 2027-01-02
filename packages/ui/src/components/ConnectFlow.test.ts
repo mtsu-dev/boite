@@ -152,3 +152,27 @@ test('an agent that runs only through Douane sends you to Douane, then closes', 
   expect(store.connectDialog).toBeNull();
   expect(shown).toHaveBeenCalledWith('accounts', 'subscription-proxy', { flash: true });
 });
+
+test('Check again says what it found when nothing changed, and says it again at each press', async ({ ready }) => {
+  const { store } = await ready();
+  store.providers = store.providers.map(p => p.id === 'claude' ? { ...p, available: false } : p);
+  store.installStates.claude = undefined as never;
+  store.reloadProviders = vi.fn(async () => true);
+  mounted = mount(ConnectFlow, { target: document.body, props: { store } });
+  store.openConnect('claude');
+  flushSync();
+  expect(document.querySelector('[data-testid=connect-step]')?.getAttribute('data-step')).toBe('manual');
+  const said = () => document.querySelector('[data-testid=connect-checked]');
+  expect(said()?.getAttribute('role')).toBe('status');
+  expect(said()?.textContent?.trim()).toBe('');
+  const check = () => document.querySelector<HTMLButtonElement>('[data-testid=connect-check]')!;
+  check().click();
+  await expect.poll(() => said()?.textContent?.trim()).toBe('Boite still does not find Claude on this machine.');
+  const before = said()!.firstElementChild;
+  check().click();
+  await expect.poll(() => said()?.firstElementChild !== before && said()?.textContent?.trim()).toBe('Boite still does not find Claude on this machine.');
+  // A check that failed says so elsewhere: it found nothing either way.
+  store.reloadProviders = vi.fn(async () => false);
+  check().click();
+  await expect.poll(() => said()?.textContent?.trim()).toBe('');
+});

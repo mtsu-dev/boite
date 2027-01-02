@@ -91,7 +91,8 @@
       case 'off': return fill(text.off, { url: status.url ?? '' });
       case 'on': return fill(text.on, { url: status.url ?? '' });
       case 'conflict': return fill(text.conflict, { url: status.url ?? '', target: status.servedTarget ?? '' });
-      case 'error': return text.error;
+      // Why, when that is known; the line under it would say the same thing twice.
+      case 'error': return status.detail && status.detail !== 'unknown' ? text.details[status.detail] : text.error;
     }
   });
   let link = $derived.by((): { href: string; label: string } | null => {
@@ -107,7 +108,7 @@
 <div class="tailscale" data-testid="tailscale-access" data-state={status?.state ?? 'checking'}>
   <span class="title">{text.heading}<InfoTip topic={text.heading} text={text.hint} /><PolicyLock {store} keys={['network.tailscaleServe']} /></span>
   <p class="hint" class:ok={status?.state === 'on'} data-testid="tailscale-state" role="status">{sentence}{#if status?.state === 'on' && status.publicUrlMatches}{' '}{text.onPublic}{/if}</p>
-  {#if status?.detail}<p class="hint warn" data-testid="tailscale-detail">{text.details[status.detail]}</p>{/if}
+  {#if status?.detail && status.state !== 'error'}<p class="hint warn" data-testid="tailscale-detail">{text.details[status.detail]}</p>{/if}
   {#if failure}<p class="hint error" role="alert">{failure}</p>{/if}
   <div class="actions">
     {#if status?.state === 'off'}

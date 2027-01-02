@@ -393,7 +393,11 @@ html[data-chat-width='full'] {
   --ansi-bright-magenta: #bc05bc;
   --ansi-bright-cyan: #0598bc;
   --ansi-bright-white: #a5a5a5;
+  /* Words in the accent and in the amber: 4.5:1 for every hue on every ground, hovered, pressed or under a
+     wash of their own colour. The fills, dots and glyphs keep the two lively tones. */
+  --color-accent-text: oklch(41% 0.141 var(--accent-hue));
   --color-live: #b97806;
+  --color-live-text: #784e04;
   --limit-low: #a07400;
   --color-on-live: var(--color-foreground);
   --color-live-soft: rgba(185, 120, 6, 0.12);

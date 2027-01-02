@@ -102,7 +102,7 @@
   .counts { min-width: 0; white-space: normal; }
   .count { white-space: nowrap; }
   /* What asks for him or came back reads in its colour: a result that arrived is seen. */
-  .count[data-state='asking'] { color: var(--color-live); font-weight: 600; }
+  .count[data-state='asking'] { color: var(--color-live-text); font-weight: 600; }
   .count[data-state='done'] { color: var(--color-success); font-weight: 600; }
   .count[data-state='failed'] { color: var(--color-danger); font-weight: 600; }
   .more { margin-left: 1px; color: var(--color-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }

@@ -36,7 +36,7 @@
     font-size: var(--text-xs);
     min-width: 0;
   }
-  .intent { color: var(--color-accent); }
+  .intent { color: var(--color-accent-text); }
   .intent span { flex: 1; min-width: 0; }
   .run { color: var(--color-muted-foreground); }
   .label { flex: none; }

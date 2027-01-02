@@ -498,7 +498,7 @@
   .clip .enlarge { padding: 0; border: 0; color: inherit; }
   small { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .transfer { font-variant-numeric: tabular-nums; }
-  .transfer strong { margin-inline-start: 6px; color: var(--color-accent); }
+  .transfer strong { margin-inline-start: 6px; color: var(--color-accent-text); }
   progress { order: 2; width: 100%; height: 4px; border: 0; accent-color: var(--color-accent); }
   progress[value] { appearance: none; background: var(--color-accent-soft); }
   progress::-webkit-progress-bar { background: var(--color-accent-soft); }

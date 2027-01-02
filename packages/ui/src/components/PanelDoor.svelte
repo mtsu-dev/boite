@@ -46,8 +46,8 @@
 {/if}
 
 <style>
-  /* Off the window's edge by the gap the crumb keeps on the left, its 32 px target kept. */
-  .panel-glyph { flex: none; margin: calc((var(--icon-button-target) - var(--icon-button)) / 2); margin-right: 4px; }
+  /* Off the window's edge by the gap the crumb keeps on the left, its box the 32 px of the bar's other buttons. */
+  .panel-glyph { --icon-button: var(--icon-button-target); flex: none; margin-right: 4px; }
   .panel-glyph, .panel-door { position: relative; }
   .asked::after { content: ''; position: absolute; top: 4px; right: 2px; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-accent); pointer-events: none; }
   /* Off the window's edge by the gap the crumb keeps on the left. */

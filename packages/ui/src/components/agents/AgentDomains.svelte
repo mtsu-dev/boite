@@ -209,7 +209,7 @@
   .agent-domain-chip { padding: 1px 8px; border-radius: var(--radius-md); background: var(--color-active); color: var(--color-foreground); font-size: var(--text-xs); font-weight: 400; white-space: nowrap; }
   .agent-domain-chip.problem { color: var(--color-danger); }
   button.agent-domain-chip { height: auto; min-height: 0; border: 0; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  button.agent-domain-chip:hover { color: var(--color-accent); }
+  button.agent-domain-chip:hover { color: var(--color-accent-text); }
   .agent-domain-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: var(--text-sm); }
   .agent-domain-label { flex: none; width: 72px; font-weight: 500; }
   .agent-domain-value { min-width: 0; overflow-wrap: anywhere; color: var(--color-muted-foreground); }

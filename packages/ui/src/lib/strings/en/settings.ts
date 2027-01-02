@@ -31,6 +31,8 @@ export const strings = {
     back: 'Back to conversations',
     search: 'Search settings',
     searchEmpty: 'No setting matches',
+    /** What people type for a setting that its name does not say: the search reads these, nothing shows them. */
+    searchWords: { theme: 'dark light night mode black white', voice: 'mic voice dictate speech', privacy: 'telemetry tracking' },
     connectProvider: 'Connect a provider',
     /** The state line under a tile of the desktop's Settings home. */
     providersReady: '{count} connected',

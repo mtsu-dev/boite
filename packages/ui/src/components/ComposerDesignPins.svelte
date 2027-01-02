@@ -201,7 +201,7 @@
     padding: 0 5px;
     border-radius: var(--radius-full);
     background: var(--color-accent-soft);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     font-size: var(--text-xs);
     font-weight: 700;
     line-height: 1;
@@ -294,7 +294,7 @@
     height: 24px;
     padding: 0 8px;
     font-size: var(--text-xs);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     flex: none;
   }
   .close-btn {
@@ -338,7 +338,7 @@
   }
   .sketch-pill {
     font-family: inherit;
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {

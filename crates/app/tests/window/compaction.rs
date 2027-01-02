@@ -48,6 +48,10 @@ fn a_person_says_when_all_conversations_are_compacted() {
     window.take(Role::Switch, "Token limit");
     window.wait();
     assert_eq!(core.settings().auto_compact, None);
+    // Back on, it is the rule that the core begins with.
+    window.flip("Automatic compaction");
+    window.wait();
+    assert_eq!(rule(&core), AutoCompact::default());
 }
 
 #[test]

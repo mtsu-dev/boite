@@ -523,7 +523,7 @@
     gap: 4px;
     min-width: 0;
     font-size: var(--text-xs);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
   .pending span {
     overflow: hidden;

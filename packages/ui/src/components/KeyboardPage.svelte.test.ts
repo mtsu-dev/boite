@@ -93,6 +93,33 @@ test('Reset all asks first and resets only once confirmed', async () => {
   expect(store.resetKeybindings).toHaveBeenCalledTimes(1);
 });
 
+test('the keyboard follows Reset all to its question and back, and stays on the page once all is reset', async () => {
+  const store = page({ pin: 'mod+shift+p' });
+  await settle();
+  const button = (testid: string) => document.querySelector<HTMLButtonElement>(`[data-testid=${testid}]`)!;
+  const ask = async () => {
+    button('keybindings-reset-all').focus();
+    button('keybindings-reset-all').click();
+    await settle();
+    expect(document.activeElement).toBe(button('keybindings-reset-cancel'));
+  };
+  await ask();
+  button('keybindings-reset-cancel').click();
+  await settle();
+  expect(document.activeElement).toBe(button('keybindings-reset-all'));
+  await ask();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.activeElement).toBe(button('keybindings-reset-all'));
+  await ask();
+  store.resetKeybindings.mockImplementationOnce(async () => { store.keybindings = { ...store.keybindings, bindings: {} }; return null; });
+  button('keybindings-reset-all-confirm').focus();
+  button('keybindings-reset-all-confirm').click();
+  await settle();
+  expect(button('keybindings-reset-all')).toBeNull();
+  expect(document.activeElement).toBe(button('keyboard-page'));
+});
+
 test('two file entries on the same keys show one of them under Refused', async () => {
   page({ palette: 'mod+p', sidebar: 'mod+p' });
   await settle();
@@ -272,4 +299,71 @@ test('the command filter ignores accents, as the Settings search does', async ()
     await settle();
     expect(document.body.textContent).toContain('Ouvrir les réglages');
   } finally { await setLocaleSetting('system'); }
+});
+
+test('the keyboard stays on the row: in the recorder while it listens, back on the shortcut once it is cancelled or saved', async () => {
+  const store = page({});
+  await settle();
+  const chord = () => row('new-thread').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!;
+  const record = async () => {
+    chord().focus();
+    chord().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.activeElement).toBe(row('new-thread').querySelector('[data-testid=keybinding-capture]'));
+  };
+  await record();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.activeElement).toBe(chord());
+  // The save holds every button for a moment: the keyboard comes back once it is over.
+  let saved = (_: null) => {};
+  store.setKeybinding.mockImplementationOnce(() => new Promise(resolve => { saved = resolve; }));
+  await record();
+  press({ key: 'r', ctrlKey: true, altKey: true });
+  await settle();
+  expect(chord().disabled).toBe(true);
+  saved(null);
+  await settle();
+  expect(document.activeElement).toBe(chord());
+  // A press on the row's own words focuses the page around them: it still listens, and Escape gives the row its keyboard back.
+  await record();
+  document.querySelector<HTMLElement>('[data-testid=keyboard-page]')!.focus();
+  await settle();
+  expect(row('new-thread').querySelector('[data-testid=keybinding-capture]')).not.toBeNull();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.activeElement).toBe(chord());
+  // A press elsewhere ends the recording and takes the keyboard there.
+  await record();
+  document.querySelector<HTMLInputElement>('[data-testid=keybindings-filter]')!.focus();
+  await settle();
+  expect(document.activeElement).toBe(document.querySelector('[data-testid=keybindings-filter]'));
+});
+
+test('a cancelled recording is announced by a status that was already on the page', async () => {
+  page({});
+  await settle();
+  const status = document.querySelector('[data-testid=keybinding-said]');
+  expect(status?.getAttribute('role')).toBe('status');
+  expect(status?.textContent).toBe('');
+  row('pin').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+  await settle();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.querySelector('[data-testid=keybinding-said]')).toBe(status);
+  expect(status?.textContent).toBe('Recording cancelled. The shortcut did not change.');
+  // Its Cancel button and another window say the same, and give the keyboard back.
+  for (const leave of [
+    () => document.querySelector<HTMLButtonElement>('[data-recording] button.quiet')!.click(),
+    () => window.dispatchEvent(new Event('blur'))
+  ]) {
+    row('rename').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+    await settle();
+    expect(status?.textContent).toBe('');
+    leave();
+    await settle();
+    expect(row('rename').textContent).toContain('Recording cancelled.');
+    expect(status?.textContent).toBe('Recording cancelled. The shortcut did not change.');
+    expect(document.activeElement).toBe(row('rename').querySelector('[data-testid=keybinding-edit]'));
+  }
 });

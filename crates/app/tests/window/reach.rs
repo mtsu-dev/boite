@@ -236,6 +236,22 @@ fn a_locked_network_is_not_offered() {
     assert!(own.addresses.iter().all(is_tailnet), "{:?}", own.addresses);
 }
 
+/// A machine whose Tailscale does not let this account ask says so once, with the way out.
+#[cfg(unix)]
+#[test]
+fn a_tailscale_that_keeps_boite_out_says_one_thing() {
+    let core = Core::among("tailscale-out", 15, |folder: &Path| {
+        let all = tailscale(folder);
+        fs::write(folder.join("tailscale"), "#!/bin/sh\necho 'access denied: not an operator' >&2\nexit 1\n").unwrap();
+        all
+    });
+    let Some(core) = core else { return };
+    let mut window = core.window();
+    window.opens("System");
+    window.see("sudo tailscale set --operator=$USER");
+    assert!(window.harness.query_all_by_label_contains("did not answer as expected").next().is_none());
+}
+
 #[test]
 fn a_person_names_a_machine_and_gives_it_a_role() {
     let Some(core) = Core::start("roles") else { return };

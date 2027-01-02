@@ -315,7 +315,7 @@
   .join { display: flex; flex: 1 1 280px; max-width: 360px; gap: 8px; min-width: 0; }
   .join input { flex: 1; min-width: 0; font-size: var(--text-sm); }
   .step { display: flex; align-items: center; gap: 4px; margin: 0; }
-  .manual-step { color: var(--color-live); font-size: var(--text-sm); font-weight: 500; }
+  .manual-step { color: var(--color-live-text); font-size: var(--text-sm); font-weight: 500; }
   .compare { display: flex; align-items: center; gap: 4px; margin: 0; font-weight: 600; }
   .done { justify-self: start; }
   @media (prefers-reduced-motion: reduce) { .under { animation: none; } }

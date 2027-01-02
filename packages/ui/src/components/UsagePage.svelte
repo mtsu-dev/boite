@@ -779,7 +779,7 @@
   .refresh { margin-left: auto; width: var(--control); height: var(--control); padding: 0; }
   /* The Whip's tally stands apart from the usage filters, at the row's end. */
   .whip-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
-  .whip-toggle.on { background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground)); }
+  .whip-toggle.on { background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent-text) 70%, var(--color-foreground)); }
   .filter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
   .refresh :global(.spinning) { animation: spin 900ms linear infinite var(--loops); }
   .failure { max-width: var(--settings-width); margin: 0 0 12px; color: var(--color-danger); font-size: var(--text-sm); }

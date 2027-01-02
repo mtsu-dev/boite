@@ -38,7 +38,7 @@
 
 <style>
   .references { white-space: pre-wrap; overflow-wrap: break-word; }
-  .element { color: var(--color-accent); font-weight: 700; cursor: pointer; border-radius: var(--radius-sm); }
+  .element { color: var(--color-accent-text); font-weight: 700; cursor: pointer; border-radius: var(--radius-sm); }
   .element:hover { background: var(--color-accent-soft); }
   .element:focus-visible { outline: 1px solid var(--color-accent); outline-offset: 2px; }
   /* Synthetic weight retains the textarea's exact glyph widths and wrapping. */

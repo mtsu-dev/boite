@@ -513,7 +513,7 @@
 
   .context-control { display: flex; flex: none; margin-inline-start: auto; }
 
-  .chips .ui-chip.signed-out { color: var(--color-live); }
+  .chips .ui-chip.signed-out { color: var(--color-live-text); }
   /* Every chip's chevron is the same quiet mark: the value stays what the eye reads. */
   .chips :global(.trigger > .lucide-chevron-down) { flex: none; opacity: .6; }
 
