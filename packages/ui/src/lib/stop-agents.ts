@@ -34,7 +34,7 @@ async function underWay(stores: readonly Store[]): Promise<Work[]> {
       const { running, queued } = await client.call('scheduler.get', {});
       const turns: Work['turns'] = new Map();
       // The ones that wait first, or the end of the one that runs would start them. One held for the user does not start.
-      for (const { threadId, turnId } of [...queued.filter(turn => !turn.queueHold).toReversed(), ...running]) {
+      for (const { threadId, turnId } of [...queued.filter(turn => !turn.queueHold).reverse(), ...running]) {
         turns.set(threadId, [...turns.get(threadId) ?? [], turnId]);
       }
       for (const row of store.threads) {
