@@ -102,7 +102,7 @@ use crate::{
     devices::tailscale,
     error::{Error, Result, log},
     group::{self, Member},
-    policy,
+    keys, policy,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Tx},
@@ -306,7 +306,9 @@ pub fn switched(app: &'static App) {
 
 /// Whether contacts are allowed here: by the owner, who has to turn them on, and by the administrator.
 fn is_on(db: &Db) -> bool {
-    !policy::forbids(Rule::NetworkContacts) && settings(db).is_ok_and(|settings| settings.contacts)
+    !policy::forbids(Rule::NetworkContacts)
+        && keys::check().is_ok()
+        && settings(db).is_ok_and(|settings| settings.contacts)
 }
 
 /// Whether there is anybody to write to.
@@ -321,6 +323,7 @@ fn is_carried(known: &Known) -> bool {
 
 fn check(db: &Db) -> Result<()> {
     policy::check(Rule::NetworkContacts)?;
+    keys::check()?;
     if settings(db)?.contacts { Ok(()) } else { Err(Error::Because(OFF.into(), json!({ "reason": "contacts-off" }))) }
 }
 

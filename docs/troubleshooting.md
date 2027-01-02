@@ -92,6 +92,12 @@ copy any of these files.
   longer reads. Boite starts with its default for it, so look over your
   settings. What was there is kept in the `unreadable` folder of the data
   folder. Delete that folder once you no longer need it.
+- "The keys of this machine cannot be read", in News from Boite: `keys.json` is
+  damaged. Your conversations are all there, but your other devices, machines
+  and contacts do not recognize this machine any more. Put a copy of the file
+  you saved in its place, then start Boite again. Without a copy, move the
+  file away: Boite makes new keys at its next start, and you add your devices
+  again.
 - "boite.db is damaged, so Boite cannot open your conversations": Boite does
   not start. Move `boite.db` to another folder, with `boite.db-wal` and
   `boite.db-shm` if they are there, and keep them. Then put a copy you saved

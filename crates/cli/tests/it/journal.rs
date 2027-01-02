@@ -6,8 +6,10 @@ use crate::{
     import::refused,
 };
 use api::{
-    announcements::List,
-    code, messages,
+    announcements::{List, MarkRead},
+    code,
+    group::Invite,
+    messages,
     settings::Set,
     threads::{Get, Update},
     turns::TurnStatus,
@@ -137,4 +139,31 @@ async fn a_core_that_ended_leaves_its_whole_journal_in_one_file() {
     let core = Core::start(&folder).await;
     assert_eq!(core.row(thread).await.title, "Said last");
     core.stop().await;
+}
+
+#[tokio::test]
+async fn keys_that_nobody_can_read_keep_no_core_from_starting() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.stop().await;
+    let path = folder.data().join("keys.json");
+    let whole = fs::read(&path).unwrap();
+    for torn in ["", "{pas du json", r#"{"own":"pas-une-cle"}"#, r#"{"own":"AAAA","push":"AAAA"}"#] {
+        fs::write(&path, torn).unwrap();
+        let core = Core::start(&folder).await;
+        assert_eq!(core.row(thread).await.id, thread);
+        let told = json!(core.ask::<List>(json!({})).await).to_string();
+        let place = json!(path).to_string();
+        assert!(told.contains("local:keys-unreadable") && told.contains(place.trim_matches('"')), "{told}");
+        let read = core.ask::<MarkRead>(json!({ "ids": ["local:keys-unreadable"] })).await;
+        assert!(read.items.iter().all(|told| told.read), "a person is done with it: {read:?}");
+        let alone = core.refused::<Invite>(json!({})).await;
+        assert!(alone.message.contains("keys.json"), "{}", alone.message);
+        core.stop().await;
+        assert_eq!(fs::read(&path).unwrap(), torn.as_bytes(), "it is not for the core to replace");
+    }
+    fs::write(&path, &whole).unwrap();
+    Core::start(&folder).await.stop().await;
+    assert_eq!(fs::read(&path).unwrap(), whole);
 }

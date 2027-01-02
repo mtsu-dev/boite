@@ -4,7 +4,7 @@ use super::{
     card, keep, roster,
     roster::{Admission, Member, Roster},
 };
-use crate::{App, error::Result, router::Ctx, server, store::Tx};
+use crate::{App, error::Result, keys, router::Ctx, server, store::Tx};
 use api::rules::MachineId;
 use std::{
     collections::BTreeMap,
@@ -46,6 +46,7 @@ fn around<T>(entering: &AtomicUsize, read: impl FnOnce() -> T) -> (bool, T) {
 
 /// Does what starts a group where there is none.
 pub async fn begin<T>(ctx: Ctx, write: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
+    keys::check()?;
     let _entering = Entering::new(ctx.app);
     ctx.app.reach.opened().await;
     ctx.app.write_for(ctx.caller, Some(ctx.client), write)

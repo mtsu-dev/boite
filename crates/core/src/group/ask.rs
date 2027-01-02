@@ -172,6 +172,7 @@ pub async fn ask_within<O: Operation>(
     body: &O::Body,
     limit: Duration,
 ) -> Result<O::Answer> {
+    keys::check().map_err(|error| Error::Unavailable(error.problem().message))?;
     if !member.is_linked() {
         policy::check(Rule::NetworkGroups).map_err(|error| Error::Unavailable(error.problem().message))?;
     }

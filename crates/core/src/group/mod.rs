@@ -41,6 +41,7 @@ pub use visits::{call, has_answered, is_away, soon, visit};
 use crate::{
     App, Caller, builds, contacts, devices,
     error::{Error, Result, log, refuse},
+    keys,
     mochis::afar,
     order,
     router::{Ctx, Routes},
@@ -179,6 +180,7 @@ fn group_name(name: &str) -> Result<String> {
 
 /// Changes the list in the name of this machine. `change` is told the count of what it writes.
 fn change(tx: &mut Tx, change: impl FnOnce(&Tx, &mut Roster, u64) -> Result<()>) -> Result<Roster> {
+    keys::check()?;
     let before = required(tx)?;
     let mut roster = before.clone();
     change(tx, &mut roster, before.next())?;
@@ -323,6 +325,9 @@ pub fn stir(app: &App) {
 
 /// The core starts: the others may have changed something, or not have heard all of it.
 pub fn start(app: &'static App) -> Result<()> {
+    if keys::check().is_err() {
+        return Ok(());
+    }
     app.write(|tx| roster(tx)?.map_or(Ok(()), |roster| keep(tx, Some(&roster))))
 }
 

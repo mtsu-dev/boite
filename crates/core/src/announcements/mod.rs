@@ -7,7 +7,7 @@ mod note;
 use crate::{
     App,
     error::{Error, Result, log},
-    policy,
+    keys, policy,
     providers::newest::compare,
     router::Routes,
     settings::experiments::{Build, build},
@@ -76,7 +76,7 @@ fn state(app: &App, db: &Db) -> Result<State> {
 
 /// What it has to say now.
 fn own(app: &App) -> Vec<Announcement> {
-    app.coming.notice().into_iter().chain(store::notice(&app.dir)).collect()
+    app.coming.notice().into_iter().chain(store::notice(&app.dir)).chain(keys::notice()).collect()
 }
 
 /// What this core has to say itself, in English and in French. No name of the file of the team has a colon.

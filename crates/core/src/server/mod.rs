@@ -32,7 +32,7 @@ use crate::{
         ask::{PEER, named},
     },
     import::{Import, Mode, keeper},
-    incognito, logs, mcp,
+    incognito, keys, logs, mcp,
     mochis::{self, triggers::webhook},
     policy,
     providers::updates,
@@ -127,6 +127,11 @@ pub fn routes(routes: &mut Routes) {
 /// is looked at [there](group::hear): some are linked without a group.
 fn is_of_group(path: &str) -> bool {
     path == group::JOIN || path == builds::ROUTE || path.starts_with(relay::ROUTE)
+}
+
+/// Whether another machine or a contact asks there, which knows this one by its keys.
+fn is_from_afar(path: &str) -> bool {
+    is_of_group(path) || [group::ASK, contacts::JOIN, contacts::LINK].contains(&path)
 }
 
 fn end(tx: &mut Tx, what: Ending) -> Done {
@@ -333,6 +338,10 @@ impl Server {
         door: watch::Receiver<()>,
     ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
+            // Nobody outside is to take this core for another one.
+            (_, path) if is_from_afar(path) && keys::check().is_err() => {
+                reply(StatusCode::SERVICE_UNAVAILABLE, &json!({ "error": "The keys of this machine cannot be read." }))
+            }
             (_, "/rpc") => socket::upgrade(self, request, from, door, None),
             (&Method::POST, group::ASK) if contacts::is_one(self.app, named(request.headers(), PEER)) => {
                 self.contact(request, from, door).await

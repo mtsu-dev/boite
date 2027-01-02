@@ -110,6 +110,12 @@ closing one ends the connections that came through it.
 
 - The owner's token is in `core.json`, the keys of the core in `keys.json`.
   The journal has neither: of a token it keeps the hash.
+- Keys that nobody can read stay in `keys.json` to the byte, and never keep a core
+  from starting (`keys.rs`). It makes others that live as long as it does and are
+  written nowhere. `keys::check` refuses what somebody else would know it by until
+  then: its group, its contacts, the builds of other machines and the push services.
+  The group would take it for a stranger, and it would leave the group by itself. A
+  person is told by a notice of this machine (`announcements::local`).
 - The agents of a conversation speak with one token (`agent/door.rs`), which
   lasts until the conversation is put away. What an agent leaves running still
   reaches Boite with it, and so does an agent that outlives the core.
