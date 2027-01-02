@@ -1,6 +1,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
 import { isolated } from './bidi';
+import { dictations } from './dictations.svelte';
 import { reveal } from './reveal';
 import { FOLLOW_AFTER_MS, followMachine } from './machine-routes';
 import { primaryMachine } from './workspace-boot';
@@ -1344,7 +1345,11 @@ test('disconnecting the active remote keeps primary data and the view preference
   const { w, a, b } = await setup();
   await w.select(b, b.threads[0]!.id);
   w.setView('recent');
+  const cancel = vi.fn();
+  dictations.all = [{ store: a, cancel: () => { throw new Error('that of another machine'); } }, { store: b, cancel }] as never;
   await w.remove('remote');
+  dictations.all = [];
+  expect(cancel).toHaveBeenCalledOnce();
   expect(w.active).toBe(a);
   expect(a.connection).toBe('ready');
   expect(w.machines).toHaveLength(1);

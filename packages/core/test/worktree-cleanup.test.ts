@@ -47,7 +47,7 @@ const FIXTURE_GIT_ENV = {
 function gitResult(cwd: string, args: string[], indexFile?: string) {
   const env = indexFile === undefined ? FIXTURE_GIT_ENV : { ...FIXTURE_GIT_ENV, GIT_INDEX_FILE: indexFile };
   const run = Bun.spawnSync({ cmd: ['git', ...args], cwd, env, stdout: 'pipe', stderr: 'pipe', windowsHide: true });
-  return { code: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() };
+  return { code: run.exitCode ?? -1, stdout: run.stdout.toString(), stderr: run.stderr.toString() };
 }
 
 function git(cwd: string, ...args: string[]): string {

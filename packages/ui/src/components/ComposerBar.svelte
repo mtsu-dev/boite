@@ -28,7 +28,7 @@
   import { machineAway } from '../lib/machine-away';
   import { declineHint } from '../lib/composer-placeholder';
   import { repliesOf } from '../lib/question-reply.svelte';
-  import type { SpokenBox } from '../lib/spoken-words';
+  import { boxName, type SpokenBox } from '../lib/spoken-words';
   import { fitChipWords } from '../lib/chip-words';
   import { workspace } from '../lib/workspace.svelte';
   import PluginSlotButtons from './PluginSlotButtons.svelte';
@@ -71,6 +71,8 @@
     barHeight = $bindable(),
     onsubmit,
     onfiles,
+    filesInto,
+    hidden = false,
     onspeecherror,
     spoken,
     onmention,
@@ -105,6 +107,10 @@
     barHeight?: number;
     onsubmit: () => void;
     onfiles: (files: File[]) => void;
+    /** Takes files for the box as it is now, whenever they come. */
+    filesInto: () => (files: File[]) => void;
+    /** The box is out of the page. */
+    hidden?: boolean;
     onspeecherror: (error: string) => void;
     /** The box a dictation writes in. */
     spoken: () => SpokenBox;
@@ -446,12 +452,12 @@
 
   <!-- Dictation and the round button: at the row's end on a desktop, at the field's end on a phone (where the row gives its width to the chips' words). -->
   <div class="tools" data-count={voice.current.enabled ? 2 : 1} data-worded={answering ? 'answer' : declines ? 'decline' : undefined}>
-  {#if voice.current.enabled}
+  {#if voice.current.enabled && !hidden}
   {#key store}
     <!-- Not keyed on the model or a question: Dictation asks again when its choice changes, and a remount would drop a note being recorded. -->
     {#key `${key}:${store.draft?.projectId ?? ''}`}
       <Deferred part={parts.Dictation}>
-        {#snippet children(Dictation)}<Dictation {store} choice={answering ? null : choice} {onfiles} onbusy={(busy) => dictating = busy} onerror={onspeecherror} box={spoken} />{/snippet}
+        {#snippet children(Dictation)}<Dictation {store} name={boxName(store, key)} choice={answering ? null : choice} {filesInto} onbusy={(busy) => dictating = busy} onerror={onspeecherror} box={spoken} />{/snippet}
         <!-- The microphone's idle face until its chunk lands (App starts it with the app): same box, same glyph, nothing to press yet. -->
         {#snippet pending()}<span class="dictation-stand-in"><button type="button" class="icon-button" title={strings.speech.start} aria-label={strings.speech.start} disabled><Mic size={16} strokeWidth={1.75} /></button></span>{/snippet}
         <!-- A chunk that failed: the same button says so and asks again. -->

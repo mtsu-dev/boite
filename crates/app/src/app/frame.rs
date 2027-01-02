@@ -88,6 +88,7 @@ impl App {
         self.panel.rest(is_hidden);
         if is_hidden {
             self.composer.cover(&self.link);
+            self.rest_beside();
             self.composer.drafts.prepare(&self.link, &self.store, Shown::Nothing);
             self.pages.voice.input.stop();
         }
@@ -180,6 +181,9 @@ impl App {
                 crate::browser::pairing::leaves();
             }
             crate::browser::pairing::show(ui, &set, crate::browser::pairing::trouble(view));
+            // No pill is here to say that somebody is heard.
+            self.composer.cover(&self.link);
+            self.rest_beside();
             crate::over::rest(&ctx, theme.frame);
             self.keep_written(&ctx);
             return;
@@ -212,7 +216,14 @@ impl App {
         self.backdrop.tend(&ctx, self.shown, &self.sidebar.kept);
         self.webs.tell(&ctx, &self.sidebar.kept.panel.sites);
         self.dues(&ctx);
+        // What takes all of the window is over the box and its pill.
+        self.composer.is_under = self.looked.is_some() || self.large.is_some();
+        self.lend_voice();
         let said = self.draw(ui, &set, &mut orders);
+        let machines = Machines::of(&self.hub, &self.store, self.shown);
+        let view = &View { set: &set, store: &self.store, shown: self.shown, seat: self.hub.seat, machines };
+        self.composer.aloft(ui, view, &mut orders);
+        self.return_voice();
         set.theme.grained(&ctx);
         self.hold.show(&set, said);
         crate::lit::menu(ui, &set);
@@ -262,11 +273,12 @@ impl App {
             self.remember();
         }
         self.write_again(&ctx);
-        self.composer.attend(&self.link, &self.store, &self.sidebar.kept, self.shown);
-        // Its pill is under what takes all of the window.
-        if self.looked.is_some() || self.large.is_some() {
+        // One microphone is open at a time, and none where the person wants no voice.
+        if !self.sidebar.kept.voice.enabled || self.pages.voice.input.is_tried() {
             self.composer.cover(&self.link);
+            self.rest_beside();
         }
+        self.composer.attend(&self.link, &self.store, &self.sidebar.kept, self.shown);
         self.composer.tend(&ctx, &self.link, self.shown);
         if self.hub.handing.is_some() {
             // It waited for the end of a dictation, whether that was written or given up.

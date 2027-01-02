@@ -107,6 +107,8 @@
     const decisions = [...asked.values()].map(verdictOf);
     return decisions.includes('deny') ? 'deny' : decisions.includes('unanswered') ? 'unanswered' : decisions.includes('allow') ? 'allow' : null;
   });
+  /** A script gave one of those answers: the user reads it without opening the run. */
+  let byScript = $derived([...asked.values()].some(part => part.byScript && verdictOf(part) === verdict));
   let tools = $derived(parts.filter((part): part is ToolPart => part.type === 'tool'));
 
   let open = $state(false);
@@ -116,7 +118,7 @@
   let away = $derived(!!store && machineAway(store));
   let live = $derived((running !== undefined || thinking) && !away);
   let issues = $derived(tools.filter(part => (part.status === 'error' || part.status === 'denied') && part.toolId !== carded).length);
-  let said = $derived(verdict ? verdictSaid(verdict) : null);
+  let said = $derived(verdict ? verdictSaid(verdict, byScript) : null);
   let issueLabel = $derived(fill(issues === 1 ? strings.chat.toolIssueOne : strings.chat.toolIssueMany, { count: String(issues) }));
   // Live, the thought being written; otherwise the last one that has words.
   let thought = $derived(thinking ? parts.at(-1) as ThinkingStep : parts.findLast((part): part is ThinkingStep => part.type === 'thinking' && (part.text.trim() !== '' || !!part.title)));
@@ -184,6 +186,7 @@
       finishedAt={part.finishedAt ?? null}
       background={isBackground(part.toolId)}
       permission={verdictOf(asked.get(index) ?? { decision: null })}
+      byScript={asked.get(index)?.byScript === true}
       carded={part.toolId === carded}
       {nested}
       now={shows === 'now'}
@@ -200,6 +203,7 @@
     toolName={part.toolName}
     decision={part.decision}
     unanswered={part.unanswered === true}
+    byScript={part.byScript === true}
     request={permissionRequest(part.requestId)}
     answer={(decision, always) => answerPermission(part.requestId, decision, always)}
   />{/snippet}</Deferred>
@@ -231,7 +235,7 @@
       onclick={() => (open = !open)}
     >
       <span class="glyph"><Glyph size={15} strokeWidth={1.75} /></span>
-      <span class="label ui-label" class:shimmer={live} data-testid="tool-group-label" title={label}>{label}</span>
+      <span class="label ui-label" class:wraps={byScript} class:shimmer={live} data-testid="tool-group-label" title={label}>{label}</span>
       {#if compactions.length}<span class="indent" aria-hidden="true"></span>{/if}
       {#if took}<span class="took ui-label" class:settled={!live} data-testid="tool-group-elapsed">{took}</span>{/if}
       {#each compactions as part, at (at)}
@@ -245,7 +249,7 @@
       {/if}
       {#if verdict}
         <span class="verdict" class:denied={verdict === 'deny'} class:unanswered={verdict === 'unanswered'} data-testid="tool-group-permission" data-decision={verdict} title={said} aria-label={said}>
-          {#if verdict === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if verdict === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(verdict)}</span>
+          {#if verdict === 'allow'}<ShieldCheck size={13} strokeWidth={2} />{:else if verdict === 'unanswered'}<ShieldQuestionMark size={13} strokeWidth={2} />{:else}<ShieldX size={13} strokeWidth={2} />{/if}<span class="ui-label verdict-word">{verdictWord(verdict, byScript)}</span>
         </span>
       {/if}
       {#if issues}
@@ -351,6 +355,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     text-align: left;
+  }
+
+  /* A phone has no room beside the longer verdict of a script: the words go on below. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .label.wraps { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   }
 
   /* A light passing over the words while a call runs. It moves in 33 steps a

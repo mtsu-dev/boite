@@ -92,10 +92,8 @@ const MACHINES: Text = Text(
 );
 const EXPERIMENTS: Text =
     Text("These are unfinished and can change or disappear.", "Ce n'est pas fini et peut changer ou disparaître.");
-const VOICE: Text = Text(
-    "Record up to two minutes. Boite turns your speech into text.",
-    "Enregistrez deux minutes au maximum. Boite transforme votre voix en texte.",
-);
+const VOICE: Text =
+    Text("Boite writes what you say in the message box.", "Boite écrit ce que vous dites dans le message.");
 const DIAGNOSTICS: Text = Text(
     "What this machine recorded about its own problems. An export or an issue is anonymized: paths, names and addresses become placeholders, conversation ids stay.",
     "Ce que cette machine a noté de ses propres problèmes. Un export ou un ticket est anonymisé\u{a0}: chemins, noms et adresses deviennent des marqueurs, les identifiants de conversation restent.",

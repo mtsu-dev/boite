@@ -68,6 +68,8 @@ export class Connection {
   machineStates = $state<Record<string, { state: ClientState; error?: string }>>({});
   booted = $state(false);
   threadListIssue = $state<'failed' | 'retrying' | null>(null);
+  /** The client that gave its whole list of conversations. */
+  listed: Client | null = null;
   /** The load in flight and the client it speaks to, so the two callers of `reload()` share one. */
   reloading: { client: Client; generation: number; epoch: number; promise: Promise<void>; essential: Promise<void>; release: () => void } | null = null;
   #composerSync: { client: Client; generation: number; promise: Promise<void> } | null = null;
@@ -676,6 +678,7 @@ export class Connection {
       if (!kept) this.#listDrops += 1;
       this.threadListIssue = null;
       const listedLive = () => {
+        this.listed = client;
         this.startup.threadsLoaded(); this.#caughtUp.listed();
         // Only a whole list says which layouts lost their thread. One that left rows to a newer read, a thread
         // opening as the page loads, lacks those rows until that read lands them, and would drop that thread's panel.

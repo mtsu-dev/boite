@@ -4,11 +4,41 @@ The microphone beside Send records a draft, for any agent. The words are
 written in the message box while they are spoken, from the caret on, in the
 place of what was selected, and Finish writes those of the whole recording in
 their place. It never sends a prompt. Escape or the bin discards the recording
-and takes its words out again. Switching conversations or leaving the page ends
-the capture and leaves the words. A page that is hidden while it records
-finishes when somebody spoke, else it cancels. Recordings last at most two
-minutes. A failed transcription can be retried while the composer remains open;
-audio stays in memory until retry or cancel.
+and takes its words out again. A page that is hidden while it records, or a
+window that is hidden or minimized, finishes when somebody spoke, else it
+cancels. A failed transcription can be retried; audio stays in memory until
+retry or cancel.
+
+A dictation belongs to no screen. It goes on under a picture, a page or the
+panel, and in another conversation, where its menu says "Written in" and the
+name of its own. Its words go to the box it began in: `lib/dictation.svelte.ts`
+holds it, `lib/dictations.svelte.ts` lists those that are not written yet, and
+`DictationPanel.svelte` draws one beside the box in view, or at the corner where
+the notices are when there is none. In the window these are `crates/app/src/voice.rs`
+and `voice/pill.rs`. There is one microphone: a dictation that begins has the one
+before finish in its own box, and so does a test of the microphone. Turning voice
+off in Settings finishes it too. A draft that is left while somebody speaks in it
+stays, though it holds no word yet, and a conversation that is removed ends its
+dictation. Each machine keeps its own dictation: the window lends the one of a
+machine that is not in front to the frame it draws (`lend_voice` in `app/hub.rs`).
+
+It lasts as long as somebody speaks. Two minutes without a voice close the
+microphone, and so do ten minutes of a voice that no engine gave words for: that
+is what memory keeps of it. A voice note has two minutes in all. The core takes two minutes
+of audio at once, so a longer dictation has the last hearing of its beginning
+while the person goes on: a part is a hundred seconds at most, or thirty at a
+pause, ends at a cut of the early hearings or where nobody spoke, and its audio
+is let go once its words are written. `lib/speech-hearing.ts` has this order and
+`crates/app/src/voice/{asks,tape,understood}.rs` in the window.
+
+An engine that gives no words is asked again after 2, 4, then 8 seconds (in the
+window after the usual pause, then these) for as long as the recording goes on, with
+the configuration the core has by then. A recording made for this machine goes to no
+API provider by itself: when the engine was changed to one meanwhile, the recording
+stops there, and Retry transcription sends it. From
+the second time on, a line under the box says so with the reason. The last
+hearing is asked for twice. The core ends a local engine that failed on a
+recording, so the next request reads the model again.
 
 The files of the core named below are those of the TypeScript core. The Rust core has
 this in `crates/core/src/speech/` ([dictation](rust.md#dictation)).
@@ -29,9 +59,9 @@ under the composer when the window has room below, above it otherwise. It holds
 a bin that discards the recording, a live spectrum and the elapsed time, and it
 floats over the page, so no control of the composer moves and the menu never
 covers the draft. The box alone grows with its words. The microphone itself
-turns into the Finish button, in place. Where the maximized panel covers the composer, the
-window draws the menu in the corner of the panel instead, with its own Finish
-button and the reason of a failure. The spectrum reads an analyser beside the recording
+turns into the Finish button, in place. Where that button is covered, or belongs
+to another conversation, the menu has its own Finish button and says the reason of
+a failure. The spectrum reads an analyser beside the recording
 path, never on it, and draws on a canvas: voice bands between 90 Hz and
 5.2 kHz, mirrored around the middle. While the microphone opens or the core
 transcribes, it shows a slow wave instead; after a failure it rests, with a
@@ -42,7 +72,8 @@ With Nemotron Streaming, the decoder receives new audio every 400 ms, subject
 to engine latency. Each sample is uploaded once, including
 silence. Finish waits for the current chunk, sends the remaining audio and
 drains the decoder's lookahead. It does not transcribe the recording again.
-Its text grows in the box as it comes.
+Its text grows in the box as it comes. After a hundred seconds, or eighty at a
+pause, the decoder is finished and a new one begins.
 
 The Cohere models, Parakeet, TinyASR, Whistle, Whisper and API mode use
 separate preview transcriptions. Whistle refreshes approximately every second
@@ -52,9 +83,7 @@ seconds, since it takes more than three for twelve on four threads, with the
 silence added after them; API mode every 2.5 seconds. Only one request runs at a
 time and silence skips batch previews.
 Finish cancels and drains a batch preview before transcribing the full
-recording. API mode sends these additional requests while recording. A failed
-preview ends the previews and shows the error under the box; the recording goes
-on and Finish transcribes all of it.
+recording. API mode sends these additional requests while recording.
 
 Once a local preview has heard the language, the next previews and the final
 request pass it back, which skips whisper's language detection. A language set
@@ -82,7 +111,7 @@ would go with a message that no longer names it.
 Models that hear one recording at a time get the last seconds only. When more
 was said than they take, the recording is cut in the quietest moment of its
 second half, the words before the cut stay as they are until Finish, and the
-next preview begins at the cut (`speech-preview.ts`, `voice/understood.rs`).
+next preview begins at the cut (`speech-hearing.ts`, `voice/understood.rs`).
 
 On Android the question about the microphone is a screen of the system and hides
 the page. `pageShows` (`lib/microphone.ts`) waits for the page to be back before
@@ -103,7 +132,7 @@ label.
 
 Voice dictation can be turned off on each device from this page, even when the
 core has an installed model. Turning it off removes the microphone from the
-message bar and cancels any capture or transcription running on that device.
+message bar and finishes what is being said on that device.
 The model and engine configuration remain available for turning it back on.
 
 The engine, the API provider, the fallback, the language and the model apply as
@@ -323,7 +352,7 @@ At most two API transcriptions or one local transcription run at once; extra
 requests fail visibly and can be retried. A stream holds the same local decoder
 reservation, requires ordered sequence numbers and accepts at most two seconds
 per chunk. Its final tail may be longer. Both paths enforce two minutes of
-audio and invalidate old configuration revisions. The full request expires after three
+audio for each request and invalidate old configuration revisions. The full request expires after three
 minutes. Transcription does not occupy an agent turn or alter a native session.
 
 The core validates audio before spawning or calling a provider. It does not

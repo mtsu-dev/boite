@@ -318,7 +318,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     requests.mergePermissions([request], 'one');
     requests.announce(request);
   });
-  on('permission.resolved', ({ requestId, threadId, decision, unanswered }) => {
+  on('permission.resolved', ({ requestId, threadId, decision, unanswered, byScript }) => {
     threads.invalidateSync(threadId);
     requests.resolvePermission(requestId);
     if (decision !== 'allow' && decision !== 'deny') return;
@@ -329,6 +329,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           part.decision = decision;
           // Boite closed with it open: the agent was told no, the user never said it.
           if (unanswered && decision === 'deny') part.unanswered = true;
+          if (byScript) part.byScript = true;
         }
       }
     }

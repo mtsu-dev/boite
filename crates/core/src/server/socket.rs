@@ -154,7 +154,7 @@ async fn converse(
         hub.accepts(client, accepts);
         match &*program.name {
             "shell" => hub.is_desktop(client, near),
-            "plugin" if caller == Caller::Owner => hub.is_plugin(client),
+            "plugin" => hub.is_plugin(client),
             _ => {}
         }
         if let Some(origin) = hub.origin(client) {

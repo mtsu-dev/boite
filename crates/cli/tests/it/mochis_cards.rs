@@ -423,7 +423,7 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     }
 
     let refused = boite(&folder, &["answer", &thread.to_string(), &card.id.to_string(), "go"]).unwrap_err();
-    assert!(refused.contains("a script gives no Go"), "{refused}");
+    assert!(refused.contains("a script does not approve this card"), "{refused}");
 
     // The same waits for a day after a Not yet. What changed may be asked, and a Go lets it propose to do it alone.
     choose(&core, thread, card.id, "later").await;

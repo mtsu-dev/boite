@@ -6,7 +6,10 @@ pub mod installs;
 mod pages;
 mod programs;
 
-use crate::core::{Core, Folder, git, script, write};
+use crate::{
+    commands::boite,
+    core::{Core, Folder, git, script, write},
+};
 use api::{Empty, plugins};
 use client::{Client, Events};
 use serde_json::{Value, json};
@@ -58,7 +61,7 @@ fn bun_at(place: &Path) -> String {
     script(place, skip).to_str().unwrap().into()
 }
 
-fn bun(folder: &Folder) -> (&'static str, String) {
+pub fn bun(folder: &Folder) -> (&'static str, String) {
     ("BOITE_BUN", bun_at(&folder.path().join("bun")))
 }
 
@@ -90,9 +93,20 @@ pub async fn row(core: &Core, id: &str) -> Option<Value> {
 }
 
 /// Speaks to the core as a program of a plugin does.
-async fn as_plugin(core: &Core, token: &str) -> Result<(Client, Events), String> {
+pub async fn as_plugin(core: &Core, token: &str) -> Result<(Client, Events), String> {
     let joined = Client::connect(&core.url, token, "plugin").await.map_err(|error| format!("{error:#}"))?;
     Ok((joined.0, joined.2))
+}
+
+/// One that answers in place of its person, in a core that has its [bun].
+pub async fn answerer(folder: &Folder, core: &Core) -> (Client, Events) {
+    let more = json!({
+        "runtime": "bun", "executable": "nod", "permissions": ["questions.write"],
+        "provides": { "commands": command("nod-on") },
+    });
+    let place = written(folder, "nod", more);
+    core.ask::<plugins::Dev>(json!({ "path": place })).await;
+    as_plugin(core, &token(&boite(folder, &["nod-on"]).unwrap())).await.unwrap()
 }
 
 /// The token that the program printed.

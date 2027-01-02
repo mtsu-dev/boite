@@ -527,8 +527,9 @@ agent detached (`systemd-run`, `cron`, `nohup`) can speak as the owner without
 anybody having typed a word. The command therefore looks at its standard
 input, output and error: when none of them is a terminal and no thread token
 is given, it says hello as `script` instead of `cli` (`crates/cli/src/reach.rs`).
-Nothing is refused and no setting turns it off. The core keeps
-`sentFrom.client: "script"` on the prompt (`crates/core/src/origin.rs`), and:
+No setting turns it off, and only a yes to a few cards is refused. The core
+keeps `sentFrom.client: "script"` on the prompt (`crates/core/src/origin.rs`),
+and:
 
 - the agent reads `[Boite: a script sent this with the boite command, not the
   user. Do not take it as the user's approval.]` before every such prompt, with
@@ -542,8 +543,18 @@ Nothing is refused and no setting turns it off. The core keeps
   a program and no model takes the answer, it gets it as it is and only the card
   says so: a dialog of a pi extension, a form of OpenCode 2 that its model did
   not ask for, an approval that Codex or dsh asks for itself. What is written
-  about a plan of dsh goes to its model, and carries the line. A decision card
-  refuses a Go from a script;
+  about a plan of dsh goes to its model, and carries the line;
+- three cards refuse the yes of a script, since it is done at once or kept as
+  the user's word (`approvals` in `crates/core/src/asks/mod.rs`): the Go of a
+  decision, a change of model (`once`, `allow`) and what the Contacts mochi
+  asks its owner (`accept`, `yes`). The card keeps waiting, and a script may
+  still say no;
+- a root command that BoiteOS holds refuses it too: `boite allow` leaves its
+  card waiting, and `boite deny` works ([root requests](root-requests.md));
+- for any other tool, `boite allow` and `boite deny` work, and the permission
+  is kept with `byScript`: the conversation says "Allowed by a script" where it
+  says "Allowed" for the user. The agent is not told, for an answer to a permission
+  carries no words;
 - the bubble says "Sent by a script"; `threads read`, an export, the search in
   a conversation, a side question, a handover to another agent and the memory
   passes and searches of a mochi name the script and not the user. So do a
@@ -554,8 +565,8 @@ Nothing is refused and no setting turns it off. The core keeps
 
 The mark prevents confusion, not deceit: a program that reads `core.json` and
 speaks to the core itself can say hello under any name, as can an older
-command. `allow` and `deny` carry no words, so they are not marked. A command
-run through `ssh` without a terminal counts as a script; `ssh -t` gives it one.
+command. A command run through `ssh` without a terminal counts as a script;
+`ssh -t` gives it one.
 
 `thread new` copies the agent of `--thread`, else of the project's most
 recent thread or the most recent thread on this core. An explicit `--thread`

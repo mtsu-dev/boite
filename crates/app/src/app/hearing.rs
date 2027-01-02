@@ -216,6 +216,7 @@ impl App {
             }
             News::Chosen(thread, problem) => self.chosen(thread, problem),
             News::ThreadGone(thread, for_good) => {
+                self.composer.forget(&self.link, Shown::Thread(thread));
                 // One that was deleted or left with its project can come back, and so does what was typed there.
                 if for_good {
                     self.store.typed.forget(thread);

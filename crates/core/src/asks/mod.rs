@@ -12,7 +12,7 @@ pub use own::allowed;
 pub use wait::Awaited;
 
 use crate::{
-    agent, contacts,
+    Caller, agent, contacts,
     error::{Error, Result, refuse},
     hub::To,
     messages::{self, Place},
@@ -89,6 +89,18 @@ pub fn routes(routes: &mut Routes) {
         let held = tx.get::<Held<Permission>>(given.request_id)?;
         if given.always && held.is_root {
             return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
+        }
+        if held.is_root && given.decision == Decision::Allow {
+            // One that has the token of the owner or of a device is known by its hello alone.
+            let is_plugin = matches!(tx.caller, Caller::Plugin(_))
+                || tx.client.is_some_and(|client| tx.app.hub.lock().is_of_plugin(client));
+            if is_plugin || origin::is_doubtful(tx) {
+                let who = if is_plugin { "plugin" } else { "script" };
+                refuse!(
+                    "a {who} does not allow a root command: allow it on its card in Boite, or with boite allow in a \
+                     terminal"
+                );
+            }
         }
         let rule = if given.always { Some(rule(&held.asked, given.scope)?) } else { None };
         grant(tx, &held, given.decision)?;
@@ -168,6 +180,7 @@ pub fn open(
                 tool_name: asked.tool_name.clone(),
                 decision,
                 unanswered: is_refused.then_some(true),
+                by_script: None,
                 started_at: Some(now),
                 finished_at: decision.map(|_| now),
             };
@@ -332,13 +345,14 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
     team::closed(tx, thread_id, request_id)?;
     mochis::answered(tx, &request_id.to_string())?;
     let now = tx.now;
+    let (left, is_script) = (alone.then_some(true), (!alone && origin::script(tx).is_some()).then_some(true));
     messages::edit(tx, held.place, |part| {
-        if let Part::Permission { decision, unanswered, finished_at, .. } = part {
+        if let Part::Permission { decision, unanswered, by_script, finished_at, .. } = part {
             (*decision, *finished_at) = (Some(given), Some(now));
-            *unanswered = alone.then_some(true);
+            (*unanswered, *by_script) = (left, is_script);
         }
     })?;
-    let done = Resolved { request_id, thread_id, decision: given, unanswered: alone.then_some(true) };
+    let done = Resolved { request_id, thread_id, decision: given, unanswered: left, by_script: is_script };
     tx.emit_to(hearers::<Resolved>(tx, thread_id)?, &done);
     if own::is_own(held) {
         own::tell(tx, request_id, (!alone).then_some(given));
@@ -359,6 +373,19 @@ pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) 
     told(tx, question, given.clone(), given)
 }
 
+/// The answers to a card that only a person gives: what they say yes to is done at once, or kept as their word.
+fn approvals(db: &Db, asked: &Question) -> Result<&'static [&'static str]> {
+    Ok(if asked.decision.is_some() {
+        &["go"]
+    } else if asked.model_switch.is_some() {
+        &["once", "allow"]
+    } else if contacts::is_card(db, asked.id)? {
+        &contacts::APPROVALS
+    } else {
+        &[]
+    })
+}
+
 /// The conversation keeps `given`, and `told` goes to the agent.
 fn told(
     tx: &mut Tx,
@@ -369,9 +396,13 @@ fn told(
     let held = tx.get::<Held<Question>>(question)?;
     let typed = given.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
     let from = origin::script(tx);
-    let is_go = given.as_ref().is_some_and(|answer| answer.option_ids == ["go"]);
-    if is_go && held.asked.decision.is_some() && from.is_some() {
-        refuse!("a script gives no Go: only the user does, in Boite or with boite answer in a terminal");
+    if let Some(answer) = given.as_ref().filter(|_| origin::is_doubtful(tx)) {
+        let yes = approvals(tx, &held.asked)?;
+        if answer.option_ids.iter().any(|id| yes.contains(&id.as_str())) {
+            refuse!(
+                "a script does not approve this card: only the user does, in Boite or with boite answer in a terminal"
+            );
+        }
     }
     let signed = |answer| QuestionAnswer { by_script: from.is_some().then_some(true), ..answer };
     let (given, told) = (given.map(signed), told.map(signed));

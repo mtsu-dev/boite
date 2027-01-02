@@ -69,4 +69,7 @@ pub struct Resolved {
     /// Nobody answered it: its turn ended first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unanswered: Option<bool>,
+    /// The command decided it with nobody at a terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_script: Option<bool>,
 }

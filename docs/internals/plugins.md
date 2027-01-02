@@ -208,7 +208,7 @@ plugins granted that domain reach it with no change of their own.
 | `agents.read` | Agents, delegations, workflows and councils, read only. |
 | `agents.write` | Opens agents, posts to councils, sends and stops delegations, controls workflows. |
 | `files.read` | Git status and diffs, the files of a project and their content. |
-| `questions.write` | Answers the cards agents wait on, permission requests included: shown in red at install, since it answers in the owner's name. |
+| `questions.write` | Answers the cards agents wait on, permission requests included, except that it only denies a [root command](root-requests.md#the-card): shown in red at install, since it answers in the owner's name. |
 | `screens.read` | The devices, windows and remote browser Boite shows, their frames included. |
 | `screens.write` | Types and clicks in them, refuses a page's passkey request, opens and closes them, reads the emulator's clipboard. |
 | `status.read` | Machine usage, quotas, providers, settings, the scheduler and key bindings, read only. |
@@ -597,7 +597,8 @@ The core refuses a schema 2 manifest past any of these:
 ### Schema 1 desktop apps
 
 A schema 1 manifest loads unchanged. Its desktop app keeps the owner token in
-`BOITE_TOKEN` and reaches everything the owner can ([Desktop apps](#desktop-apps),
+`BOITE_TOKEN` and reaches everything the owner can, except that it only denies a
+[root command](root-requests.md#the-card) ([Desktop apps](#desktop-apps),
 [Security model](#security-model)); it gets neither `BOITE_PLUGIN_DATA` nor a
 permission check. A desktop app moved to schema 2 gets the plugin's token
 instead, held to the permissions the owner granted.

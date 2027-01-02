@@ -413,7 +413,6 @@ impl App {
         let left = std::mem::replace(&mut self.shown, to);
         self.left = Some(self.is_private(left) || self.left == Some(true));
         self.forget(left);
-        self.composer.part(&self.link, Some(to));
         self.pages.voice.leave(&self.link);
         self.composer.aside.take().into_iter().for_each(|aside| aside.leave(&self.link));
         self.composer.leave();
@@ -440,6 +439,7 @@ impl App {
             return;
         }
         self.composer.drafts.forget(left);
+        self.composer.forget(&self.link, left);
         let root = |shown: Shown| shown.thread().map(|thread| self.store.root(thread));
         // One of its subagents may be in view, and it is still there then.
         #[cfg(target_os = "android")]

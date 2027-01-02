@@ -385,7 +385,9 @@ export const strings = {
     denyKey: 'Deny (Esc)',
     /** A decided ask with no call to carry it: one line in the run, the verdict then what it was about. */
     allowedReceipt: 'Allowed: {subject}',
+    allowedByScriptReceipt: 'Allowed by a script: {subject}',
     deniedReceipt: 'Denied: {subject}',
+    deniedByScriptReceipt: 'Denied by a script: {subject}',
     /** Boite closed or restarted, or the turn was stopped, with the ask open: the agent was told no, the user never answered. */
     unansweredReceipt: 'Not answered: {subject}',
     /** The shield on a call's line once the user answered the agent's ask for it. */

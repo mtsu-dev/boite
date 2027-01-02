@@ -118,6 +118,10 @@ connections stay open.
   terminal, says Sent by a script above it, and the agent that reads it is told
   that you did not write it. Your own messages and the commands you type say
   nothing.
+- A script cannot say yes for you to a mochi's decision card, to a change of
+  model, to a card about a contact or to a command that BoiteOS would run as
+  root. It can allow any other tool with `boite allow`: the conversation then
+  says Allowed by a script.
 - Agents are told to ask first before destroying work nobody can regenerate,
   touching another project or account, or interrupting another agent's work.
 - A message from a [contact's](contacts.md) agent is marked as not yours:
