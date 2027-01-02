@@ -30,8 +30,11 @@ const FAMILIES: &[(&str, &str)] = &[
 /// What an agent reads of a subject that is no command: the guide names it, and carries none of it.
 const VISUALS: (&str, &str) = ("visuals", include_str!("help/visuals.txt"));
 const INCIDENTS: &str = include_str!("help/incidents.txt");
-/// A word that agents guess, and what it is.
-const GUESSED: (&str, &str) = ("council", "unknown command council: it is boite delegate council <request>");
+/// The words that agents guess, and what each is.
+const GUESSED: [(&str, &str); 2] = [
+    ("council", "unknown command council: it is boite delegate council <request>"),
+    ("version", "unknown command version: it is boite --version"),
+];
 /// What the manual leaves out, since `boite send` does it, and how it is written when it was typed wrong.
 const UNLISTED: [(&str, &str, &str); 3] = [
     ("threads", "send", "boite threads send <thread> <text> [--wait] [--timeout <s>]"),
@@ -70,7 +73,8 @@ pub fn unknown(word: &str, why: &str) -> anyhow::Error {
 
 /// What to type instead of a word that agents take for a command.
 pub fn guessed(word: &str) -> Option<anyhow::Error> {
-    (word == GUESSED.0).then(|| Usage { message: GUESSED.1.into(), is_whole: true }.into())
+    let (_, message) = GUESSED.iter().find(|(guess, _)| *guess == word)?;
+    Some(Usage { message: (*message).into(), is_whole: true }.into())
 }
 
 /// The lines under a command that was typed wrong.

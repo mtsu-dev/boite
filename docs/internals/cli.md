@@ -739,10 +739,10 @@ for help without a core connection. Add `--json` for a JSON object with a
 `boite help visuals` is a subject, not a command: the blocks the chat draws,
 which the Boite guide only names.
 A first word that is neither Boite's nor fit to name a plugin's command is
-refused without a core. Two guesses agents make get the right command in a one-line error instead of
-the generic one: `boite council`, when no plugin provides that command, names
-`boite delegate council` (`GUESSED`, `crates/cli/src/help.rs`),
-and `boite thread show --full` names `boite threads read <thread>`
+refused without a core. Three guesses agents make get the right command in a one-line error instead of
+the generic one: `boite council` and `boite version`, when no plugin provides
+that command, name `boite delegate council` and `boite --version` (`GUESSED`,
+`crates/cli/src/help.rs`), and `boite thread show --full` names `boite threads read <thread>`
 (`crates/cli/src/args.rs`).
 
 A `<thread>` is `thr_x`, `<machine>/thr_x`, `<core-id>/thr_x` or a unique
