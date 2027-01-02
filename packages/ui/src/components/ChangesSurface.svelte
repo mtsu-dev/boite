@@ -9,12 +9,16 @@
   import type { MenuItem } from '../lib/menu';
   import { changeCount, changeText } from '../lib/change-count';
   import { onView } from '../lib/on-view';
+  import { squeezeHead } from '../lib/head-squeeze';
+  import { panelTools } from '../lib/panel-tools.svelte';
+  import { diffPrefs } from '../lib/diff-prefs.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
   import PanelListRow from './PanelListRow.svelte';
   import EmptyState from './EmptyState.svelte';
   import ChangeCount from './ChangeCount.svelte';
   import DiffView, { SPLIT_MIN_WIDTH } from './DiffView.svelte';
   import Menu from './Menu.svelte';
+  import WindowList from './WindowList.svelte';
   import DiffOptions from './DiffOptions.svelte';
   import { shortPaths } from '../lib/short-paths';
   import { addRequestFromPanel, mentionKey } from '../lib/composer-mention.svelte';
@@ -29,7 +33,7 @@
    */
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
-  let status = $state<GitStatus | null>(null);
+  let status = $state.raw<GitStatus | null>(null);
   let error = $state<string | null>(null);
   /** Outside a Git repository the list is what the thread's agent changed, read from its own calls. */
   let own = $state(false);
@@ -99,7 +103,8 @@
   let narrow = $derived(width > 0 && width < NARROW_MAX);
   let changes = $derived(status?.changes ?? []);
   /** The files drawn: the list, and the file asked for on top while the list does not hold it. */
-  let entries = $derived<{ path: string; change: GitChange | null }[]>(
+  type Entry = { path: string; change: GitChange | null };
+  let entries = $derived<Entry[]>(
     status && selected !== null && !changes.some((change) => change.path === selected)
       ? [{ path: selected, change: null }, ...changes.map((change) => ({ path: change.path, change }))]
       : changes.map((change) => ({ path: change.path, change }))
@@ -139,6 +144,8 @@
   /** A header folds its file away or opens it again; either way it becomes the file the tab remembers. */
   let folded = $state<Record<string, boolean>>({});
   const isOpen = (path: string) => !(folded[path] ?? (entries.length > FOLD_PAST && path !== selected));
+  /** What a windowed list keeps drawn wherever it is scrolled: the file asked for, which a jump looks for, and the opened ones. */
+  let kept = $derived([...(selected === null ? [] : [selected]), ...Object.keys(folded).filter((path) => folded[path] === false)]);
   function toggle(path: string): void {
     const opening = !isOpen(path);
     folded = { ...folded, [path]: !opening };
@@ -185,6 +192,18 @@
     const lines = countsOf(change);
     return { added: sum.added + (lines.added ?? 0), removed: sum.removed + (lines.removed ?? 0) };
   }, { added: 0, removed: 0 }));
+
+  /** The chip's own box cuts what does not fit: the head drops words until the count is whole. */
+  let picker = $state<HTMLElement>();
+  const tools = panelTools();
+  $effect(() => {
+    void [width, tools?.room, changes.length, total.added, total.removed, reviewable, codeWidth >= SPLIT_MIN_WIDTH, diffPrefs.wrap, diffPrefs.split];
+    const trigger = picker?.querySelector<HTMLElement>('.trigger');
+    if (!trigger) return;
+    const head = trigger.closest<HTMLElement>('.surface-head');
+    squeezeHead(trigger);
+    return () => { delete head?.dataset['squeeze']; };
+  });
 
   // On mount, and again on every turn that ends: the working tree is what the
   // agent is changing, so the list is stale the moment a turn finishes.
@@ -297,11 +316,65 @@
   let codeWidth = $state(0);
 </script>
 
+{#snippet file({ path, change }: Entry)}
+  {@const read = diffs[path]}
+  {@const open = isOpen(path)}
+  <section class="file" data-file={path} use:near={path}>
+    <PanelListRow
+      kind="change"
+      selected={path === selected}
+      touch={narrow}
+      aria-expanded={open}
+      aria-current={path === selected ? 'true' : undefined}
+      data-testid="changes-row"
+      data-path={path}
+      data-status={change?.status}
+      title={[path, change?.oldPath ? fill(strings.changes.renamedFrom, { path: change.oldPath }) : '', change?.staged ? strings.changes.staged : ''].filter(Boolean).join('\n')}
+      onclick={() => toggle(path)}
+    >
+      <span class="fold" class:open aria-hidden="true"><ChevronDown size={14} strokeWidth={1.75} /></span>
+      {#if change}
+        <span class="mark" data-status={change.status} title={strings.changes.status[change.status]}>
+          <span class="ui-label">{LETTERS[change.status]}</span>
+        </span>
+      {/if}
+      <span class="path">
+        <span class="dir">{directory(path)}</span><span class="base">{base(path)}</span>
+      </span>
+      {#if change}
+        {@const lines = countsOf(change)}
+        {@const count = changeCount(null, lines.added, lines.removed)}
+        <!-- Both counts keep their column, empty or not, so every header's figures line up. -->
+        <span class="count added ui-label">{count.added ?? ''}</span>
+        <span class="count removed ui-label">{count.removed ?? ''}</span>
+      {/if}
+    </PanelListRow>
+    {#if open}
+      {#if !read}
+        <!-- Read as it nears the screen: a quiet block holds its place meanwhile. -->
+        <div class="pending" aria-busy="true"></div>
+      {:else if 'error' in read}
+        <p class="empty" role="status" data-testid="changes-diff-error">{read.error}</p>
+      {:else if read.diff.binary}
+        <EmptyState compact testid="changes-binary" line={strings.changes.binary} />
+      {:else}
+        {#if read.diff.partial}
+          <p class="notice" data-testid="changes-partial">{strings.changes.partial}</p>
+        {/if}
+        {#if read.diff.truncated}
+          <p class="notice" data-testid="changes-truncated">{strings.changes.truncated}</p>
+        {/if}
+        <DiffView path={read.diff.path} oldText={read.diff.oldText ?? ''} newText={read.diff.newText ?? ''} doc={read.source ?? undefined} headless grow />
+      {/if}
+    {/if}
+  </section>
+{/snippet}
+
 <div class="changes-surface" data-testid="changes-panel" bind:clientWidth={width}>
   <!-- Its head: the files and their one count (the chip lists them), the layout, the refresh. -->
   <SurfaceHead>
     {#if status && changes.length > 0}
-      <span class="picker">
+      <span class="picker" bind:this={picker}>
         <Menu items={files} onpick={pickPath} placement="bottom" variant="text" label={strings.changes.fileList} testid="changes-pager">
           <span class="total" data-testid="changes-count"><ChangeCount files={changes.length} added={total.added} removed={total.removed} /></span>
           <ChevronDown class="caret" size={13} strokeWidth={1.75} />
@@ -349,59 +422,12 @@
     {#if !error && status && status.changes.length === 0 && entries.length === 0}
       <EmptyState compact testid="changes-empty" line={own ? strings.changes.agentClean : strings.changes.clean} />
     {/if}
-    {#each entries as { path, change } (path)}
-      {@const read = diffs[path]}
-      {@const open = isOpen(path)}
-      <section class="file" data-file={path} use:near={path}>
-        <PanelListRow
-          kind="change"
-          selected={path === selected}
-          touch={narrow}
-          aria-expanded={open}
-          aria-current={path === selected ? 'true' : undefined}
-          data-testid="changes-row"
-          data-path={path}
-          data-status={change?.status}
-          title={[path, change?.oldPath ? fill(strings.changes.renamedFrom, { path: change.oldPath }) : '', change?.staged ? strings.changes.staged : ''].filter(Boolean).join('\n')}
-          onclick={() => toggle(path)}
-        >
-          <span class="fold" class:open aria-hidden="true"><ChevronDown size={14} strokeWidth={1.75} /></span>
-          {#if change}
-            <span class="mark" data-status={change.status} title={strings.changes.status[change.status]}>
-              <span class="ui-label">{LETTERS[change.status]}</span>
-            </span>
-          {/if}
-          <span class="path">
-            <span class="dir">{directory(path)}</span><span class="base">{base(path)}</span>
-          </span>
-          {#if change}
-            {@const lines = countsOf(change)}
-            {@const count = changeCount(null, lines.added, lines.removed)}
-            <!-- Both counts keep their column, empty or not, so every header's figures line up. -->
-            <span class="count added ui-label">{count.added ?? ''}</span>
-            <span class="count removed ui-label">{count.removed ?? ''}</span>
-          {/if}
-        </PanelListRow>
-        {#if open}
-          {#if !read}
-            <!-- Read as it nears the screen: a quiet block holds its place meanwhile. -->
-            <div class="pending" aria-busy="true"></div>
-          {:else if 'error' in read}
-            <p class="empty" role="status" data-testid="changes-diff-error">{read.error}</p>
-          {:else if read.diff.binary}
-            <EmptyState compact testid="changes-binary" line={strings.changes.binary} />
-          {:else}
-            {#if read.diff.partial}
-              <p class="notice" data-testid="changes-partial">{strings.changes.partial}</p>
-            {/if}
-            {#if read.diff.truncated}
-              <p class="notice" data-testid="changes-truncated">{strings.changes.truncated}</p>
-            {/if}
-            <DiffView path={read.diff.path} oldText={read.diff.oldText ?? ''} newText={read.diff.newText ?? ''} doc={read.source ?? undefined} headless grow />
-          {/if}
-        {/if}
-      </section>
-    {/each}
+    {#if entries.length > FOLD_PAST}
+      <!-- A long list draws the files in view, and the ones opened, whose diffs keep what was unfolded in them. -->
+      <WindowList items={entries} keyOf={(entry) => entry.path} scrollRoot={body} retainKey={kept} estimate={narrow ? 45 : 35} row={file} />
+    {:else}
+      {#each entries as entry (entry.path)}{@render file(entry)}{/each}
+    {/if}
   </div>
 </div>
 
@@ -427,6 +453,8 @@
     font-variant-numeric: tabular-nums;
   }
 
+  :global(.surface-head[data-squeeze]:not([data-squeeze='1'])) .review .ui-label { display: none; }
+
   .picker { flex: 0 1 auto; display: flex; min-width: 0; color: var(--color-foreground); }
   .picker :global(.menu), .picker :global(.trigger) { min-width: 0; max-width: 100%; }
   .picker :global(.trigger) { height: var(--control-sm); gap: 4px; overflow: hidden; justify-content: flex-start; }
@@ -443,7 +471,7 @@
   .pending { height: 48px; }
   .empty { margin: 0; padding: 10px 12px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
 
-  .file + .file { border-top: 1px solid var(--color-border); }
+  .file + .file, .detail :global([data-window-key]:not(:first-child) > .file) { border-top: 1px solid var(--color-border); }
 
   .fold { display: inline-flex; flex: none; color: var(--color-subtle); transform: rotate(-90deg); transition: transform var(--motion-duration, var(--dur-2)) var(--ease-out-quint); }
   .fold.open { transform: none; }

@@ -54,6 +54,23 @@ test("a real shell draws ANSI colours and a full-screen program edge to edge, an
     await page.waitFor('document.activeElement?.classList.contains("xterm-helper-textarea")');
     await page.waitFor(`(${screenText}).includes(">") || (${screenText}).includes("$ ")`);
 
+    // The panel maximized over the chat and put back never changes the shell's columns: what it printed stays as it was.
+    await chord(page, "b", "KeyB", 66, 3);
+    await page.waitFor('document.querySelector("[data-testid=right-panel].entered")');
+    await settled(page);
+    const columns = "document.querySelector('[data-testid=terminal-drawer] .xterm-screen').offsetWidth";
+    const width = await page.evaluate<number>(columns);
+    expect(width).toBeGreaterThan(300);
+    for (const pressed of ["true", "false"]) {
+      await page.click("[data-testid=panel-maximize]");
+      await page.waitFor(`document.querySelector('[data-testid=panel-maximize]').ariaPressed === '${pressed}'`);
+      await settled(page);
+      expect(await page.evaluate<number>(columns)).toBe(width);
+    }
+    await chord(page, "b", "KeyB", 66, 3);
+    await page.waitFor('!document.querySelector("[data-testid=right-panel]")');
+    await page.click("[data-testid=terminal-drawer] .xterm-screen");
+
     const bun = quote(process.execPath);
     await run(page, `${bun} ${quote(fixture)} palette`);
     await page.waitFor(`(${screenText}).includes("hyperlink")`, 30_000);

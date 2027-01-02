@@ -14,8 +14,8 @@
     row: Snippet<[T]>;
     /** What scrolls the list. Bound after it is built, so undefined at first: no row is drawn until it is there. */
     scrollRoot: HTMLElement | undefined;
-    /** A selection outside the window must have a row for scrollIntoView. */
-    retainKey?: string | null;
+    /** A selection outside the window must have a row for scrollIntoView; rows that hold a state of their own stay as well. */
+    retainKey?: string | readonly string[] | null;
     estimate?: number;
     active?: boolean;
     /** Under WINDOW_FROM, every row stays mounted wherever the list sits, off screen or not yet placed. */
@@ -62,7 +62,7 @@
   const rendered = $derived.by(() => {
     const indices = Array.from({ length: range.end - range.start }, (_, index) => range.start + index);
     // A scrolled-away focused button must remain a real focus target. One retained row costs no unbounded range.
-    for (const key of [focusedKey, retainKey]) {
+    for (const key of [focusedKey, ...(typeof retainKey === 'string' ? [retainKey] : retainKey ?? [])]) {
       if (!active || key === null) continue;
       const index = keyIndex.get(key);
       if (index !== undefined && !indices.includes(index)) indices.push(index);
@@ -171,7 +171,8 @@
     return [...element.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]')]
       .filter(node => !node.closest('[inert]'));
   }
-  async function focusAt(index: number, last = false): Promise<void> {
+  /** Brings a row into view, drawn or not, and gives it the focus. */
+  export async function focusAt(index: number, last = false): Promise<void> {
     if (!scrollRoot || index < 0 || index >= items.length) return;
     focusedKey = keys[index]!;
     const targetTop = sums[index]!, targetBottom = sums[index + 1]!;

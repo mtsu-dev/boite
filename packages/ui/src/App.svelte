@@ -32,7 +32,7 @@
   import TitleBar from './components/TitleBar.svelte';
   import MachineStatus from './components/MachineStatus.svelte';
   import { Closing } from './lib/closing.svelte';
-  import { chatFocus, focusComposer } from './lib/focus';
+  import { chatFocus, focusComposer, leavePanel } from './lib/focus';
   import { handleAppKey } from './lib/app-keys';
   import { confirm } from './lib/confirm.svelte';
   import { startGlass } from './lib/glass';
@@ -377,7 +377,7 @@
   $effect.pre(() => {
     const moved = panelAt !== panelWas;
     panelWas = panelAt;
-    if (panelShown) panelSlot.show(); else if (moved) panelSlot.drop(); else panelSlot.hide();
+    if (panelShown) panelSlot.show(); else if (moved) panelSlot.drop(); else { leavePanel(); panelSlot.hide(); }
     panelStill = moved || (panelShown && untrack(() => !narrow.current && !appViews.RightPanel.current));
   });
   $effect(() => {
@@ -814,16 +814,9 @@
     }
   }
 
-  /* Maximized, the panel takes the room and the chat column keeps none, not
-     even its edge or the gap beside it. */
-  .body.panel-maximized main {
-    flex: none;
-    width: 0;
-    overflow: hidden;
-    border: none;
-    box-shadow: none;
-    margin-right: calc(-1 * var(--frame-gap));
-  }
+  /* Maximized, the panel covers the chat (RightPanel.svelte), which keeps its
+     width behind it: nothing in it rewraps, and its terminal keeps its columns. */
+  .body.panel-maximized main { clip-path: inset(0 100% 0 0); pointer-events: none; }
 
   .boot {
     margin: auto;

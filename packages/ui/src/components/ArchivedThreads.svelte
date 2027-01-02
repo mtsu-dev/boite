@@ -4,6 +4,8 @@
   import { errorText } from '../lib/errors';
   import { DEFAULT_THREAD_DONE_RETENTION_DAYS, type ThreadId, type ThreadSummary } from '@boite/contracts';
   import SettingsSection from './SettingsSection.svelte';
+  import { scrollerOf } from '../lib/fold-reveal';
+  import WindowList from './WindowList.svelte';
   import { minuteClock } from '../lib/clock.svelte';
   import { archivedThreads, archivedTime } from '../lib/archive';
   import { projectThread } from '../lib/thread-rows';
@@ -160,11 +162,63 @@
     const project = focusId ? store.projects.find(p => p.id === focusId) : undefined;
     return project ? projectName(project) : '';
   });
+  const retention = $derived(store.settings?.threadDoneRetentionDays ?? DEFAULT_THREAD_DONE_RETENTION_DAYS);
+  const offline = $derived(store.connection !== 'ready');
   const shown = $derived(threads && focusId ? threads.filter(t => t.projectId === focusId) : threads);
+  /** The list, and the page that scrolls it: a long one draws the rows in view. */
+  let list = $state<HTMLElement>();
+  const scrollRoot = $derived(list && (scrollerOf(list) ?? document.documentElement));
   // Settings left, or the card moved to another machine: the next opening shows every project again.
   $effect(() => holdArchivedFocus(store));
 
 </script>
+
+{#snippet row(thread: ThreadSummary)}
+  {@const reason = thread.archiveReason}
+  {@const at = reason?.archivedAt ?? archivedTime(thread)}
+  {@const project = focusId ? undefined : projectOf(thread)}
+  {@const back = restored.includes(thread.id)}
+  <li role="listitem" data-thread-id={thread.id} class:back aria-busy={lock.restoring === thread.id}>
+    <span class="headline">
+      <button type="button" class="text title" data-testid="archived-title" title={thread.title} disabled={lock.deleting === thread.id} onclick={() => open(thread)}>{thread.title}</button>
+      <time datetime={new Date(at).toISOString()} title={exactTime(at)}>{ago(at, minuteClock.now)}</time>
+    </span>
+    <span class="context">
+      {#if project}<span class="part" title={project.path}><Folder size={12} /><span class="ui-label">{projectName(project)}</span></span>{/if}
+      {#if reason?.type === 'pr-merged'}
+        <span class="part archive-reason" data-testid="archive-merged-reason"><GitMerge size={12} /><a href={reason.url} target="_blank" rel="noopener noreferrer">{fill(strings.settings.archived.mergedReason, { number: String(reason.number) })}</a></span>
+      {:else}
+        {#if reason?.type === 'plugin'}
+          <span class="part archive-reason" data-testid="archive-plugin-reason" title={reason.pluginId}><Puzzle size={12} /><span class="ui-label">{fill(strings.sidebar.archivedByPlugin, { name: reason.pluginName })}</span></span>
+        {:else}
+          <!-- Marked done goes on a date (beside it); archived by hand is kept: the row says which. -->
+          <span class="part archive-reason" data-testid="archive-own-reason"><span class="ui-label">{thread.doneAt != null ? strings.settings.archived.doneReason : strings.settings.archived.manualReason}</span></span>
+        {/if}
+        <!-- The pull request its branch last had, open, merged or closed. -->
+        {#if thread.pullRequest}
+          {@const pr = thread.pullRequest}
+          <a class="part pr {pr.state.toLowerCase()}" data-testid="archived-pr" href={pr.url} target="_blank" rel="noopener noreferrer" title={pr.url}>
+            {#if pr.state === 'MERGED'}<GitMerge size={12} />{:else if pr.state === 'CLOSED'}<GitPullRequestClosed size={12} />{:else}<GitPullRequest size={12} />{/if}
+            <span class="ui-label">{fill(pr.state === 'MERGED' ? strings.sidebar.prMerged : pr.state === 'CLOSED' ? strings.sidebar.prClosed : strings.sidebar.prOpen, { number: String(pr.number) })}</span>
+          </a>
+        {/if}
+      {/if}
+      {#if thread.doneAt != null && retention > 0}
+        <span class="part" data-testid="done-expires" title={exactTime(thread.doneAt + retention * 86_400_000)}>{fill(strings.settings.archived.deletesAt, { date: longDay(thread.doneAt + retention * 86_400_000) })}</span>
+      {/if}
+    </span>
+    <span class="actions">
+      {#if back}
+        <button type="button" class="small" data-testid="archived-open" onclick={() => open(thread)}><span class="ui-label">{strings.common.open}</span></button>
+      {:else}
+        <button type="button" class="small" data-testid="archived-restore" disabled={lock.busy || offline} onclick={() => void restore(thread)}><ArchiveRestore size={14} /><span class="ui-label">{lock.restoring === thread.id ? strings.app.loading : strings.settings.archived.restore}</span></button>
+      {/if}
+      {#if canDeleteThread(thread)}
+        <button type="button" class="ghost small danger" data-testid="archived-delete" disabled={lock.busy || offline} onclick={() => void remove(thread)}><Trash2 size={14} /><span class="ui-label">{strings.common.delete}</span></button>
+      {/if}
+    </span>
+  </li>
+{/snippet}
 
 <SettingsSection id="settings-archived" testid="archived-threads" title={showTitle ? strings.settings.archived.heading : undefined} info={strings.settings.archived.intro}>
   {#if focusId && focusName}
@@ -180,57 +234,10 @@
   {:else if shown.length === 0}
     <p class="muted" data-testid="archived-empty">{focusName ? fill(strings.settings.archived.emptyProject, { project: focusName }) : strings.settings.archived.empty}</p>
   {:else}
-    {@const retention = store.settings?.threadDoneRetentionDays ?? DEFAULT_THREAD_DONE_RETENTION_DAYS}
-    {@const offline = store.connection !== 'ready'}
     <!-- One row per thread: its title (which opens it) and since when, then where it was, why it left and
          when it goes, Restore and Delete in sight at the end. -->
-    <ul class="archived" data-testid="archived-list">
-      {#each shown as thread (thread.id)}
-        {@const reason = thread.archiveReason}
-        {@const at = reason?.archivedAt ?? archivedTime(thread)}
-        {@const project = focusId ? undefined : projectOf(thread)}
-        {@const back = restored.includes(thread.id)}
-        <li data-thread-id={thread.id} class:back aria-busy={lock.restoring === thread.id}>
-          <span class="headline">
-            <button type="button" class="text title" data-testid="archived-title" title={thread.title} disabled={lock.deleting === thread.id} onclick={() => open(thread)}>{thread.title}</button>
-            <time datetime={new Date(at).toISOString()} title={exactTime(at)}>{ago(at, minuteClock.now)}</time>
-          </span>
-          <span class="context">
-            {#if project}<span class="part" title={project.path}><Folder size={12} /><span class="ui-label">{projectName(project)}</span></span>{/if}
-            {#if reason?.type === 'pr-merged'}
-              <span class="part archive-reason" data-testid="archive-merged-reason"><GitMerge size={12} /><a href={reason.url} target="_blank" rel="noopener noreferrer">{fill(strings.settings.archived.mergedReason, { number: String(reason.number) })}</a></span>
-            {:else}
-              {#if reason?.type === 'plugin'}
-                <span class="part archive-reason" data-testid="archive-plugin-reason" title={reason.pluginId}><Puzzle size={12} /><span class="ui-label">{fill(strings.sidebar.archivedByPlugin, { name: reason.pluginName })}</span></span>
-              {:else}
-                <!-- Marked done goes on a date (beside it); archived by hand is kept: the row says which. -->
-                <span class="part archive-reason" data-testid="archive-own-reason"><span class="ui-label">{thread.doneAt != null ? strings.settings.archived.doneReason : strings.settings.archived.manualReason}</span></span>
-              {/if}
-              <!-- The pull request its branch last had, open, merged or closed. -->
-              {#if thread.pullRequest}
-                {@const pr = thread.pullRequest}
-                <a class="part pr {pr.state.toLowerCase()}" data-testid="archived-pr" href={pr.url} target="_blank" rel="noopener noreferrer" title={pr.url}>
-                  {#if pr.state === 'MERGED'}<GitMerge size={12} />{:else if pr.state === 'CLOSED'}<GitPullRequestClosed size={12} />{:else}<GitPullRequest size={12} />{/if}
-                  <span class="ui-label">{fill(pr.state === 'MERGED' ? strings.sidebar.prMerged : pr.state === 'CLOSED' ? strings.sidebar.prClosed : strings.sidebar.prOpen, { number: String(pr.number) })}</span>
-                </a>
-              {/if}
-            {/if}
-            {#if thread.doneAt != null && retention > 0}
-              <span class="part" data-testid="done-expires" title={exactTime(thread.doneAt + retention * 86_400_000)}>{fill(strings.settings.archived.deletesAt, { date: longDay(thread.doneAt + retention * 86_400_000) })}</span>
-            {/if}
-          </span>
-          <span class="actions">
-            {#if back}
-              <button type="button" class="small" data-testid="archived-open" onclick={() => open(thread)}><span class="ui-label">{strings.common.open}</span></button>
-            {:else}
-              <button type="button" class="small" data-testid="archived-restore" disabled={lock.busy || offline} onclick={() => void restore(thread)}><ArchiveRestore size={14} /><span class="ui-label">{lock.restoring === thread.id ? strings.app.loading : strings.settings.archived.restore}</span></button>
-            {/if}
-            {#if canDeleteThread(thread)}
-              <button type="button" class="ghost small danger" data-testid="archived-delete" disabled={lock.busy || offline} onclick={() => void remove(thread)}><Trash2 size={14} /><span class="ui-label">{strings.common.delete}</span></button>
-            {/if}
-          </span>
-        </li>
-      {/each}
+    <ul class="archived" role="list" data-testid="archived-list" bind:this={list}>
+      <WindowList items={shown} keyOf={(thread) => thread.id} {scrollRoot} whole estimate={79} {row} />
     </ul>
   {/if}
 </SettingsSection>
@@ -248,16 +255,16 @@
   }
   .muted { margin: 0; padding: var(--space-3) 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   [data-testid=archived-show] { margin: var(--space-3) 0; }
-  .archived { display: flex; flex-direction: column; list-style: none; margin: 0; padding: 0; }
+  .archived { list-style: none; margin: 0; padding: 0; }
   /* The card's own rows: a line between every two, as between its settings (styles/settings.css). */
-  .archived li {
+  li {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 6px 12px;
     padding: var(--space-3) 0;
   }
-  .archived li + li { border-top: 1px solid var(--color-border); }
+  .archived :global([data-window-key]:not(:first-child) > li) { border-top: 1px solid var(--color-border); }
   .headline { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; min-width: 0; }
   .title {
     flex: 1;
@@ -292,7 +299,7 @@
   .pr:hover span, .pr:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
   .actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    .archived li { grid-template-columns: minmax(0, 1fr); }
+    li { grid-template-columns: minmax(0, 1fr); }
     .actions { justify-content: flex-start; }
     .actions button { min-height: var(--touch-target); }
     .title { font-size: var(--text-base); }

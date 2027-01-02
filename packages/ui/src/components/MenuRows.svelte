@@ -4,17 +4,46 @@
   import BackRow from './BackRow.svelte';
   import PrivateText from './PrivateText.svelte';
   import ProjectTile from './ProjectTile.svelte';
+  import WindowList from './WindowList.svelte';
 
-  let { ordered, pick, sheet = false, switches = false, atPointer = false }: {
+  let { ordered, pick, sheet = false, switches = false, atPointer = false, scrollRoot }: {
     ordered: MenuItem[];
     pick: (item: MenuItem) => void;
     sheet?: boolean;
     switches?: boolean;
     atPointer?: boolean;
+    /** What scrolls the rows. With it, a list of plain rows past `WINDOW_PAST` draws the ones in view. */
+    scrollRoot?: HTMLElement;
   } = $props();
+
+  const WINDOW_PAST = 100;
+  let windowed = $derived(scrollRoot !== undefined && ordered.length > WINDOW_PAST && ordered.every((item) => !item.separator && !item.back));
+  let list = $state<WindowList<MenuItem>>();
+
+  /** `moveMenuFocus` over every row of a windowed list, drawn or not. False when the rows are all there to walk. */
+  export function moveFocus(event: KeyboardEvent): boolean {
+    if (!windowed || !list) return false;
+    const count = ordered.length;
+    const at = ordered.findIndex((item) => item.id === (document.activeElement as HTMLElement | null)?.dataset['value']);
+    const next = event.key === 'ArrowDown' ? (at + 1) % count
+      : event.key === 'ArrowUp' ? (at <= 0 ? count - 1 : at - 1)
+      : event.key === 'Home' ? 0
+      : event.key === 'End' ? count - 1
+      : null;
+    if (next === null) return false;
+    event.preventDefault();
+    void list.focusAt(next);
+    return true;
+  }
 </script>
 
-{#each ordered as item (item.id)}
+{#if windowed}
+  <div class="windowed"><WindowList bind:this={list} items={ordered} keyOf={(item) => item.id} {scrollRoot} estimate={34} row={entry} /></div>
+{:else}
+  {#each ordered as item (item.id)}{@render entry(item)}{/each}
+{/if}
+
+{#snippet entry(item: MenuItem)}
   {#if item.separator && item.label}
     <!-- A labelled rule opens a section: its words, no line. -->
     <div class="section ui-label" class:sheet role="presentation"><PrivateText text={item.label} /></div>
@@ -67,9 +96,12 @@
     {:else if item.checked || item.active}<span class="check"><Check size={14} aria-hidden="true" /></span>{/if}
   </button>
   {/if}
-{/each}
+{/snippet}
 
 <style>
+  /* The list's own gap sits under each row here: the rows are no longer the popover's children. */
+  .windowed :global([data-window-key]) { padding-bottom: 1px; }
+  .windowed .item { width: 100%; }
   .separator { height: 1px; background: var(--color-border); margin: var(--space-1) var(--overlay-row-pad); }
   .section { padding: var(--space-3) var(--overlay-row-pad) var(--space-2); font-size: var(--text-meta); font-weight: 600; color: var(--color-subtle); pointer-events: none; }
   .section:first-child, :global(.sheet-title) + .section { padding-top: var(--space-1); }

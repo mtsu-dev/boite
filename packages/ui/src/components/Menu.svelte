@@ -72,6 +72,7 @@
   let root = $state<HTMLDivElement | undefined>(undefined);
   let trigger = $state<HTMLButtonElement | undefined>(undefined);
   let surface = $state<HTMLDivElement>();
+  let rows = $state<MenuRows>();
   let request = 0;
   let opening = false;
   /** The list opened as a phone sheet (lib/floating.ts marks it), which shows a title. */
@@ -187,7 +188,8 @@
       if (back) { event.preventDefault(); pick(back); }
       return;
     }
-    moveMenuFocus(event, list);
+    // A long list moved the focus itself, or has rows it did not draw to move it to.
+    if (!event.defaultPrevented && !rows?.moveFocus(event)) moveMenuFocus(event, list);
   }
 </script>
 
@@ -244,7 +246,7 @@
       onpointerleave={() => cascade.leave()}
     >
       {#snippet itemRows()}
-        <MenuRows {ordered} {pick} {sheet} {switches} />
+        <MenuRows bind:this={rows} {ordered} {pick} {sheet} {switches} scrollRoot={surface} />
       {/snippet}
       {#if panel}
         {@render panel(close, itemRows, popover.open)}
@@ -314,6 +316,9 @@
     animation: pop-out var(--motion-duration) var(--motion-curve) var(--motion-lead);
     pointer-events: none;
   }
+
+  /* A windowed list keeps one width, whichever of its rows are drawn. */
+  .popover:has(> :global(.windowed)) { width: min(320px, calc(100vw - 24px)); }
 
   .popover.end {
     left: auto;

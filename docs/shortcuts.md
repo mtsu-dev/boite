@@ -51,6 +51,8 @@ wherever a shortcut says Ctrl.
 3. F6 moves to the next area: the sidebar on the open row, the conversation on
    the last message, the message box, then the side panel on its active tab.
    Left and Right move between the panel's tabs.
+   Hiding the panel, or closing its last tab, moves the keyboard to the
+   button that opens it.
 4. Ctrl+L brings the keyboard back to the message box from anywhere else.
 5. In a terminal, its program keeps all of these keys. Ctrl+J hides the
    terminal and gives the keyboard back to the message box, where they work

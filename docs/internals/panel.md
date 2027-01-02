@@ -7,7 +7,8 @@ contacts column would leave the chat under its 360 px minimum beside a 300 px
 panel, it lies over the chat (`panelOverChat`). A surface's head in the strip gives up its words
 as the strip narrows (`PanelTools.room`): under 320 px the diff layout control
 keeps its icon alone, under 245 px the file count loses its word ("7, +16 −7"),
-under 205 px the lines stand alone; a docked panel of 300 to 360 px leaves the
+under 205 px the lines stand alone. Changes sheds the same words, Review's too, at any
+width its figures do not fit (`lib/head-squeeze.ts`); a docked panel of 300 to 360 px leaves the
 head 148 to 208 px. The files head ends its folder name in an ellipsis, then drops
 it, and its filter keeps its glyph alone; it never goes under its filter and
 refresh, so the tabs scroll first (`FilesSurface.svelte`). At 720 px and below it covers the chat; **Chat** or Back hides it without
@@ -105,7 +106,9 @@ their actions. Resize from any edge or corner. The card stays within the app
 content area. Moving, resizing, maximizing and docking keep the same page
 mounted, preserving forms and history. The Dock panel control restores the side
 panel from any tab, including after the last browser closes or the conversation
-changes. Maximizing fills the app content area; restoring returns to the previous
+changes. Maximizing fills the app content area, over a chat that keeps its
+column so that neither its text nor its terminal is laid out again
+(`lib/panel-maximize.ts`); restoring returns to the previous
 size. At phone width the floating panel fills the screen.
 
 In the shell, the native browser view paints above HTML menus. While a menu or
