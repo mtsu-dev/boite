@@ -266,6 +266,59 @@ executable, a non-repository project or an existing branch is refused by name
 without writing a thread. Git calls appear in the thread's trace. The header
 shows the recorded branch.
 
+#### The seed
+
+On Linux, when the worktrees are on btrfs, a worktree is a snapshot of a copy
+that Boite keeps ready (`crates/core/src/worktrees/seed/`). Anywhere else, and
+after any failure on the way, `git worktree add` makes it as above.
+
+- The seed is the subvolume `.boite-seed/ready` beside the worktrees, one per
+  project and read-only. Where a worktree has its `.git` file, it has a folder
+  with its index and `seed.json`: its commit, a hash of the Git settings its
+  files were written by. It is in no list of worktrees. That folder also has a
+  `HEAD`, `refs/` and the objects of the project as its alternates: Git takes the
+  seed for a repository at its commit, so `git clean -fdx` and `git add -A` in
+  the project do with it what they do with a worktree. The copy gets the `.git`
+  file of a worktree in its place.
+- It is made and brought to the default branch's commit 20 s after a worktree
+  was made (`BOITE_SEED_PACE`, in milliseconds, for tests), one project at a
+  time, by programs that run with `nice -n 19`. It is on the disk (`syncfs`)
+  before it takes its place. The first subvolume that cannot be made in a folder
+  ends the matter there until the core starts again.
+- A seed that nothing can be made of goes, and the next worktree has another
+  made: when a file of it is missing or not as Git wrote it (the times and the
+  length in its index say so), when it is a plain folder since the project was
+  copied from elsewhere, when Git no longer has its commit, and when a new one
+  cannot be made. It gets another name first, so whoever copies it at that
+  moment has all of it or none.
+- A worktree takes a snapshot, `git read-tree -m -u` writes what its commit has
+  otherwise, and every tracked file is dated one second ago: Cargo and other
+  tools that compare times would take the older ones for built. The times in
+  the index follow, so the first `git status` reads no file. Until then other
+  worktrees of the project can be made or removed. Under the project's gate,
+  `git worktree add --no-checkout --lock --reason initializing` then registers
+  it, and `renameat2` puts the snapshot in the place of the empty folder. One
+  that comes back with its branch is refused if that moved meanwhile. A core
+  that ends before the lock goes leaves what Git would: a part of a worktree,
+  which the next one takes away. A snapshot that got no place goes an hour
+  later, when the seed is next looked at.
+- Git makes the worktree itself when the project has a `post-checkout` hook
+  (the wrapper that Husky writes for each hook counts only when
+  `.husky/post-checkout` exists), with sparse checkouts, `core.worktree`,
+  `extensions.worktreeConfig`, a partial clone or SHA-256 objects, and when a
+  tracked file has a `filter` (LFS included). No seed is made then. It also does
+  when the settings changed since the seed was made, or when the commit has
+  another `.gitattributes` than the seed.
+- Nothing that Git ignores is copied, packages (`node_modules`) included: whoever
+  works there installs them, as in any new worktree.
+- It goes with its project, and when no worktree was made of it for 14 days, as
+  after the storage setting names another folder. The pass of the
+  [cleanup](#settled-worktree-cleanup) sees to that once a day. It also goes with
+  a worktree that is a project of its own, where it would count as a repository.
+
+A subvolume has a device number of its own: a hard link into a worktree from
+outside fails, and so does a `rename` of a file across its border.
+
 Settings > General > Worktrees offers project storage or an absolute shared
 folder. Phone owners open that card from a project's Manage project menu or
 a settings link; it has no row in the phone's settings list.
@@ -308,6 +361,15 @@ worktree that is only unavailable for now. A manual removal of a missing
 directory drops its registration and then, like any manual removal, its
 branch: `git branch -d` when git sees it merged, `-D` with `force`. The
 automatic one refuses a missing directory.
+
+By hand, a worktree that is a snapshot goes in one call, after the same checks
+and if the subvolume's id is the one noted in `boite-snapshot`, in the folder
+that Git has for that worktree. Without the mount option
+`user_subvol_rm_allowed` it goes file by file. So does any that the cleanup
+removes, where nobody waits and each file is looked at once more.
+There, a file that was written since Git looked cannot be moved out of a
+snapshot with whoever has it open: the worktree comes back, and a later pass
+tries again.
 `branchDeleted: false` records when Git keeps the branch.
 Both RPCs trace Git under `worktrees:<projectId>`. The list describes four
 worktrees at once and keeps git's order. Its reads go through the Changes

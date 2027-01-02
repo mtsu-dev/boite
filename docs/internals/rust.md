@@ -1114,6 +1114,9 @@ merges.
   A rewind that reaches such a turn first makes the same two trees of them
   (`checkpoints/old.rs`), so there is one way back. The copies go with their
   conversation.
+- On btrfs a new worktree is a copy of a seed that is kept beside the others
+  ([development](development.md#the-seed)). Whatever is unusual there, or fails,
+  is left to `git worktree add`, and nobody hears of it but the log.
 - A worktree goes only when nothing in it is missing elsewhere. What a person
   removes by force is first kept as a commit under `refs/boite/kept/`.
 

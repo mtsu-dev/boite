@@ -10,6 +10,7 @@ use super::{
     listed::{self, Holder, Listed},
     make,
     removal::{self, Branch, Settled},
+    seed,
     waits::{Claims, Unless, is_claimed, linked, waits},
 };
 use crate::{
@@ -71,6 +72,9 @@ pub fn due(tx: &mut Tx) -> Result<()> {
                 && let Err(error) = pass(app, true, true).await
             {
                 log!("the cleanup of worktrees failed: {error:?}");
+            }
+            if let Err(error) = seed::tidy(app).await {
+                log!("the seeds of worktrees stay: {error:?}");
             }
         });
     });
