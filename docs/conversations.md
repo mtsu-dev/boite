@@ -405,8 +405,10 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   Remove refuses when another worktree or git repository sits inside that
   folder, even after you confirm. It also refuses, and names the file, when a
   change is in a file Git was told to ignore (`skip-worktree` or
-  `assume-unchanged`). Move that file out of the folder first. Cleanup, on the
-  same page, sets what Boite deletes by itself (below).
+  `assume-unchanged`), or in one Boite cannot keep a copy of: over 16 MB, or
+  converted by a Git filter such as LFS. Commit that file or move it out of the
+  folder first. Cleanup, on the same page, sets what Boite deletes by itself
+  (below).
 - When a worktree's folder is deleted by hand or by a script while its branch
   stays, the next message to its conversation, yours or one Boite sends,
   checks the branch out there again with all its commits. Changes that were never committed are gone with

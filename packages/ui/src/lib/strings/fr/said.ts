@@ -398,6 +398,8 @@ export const fr: Translation = {
       "{path} contient un autre worktree ou dépôt ({nested}). Supprimez-le ou déplacez-le d'abord.",
     'worktree-hidden':
       "{file} a été modifié dans {path}, et Git a pour consigne d'ignorer ses modifications. Sortez-le de ce dossier, puis réessayez.",
+    'worktree-uncopied':
+      'Boite ne peut pas garder de copie de {file} dans {path} : il dépasse {max} Mo, ou un filtre Git le convertit. Committez-le ou sortez-le de ce dossier, puis réessayez.',
     'compact-empty': "Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.",
     'resume-late': "Cette conversation a continué depuis. Il n'y a plus rien à reprendre.",
     'choice-changed':

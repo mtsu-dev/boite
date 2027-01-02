@@ -32,7 +32,7 @@ use crate::{
     router::{Ctx, Routes},
     settings::settings,
     shared::Shared,
-    snapshot::Repository,
+    snapshot::{LARGE, Repository},
     store::Tx,
     team::Left,
     turns,
@@ -306,15 +306,25 @@ fn refuse_nested(project: &Project, one: &Listed, nested: &str) -> Result<()> {
     );
 }
 
-/// Commits everything that a removal by force would lose where only [`recoveries`] shows it.
+/// Commits everything that a removal by force would lose where only [`recoveries`] shows it. Refuses what has no room
+/// in a commit of ours.
 async fn keep(app: &'static App, project: &Project, one: &Listed, dirty: bool) -> Result<()> {
     let git = Git::at(&project.path);
     let tree = if dirty {
         let repository = Repository::open(Path::new(&one.path)).await?;
         let _alone = app.repositories.lock(repository.store.clone()).await;
         let snapshot = repository.snapshot().await?;
-        if let Some(large) = snapshot.large.keys().next() {
-            log!("the worktree {} went with {large} in it, which is too large to be kept", one.path);
+        if let Some(file) = snapshot.large.keys().next() {
+            let max = LARGE >> 20;
+            refuse!(
+                {
+                    "says": "worktree-uncopied", "path": one.path, "file": file, "max": max, "projectId": project.id,
+                    "field": "path", "expected": "a worktree whose changes can all be kept in a commit"
+                },
+                "Boite can keep no copy of {file} in {}: it is over {max} MB, or a Git filter converts it. Commit it, or \
+                 move it out of that folder first.",
+                one.path
+            );
         }
         snapshot.tree
     } else {

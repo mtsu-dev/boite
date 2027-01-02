@@ -380,9 +380,11 @@ as written, lies in the project, its worktree folder or a listed worktree.
 Settings > Worktrees and Manage project offer the same controls. Removing clean
 worktrees requires no force; plain ignored dependencies and build output leave
 with the directory, while nested worktrees or git repositories refuse removal,
-with `force` too. So does a change in a file marked assume-unchanged or
-skip-worktree, which `git status` does not show (`emptied::hidden_change` in
-`crates/core/src/worktrees/` asks a copy of the index without the marks).
+with `force` too. So do two kinds of changes (`crates/core/src/worktrees/`): one
+in a file marked assume-unchanged or skip-worktree, which `git status` does not
+show (`emptied::hidden_change` asks a copy of the index without the marks), and
+one that the commit under `refs/boite/kept/` cannot hold, a file over 16 MiB or
+one a filter converts (`Snapshot::large`).
 Dirty or unmerged removal asks first. Archive alone never removes
 a branch or worktree. Restoring a thread whose worktree was removed retains its
 `cwd`. A turn in a thread whose worktree folder is gone, from `turns.start` or

@@ -387,6 +387,8 @@ export const strings = {
     'worktree-nested': '{path} contains another worktree or repository ({nested}). Remove or move it first.',
     'worktree-hidden':
       '{file} in {path} was changed, and Git was told to ignore its changes. Move it out of that folder, then try again.',
+    'worktree-uncopied':
+      'Boite cannot keep a copy of {file} in {path}: it is over {max} MB, or a Git filter converts it. Commit it or move it out of that folder, then try again.',
     'compact-empty': 'There is nothing to compact yet. Say something in this conversation first.',
     'resume-late': 'This conversation went on since. There is nothing left to resume.',
     'choice-changed': 'The account or the model of this conversation has just changed. Check them, then choose again.',

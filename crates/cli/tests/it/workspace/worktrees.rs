@@ -544,6 +544,30 @@ async fn manual_removal_keeps_a_change_that_git_was_told_not_to_see() {
     core.stop().await;
 }
 
+/// A removal by force keeps a commit of what it takes, which has no room for such a file.
+#[tokio::test]
+async fn manual_removal_keeps_a_file_that_is_too_large_for_a_copy() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    git(&path, &["worktree", "add", "-b", "outer", "../outer"]);
+    let outer = folder.path().join("outer");
+    let large = outer.join("src/main.rs");
+    fs::File::options().write(true).open(&large).unwrap().set_len((16 << 20) + 1).unwrap();
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let removal = json!({ "projectId": project.id, "path": outer, "force": true });
+    let data = core.refused::<worktrees::Remove>(removal.clone()).await.data.unwrap();
+    assert_eq!((&data["says"], &data["file"]), (&json!("worktree-uncopied"), &json!("src/main.rs")));
+    assert_eq!(fs::metadata(&large).unwrap().len(), (16 << 20) + 1);
+    assert!(core.call::<worktrees::Recoveries>(api::Empty {}).await.is_empty());
+
+    write(&outer, "src/main.rs", "small enough");
+    core.ask::<worktrees::Remove>(removal).await;
+    let kept = core.call::<worktrees::Recoveries>(api::Empty {}).await;
+    assert_eq!(git(&path, &["show", &format!("{}:src/main.rs", kept[0].recovery_path)]), "small enough");
+    core.stop().await;
+}
+
 /// Two folders on one branch: a commit in one turns up in the other as a change that takes it back.
 #[tokio::test]
 async fn a_worktree_does_not_come_back_on_a_branch_that_another_folder_has() {
