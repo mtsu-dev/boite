@@ -81,6 +81,12 @@ const RPC_PARAMS: { readonly [M in RpcMethodName]?: (params: unknown) => RpcPara
     const problem = checkProjectionFlags(params, true);
     return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['messages.list']['params'] };
   },
+  'messages.find': params => {
+    const query = (params as { query?: unknown } | null)?.query;
+    if (typeof query !== 'string' || query.length > MESSAGE_SEARCH_QUERY_LIMIT)
+      return { ok: false, field: 'query', message: `messages.find.query: expected text up to ${MESSAGE_SEARCH_QUERY_LIMIT} characters` };
+    return { ok: true, params: params as RpcMethods['messages.find']['params'] };
+  },
   'presence.set': params => {
     const problem = presenceParamsProblem(params);
     return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['presence.set']['params'] };

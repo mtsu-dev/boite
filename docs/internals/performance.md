@@ -832,6 +832,18 @@ thinking deltas. The attachment index uses file names without directories.
 The `message-search:attachments` setting records the trigger replacement.
 That update also restarts the background scan for existing attachments.
 
+The find bar (`FindBar.svelte`) counts the matches of the messages it holds,
+and a long conversation opens on its last page. With the `messageFind` feature
+it asks `messages.find` for the messages of the whole conversation that hold
+every word of the query, newest first, and counts in those the window lacks
+with the same `findHits` (`lib/find-whole.svelte.ts`). An answer stops past
+256 KiB, or 4,000 messages read, and gives the cursor of the next in `before`.
+It carries the texts, plans and titles a search reads; any other part is an
+empty thought, so part indexes hold. Until the last answer the bar says
+"Searching" rather than "No match". A match outside the window reads the page
+around it with `messages.list` before the bar goes there. A core without the
+feature is searched in the loaded messages alone.
+
 Migration 54 creates the empty tables and their triggers only. The messages
 already in the journal are indexed after startup by
 `scheduleMessageSearchBackfill` (`journal/retention.ts`): 30 s after start, then

@@ -707,7 +707,7 @@
 <svelte:document onpointerdowncapture={rememberBeforePointer} onclickcapture={rememberBeforeClick} onkeydowncapture={rememberBeforeKey} />
 <div class="timeline-wrap" data-region="conversation">
   {#if store.findOpen && FindBar}
-    <FindBar {messages} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)}
+    <FindBar {messages} {store} {threadId} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)}
       rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}` } : row ?? { id, folded: true }; }} reading={() => { const refold = foldsAsNow(), back = readingPoint(); return () => { refold(); back(); }; }} onclose={() => (store.findOpen = false)} />
   {/if}
   {#if !narrow.current}<MessageOutline {messages} active={activePrompt} jump={id => void jumpToMessage(id)}

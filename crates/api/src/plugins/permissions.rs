@@ -37,8 +37,8 @@ permissions! {
     ThreadsRead = "threads.read",
         "projects.list threads.list threads.archived threads.listChanges threads.get threads.capabilities drafts.images
          threads.stats threads.subscribe threads.unsubscribe threads.search threads.pullRequest threads.pullRequests
-         threads.pullRequestReview threads.pullRequestFiles messages.list messages.toolOutput messages.toolPart
-         messages.thinking messages.attachment artifacts.read artifacts.viewBlock composer.list composer.asset.get
+         threads.pullRequestReview threads.pullRequestFiles messages.list messages.find messages.toolOutput
+         messages.toolPart messages.thinking messages.attachment artifacts.read artifacts.viewBlock composer.list composer.asset.get
          permissions.list questions.list",
         "thread.created thread.updated thread.removed thread.commands thread.background thread.btw thread.load
          thread.activity thread.suggestion turn.started turn.switched turn.finished turn.toolCompleted message.started

@@ -82,6 +82,7 @@ export const fr: Translation = {
     newMessages: '{count} nouveaux messages',
     findPlaceholder: 'Chercher dans la conversation',
     findNone: 'Aucun résultat',
+    findSearching: 'Recherche en cours',
     findCount: '{at} sur {total}',
     findPrevious: 'Résultat précédent (Maj+Entrée)',
     findNext: 'Résultat suivant (Entrée)',
