@@ -69,7 +69,8 @@ have no place among the events: whatever else is said goes between their pieces,
 two of them take turns (`hub/outbox.rs`). A client that says when it has a piece
 (`answer.paced`) has as many on the way as its road holds and no more
 (`server/pieces.rs`): they never wait in line there, and an event or another answer
-overtakes them. A long request comes the same way, two at a time.
+overtakes them. A long request comes the same way, two at a time and 32 MB of them
+in all: a client that sends more is closed with 1009, which says so.
 
 A client for which 32 MiB pile up is closed with 1013 (`BEHIND`). One frame counts
 for 8 MiB of that at most, for a long answer is what its client asked for: a

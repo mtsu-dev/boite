@@ -3,7 +3,7 @@
 use super::{
     Body, Server,
     answers::too_many,
-    pieces::{Came, Pieces, Road},
+    pieces::{self, Came, Pieces, Road},
     quiet::Quiet,
     relay, reply,
     strangers::Knock,
@@ -212,7 +212,10 @@ async fn converse(
                 heard.send_modify(|count| *count += 1);
                 continue;
             }
-            Came::TooMuch => break "it sent more than it may at once",
+            Came::TooMuch => {
+                server.app.hub.lock().end(client, close::TOO_MUCH, pieces::LIMIT);
+                break "it sent more than it may at once";
+            }
         };
         ask(server, caller, client, &said);
     };

@@ -277,6 +277,13 @@ impl State {
         }
     }
 
+    /// The last thing a client hears: why its connection ends.
+    pub fn end(&self, client: ClientId, code: u16, reason: &'static str) {
+        if let Some(client) = self.clients.get(&client) {
+            client.outbox.end(code, reason);
+        }
+    }
+
     /// The core ends: nobody hears anything more.
     pub fn close(&mut self) {
         self.clients.clear();

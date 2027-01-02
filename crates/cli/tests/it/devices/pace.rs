@@ -262,6 +262,22 @@ async fn ends(far: &mut Far) -> (Option<u16>, String) {
 }
 
 #[tokio::test]
+async fn a_client_that_sends_too_much_is_told_so() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let mut far = passed_on(&core).await;
+    greet(&mut far, &core, &[]).await;
+    for id in 2..5 {
+        let line = json!({ "id": id, "more": true });
+        far.send(Frame::text(format!("{PIECE_MARK}{line}\n{{"))).await.unwrap();
+    }
+    let (code, reason) = ends(&mut far).await;
+    assert_eq!(code, Some(close::TOO_MUCH), "{reason}");
+    assert!(reason.contains("2 long requests"), "{reason}");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_hello_is_text() {
     let folder = Folder::new();
     let core = Core::start(&folder).await;

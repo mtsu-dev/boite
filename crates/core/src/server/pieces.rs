@@ -14,6 +14,8 @@ use tokio::{sync::watch, time::Instant};
 const AT_ONCE: usize = 2;
 /// How much of them.
 const MOST: usize = AT_ONCE * LARGEST;
+/// What a client is told that sends more.
+pub const LIMIT: &str = "No more than 2 long requests may come at a time, and no more than 32 MB of them.";
 
 #[derive(Default)]
 pub struct Pieces(HashMap<String, Vec<u8>>);
