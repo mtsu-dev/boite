@@ -86,6 +86,21 @@ test('matches found before the one on screen move its number, not the reader', a
   expect(store.loadRange).not.toHaveBeenCalled();
 });
 
+test('a match held from the keyboard in the list stays the same one when older ones come above it', async () => {
+  const { count, type, press } = part();
+  type('parser');
+  press('ArrowDown');
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-current')).toBe('true'));
+  const held = document.activeElement!;
+  expect(count()).toBe('2 of 2');
+  expect(held.textContent).toContain('parser three');
+  await vi.waitFor(() => expect(count()).toBe('3 of 3'));
+  expect(document.querySelectorAll('[data-testid=find-result]')).toHaveLength(3);
+  expect(document.activeElement).toBe(held);
+  expect(held.textContent).toContain('parser three');
+  expect(held.getAttribute('aria-current')).toBe('true');
+});
+
 test('a page that does not land is asked once more, then by the key', async () => {
   const { store, lost, jump, count, press, type } = part();
   lost.pages = 1;

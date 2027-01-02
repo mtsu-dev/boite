@@ -1503,6 +1503,8 @@ test('the find count opens every match by day, time and author; a pick goes ther
   window.localStorage.clear();
   Range.prototype.getBoundingClientRect ??= () => new DOMRect(0, 0, 0, 0);
   const { store: live } = await ready({ delayMs: 0, long: true });
+  // The window's own matches alone: those of the rest come whenever they are read (FindBar.whole.svelte.test.ts).
+  live.core = { ...live.core!, features: { ...live.core!.features, messageFind: false } };
   await live.open('t-long');
   const messages = live.openThread?.messages ?? [];
   stubLayout(messages.length * ESTIMATE);

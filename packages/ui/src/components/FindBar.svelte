@@ -287,7 +287,7 @@
   {#if listOpen}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div class="results" id="find-results" role="group" aria-label={strings.chat.findListLabel} bind:this={list} onkeydown={onlistkey} data-testid="find-results">
-      {#each entries as entry (entry.at)}
+      {#each entries as entry (`${entry.hit.messageId} ${entry.hit.nth}`)}
         {#if entry.day}<p class="day ui-label" data-testid="find-result-day">{entry.day}</p>{/if}
         <button type="button" class="result" data-row aria-current={current === entry.hit ? 'true' : undefined} data-testid="find-result" onclick={() => pick(entry.at)}>
           <span class="meta"><time datetime={new Date(entry.message.createdAt).toISOString()} title={fullTime(entry.message.createdAt)}>{dayClock(entry.message.createdAt)}</time><span class="who" data-testid="find-result-author">{author(entry.message)}</span></span>
