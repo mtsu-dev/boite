@@ -167,7 +167,10 @@ async fn is_whole(lock: &Lock, folder: &Path) -> Result<bool> {
     let lock = folder.join(&lock.name);
     spawn_blocking(move || {
         let Some(known) = named(&lock, &fs::read_to_string(&lock)?) else { return Ok(false) };
-        let homes = homes.iter().map(host::real).collect::<std::io::Result<BTreeSet<_>>>()?;
+        // One that lacks a folder of the commit has not all of them.
+        let Ok(homes) = homes.iter().map(host::real).collect::<std::io::Result<BTreeSet<_>>>() else {
+            return Ok(false);
+        };
         // A folder that is a link leads to packages of somebody else.
         Ok(homes.iter().all(|home| home.starts_with(&top)) && lacks_none(&top, homes, &known))
     })
@@ -253,6 +256,19 @@ mod tests {
             let named = named(Path::new(file), text).unwrap();
             assert_eq!(named, ["@up/right@2.0.0", "left@1.0.0"].map(String::from).into(), "{file}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_lacks_one_of_the_commit_has_not_all_packages() {
+        let base = std::env::temp_dir().join(format!("boite-packages-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("package.json"), "{}").unwrap();
+        fs::write(base.join("package-lock.json"), r#"{ "packages": {} }"#).unwrap();
+        let mut lock = Lock { name: "package-lock.json".into(), content: String::new(), homes: vec!["".into()] };
+        assert!(is_whole(&lock, &base).await.unwrap());
+        lock.homes.push("apps/web".into());
+        assert!(!is_whole(&lock, &base).await.unwrap());
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
