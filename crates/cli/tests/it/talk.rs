@@ -494,6 +494,23 @@ async fn an_agent_reaches_whom_the_owner_lets_it() {
     core.stop().await;
 }
 
+/// An address says `here` for this machine, as the lists of an agent do, whatever the owner lets it reach.
+#[tokio::test]
+async fn here_is_this_machine_in_every_address() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let [one, near] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    core.ask::<settings::Set>(json!({ "coordinationReach": "project" })).await;
+    for core_id in ["here", "local"] {
+        let address = json!({ "coreId": core_id, "threadId": near });
+        let found = core.ask::<talk::Read>(json!({ "threadId": one, "target": address })).await;
+        assert_eq!(found.contact.thread_id, near, "{core_id}");
+        core.ask::<talk::Send>(json!({ "threadId": one, "to": address, "text": "hello", "requestId": core_id })).await;
+    }
+    assert_eq!(letters(&core, near).await.len(), 2);
+    core.stop().await;
+}
+
 /// One that works for another is found, read and written to as any other, also by those who work beside it.
 #[tokio::test]
 async fn an_agent_finds_the_subagents_of_another() {

@@ -34,6 +34,11 @@ export function unregisterCore(ctx: FakeContext): void {
 }
 
 /** Manual links and live group admissions are the two sources of remote trust. */
+/** An address under this core's own id, where it says `here` or `local` as the real core reads them. */
+function ownAddress(ctx: FakeContext, address: AgentAddress): AgentAddress {
+  return address.coreId === 'here' || address.coreId === 'local' ? { ...address, coreId: ctx.identity.coreId } : address;
+}
+
 function trusted(ctx: FakeContext): CoordinationPeer[] {
   const manual = [...ctx.peers.values()];
   const group = ctx.roster;
@@ -493,7 +498,8 @@ export function coordinationMethods(ctx: FakeContext, archive: FakeMethods['thre
       for (const row of reachable(ctx, threadId)) if (!agents.some(agent => agent.coreId === row.contact.coreId && agent.threadId === row.contact.threadId)) agents.push(row.contact);
       return { agents, unavailable };
     },
-    'collaboration.send': async (params) => {
+    'collaboration.send': async (sent) => {
+      const params = { ...sent, to: ownAddress(ctx, sent.to) };
       const source = ctx.thread(params.threadId);
       const config = scope(ctx, source.id);
       if (source.archived || config.mode === 'off' || config.paused) {
@@ -597,7 +603,8 @@ export function coordinationMethods(ctx: FakeContext, archive: FakeMethods['thre
       }
       return { matches, unavailable: [] };
     },
-    'collaboration.read': async (params) => {
+    'collaboration.read': async (asked) => {
+      const params = { ...asked, target: ownAddress(ctx, asked.target) };
       // As the core: a thread reads its own tool output, whatever its coordination settings, and no other thread's.
       if (params.tool !== undefined) {
         if (params.target.coreId !== ctx.identity.coreId || params.target.threadId !== params.threadId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'tool: a thread reads only its own tool output; another thread shows its text and tool names' });
