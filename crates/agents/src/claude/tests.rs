@@ -95,6 +95,11 @@ fn usage(results: u32) -> Event {
     })
 }
 
+/// What it gives when it counted nothing more.
+fn none() -> Usage {
+    Usage { cache_write_hour_tokens: Some(0), cost_usd_equivalent: Some(0.0), ..Usage::default() }
+}
+
 const MODEL: &str = "claude-sonnet-5-6";
 
 /// It answers a prompt.
@@ -163,6 +168,76 @@ fn a_turn_ends_once_every_prompt_is_answered() {
     talk.reads([state(&first, "started"), init(), result(json!({}))]);
     let rest = [state(&first, "completed"), state(&late, "started"), init(), result(json!({}))];
     assert_eq!(talk.reads(rest), [usage(2), Event::Done(Outcome::Done)]);
+}
+
+/// What waits is answered all the same, and may end well.
+#[test]
+fn an_answer_that_failed_is_told_though_a_prompt_waits() {
+    let mut talk = Talk::new(&Session::default());
+    let (first, late) = (talk.prompt("one"), talk.prompt("two"));
+    let failed = result(json!({ "subtype": "error_max_turns", "is_error": true, "result": null,
+        "errors": ["No more turns"] }));
+    let events = talk.reads([state(&first, "started"), init(), failed]);
+    let told = Event::part(Part::Error { message: "No more turns".into() });
+    assert_eq!(events.last(), Some(&told), "{events:?}");
+    let refused = json!({ "type": "assistant", "error": "overloaded", "uuid": "a1",
+        "message": { "content": [{ "type": "text", "text": "Busy" }] } });
+    let again = talk.prompt("three");
+    let failed = result(json!({ "is_error": true, "result": "Busy" }));
+    let events = talk.reads([state(&late, "started"), init(), refused, failed]);
+    assert!(matches!(events.last(), Some(Event::Part(_))), "{events:?}");
+    let rest = [state(&again, "started"), init(), result(json!({}))];
+    let events = talk.reads(rest);
+    assert!(events.ends_with(&[usage(3), Event::Done(Outcome::Done)]), "the last one went well: {events:?}");
+}
+
+/// A gateway may send any number.
+#[test]
+fn a_count_that_no_request_has_is_none() {
+    let counted = |usage: Value| {
+        stream(json!({ "type": "message_start",
+        "message": { "id": "m1", "model": MODEL, "usage": usage } }))
+    };
+    let off = [
+        json!({ "input_tokens": 999_999_999, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 2_000_000 }),
+        json!({ "input_tokens": 3, "cache_read_input_tokens": 9e15, "cache_creation_input_tokens": 1.5 }),
+        json!({ "input_tokens": -5000, "cache_read_input_tokens": 3 }),
+    ];
+    for usage in off {
+        let mut talk = begun();
+        let events = talk.reads([counted(usage.clone()), result(json!({}))]);
+        let is_count = |event: &&Event| match event {
+            Event::Context { tokens, .. } => *tokens > 0,
+            Event::Usage(_) => true,
+            _ => false,
+        };
+        assert_eq!(events.iter().find(is_count), None, "{usage}");
+        assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
+    }
+    let end = json!({ "type": "message_delta", "delta": {}, "usage": { "output_tokens": 123_456_789 } });
+    // What it did on the side has no line of its own.
+    let side = json!({ "model_usage_since_last_result": { MODEL: { "inputTokens": 9_000_000_000_000_000_u64 } } });
+    for end in [vec![stream(end), result(json!({}))], vec![result(side)]] {
+        let counted = counted(json!({ "input_tokens": 3 }));
+        let events = begun().reads([counted].into_iter().chain(end));
+        assert!(!events.iter().any(|event| matches!(event, Event::Usage(_))), "{events:?}");
+    }
+}
+
+/// Its file says what the whole conversation took, for whoever reads it after its process.
+#[test]
+fn what_came_after_a_turn_is_counted_once() {
+    let used = |tokens: u64| json!({ "modelUsage": { MODEL: { "inputTokens": tokens } } });
+    let more = |talk: &mut Talk| talk.does(|codec, out| codec.billed(&used(1300), out)).0;
+    let mut talk = begun();
+    talk.reads([result(used(1000))]);
+    assert!(talk.0.bills().is_some());
+    assert_eq!(more(&mut talk), [Event::Late(Usage { input_tokens: 300, ..none() })]);
+    assert_eq!(more(&mut talk), [], "after a crash it is read again");
+    let prompt = talk.prompt("two");
+    let off = json!({ "type": "message_delta", "delta": {}, "usage": { "output_tokens": 123_456_789 } });
+    talk.reads([state(&prompt, "started"), stream(off), result(used(1400))]);
+    assert_eq!(talk.0.bills(), None, "it would pass for what that whole turn took");
 }
 
 #[test]

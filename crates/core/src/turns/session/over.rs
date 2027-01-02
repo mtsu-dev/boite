@@ -1,6 +1,6 @@
 //! How the process of an agent ends, and what that says of its turn.
 
-use super::{agent::Agent, due::PATIENCE};
+use super::{agent::Agent, due::PATIENCE, look::bill};
 use crate::{
     artifacts::answers,
     errand::patience,
@@ -93,6 +93,12 @@ impl Agent {
                 self.run.pictures = answers::pictures(self.app, &self.run, &out.events, true).await;
             }
             self.commit(|_, _, _| Ok(out))?;
+        } else if let Some(tally) = self.codec.bills().and_then(|its| bill(&self.run.session, its)) {
+            self.commit(|_, codec, _| {
+                let mut out = Out::default();
+                codec.billed(&tally, &mut out);
+                Ok(out)
+            })?;
         }
         let exit = self.exit.unwrap_or_default();
         let complaint = dsh::explain(&said);

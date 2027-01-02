@@ -362,7 +362,7 @@ export const strings = {
     asyncQuestions: 'Let agents ask without stopping',
     toolSummaries: 'Tool summaries (Claude)',
     promptSuggestions: 'Suggest the next message',
-    promptSuggestionsHint: 'Uses the agent\'s own suggestion (Claude, Codex), at no extra cost: no separate request is made. Only in conversations you lead, not in sub-agents, workflows, councils or mochis. Codex asks after each turn; a Claude conversation already open picks the change up when its Claude process next starts.',
+    promptSuggestionsHint: 'Uses the agent\'s own suggestion (Claude, Codex). Claude writes it with one more request to the conversation\'s model after an answer, and the turn counts what it costs. Only in conversations you lead, not in sub-agents, workflows, councils or mochis. Codex asks after each turn; a Claude conversation already open picks the change up when its Claude process next starts.',
     toolSummariesHint: 'Claude labels each batch of tool calls in one line instead of counting them. Each label is one request to its small model, Haiku, billed to the conversation\'s account. Applies when a Claude process starts.',
     titleModel: 'Title model',
     titleModelHint: 'Names a conversation after its first answer. Automatic uses the conversation\'s own agent on its small model.',

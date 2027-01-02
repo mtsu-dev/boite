@@ -38,6 +38,7 @@ async fn it_goes_on_in_a_copy_that_has_what_was_said_since() {
     ];
     let Some(mut scene) = begin(script).await else { return };
     let thread = scene.thread.id;
+    scene.core.set(json!({ "warmProcessMinutes": 0 })).await;
     assert_eq!(scene.said("First").await.status, TurnStatus::Done);
     let before = scene.core.row(thread).await;
     soon("a copy is compacted", async || scene.stage.asked().len() == 2).await;
@@ -59,10 +60,12 @@ async fn it_goes_on_in_a_copy_that_has_what_was_said_since() {
         panic!("{parts:?}")
     };
 
+    // The copy began with the guide of then.
+    scene.core.set(json!({ "boiteInstructions": { "coordination.guide": "Speak up." } })).await;
     assert_eq!(scene.said("Third").await.status, TurnStatus::Done);
     let asked = scene.stage.asked();
     let heard = told(asked.last().unwrap());
-    let knows = ["They asked for a first thing.", "Second", "The second answer.", "Third"];
+    let knows = ["They asked for a first thing.", "Second", "The second answer.", "Speak up.", "Third"];
     assert!(knows.iter().all(|known| heard.contains(known)), "{heard}");
     let not = ["The first answer.", "Your context was compacted ahead of time"];
     assert!(!not.iter().any(|not| heard.contains(not)), "its file has what was said since: {heard}");

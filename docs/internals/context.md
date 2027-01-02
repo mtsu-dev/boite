@@ -35,6 +35,10 @@ compaction still waits for a selected moment, as described below.
   the next turn starts from. It is not the turn's total usage: a turn of ten
   tool calls makes ten requests, and only the last one is the reading.
 - `window` is the model's context window when the agent names it, else null.
+  Claude Code gives a model it does not know a window of 1,000,000, so behind
+  the subscription gateway the `context_length` of its catalogue stands when it
+  is the smaller one (`Session::window`, set in `gateway/lead.rs`). A model
+  that Claude Code reports with its `[1m]` name keeps its own figure.
   The UI treats nonpositive windows as unknown. The ring and detail panel use
   the lower of the window and the configured compaction threshold. Without a
   window, a threshold still supplies the limit; with neither, the ring stays
@@ -53,7 +57,9 @@ compaction still waits for a selected moment, as described below.
 The core writes the meter at the end of every turn that reports one, through
 `thread.updated`, and keeps it in the journal (`threads.context`, schema 7),
 so a restart shows the last reading. A driver that hands a number that is not
-finite or below zero writes nothing.
+finite, below zero or above 100 million tokens (`agents::MOST`) writes nothing.
+A gateway can send such counts for one request of Claude: the codec then keeps
+no usage for that turn either, since the CLI's sums contain them, and logs it.
 
 ## After a compaction
 

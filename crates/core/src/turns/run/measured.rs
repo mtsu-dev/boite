@@ -6,13 +6,15 @@ use crate::{
     store::Tx,
     turns::{forget_session, left},
 };
+use agents::MOST;
 use api::{
     messages::{Part, Trigger},
     threads::{Breakdown, Context, Thread},
 };
 
 impl Run {
-    /// How full the window is, as the agent says. One that says no window means the one it had.
+    /// How full the window is, as the agent says: nothing when no window is that large. One that says no window means
+    /// the one it had.
     pub(super) fn measured(
         &mut self,
         tx: &mut Tx,
@@ -20,6 +22,9 @@ impl Run {
         window: Option<u64>,
         breakdown: Option<Breakdown>,
     ) -> Result<()> {
+        if tokens > MOST {
+            return Ok(());
+        }
         let known = self.context.take().unwrap_or_default();
         let window = window.or(known.window);
         let is_news = known.pending.is_some() || window != known.window;

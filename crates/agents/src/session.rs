@@ -63,6 +63,9 @@ pub struct Session {
     /// The folder such an agent writes this conversation in, and the one for [what it starts with](Launch::files).
     pub kept: Option<String>,
     pub additions: String,
+    /// How large the window of the model is, as the gateway that serves it says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
     /// Who serves the model, where its name alone does not tell.
     pub vendor: Option<String>,
     /// Of the files the agent reads only as it starts. Another one once they are not the same any more.
