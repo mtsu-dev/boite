@@ -55,6 +55,30 @@ async fn a_child_goes_on_after_its_limit_if_its_parent_wants_it() {
     assert_eq!(row.retry, None);
 }
 
+/// The plan is back early where the child is, while its parent holds its team: the child still asks at the reset.
+#[tokio::test]
+async fn a_child_that_is_back_too_early_for_its_parent_keeps_its_hour() {
+    let folders = [Folder::new(), Folder::new()];
+    let mut it = far(alone(&folders[0]).await, alone(&folders[1]).await, &folders).await;
+    it.let_in().await;
+    let child = it.spawn("[usage-limit:3600000] The shed is blue").await;
+    it.child(child, |child| child.thread.read().unwrap().retry.is_some()).await;
+    let planned = it.far.row(child).await.retry;
+    let mut config = it.team().await["config"].take();
+    config["paused"] = json!(true);
+    let held = (format!("team/{}", it.parent), config.to_string());
+    folders[0].journal().execute("INSERT OR REPLACE INTO documents (id, data) VALUES (?1, ?2)", held).unwrap();
+    let works = it.far.thread(&folders[1]).await.id;
+    it.far.turn(works, "/used 100").await;
+    it.far.turn(works, "/used 40").await;
+    let tries = || {
+        let sql = "SELECT data ->> '$.ahead.tries' FROM documents WHERE id = 'trouble/' || ?1";
+        folders[1].journal().query_row(sql, [child.to_string()], |row| row.get::<_, i64>(0)).unwrap_or(0)
+    };
+    soon("it asked, and waits again", async || tries() == 1 && it.far.row(child).await.retry == planned).await;
+    assert!(!goes_on(&it, child).await);
+}
+
 /// Whoever stops a child on a machine that is off reads that it did not hear yet.
 #[tokio::test]
 async fn a_stop_says_that_a_machine_did_not_hear_it() {

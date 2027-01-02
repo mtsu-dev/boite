@@ -80,6 +80,8 @@ pub struct Trouble {
     /// The last reset it went on after, and how many times it already tried again after that reset.
     pub reset: Option<Time>,
     pub limit_tries: usize,
+    /// How it goes on before the reset it waits for.
+    pub ahead: limited::Ahead,
     pub first: First,
     /// The turn that a person let be: only they go on with it.
     pub let_be: Option<TurnId>,
@@ -96,6 +98,13 @@ pub enum First {
     Reset,
     /// Whether what a person chose instead has room.
     Room,
+}
+
+impl Trouble {
+    /// Its next limit is the first one.
+    pub fn forget_limit(&mut self) {
+        (self.reset, self.limit_tries, self.ahead) = (None, 0, limited::Ahead::default());
+    }
 }
 
 impl Document for Trouble {
@@ -131,7 +140,9 @@ pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
 
 pub fn plan(tx: &mut Tx, turn: &Turn, retry: Retry) -> Result<()> {
     timers::set(tx, &Timer::Retry(turn.thread_id), retry.at)?;
-    tx.edit(turn.thread_id, |thread: &mut Thread| thread.retry = Some(retry)).map(drop)
+    let is_limit = retry.kind == RetryKind::UsageLimit;
+    tx.edit(turn.thread_id, |thread: &mut Thread| thread.retry = Some(retry))?;
+    if is_limit { limited::watch(tx, turn.thread_id) } else { Ok(()) }
 }
 
 /// Nothing is planned any more.
@@ -405,7 +416,7 @@ pub fn resume(tx: &mut Tx, asked: ResumeParams) -> Result<Turn> {
     if other.is_none() {
         return Ok(turn);
     }
-    note(tx, thread.id, |trouble| (trouble.reset, trouble.limit_tries) = (None, 0))?;
+    note(tx, thread.id, Trouble::forget_limit)?;
     tx.edit(turn.id, |turn: &mut Turn| turn.execution.frozen_selection = Some(true))
 }
 

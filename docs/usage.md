@@ -161,7 +161,10 @@ turn. The model selected for later messages stays as it was.
 
 Resume conversations after a usage limit, in Settings, Limits, is on by default.
 A conversation stopped by a subscription limit resumes a minute after the limit
-resets. If the provider still refuses the same window, Boite tries up to three
+resets, or sooner when Boite sees that your usage is back. While a conversation
+waits, Boite reads that account's limits every 15 minutes, which uses none of
+your quota. It does not for an account you turned off under Tracked accounts.
+If the provider still refuses the same window, Boite tries up to three
 more times after 2, 5 and 15 minutes, then waits for you. If the provider
 reports a later reset time, Boite waits for that reset instead. When several
 conversations wait on the same reset, they resume a few seconds apart. Changing

@@ -86,6 +86,11 @@ fn why(tx: &Tx, mochi: &Mochi) -> Result<Option<(String, String, Option<Time>)>>
     Ok(Some((why, after, None)))
 }
 
+/// Whether it is the conversation of a mochi that may begin no turn now. Nothing is said of it.
+pub fn is_held(tx: &Tx, thread: ThreadId) -> Result<bool> {
+    of_thread(tx, thread)?.map_or(Ok(false), |mochi| Ok(why(tx, &mochi)?.is_some()))
+}
+
 /// Whether a turn from there has to wait. It is asked only for one that would begin now.
 pub fn holds(tx: &mut Tx, thread: ThreadId, from: Source) -> Result<bool> {
     let Some(mochi) = of_thread(tx, thread)? else { return Ok(false) };
