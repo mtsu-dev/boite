@@ -4,7 +4,7 @@ import { projectName, threadTitle } from './format';
 import { BOTS_SECTION, threadGroup, type PaletteItem } from './palette';
 import { fill, strings } from './strings';
 import { SearchText, type FieldName } from './palette-search';
-import { projectThread } from './thread-rows';
+import { botWork } from './thread-rows';
 import { Glances, type Glance, type Run } from './store/glances.svelte';
 import { feedOperation, feedQuestion } from './activity-feed';
 import { agentDirectory } from './agent-directory.svelte';
@@ -86,8 +86,9 @@ export class ThreadSearch {
   /** The heading a thread stands under; null for one the palette leaves out. */
   sectionOf(glance: Glance): string | null {
     if (glance.incognito) return null;
-    if (glance.archived && glance.parentThreadId && !projectThread(glance, this.#of(glance.parentThreadId))) return null;
-    if (!this.#project(glance) && (glance.agentSessionId !== null || this.#bot(glance))) return glance.archived ? null : BOTS_SECTION;
+    // An agent's own helpers stay out once archived; what a bot handed out was a conversation, project or not.
+    if (glance.archived && (glance.agentSessionId !== null || (glance.parentThreadId && !botWork(glance, this.#of(glance.parentThreadId))))) return null;
+    if (!glance.archived && !this.#project(glance) && (glance.agentSessionId !== null || this.#bot(glance))) return BOTS_SECTION;
     return threadGroup(glance, this.machine.store.glances.of(glance.id)?.listed ?? null);
   }
 

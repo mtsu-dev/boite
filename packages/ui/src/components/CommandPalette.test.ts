@@ -802,3 +802,19 @@ test('searching an internal status shows its display name', async () => {
   await type('idle');
   expect(document.querySelector('[data-testid=palette-match-hint]')?.textContent).toBe('Status: Idle');
 });
+
+test('archived work of a bot without a project is found by its title, before a near miss', async () => {
+  const base = store.threads.find((thread) => thread.id === 't-descriptors')!;
+  store.threads.push({ ...base, id: 't-near', title: 'somaloga tido lise' });
+  const held = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: never) => method === 'threads.archived'
+    ? Promise.resolve([{ ...base, id: 't-tidy', title: 'Tidy the notes', projectId: null, parentThreadId: 'bot-thread', parentIsBot: true, archived: true, archivedAt: 1 },
+      { ...base, id: 't-helper', title: 'Tidy helper', projectId: null, parentThreadId: 't-descriptors', archived: true, archivedAt: 1 }])
+    : held(method as never, params)) as never);
+  store.paletteOpen = true;
+  flushSync(); await tick();
+  await type('Tidy');
+  await vi.waitFor(() => { flushSync(); expect(rows()).toContain('thread:t-tidy'); });
+  expect(rows().slice(0, 2)).toEqual(['thread:t-tidy', 'thread:t-near']);
+  expect(rows()).not.toContain('thread:t-helper');
+});
