@@ -215,6 +215,48 @@ esac"#;
     core.stop().await;
 }
 
+/// Agents clean the folder of a project, and git leaves the seed alone there as it does the worktrees.
+#[tokio::test]
+async fn git_cleans_a_project_and_says_nothing_of_its_seed() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    if !is_instant(&folder) {
+        return;
+    }
+    let core = start(&folder, "").await;
+    let project = add_project(&core, &path).await;
+    let first = seeded(&core, &project).await;
+    let seed = seeds(&path).join("ready");
+    let quiet = |args: &[&str]| {
+        let said = Command::new("git").current_dir(&path).args(args).output().unwrap();
+        let errors = String::from_utf8_lossy(&said.stderr).into_owned();
+        assert!(said.status.success() && !errors.contains("Read-only"), "git {args:?}: {errors}");
+        errors
+    };
+    // One that was made from nothing, and one that followed it.
+    for branch in ["second", "third"] {
+        assert_eq!(quiet(&["clean", "-fdx"]), "");
+        let thread = on(&core, &project, branch).await;
+        assert!(is_copy(&thread) && Path::new(&thread.cwd).join(".git").is_file());
+        for thread in [&first, &thread] {
+            assert_eq!(git(Path::new(&thread.cwd), &["status", "--porcelain", "--ignored"]), "");
+        }
+        write(&path, "src/main.rs", branch);
+        git(&path, &["commit", "-q", "-a", "-m", branch]);
+        on(&core, &project, &format!("after-{branch}")).await;
+        let head = git(&path, &["rev-parse", "HEAD"]);
+        let follows = || fs::read_to_string(seed.join(".git/seed.json")).is_ok_and(|facts| facts.contains(&head));
+        soon("the seed follows", async || follows()).await;
+        is_settled(&path).await;
+    }
+
+    // That took away the file by which git ignores all this, and what comes next works as without a seed.
+    assert_eq!(quiet(&["clean", "-fdx"]), "");
+    quiet(&["add", "-A"]);
+    quiet(&["status"]);
+    core.stop().await;
+}
+
 /// What is written in a copy while the cleanup empties it stays in the same file: whoever has that open goes on in it.
 #[tokio::test]
 async fn a_copy_comes_back_when_something_is_written_in_it_as_it_goes() {

@@ -275,7 +275,11 @@ after any failure on the way, `git worktree add` makes it as above.
 - The seed is the subvolume `.boite-seed/ready` beside the worktrees, one per
   project and read-only. Where a worktree has its `.git` file, it has a folder
   with its index and `seed.json`: its commit, a hash of the Git settings its
-  files were written by. It is in no list of worktrees.
+  files were written by. It is in no list of worktrees. That folder also has a
+  `HEAD`, `refs/` and the objects of the project as its alternates: Git takes the
+  seed for a repository at its commit, so `git clean -fdx` and `git add -A` in
+  the project do with it what they do with a worktree. The copy gets the `.git`
+  file of a worktree in its place.
 - It is made and brought to the default branch's commit 20 s after a worktree
   was made (`BOITE_SEED_PACE`, in milliseconds, for tests), one project at a
   time, by programs that run with `nice -n 19`. It is on the disk (`syncfs`)

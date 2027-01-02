@@ -103,7 +103,8 @@ fn take_place(next: &Path, ready: &Path) -> Result<()> {
 /// Puts the files of a commit in a new seed.
 async fn prepare(git: &Git, seeds: &Path, next: &Path, old: Option<Facts>, facts: Facts) -> Result<()> {
     let own = next.join(OWN);
-    let at = Git::at(next).with_store(store(git).await?).with_index(own.join("index")).behind().within(CHECKOUT);
+    let store = store(git).await?;
+    let at = Git::at(next).with_store(store.clone()).with_index(own.join("index")).behind().within(CHECKOUT);
     // The new one has no index yet to find attributes in.
     let ready = seeds.join(READY);
     let there = at.clone().over(ready.clone()).with_index(ready.join(OWN).join("index"));
@@ -115,9 +116,10 @@ async fn prepare(git: &Git, seeds: &Path, next: &Path, old: Option<Facts>, facts
         // What both have is on the disk once.
         fs::remove_dir(next)?;
         subvolume::copy(&ready, next)?;
+        pose(&own, &store, &facts.commit)?;
         at.run(PLAIN.iter().chain(&["read-tree", "-m", "-u", &old.commit, &facts.commit])).await?;
     } else {
-        fs::create_dir(&own)?;
+        pose(&own, &store, &facts.commit)?;
         at.run(PLAIN.iter().chain(&["read-tree", &facts.commit])).await?;
         if are_filtered(&at, &at.run(["ls-files", "-z"]).await?).await? {
             refuse!("a filter writes some of its files");
@@ -128,6 +130,15 @@ async fn prepare(git: &Git, seeds: &Path, next: &Path, old: Option<Facts>, facts
     let index = spawn_blocking(move || index::date(&folder, &folder.join(OWN).join("index"))).await??;
     fs::write(own.join("index"), index)?;
     Ok(fs::write(own.join(FACTS), serde_json::to_vec(&facts)?)?)
+}
+
+/// Has git take a seed for a repository of its own, at its commit: `git clean -fdx` in the project leaves those alone,
+/// and would say of each file here that it cannot be removed. With a commit that is there, `git add` passes it as well.
+fn pose(own: &Path, store: &Path, commit: &str) -> Result<()> {
+    fs::create_dir_all(own.join("refs"))?;
+    fs::create_dir_all(own.join("objects/info"))?;
+    fs::write(own.join("objects/info/alternates"), format!("{}\n", store.join("objects").display()))?;
+    Ok(fs::write(own.join("HEAD"), format!("{commit}\n"))?)
 }
 
 /// Removes what a core that ended had on its way.
