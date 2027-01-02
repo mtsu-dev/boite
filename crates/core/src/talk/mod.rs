@@ -122,6 +122,12 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
         close(tx, thread_id, if is_off { OFF } else { NEAR })?;
     }
     turns::read_letters(tx, thread_id)?;
+    // What became due in the pause woke nobody then.
+    if !is_held(tx, thread_id)?
+        && let Some(mochi) = mochis::of_thread(tx, thread_id)?
+    {
+        mochis::consider(tx, mochi.profile.id)?;
+    }
     contacts::thread_changed(tx, &thread);
     Ok(told(tx.app, talk(tx, thread_id)?))
 }
