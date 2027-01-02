@@ -24,19 +24,19 @@ pub enum Room {
     Unknown,
 }
 
-/// Asks what pays for a conversation, whatever is already known.
-pub async fn ask(app: &'static App, thread: &Thread) -> Result<Room> {
+/// Asks what pays for a conversation.
+pub async fn ask(app: &'static App, thread: &Thread, haste: Haste) -> Result<Room> {
     if app.read(|view| is_pooled(view, app, thread))? {
-        quotas::read(app, Haste::Now).await?;
+        quotas::read(app, haste).await?;
     } else {
         let account = app.read(|view| view.get::<Account>(thread.account_id))?;
-        read(app, &account, Haste::Now).await?;
+        read(app, &account, haste).await?;
     }
     app.read(|view| known(view, app, thread))
 }
 
 /// The accounts of a gateway pay for it, rather than its own.
-fn is_pooled(db: &Db, app: &App, thread: &Thread) -> Result<bool> {
+pub fn is_pooled(db: &Db, app: &App, thread: &Thread) -> Result<bool> {
     let served = gateway::of(db, &*app.providers.get(&thread.provider_id)?)?;
     let is_douane = thread.model.as_deref().is_some_and(|model| model.starts_with("douane/"));
     Ok(served.is_some_and(|gateway| gateway.pays() || is_douane))
@@ -75,8 +75,36 @@ pub fn known(db: &Db, app: &App, thread: &Thread) -> Result<Room> {
     if reading.is_lost() {
         return Ok(Room::Unknown);
     }
-    let windows = its_own(&reading.limits, &provider.id, &provider.speaks, model);
-    Ok(windows_room(windows.iter().filter(|window| applies(&window.id, model)), Time::now()))
+    Ok(windows_room(counted(&reading.limits, &provider, model), Time::now()))
+}
+
+/// The windows of the account of a conversation that are used up. Those of a gateway have no name here: one of its
+/// accounts that has room is enough.
+pub fn spent(db: &Db, app: &App, thread: &Thread) -> Result<Vec<String>> {
+    live(db, app, thread, |window| window.used_percent >= 100.0)
+}
+
+/// Whether the last reading still tells of each of these windows.
+pub fn tells_of(db: &Db, app: &App, thread: &Thread, windows: &[String]) -> Result<bool> {
+    let told = live(db, app, thread, |_| true)?;
+    Ok(windows.iter().all(|window| told.contains(window)))
+}
+
+fn live(db: &Db, app: &App, thread: &Thread, is_one: impl Fn(&Window) -> bool) -> Result<Vec<String>> {
+    if is_pooled(db, app, thread)? {
+        return Ok(vec![]);
+    }
+    let (provider, now) = (app.providers.get(&thread.provider_id)?, Time::now());
+    let (model, reading) = (model(db, thread, &provider)?, Reading::of(db, thread.account_id)?);
+    let live = counted(&reading.limits, &provider, &model)
+        .filter(|window| is_one(window) && window.resets_at.is_none_or(|at| at > now));
+    Ok(live.map(|window| window.id.clone()).collect())
+}
+
+/// The windows that hold back whoever works with a model.
+fn counted<'a>(limits: &'a Limits, provider: &Provider, model: &'a str) -> impl Iterator<Item = &'a Window> {
+    let windows = its_own(limits, &provider.id, &provider.speaks, model);
+    windows.iter().filter(move |window| applies(&window.id, model))
 }
 
 /// The windows that an agent says of its own account, if that pays for the model.

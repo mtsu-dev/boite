@@ -10,6 +10,7 @@ use crate::{
     limits::{self, FRESH, Haste},
     shared::{Shared, Turnstile},
     store::{Db, Tx, View},
+    turns,
 };
 use api::{
     Time,
@@ -123,6 +124,7 @@ fn keep(tx: &mut Tx, to: &Address, found: Result<Option<(Value, bool)>>) -> Resu
             tx.put_document(LOGOS, &logos)?;
         }
     }
+    let is_whole = matches!(found, Ok(Some(_)));
     let pools = match found {
         Ok(Some((said, is_muse))) => {
             let (moment, app) = (|text: &str| tx.moment(text), tx.app);
@@ -145,6 +147,9 @@ fn keep(tx: &mut Tx, to: &Address, found: Result<Option<(Value, bool)>>) -> Resu
     tx.put_document(DOCUMENT, &Kept { route: kept.route, asked: Some(tx.now), pools })?;
     if has_muse(tx)? != had_muse {
         accounts::review(tx, |provider| provider.id == MUSE)?;
+    }
+    if is_whole {
+        turns::reviewed(tx, None)?;
     }
     tell(tx)
 }

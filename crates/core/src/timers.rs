@@ -73,6 +73,8 @@ pub enum Timer {
     Updates,
     /// Somebody wants to hear of a plan that is nearly used up.
     Limits,
+    /// Some conversation waits for a plan, which may be back before its time.
+    Plans,
     /// A card for a key waited too long, or a key was lent for long enough.
     Secrets,
     /// A mochi may be told what waits for it.
@@ -138,6 +140,7 @@ impl Timer {
             Self::Settled(thread) => pulls::settled(tx, thread),
             Self::Updates => updates::due(tx),
             Self::Limits => limits::due(tx),
+            Self::Plans => turns::look_again(tx),
             Self::Secrets => secrets::review(tx),
             Self::Facts(mochi) => mochis::consider(tx, mochi),
             Self::Routine(routine) => mochis::due(tx, routine),

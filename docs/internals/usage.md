@@ -669,6 +669,47 @@ a compaction via `limited::cleared`), a new user message (`resume::begun`), an
 account or model switch (`limited::moved`, or a manual `turns.resume` on
 another model), or a manual quota reset (`limited::freed`).
 
+A plan can be back before that time: a reset spent on the provider's own
+site, a window the provider empties. Every whole reading Boite keeps, whoever
+asked for it, goes to `limited::reviewed`: a provider's answer
+(`limits::keep`), what an agent says while it works (`limits::heard`) and a
+gateway's answer (`gateway/quotas.rs`). A conversation on its first wait
+(`attempt: 1`, reset still to come) resumes early when:
+
+- a reading showed its plan used up since it waits, and this one still names
+  each of those windows. Without the first, a reading with room only says that
+  it does not know what the provider refuses. A failed, empty or partial
+  reading, or one that leaves the spent window out, moves nothing;
+- no window that applies to its model is used up, in `room::known`;
+- it has resumed early fewer than three times (`EARLY`). The count lasts until
+  the latest reset it did not wait for, and is dropped with the retry count
+  above.
+
+It then takes the road of a banked reset: due now, spaced from the others, and
+`room::known` is read again when it fires. If the room is gone or unknown by
+then, or the provider refuses without naming a reset, the announced time is
+planned again. The spent windows, the count and that time are `Trouble.ahead`,
+in SQLite.
+
+Claude says nothing of its plan while it works, and nobody may have Limits
+open, so `Timer::Plans` reads the plans that somebody waits for: when a wait
+begins, then every 15 minutes (`LOOK`), one request per account however many
+conversations wait on it, and one for a gateway. It stops when nobody waits
+for a reset still to come. It goes through `limits::read`, so an account whose
+monitoring is off and the `quotaReads` rule are left alone, a reading under a
+minute old is not asked again, and a failure waits five minutes. None of these
+reads is a model request, so none spends quota:
+
+| Source | What the read is |
+| --- | --- |
+| Claude | `GET` of the OAuth usage page, else `get_usage` asked of the CLI, without a prompt |
+| Codex | `account/rateLimits/read` of an app-server with no conversation |
+| Grok | `GET` of the billing page, and a token renewal when the login is over |
+| OpenCode Go | `GET` of its usage page |
+| Antigravity | The quota summary, and the list of models when it lacks Gemini |
+| Douane | `GET /v1/quotas`, without asking it to refresh |
+| Muse Code | Nothing is asked: only its agent says it, while it works |
+
 When several conversations wait on a usage limit, `limited::spread` spaces
 their planned resume times at least 5 seconds apart (`STAGGER`), and
 `limited::defer` / `Pace` enforce the same 5 second spacing at fire time (after
@@ -746,6 +787,9 @@ added on top, and the uninstalled mode (`?fake=1&uninstalled=1`) starts empty.
   windows resetting the count, reset after a successful turn or new user
   message, staggering across multiple limited threads, and `CancelRetry` /
   `Stop` / `autoResumeLimitedThreads` / model-switch precedence.
+- `crates/cli/tests/it/limits/early.rs`: the resume before the announced time,
+  the readings that prove nothing, the bound across restarts, the announced
+  time after a refusal, and the reads while somebody waits.
 - `crates/app/src/limit.rs` and `packages/ui/src/components/ThreadRetry.test.ts`
   and `LimitsPage.test.ts`: the native and web retry banners (initial reset wait
   and post-reset retry count), countdown and cancel, and the switch.

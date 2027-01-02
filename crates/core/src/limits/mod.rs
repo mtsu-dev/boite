@@ -28,6 +28,7 @@ use crate::{
     router::{Caller, Ctx, Routes},
     shared::{Shared, Turnstile},
     store::{Db, Document, Tx},
+    turns,
 };
 use api::{
     AccountId, Method, Time,
@@ -282,6 +283,7 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<(Limits, Option<Error>)>) 
     }
     let mut before = Reading::of(tx, account.id)?;
     let asked = Some(tx.now);
+    let is_whole = matches!(found, Ok((_, None)));
     let (limits, failure) = found.unwrap_or_else(|error| (Limits::default(), Some(error)));
     let reading = match failure {
         None => Reading { limits, at: asked, asked, ..Reading::default() },
@@ -298,6 +300,9 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<(Limits, Option<Error>)>) 
         }
     };
     reading.put(tx, account.id)?;
+    if is_whole {
+        turns::reviewed(tx, Some(account.id))?;
+    }
     tell(tx)
 }
 
@@ -323,6 +328,7 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
     if reading.limits != before || reading.error.is_some() {
         (reading.at, reading.heard, reading.error, reading.said) = (Some(tx.now), true, None, None);
         reading.put(tx, account)?;
+        turns::reviewed(tx, Some(account))?;
         tell(tx)?;
     }
     Ok(())
