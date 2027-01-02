@@ -189,6 +189,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // A paired screen may interact with an existing app, never publish code or grant access.
   'panelApps.list', 'panelApps.read', 'panelApps.save', 'panelApps.open',
   'messages.list',
+  'messages.find', // Search in the conversation the phone can already read.
   'messages.toolOutput', // Read only the output of a tool in the conversation the phone can already read.
   'messages.toolPart', // The whole journalled tool call a phone's page deferred, in a conversation it can already read.
   'messages.thinking', // The whole reasoning step a phone's page sent as a preview, in a conversation it can already read.

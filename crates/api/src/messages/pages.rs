@@ -21,6 +21,27 @@ pub struct ListParams {
     pub light: Light,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindParams {
+    pub thread_id: ThreadId,
+    pub query: String,
+    /// Only what was said before this message: the `before` of the last answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub before: Option<MessageId>,
+}
+
+/// The messages that have every word of a text, wherever they stand, oldest first. They have all that a page shows the
+/// words of, and a part that is nothing of it is an empty reasoning, so that the others keep their places.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Findings {
+    pub messages: Vec<Json<Message>>,
+    /// How many messages of the conversation come before each.
+    pub offsets: Vec<usize>,
+    /// Where to go on, towards the first message. `null` once all of them were read.
+    pub before: Option<MessageId>,
+}
+
 /// The start of all that a person said in a conversation, oldest first, for whoever has only a page of it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PromptsAnswer {

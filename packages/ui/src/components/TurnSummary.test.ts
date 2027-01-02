@@ -546,3 +546,31 @@ test('on a phone, a settled answer whose buttons wait for a tap draws no empty r
   flushSync();
   expect(text('turn-steps')).toBe('Worked for 4m 41s');
 });
+
+test('what a screen reader hears of a turn changes with its phase, never with its clocks', () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+  const now = Date.now();
+  const spoken = () => [...document.querySelectorAll('[role=status], [aria-live]')].map(region => (region.getAttribute('aria-label') ?? '') + '|' + region.textContent);
+  const shown = (props: { turn: Turn; heard?: number }) => {
+    if (running) unmount(running, { outro: false });
+    running = mount(TurnSummary, { target: document.body, props });
+    flushSync();
+  };
+  const working = turn({ status: 'running', startedAt: now - 5_000, finishedAt: null, usage: null });
+  shown({ turn: working });
+  const clock = text('turn-elapsed');
+  expect.soft(spoken()).toEqual(['|Working']);
+  vi.advanceTimersByTime(3_000);
+  flushSync();
+  expect(text('turn-elapsed')).not.toBe(clock);
+  expect.soft(spoken()).toEqual(['|Working']);
+  // Out of reach, the line counts how old it is: said once, not at each minute.
+  shown({ turn: working, heard: now });
+  expect.soft(spoken()).toEqual(['|Offline']);
+  vi.advanceTimersByTime(180_000);
+  flushSync();
+  expect(text('turn-last-update')).toContain('3m');
+  expect.soft(spoken()).toEqual(['|Offline']);
+  shown({ turn: turn() });
+  expect.soft(spoken()).toEqual(['|Done']);
+});

@@ -359,6 +359,8 @@ pub enum Trigger {
 methods! {
     /// Messages of a conversation, older or newer than one of them.
     List = "messages.list" (ListParams) -> Page, DEVICE;
+    /// The messages of a conversation that have the words of a text, the last ones first.
+    Find = "messages.find" (FindParams) -> Findings, DEVICE;
     /// The start of all that a person said in a conversation.
     Prompts = "messages.prompts" (ThreadParams) -> PromptsAnswer, DEVICE;
     /// A whole tool call, for a card whose page copy was light.

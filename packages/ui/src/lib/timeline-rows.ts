@@ -113,7 +113,13 @@ const CONTINUES = /^(?:[ \t]{2,}|\t|\|)/;
  * ends. Empty under `SPLIT_FROM`.
  */
 export function textCuts(text: string): number[] {
-  return new TextCutScan().slices(text).slice(1).map(slice => slice.start);
+  return textSlices(text).slice(1).map(slice => slice.start);
+}
+
+/** The slices `textCuts` makes of a text, in order: one for a text that is not cut. */
+export function textSlices(text: string): TextSlice[] {
+  const slices = new TextCutScan().slices(text);
+  return slices.length ? slices : [{ start: 0 }];
 }
 
 /** A trusted append only needs new lines. Completed lines determine the cuts and their page joins. */

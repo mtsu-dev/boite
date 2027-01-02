@@ -3,6 +3,8 @@
   import { ChevronDown, ChevronUp, X } from '@lucide/svelte';
   import type { Message } from '@boite/contracts';
   import { clearFind, findExcerpt, findHits, findRanges, paintFind, unfold, type FindHit } from '../lib/find';
+  import { WholeFind } from '../lib/find-whole.svelte';
+  import type { Store } from '../lib/store.svelte';
   import { dayLabel } from '../lib/day-breaks';
   import { dayClock, fullTime } from '../lib/format';
   import { menuRows, moveMenuFocus } from '../lib/menu';
@@ -12,8 +14,9 @@
 
   /**
    * Ctrl+F over the open thread. The count comes from the messages, so a match
-   * the window has not drawn yet is counted; the arrows jump to its message and
-   * the page paints what is drawn. Enter goes down, Shift+Enter up, Escape
+   * the window has not drawn yet is counted, and so is one in a message it does
+   * not hold (`WholeFind`); the arrows jump to its message and the page paints
+   * what is drawn. Enter goes down, Shift+Enter up, Escape
    * closes and hands the keyboard back to the composer's side of the page.
    * The count opens every match as a list, by day, each with its time, who
    * wrote it and its words around it: a pick goes straight to that one.
@@ -22,6 +25,8 @@
    */
   let {
     messages,
+    store,
+    threadId = '',
     viewport,
     request,
     jump,
@@ -31,6 +36,9 @@
     onclose
   }: {
     messages: Message[];
+    /** Where the rest of a conversation held in part is searched. */
+    store?: Store;
+    threadId?: string;
     viewport: HTMLElement | undefined;
     /** Bumped by each Ctrl+F: a second one while open selects the query again. */
     request: number;
@@ -57,7 +65,7 @@
     if (!listOpen) return [];
     let day = '';
     return hits.slice(0, LIST_CAP).flatMap((hit, at) => {
-      const message = byId.get(hit.messageId);
+      const message = byId.get(hit.messageId) ?? whole.message(hit.messageId);
       if (!message) return [];
       const label = dayLabel(message.createdAt);
       const opens = label !== day;
@@ -72,7 +80,7 @@
 
   /** The reader chose this match: the bar goes there, and closing keeps them on it. */
   function pick(at: number) {
-    index = at;
+    chosen = hits[at] ?? null;
     back = null;
     listOpen = false;
     input?.focus();
@@ -113,9 +121,17 @@
 
   let input = $state<HTMLInputElement>();
   let query = $state('');
-  let index = $state(0);
-  let hits = $derived(findHits(messages, query));
-  let current = $derived(hits.length === 0 ? null : hits[Math.min(index, hits.length - 1)]!);
+  const whole = new WholeFind(() => store, () => threadId, () => messages);
+  let held = $derived(findHits(messages, query));
+  let hits = $derived(whole.with(held));
+  /** The match the reader is on, by its place in its message: those found before it move its number, not the reader. */
+  let chosen = $state.raw<FindHit | null>(null);
+  const index = $derived.by(() => {
+    const at = chosen ? hits.findIndex((hit) => hit.messageId === chosen!.messageId && hit.nth === chosen!.nth) : -1;
+    // A new query starts from the newest match on hand: what was just read is usually what is wanted.
+    return at >= 0 ? at : Math.max(0, held.length ? hits.indexOf(held.at(-1)!) : hits.length - 1);
+  });
+  let current = $derived(hits[index] ?? null);
 
   let bar = $state<HTMLElement>();
 
@@ -136,10 +152,18 @@
     input?.select();
   });
 
-  // A new query starts from the newest match: what was just read is usually what is wanted.
   $effect(() => {
     void query;
-    index = Math.max(0, untrack(() => hits.length) - 1);
+    chosen = null;
+  });
+  // Back from an outage, the rest of the conversation is read again.
+  $effect(() => {
+    const asked = query;
+    void store?.connection;
+    return untrack(() => whole.ask(asked));
+  });
+  $effect(() => {
+    if (!chosen && current) chosen = current;
   });
 
   $effect(() => {
@@ -150,6 +174,13 @@
       clearFind();
       return;
     }
+    if (whole.message(hit.messageId)) {
+      // Read where it stands: its message in the window brings this back.
+      void store?.loadingRange;
+      untrack(() => { clearFind(); void whole.reach(hit.messageId); });
+      return;
+    }
+    untrack(() => whole.arrived());
     const row = rowOf(hit.messageId, hit.part, hit.at);
     // A long message is cut in rows, a long answer in slices, and a fold leaves parts out: the match is the nth its own row draws.
     let nth = 0;
@@ -201,7 +232,7 @@
 
   function step(by: number) {
     if (hits.length === 0) return;
-    index = (Math.min(index, hits.length - 1) + by + hits.length) % hits.length;
+    chosen = hits[(index + by + hits.length) % hits.length]!;
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -246,7 +277,7 @@
     <!-- The count is the list's door: every match, by day, to go straight to one. -->
     <button type="button" class="ghost small count" data-testid="find-count" aria-live="polite" aria-expanded={hits.length > 0 ? listOpen : undefined} aria-controls={listOpen ? 'find-results' : undefined}
       title={hits.length > 0 ? (listOpen ? strings.chat.findListHide : strings.chat.findListShow) : undefined} disabled={hits.length === 0} onclick={() => void openList()}>
-      {#if query.trim()}{hits.length === 0 ? strings.chat.findNone : fill(strings.chat.findCount, { at: String(Math.min(index, hits.length - 1) + 1), total: String(hits.length) })}{/if}
+      {#if query.trim()}{hits.length === 0 ? (whole.searching ? strings.chat.findSearching : strings.chat.findNone) : fill(strings.chat.findCount, { at: String(index + 1), total: String(hits.length) })}{/if}
     </button>
     <button type="button" class="ghost small icon" title={strings.chat.findPrevious} aria-label={strings.chat.findPrevious} disabled={hits.length === 0} onclick={() => step(-1)} data-testid="find-previous"><ChevronUp size={14} /></button>
     <button type="button" class="ghost small icon" title={strings.chat.findNext} aria-label={strings.chat.findNext} disabled={hits.length === 0} onclick={() => step(1)} data-testid="find-next"><ChevronDown size={14} /></button>

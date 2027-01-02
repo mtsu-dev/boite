@@ -25,7 +25,7 @@ import { fakeCore } from './coordination';
 import type { FakeContext, FakeMethods } from './context';
 import { registerFakeWorktree, requireFakeCwd } from './worktrees';
 import { pageBytes, pageBytesProblem, resumeAnchor, snapshotOptionsProblem } from '@boite/contracts';
-import { thinkingOf, toolOf } from './message-parts';
+import { findingsOf, thinkingOf, toolOf } from './message-parts';
 import { dropWaitingMove, fakeMoveNote, resolveProject } from './thread-move';
 import { threadListMethods } from './thread-list';
 import { fakeUnrewind, holdFakeRewind } from './rewind-hold';
@@ -339,6 +339,7 @@ export function threadMethods(ctx: FakeContext) {
       return pagingReply({ part: params.diffsOnly === true ? projectToolDiffs(part) : part });
     },
     'messages.thinking': async (params) => thinkingOf(ctx.thread(params.threadId), params),
+    'messages.find': async (params) => structuredClone(findingsOf(ctx.thread(params.threadId), params)),
     'messages.attachment': async (params): Promise<RpcResult<'messages.attachment'>> => {
       const thread = ctx.thread(params.threadId);
       if (!Number.isSafeInteger(params.partIndex) || params.partIndex < 0) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'messages.attachment.partIndex: expected a nonnegative integer', data: { field: 'partIndex', expected: 'a nonnegative integer' } });

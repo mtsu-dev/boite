@@ -73,6 +73,7 @@ fn features() -> Map<String, serde_json::Value> {
         "threadMachineMove",
         "revealMachines",
         "messageSearch",
+        "messageFind",
         "deviceProjects",
         "deviceAgentSettings",
         "boiteInstructions",
