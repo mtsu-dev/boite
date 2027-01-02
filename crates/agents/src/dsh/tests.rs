@@ -131,7 +131,7 @@ impl Talk {
 fn dsh_is_waited_for_until_it_takes_the_prompt() {
     let mut talk = Talk::new(&session());
     let waited = |talk: &Talk| talk.dsh.unanswered().map(|(step, limit)| (step, limit.as_secs()));
-    assert_eq!(waited(&talk), Some(("dsh did not answer initialize".into(), 30)));
+    assert_eq!(waited(&talk), Some(("dsh did not answer initialize".into(), 90)));
     talk.does("initialize", json!({ "serverInfo": { "name": SERVER } }));
     assert_eq!(waited(&talk), None, "at rest");
     talk.tell(prompt("go"));

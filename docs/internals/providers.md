@@ -2462,7 +2462,27 @@ The agent and shell inherit access to the checkout, its registered project's
 Git metadata, runtime, scratch and isolated account. Keep project secrets
 out of the granted checkout. The core refuses
 a project overlapping its own data directory and refuses to launch without
-an OS boundary. Windows clients can use an eligible remote machine.
+an OS boundary.
+
+On a BoiteOS that links `dsh` to its agent shim, the process runs in the
+sandbox of its thread, like Claude and Codex. That link is how the core knows
+that the system can do it: an older image has none, and `dsh` starts there as
+on any Linux. The shim cannot be fenced, since it asks `osd` over a Unix
+socket. So the core takes the program that comes after the shim on `PATH`, or
+the package it found elsewhere, for the grants, the hook modules and the
+command line, and starts `/usr/bin/os agent exec --home <account> --scratch
+<data>/dsh/<thread> --` (`BOITEOS_OS` names another launcher, as for the
+shim), then the fence. A short `/bin/sh` script comes before `setpriv` there.
+It drops the rules whose path does not exist, because a sandbox shows less
+than the host and `setpriv` stops at the first missing path. Fewer rules grant
+less, never more. Where the owner keeps a project's agents on the host
+(`agents.host_projects`), the launcher runs the same line there, fence
+included. So it does for a folder in no project, such as that of an incognito
+conversation, where `agents.outside_projects` is `host`; otherwise it refuses
+those. When it refuses, the turn fails with its reason, and nothing starts on
+the host instead. What a turn leaves running ends with its `dsh` in a sandbox.
+
+Windows clients can use an eligible remote machine.
 Protected execution for contacts is unavailable.
 
 Boite passes the thread's MCP registration through `mcp-manager`. Native

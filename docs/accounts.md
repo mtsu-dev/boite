@@ -196,6 +196,11 @@ Install DeepSeek Harness on the machine that runs your conversations. On Linux
 it needs Landlock and a recent `setpriv` with Landlock support. On a Mac it
 needs the system sandbox. Keep projects outside Boite's data directory.
 
+On a BoiteOS version that supports it, DeepSeek Harness also runs in the sandbox
+of its conversation, like Claude and Codex, when the conversation is in a
+project. If that sandbox refuses it, the turn stops and shows the reason. A
+program it leaves running there ends with it.
+
 In Settings, Providers, choose **Set up Douane** beside DeepSeek Harness.
 Connect a Douane gateway with at least one subscription that serves DeepSeek,
 such as OpenCode Go, and enable it. There is no separate DeepSeek sign-in.

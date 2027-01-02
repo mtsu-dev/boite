@@ -126,11 +126,14 @@ fn launch(os: &str, to: &Recipient<'_>, reports: bool) -> Command {
     command
 }
 
-/// What a launcher that does not know the flag answers. A program may end with the same code, whatever it says.
+/// What a launcher that does not know the flag answers, with those that it may know instead. A program may end with the
+/// same code, whatever it says.
 fn is_usage(said: &[u8]) -> bool {
     const USAGE: &str = "os agent exec -- <program> <args...>";
-    let line =
-        String::from_utf8_lossy(said).lines().next().unwrap_or_default().replace("[--secret-pipe <checkout>] ", "");
+    let mut line = String::from_utf8_lossy(said).lines().next().unwrap_or_default().to_string();
+    for known in ["[--secret-pipe <checkout>] ", "[--home <dir> --scratch <dir>] "] {
+        line = line.replace(known, "");
+    }
     line == format!("error: os agent exec: usage: {USAGE}; next: {USAGE}")
 }
 
@@ -154,6 +157,16 @@ shift 3
 [ -e "$XDG_DATA_HOME/outside" ] || export BOITEOS_THREAD=mine
 exec "$@"
 "#;
+
+    #[test]
+    fn a_launcher_says_how_it_is_called_whatever_else_it_takes() {
+        for flags in ["", "[--secret-pipe <checkout>] ", "[--home <dir> --scratch <dir>] "] {
+            let usage = format!("os agent exec {flags}-- <program> <args...>");
+            let next = "os agent exec -- <program> <args...>";
+            assert!(is_usage(format!("error: os agent exec: usage: {usage}; next: {next}\n").as_bytes()), "{flags}");
+        }
+        assert!(!is_usage(b"error: os agent exec: no thread for this folder; next: os thread list\n"));
+    }
 
     fn folder() -> PathBuf {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
