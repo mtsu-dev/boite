@@ -1,10 +1,11 @@
 import { expect, test, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import type { GitDiff, GitStatus } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { FAKE_DRAFTS_PATH } from '../lib/fake-client/shared';
 import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
 import { Store, type FileAnswer } from '../lib/store.svelte';
+import { reactive } from '../test/reactive.svelte';
 import { strings } from '../lib/strings';
 import ChangesSurface from './ChangesSurface.svelte';
 
@@ -389,6 +390,54 @@ test('of two answers for one file, the newer read stays on screen though the old
     await settle();
     expect(document.querySelector('[data-testid=diff-view]')?.textContent).toContain('newer text');
     expect(document.querySelector('[data-testid=diff-view]')?.textContent).not.toContain('older text');
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
+  }
+});
+
+test('three thousand changed files draw the rows in view, in the list and in its menu, and each stays in reach', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    const reads = gate(store);
+    const many = Array.from({ length: 3000 }, (_, index) => ({ path: `src/many/file-${index}.ts`, status: 'modified' as const, oldPath: null, staged: false, additions: 1, deletions: 0 }));
+    reads.editStatus((status) => ({ ...status, changes: many }));
+    const surface = reactive<Surface>({ id: 'changes', kind: 'changes' });
+    const panel = { update(_id: string, patch: Partial<Surface>) { Object.assign(surface, patch); } } as unknown as BoundPanel;
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel } });
+    flushSync();
+    await reads.releaseAll();
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid=changes-row]')].map((row) => row.dataset['path']);
+    const items = () => [...document.querySelectorAll<HTMLElement>('[data-testid=changes-outline-file]')].map((row) => row.dataset['value']);
+    expect(rows()[0]).toBe('src/many/file-0.ts');
+    expect(rows().length).toBeLessThan(60);
+
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid=changes-pager]')!;
+    const press = async (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      for (let round = 0; round < 4; round++) { flushSync(); await tick(); }
+      return (document.activeElement as HTMLElement).dataset['value'];
+    };
+    trigger.focus();
+    expect(await press('ArrowDown')).toBe('src/many/file-0.ts');
+    expect(items().length).toBeLessThan(60);
+    // The keys walk every file, the ones not drawn included, and go round at both ends.
+    expect(await press('ArrowDown')).toBe('src/many/file-1.ts');
+    expect(await press('End')).toBe('src/many/file-2999.ts');
+    expect(await press('ArrowDown')).toBe('src/many/file-0.ts');
+    expect(await press('ArrowUp')).toBe('src/many/file-2999.ts');
+    expect(items().length).toBeLessThan(60);
+    // A pick far down the list draws that file and opens it.
+    await press('Enter');
+    await reads.releaseAll();
+    expect(rows()).toContain('src/many/file-2999.ts');
+    expect(document.querySelector('[data-path="src/many/file-2999.ts"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(rows().length).toBeLessThan(60);
   } finally {
     if (component) await unmount(component);
     store.detach(); client.close(); document.body.innerHTML = '';
