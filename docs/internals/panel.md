@@ -106,7 +106,9 @@ their actions. Resize from any edge or corner. The card stays within the app
 content area. Moving, resizing, maximizing and docking keep the same page
 mounted, preserving forms and history. The Dock panel control restores the side
 panel from any tab, including after the last browser closes or the conversation
-changes. Maximizing fills the app content area; restoring returns to the previous
+changes. Maximizing fills the app content area, over a chat that keeps its
+column so that neither its text nor its terminal is laid out again
+(`lib/panel-maximize.ts`); restoring returns to the previous
 size. At phone width the floating panel fills the screen.
 
 In the shell, the native browser view paints above HTML menus. While a menu or

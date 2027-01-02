@@ -814,16 +814,9 @@
     }
   }
 
-  /* Maximized, the panel takes the room and the chat column keeps none, not
-     even its edge or the gap beside it. */
-  .body.panel-maximized main {
-    flex: none;
-    width: 0;
-    overflow: hidden;
-    border: none;
-    box-shadow: none;
-    margin-right: calc(-1 * var(--frame-gap));
-  }
+  /* Maximized, the panel covers the chat (RightPanel.svelte), which keeps its
+     width behind it: nothing in it rewraps, and its terminal keeps its columns. */
+  .body.panel-maximized main { clip-path: inset(0 100% 0 0); pointer-events: none; }
 
   .boot {
     margin: auto;
