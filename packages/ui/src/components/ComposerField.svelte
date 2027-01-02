@@ -189,8 +189,10 @@
   }
 
   textarea { display: block; }
-  /* The hint is one line at any width: a box sized to its content would grow a second line for it. */
-  textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The hint is one line at any width: a box sized to its content would grow a second line for it.
+     Chrome reads its ellipsis from the field, never from the placeholder, and draws none while the field has the focus. */
+  textarea { text-overflow: ellipsis; }
+  textarea::placeholder { white-space: nowrap; overflow: hidden; }
   .input-paint { max-height: none; }
   /* Both keep a scrollbar's room, shown or not: the paint wraps at the field's width by construction, never at a measured copy of it (lib/composer-size.ts). */
   @supports (scrollbar-gutter: stable) { textarea, .input-highlight, .input-ghost { scrollbar-gutter: stable; } }
