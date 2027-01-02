@@ -301,6 +301,14 @@ export const fr: Translation = {
     'douane-only':
       '{name} ne passe que par Douane. Activez-le dans les réglages pour voir ses modèles.',
     'diff-large': "{path} dépasse {most} Mo d'un côté, trop pour en montrer les différences.",
+    'diff-outside':
+      "{path} est hors du dossier de cette conversation : ses différences ne s'affichent pas ici. Ajoutez le dossier qui le contient comme projet pour les voir.",
+    'diff-gone':
+      "{path} n'est plus là, ni dans le dossier ni dans le dernier commit. Actualisez la liste.",
+    'diff-folder':
+      '{path} est un dossier, trop grand pour lister ses fichiers ici. Ouvrez-le dans Fichiers pour les voir.',
+    'diff-repository':
+      '{path} est un dépôt Git à part. Ce qui change dedans se valide là-bas, pas ici : ouvrez ce dossier comme projet pour le voir.',
     'device-phone': "Boite n'éteint pas un téléphone branché. Fermez-le sans l'éteindre.",
     'device-off': "{name} n'a pas pu être éteint : {why}",
     'device-closed': "{id} n'est pas ouvert dans cette conversation.",

@@ -50,6 +50,9 @@ pub struct GitDiff {
     pub binary: bool,
     /// One side is longer than what is shown.
     pub truncated: bool,
+    /// Said when the file may be run now and could not before, or the other way round.
+    #[serde(default, skip_serializing_if = "none")]
+    pub executable: Option<bool>,
 }
 
 methods! {

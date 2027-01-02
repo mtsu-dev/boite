@@ -157,6 +157,8 @@ trigger](mochis.md#triggers) can watch the project for you.
 - When the conversation works in a subfolder of a repository, changes elsewhere
   in it are listed with `../` in front, without their diff: add the folder that
   holds them as a project to read it.
+- A file that only became a program, or stopped being one (`chmod +x`), says so
+  in place of a diff.
 - The Changes tab draws additions in green and deletions in red. On a narrow
   panel it shows the list or one diff, with All changes, Previous file and
   Next file to move between them. A long diff shows its first 300 lines and

@@ -294,6 +294,14 @@ export const strings = {
     'douane-none': 'Set up a Douane gateway first to move the sign-ins there.',
     'douane-only': '{name} runs only through Douane. Turn it on in Settings to list its models.',
     'diff-large': '{path} is over {most} MB on one side, too much to show its changes.',
+    'diff-outside':
+      '{path} is outside the folder of this conversation, so its changes are not shown here. Add the folder that holds it as a project to see them.',
+    'diff-gone':
+      '{path} is no longer there, neither in the folder nor in the last commit. Refresh the list.',
+    'diff-folder':
+      '{path} is a folder, too large for its files to be listed here. Open it in Files to see them.',
+    'diff-repository':
+      '{path} is a Git repository of its own. What changes in it is committed there, not here: open that folder as a project to see it.',
     'device-phone':
       'Boite does not power off a connected phone. Close it without shutting it down.',
     'device-off': '{name} could not be powered off: {why}',

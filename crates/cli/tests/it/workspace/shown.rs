@@ -40,6 +40,51 @@ fn says(refused: Result<GitDiff, Problem>) -> String {
 }
 
 #[tokio::test]
+async fn a_new_folder_is_listed_file_by_file() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    write(&path, ".gitignore", "*.log\n");
+    write(&path, "docs/guide.md", "one\n");
+    write(&path, "docs/deep/er.md", "two\n");
+    write(&path, "docs/noise.log", "three\n");
+    git(&path, &["init", "-q", "tool"]);
+    write(&path, "tool/a.txt", "a\n");
+    for file in 0..1001 {
+        write(&path, &format!("many/{file}.txt"), "");
+    }
+    let listed = changes(&core, id).await;
+    assert_eq!(paths(&listed), [".gitignore", "docs/deep/er.md", "docs/guide.md", "many/", "tool/"]);
+    assert!(listed.iter().all(|change| change.status == GitChangeStatus::Untracked));
+    assert_eq!(sides(&diff(&core, id, "docs/guide.md").await.unwrap()), (None, Some("one\n")));
+    assert_eq!(says(diff(&core, id, "many/").await), "diff-folder");
+    assert_eq!(says(diff(&core, id, "tool/").await), "diff-repository");
+    assert_eq!(says(diff(&core, id, "nobody.txt").await), "diff-gone");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_folder_inside_a_repository_names_each_change() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    write(&path, "new/in/c.txt", "c\n");
+    write(&path, "src/main.rs", "changed\n");
+    let core = Core::start(&folder).await;
+    let id = talk_in(&core, &path.join("new")).await;
+    assert_eq!(paths(&changes(&core, id).await), ["../src/main.rs", "in/c.txt"]);
+    assert_eq!(sides(&diff(&core, id, "in/c.txt").await.unwrap()), (None, Some("c\n")));
+    assert_eq!(says(diff(&core, id, "../src/main.rs").await), "diff-outside");
+    // With too many files to name each, the folder itself has a name.
+    for file in 0..1001 {
+        write(&path, &format!("new/in/{file}.txt"), "");
+    }
+    assert_eq!(paths(&changes(&core, id).await), ["../src/main.rs", "./"]);
+    assert_eq!(says(diff(&core, id, "./").await), "diff-folder");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_folder_that_the_repository_around_ignores_is_outside_of_it() {
     let folder = Folder::new();
     let path = repository(&folder);
@@ -56,6 +101,49 @@ async fn a_folder_that_the_repository_around_ignores_is_outside_of_it() {
     // One whose files were added all the same is a part of it.
     let id = talk_in(&core, &path.join("kept")).await;
     assert_eq!(paths(&changes(&core, id).await), ["a.txt"]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_repository_inside_another_says_where_it_stands() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let library = folder.path().join("library");
+    fs::create_dir(&library).unwrap();
+    git(&library, &["init", "-q"]);
+    write(&library, "lib.txt", "one\n");
+    git(&library, &["add", "."]);
+    git(&library, &["commit", "-qm", "One"]);
+    git(&path, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.to_str().unwrap(), "lib"]);
+    git(&path, &["commit", "-qm", "Add it"]);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    write(&path, "lib/lib.txt", "two\n");
+    assert_eq!(paths(&changes(&core, id).await), ["lib"]);
+    assert_eq!(says(diff(&core, id, "lib").await), "diff-repository");
+    git(&path.join("lib"), &["commit", "-qam", "Two"]);
+    let moved = diff(&core, id, "lib").await.unwrap();
+    let (Some(old), Some(new)) = sides(&moved) else { panic!("{moved:?}") };
+    assert!(old.starts_with("Subproject commit ") && new.starts_with("Subproject commit ") && old != new, "{moved:?}");
+    core.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_may_be_run_now_says_so() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    assert_eq!(diff(&core, id, "src/main.rs").await.unwrap().executable, None);
+    fs::set_permissions(path.join("src/main.rs"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(diff(&core, id, "src/main.rs").await.unwrap().executable, Some(true));
+    git(&path, &["commit", "-qam", "Run it"]);
+    fs::set_permissions(path.join("src/main.rs"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(diff(&core, id, "src/main.rs").await.unwrap().executable, Some(false));
+    git(&path, &["config", "core.fileMode", "false"]);
+    assert_eq!(diff(&core, id, "src/main.rs").await.unwrap().executable, None, "the disk does not know");
     core.stop().await;
 }
 

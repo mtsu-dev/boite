@@ -18,6 +18,8 @@ export const fr: Translation = {
     agentChanges: 'Pas de dépôt Git ici : voici les fichiers que cette conversation a modifiés.',
     agentClean: 'Cette conversation n\'a encore modifié aucun fichier',
     partial: 'Ce fichier a changé après les modifications de l\'agent : voici ses modifications seules, pas le fichier entier.',
+    executable: 'Ce fichier peut maintenant être exécuté comme un programme.',
+    notExecutable: 'Ce fichier ne peut plus être exécuté comme un programme.',
     renamedFrom: 'Renommé depuis {path}',
     fileList: 'Fichiers modifiés',
     review: 'Relire',

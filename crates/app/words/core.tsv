@@ -615,6 +615,10 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #douane-none	Set up a Douane gateway first to move the sign-ins there.	Configurez d'abord une passerelle Douane pour y déplacer les connexions.
 #douane-only	{name} runs only through Douane. Turn it on in Settings to list its models.	{name} ne passe que par Douane. Activez-le dans les réglages pour voir ses modèles.
 #diff-large	{path} is over {most} MB on one side, too much to show its changes.	{path} dépasse {most} Mo d'un côté, trop pour en montrer les différences.
+#diff-outside	{path} is outside the folder of this conversation, so its changes are not shown here. Add the folder that holds it as a project to see them.	{path} est hors du dossier de cette conversation : ses différences ne s'affichent pas ici. Ajoutez le dossier qui le contient comme projet pour les voir.
+#diff-gone	{path} is no longer there, neither in the folder nor in the last commit. Refresh the list.	{path} n'est plus là, ni dans le dossier ni dans le dernier commit. Actualisez la liste.
+#diff-folder	{path} is a folder, too large for its files to be listed here. Open it in Files to see them.	{path} est un dossier, trop grand pour lister ses fichiers ici. Ouvrez-le dans Fichiers pour les voir.
+#diff-repository	{path} is a Git repository of its own. What changes in it is committed there, not here: open that folder as a project to see it.	{path} est un dépôt Git à part. Ce qui change dedans se valide là-bas, pas ici : ouvrez ce dossier comme projet pour le voir.
 #device-phone	Boite does not power off a connected phone. Close it without shutting it down.	Boite n'éteint pas un téléphone branché. Fermez-le sans l'éteindre.
 #device-off	{name} could not be powered off: {why}	{name} n'a pas pu être éteint : {why}
 #device-closed	{id} is not open in this conversation.	{id} n'est pas ouvert dans cette conversation.

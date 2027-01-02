@@ -123,6 +123,8 @@ export interface GitDiff {
   binary: boolean;
   /** Either side was cut at `DIFF_MAX_BYTES`. */
   truncated: boolean;
+  /** Only when the right to run the file changed: whether it may be run now. */
+  executable?: boolean;
 }
 
 export interface GitRpcMethods {
