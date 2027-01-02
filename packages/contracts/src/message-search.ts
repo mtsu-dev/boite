@@ -20,17 +20,24 @@ export function foldSearch(text: string): string {
   return text.replace(/[^\x00-\x7f]/gu, bareLetter).toLowerCase();
 }
 
+/** Two letters written as one are typed as two; NFD leaves them whole. */
+const LIGATURES: Record<string, string> = { œ: 'oe', Œ: 'OE', æ: 'ae', Æ: 'AE' };
 /** Each accented letter met, without its marks: a search folds thousands of titles between two letters typed. */
 const bare = new Map<string, string>();
 function bareLetter(letter: string): string {
   let found = bare.get(letter);
-  if (found === undefined) bare.set(letter, found = letter.normalize('NFD').replace(/\p{M}/gu, ''));
+  if (found === undefined) bare.set(letter, found = LIGATURES[letter] ?? letter.normalize('NFD').replace(/\p{M}/gu, ''));
   return found;
+}
+
+/** Whether each letter of a folded text stands where it does in the original. A ligature adds the place that a mark leaves. */
+export function foldsInPlace(text: string, folded: string): boolean {
+  return text.length === folded.length && !/[œæ]/iu.test(text);
 }
 
 /** Convert offsets in folded text back to the original string for display. */
 export function originalSearchRange(text: string, folded: string, start: number, end: number): SearchRange {
-  if (text.length === folded.length) return { start, end };
+  if (foldsInPlace(text, folded)) return { start, end };
   let consumed = 0;
   let offset = 0;
   let originalStart = 0;

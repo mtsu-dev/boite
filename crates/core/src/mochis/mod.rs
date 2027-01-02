@@ -307,6 +307,7 @@ pub fn start(app: &'static App) -> Result<()> {
 pub fn bring_back(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let is_away = |mochi: &Mochi| mochi.profile.own.status == Standing::Archived && mochi.profile.builtin.is_none();
     let Some(mochi) = of_thread(tx, thread)?.filter(is_away) else { return Ok(()) };
+    profile::refuse_taken(tx, mochi.name(), &[mochi.profile.id])?;
     let own = Draft { status: Standing::Active, ..mochi.profile.own.clone() };
     let config = mochi.own_config();
     profile::rewrite(tx, mochi, own, config).map(drop)

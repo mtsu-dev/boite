@@ -1,4 +1,4 @@
-import { foldSearch, originalSearchRange, type SearchRange } from '@boite/contracts';
+import { foldSearch, foldsInPlace, originalSearchRange, type SearchRange } from '@boite/contracts';
 
 export type FieldName = 'title' | 'project' | 'model' | 'branch' | 'pr' | 'machine' | 'parent' | 'status' | 'keywords';
 export type ThreadField = { field: FieldName; text: string };
@@ -9,7 +9,7 @@ const penalties: Record<FieldName, number> = { title: 0, project: 9, model: 15, 
 interface Word extends SearchRange { value: string }
 function wordsOf(text: string, folded = foldSearch(text)): Word[] {
   const pattern = /[\p{Lu}]?[\p{Ll}\p{M}]+|\p{Lu}+(?=\p{Lu}\p{Ll}|[^\p{L}]|$)|\p{N}+|\p{L}+/gu;
-  const aligned = folded.length === text.length;
+  const aligned = foldsInPlace(text, folded);
   const words: Word[] = [];
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const start = match.index, end = start + match[0].length;

@@ -4,7 +4,7 @@
  * test and the component only draws.
  */
 
-import { originalSearchRange, type SearchRange } from '@boite/contracts';
+import { foldSearch, originalSearchRange, type SearchRange } from '@boite/contracts';
 import { ThreadMatcher, mergeSearchRanges, type MatchHint, type SearchText } from './palette-search';
 import type { Place } from './palette-threads.svelte';
 
@@ -48,10 +48,6 @@ export interface SearchField {
 /** Default row limit for ranking and for sections without their own cap. */
 export const PALETTE_LIMIT = 40;
 
-function fold(text: string): string {
-  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-}
-
 const WORD_BREAK = /[\s\-_/.:]/;
 
 function isWordStart(hay: string, at: number): boolean {
@@ -74,9 +70,9 @@ function nextWordStart(hay: string, char: string, from: number): number {
  * count, that rule matched half the list on four letters.
  */
 export function scoreMatch(query: string, text: string, ranges?: SearchRange[]): number | null {
-  const needle = fold(query.trim());
+  const needle = foldSearch(query.trim());
   if (needle.length === 0) return 0;
-  const hay = fold(text);
+  const hay = foldSearch(text);
   if (hay.startsWith(needle)) {
     ranges?.push(originalSearchRange(text, hay, 0, needle.length));
     return 100;
@@ -128,7 +124,7 @@ export function scoreFields(query: string, fields: readonly SearchField[]): numb
     return top;
   };
   const whole = best(query);
-  const words = fold(query.trim()).split(/\s+/).filter(Boolean);
+  const words = foldSearch(query.trim()).split(/\s+/).filter(Boolean);
   if (words.length < 2) return whole;
   let worst: number | null = Infinity;
   for (const word of words) {
@@ -286,11 +282,11 @@ export function paletteSections(query: string, items: readonly PaletteItem[], pr
     out.splice(out.indexOf(last) + 1, 0, ...late);
   }
   // A query that is a row's whole name, such as a command's label typed out, puts that row first: Enter runs it.
-  const exact = typed ? fold(query.trim()) : '';
-  const at = exact ? out.findIndex((section) => section.items.some((item) => fold(item.label) === exact)) : -1;
-  if (at > 0 || (at === 0 && fold(out[0]!.items[0]!.label) !== exact)) {
+  const exact = typed ? foldSearch(query.trim()) : '';
+  const at = exact ? out.findIndex((section) => section.items.some((item) => foldSearch(item.label) === exact)) : -1;
+  if (at > 0 || (at === 0 && foldSearch(out[0]!.items[0]!.label) !== exact)) {
     const [section] = out.splice(at, 1);
-    const item = section!.items.find((row) => fold(row.label) === exact)!;
+    const item = section!.items.find((row) => foldSearch(row.label) === exact)!;
     out.unshift({ ...section!, items: [item, ...section!.items.filter((row) => row !== item)] });
   }
   return out;

@@ -202,10 +202,25 @@ pub fn start(app: &'static App) -> Result<()> {
 }
 
 /// The check of a routine is over: it printed nothing new, or something to wake for. `None` if it has none any more.
-pub fn looked(tx: &mut Tx, id: RoutineId, found: Option<&checks::Found>) -> Result<()> {
+/// What a command printed says nothing of another that took its place meanwhile, which runs in its turn if the routine
+/// still may.
+pub fn looked(tx: &mut Tx, id: RoutineId, found: Option<(&str, &checks::Found)>) -> Result<()> {
+    let routine = tx.find::<Routine>(id)?;
+    let now = routine.as_ref().and_then(|routine| routine.check.as_deref());
+    if let Some(routine) = routine.as_ref().filter(|_| now.zip(found).is_some_and(|(now, (ran, _))| now != ran)) {
+        let mochi = tx.get::<Mochi>(routine.agent_id)?;
+        if !routine.enabled || is_held(tx, &mochi, routine)? {
+            Looks::forget(tx, id)?;
+            return came_to(tx, id, Outcome::Skipped);
+        }
+        tx.then(move |app| drop(host::task::spawn(checks::look(app, id))));
+        return Ok(());
+    }
     Looks::forget(tx, id)?;
-    let (Some(routine), Some(found)) = (tx.find::<Routine>(id)?, found) else { return Ok(()) };
-    let Some(command) = &routine.check else { return Ok(()) };
+    let (Some(routine), Some((command, found))) = (routine, found) else { return Ok(()) };
+    if routine.check.is_none() {
+        return Ok(());
+    }
     // What stopped printing is news again the day it prints the same.
     tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
     if found.print.is_none() {

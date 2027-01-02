@@ -3,12 +3,12 @@
 
 use crate::{
     commands::boite,
-    core::{Core, Folder, shown, soon},
+    core::{Core, Folder, PIXEL, shown, soon},
 };
 use api::{
     ThreadId, branches, projects,
     threads::{Create, Retitle, Thread, ThreadParams, TitleSource, Updated},
-    turns::Finished,
+    turns::{self, Finished},
 };
 use serde_json::{Value, json};
 use std::{
@@ -50,6 +50,22 @@ async fn a_conversation_is_named_while_it_is_answered() {
     assert!(first.running_since.is_some(), "its agent still works");
     assert!(!first.title_state.unwrap().needs_refinement);
     core.finished(turn.id).await;
+    core.stop().await;
+}
+
+/// The test agent says back the images of a prompt, which are no part of a name.
+#[tokio::test]
+async fn an_image_is_no_part_of_a_name() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let image = json!({ "kind": "image", "mimeType": "image/png", "data": PIXEL, "name": "dot.png" });
+    for (prompt, title) in [("", "Echo: image"), ("Look at this", "Echo: Look at this")] {
+        let thread = core.thread(&folder).await;
+        let asked = json!({ "threadId": thread.id, "prompt": prompt, "attachments": [image] });
+        core.ask::<turns::Start>(asked).await;
+        let named = named(&mut core, 2).await;
+        assert_eq!((named.id, &*named.title, named.title_source), (thread.id, title, TitleSource::Agent));
+    }
     core.stop().await;
 }
 

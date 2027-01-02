@@ -306,6 +306,19 @@ test('fake preserves Contacts mochi reach on a closed machine',async()=>{
  }finally{client.close();}
 });
 
+test('words glued together are found in the fake, and `here` is its own machine, as in the core', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const threadId = 't-trace';
+  const near = (await client.call('collaboration.directory', { threadId })).agents[0]!;
+  await client.call('threads.update', { threadId: near.threadId, title: 'Un café crème, œuvre du matin' });
+  for (const query of ['cafe-creme', 'café,crème', 'oeuvre']) {
+    expect((await client.call('collaboration.search', { threadId, query })).matches.map(found => found.threadId), query).toContain(near.threadId);
+  }
+  for (const coreId of ['here', 'local']) {
+    expect((await client.call('collaboration.read', { threadId, target: { coreId, threadId: near.threadId } })).contact.threadId).toBe(near.threadId);
+  }
+});
+
 // Review round 2: a link opens its one project of the contact's machine, not every project that contact granted.
 test.each(['directory', 'search', 'read'] as const)('project reach excludes a granted but unassociated contact project from %s', async operation => {
   const pair = await sharedPair();

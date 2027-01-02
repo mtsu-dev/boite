@@ -89,6 +89,12 @@ async fn an_agent_and_its_owner_draw_together() {
     let authors: Vec<_> = read.document.annotations.iter().map(|pin| pin.author).collect();
     assert_eq!(authors, [Some(Author::User), None]);
     assert_eq!((read.frames["cart"].as_str(), read.document.edges.len()), ("<h1>Cart</h1>", 1));
+    // The next core knows it as well, and does not take it out of the file.
+    core.stop().await;
+    let core = Core::start(&folder).await;
+    let read = core.call::<Get>(params(thread, json!({ "slug": "shop" }))).await;
+    let authors: Vec<_> = read.document.annotations.iter().map(|pin| pin.author).collect();
+    assert_eq!(authors, [Some(Author::User), None]);
 
     // Whoever read it before that does not undo it.
     let stale = params(thread, json!({ "slug": "shop", "document": before }));
@@ -96,11 +102,15 @@ async fn an_agent_and_its_owner_draw_together() {
     assert!(refused.message.contains("changed"), "{}", refused.message);
     let title = Document { title: "Store".into(), ..read.document };
     core.call::<Save>(params(thread, json!({ "slug": "shop", "document": title }))).await;
+    let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!((&kept["annotations"][0]["author"], kept["annotations"][1].get("author")), (&json!("user"), None));
     let designs = core.call::<List>(ThreadParams { thread_id: thread }).await;
     assert_eq!((&*designs[0].title, designs[0].frame_count, designs[0].open_annotations), ("Store", 2, 2));
 
     assert!(core.call::<Delete>(params(thread, json!({ "slug": "shop" }))).await.deleted);
     assert!(!place.exists());
+    let marks = "SELECT count(*) FROM documents WHERE id GLOB 'pin/*'";
+    assert_eq!(folder.journal().query_row(marks, [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     core.stop().await;
 }
 

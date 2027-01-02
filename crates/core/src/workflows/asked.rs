@@ -54,16 +54,34 @@ fn shown(db: &Db, mut run: Run) -> Result<Run> {
     with_usage(db, run)
 }
 
+/// What one execution of a loop used in one round. The rounds share its key, and mostly its conversation.
+fn in_round(
+    db: &Db,
+    (root, run): &(ThreadId, RunId),
+    key: &str,
+    since: Option<Time>,
+    until: Option<Time>,
+) -> Result<Option<Usage>> {
+    let turns = "JOIN documents ON documents.id = 'child/' || threads.id
+                 WHERE parent = ?1 AND documents.data -> 'step' ->> 'run' = ?2 AND documents.data -> 'step' ->> 'key' = ?3
+                   AND turns.data ->> 'startedAt' AND (?4 IS NULL OR turns.finished > ?4)
+                   AND (?5 IS NULL OR turns.finished <= ?5)
+                 GROUP BY 1";
+    let used = team::used(db, "documents.data -> 'step' ->> 'key'", turns, (root, run, key, since, until))?;
+    Ok(used.into_iter().find(|used| used.known > 0).map(|used| used.usage))
+}
+
 /// What the turns of its steps used, those of the conversations that a retry replaced included.
 fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
     let by = "documents.data -> 'step' ->> 'key'";
+    let of = (run.root_thread_id, run.id);
     let turns = "JOIN documents ON documents.id = 'child/' || threads.id
                  WHERE parent = ?1 AND documents.data -> 'step' ->> 'run' = ?2
                    AND turns.data ->> 'startedAt' AND turns.data ->> 'finishedAt'
                    AND (turns.data ->> 'usage' IS NOT NULL
                         OR coalesce(turns.data -> 'execution' ->> 'operation', '') != 'compact')
                  GROUP BY 1";
-    let used = team::used(db, by, turns, (run.root_thread_id, run.id))?;
+    let used = team::used(db, by, turns, of)?;
     let used = used.into_iter().map(|used| (used.by.clone(), used)).collect::<HashMap<_, _>>();
     let known = |used: &&team::Used| used.known > 0;
     let total = |all: Vec<&team::Used>| all.into_iter().map(|used| used.usage).reduce(|sum, more| sum + more);
@@ -74,6 +92,15 @@ fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
         for one in &mut node.instances {
             let own = one.usage.filter(|_| one.machine.is_some());
             one.usage = own.or_else(|| used.get(&one.key).filter(known).map(|used| used.usage));
+        }
+        for before in node.previous.iter_mut().flatten().filter(|one| one.machine.is_none()) {
+            // Only the last round is kept: what the ones before it used is told from it by when it began.
+            let since = before.started_at.filter(|_| node.round > Some(2));
+            before.usage = in_round(db, &of, &before.key, since, before.finished_at)?;
+        }
+        // What ran in no round but this one is told the same way: the last round may have left it out.
+        for now in node.instances.iter_mut().filter(|one| node.round > Some(1) && one.machine.is_none()) {
+            now.usage = in_round(db, &of, &now.key, node.started_at, None)?;
         }
         if node.round.is_some() {
             let own = |used: &&team::Used| used.by.split('#').next() == Some(&node.id);

@@ -190,11 +190,8 @@ impl State {
 
     fn free_name(&self, db: &Db, name: String) -> Result<String> {
         let name = name.trim();
-        for other in all(db)?.iter().map(|other| &other.profile) {
-            let is_other = other.id != self.mochi.profile.id && other.own.status != Standing::Archived;
-            if is_other && other.own.name.to_lowercase() == name.to_lowercase() {
-                refuse!("name: another mochi is named {:?} ({})", other.own.name, other.id);
-            }
+        if let Some(Mochi { profile: other, .. }) = profile::named(db, name, &[self.mochi.profile.id])? {
+            refuse!("name: another mochi is named {:?} ({})", other.own.name, other.id);
         }
         Ok(name.into())
     }

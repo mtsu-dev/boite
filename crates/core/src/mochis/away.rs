@@ -279,7 +279,10 @@ fn config(settings: Option<&parcel::Settings>, route: &Selection) -> Option<Conf
 /// It lives here from now on, in a conversation of its own that has yet to be told what was said before.
 pub fn arrive(tx: &mut Tx, parcel: &Parcel, selection: Selection, brain: PathBuf) -> Result<Thread> {
     let (id, now) = (parcel.profile.id, tx.now);
-    let own = profile::checked(tx, draft(tx.app, &parcel.profile, selection), None)?;
+    let mut own = profile::checked(tx, draft(tx.app, &parcel.profile, selection), None)?;
+    if own.status != Standing::Archived {
+        own.name = profile::free_name(tx, &own.name, Some(id))?;
+    }
     let session = Session {
         id: MochiSessionId::new(),
         revision: 1,
@@ -338,7 +341,13 @@ pub fn catch_up(tx: &mut Tx, now: &Parcel, before: Option<&Parcel>) -> Result<()
     if !is_same(|before, now| before.profile == now.profile && before.settings == now.settings) {
         let mochi = tx.get::<Mochi>(id)?;
         let route = mochi.profile.own.selection.clone();
-        let own = profile::checked(tx, draft(tx.app, &now.profile, route.clone()), Some(&mochi))?;
+        let mut own = profile::checked(tx, draft(tx.app, &now.profile, route.clone()), Some(&mochi))?;
+        // It may have arrived under another name than it has there.
+        if before.is_some_and(|before| before.profile.name == now.profile.name) {
+            own.name.clone_from(&mochi.profile.own.name);
+        } else if own.status != Standing::Archived {
+            own.name = profile::free_name(tx, &own.name, Some(id))?;
+        }
         profile::rewrite(tx, mochi, own, config(now.settings.as_ref(), &route))?;
     }
     if !is_same(|before, now| before.routines == now.routines) {

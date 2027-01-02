@@ -19,6 +19,11 @@ A file is never deleted on a scan older than the last journal write: when a
 write lands during the scan, the pass scans again once, and when that scan is
 overtaken too, it tries again in 15 minutes, up to 8 times before waiting a
 day. User uploads still have their separate 5 MB limit.
+An upload waits a day for the prompt that will name it. `attachments.release`
+says that one will not: ten minutes later it leaves the disk, unless a message
+or a draft holds it or it was sent again meanwhile. It does not leave at once,
+since the same bytes have one id, which another prompt may be about to name
+(`crates/core/src/attachments/holds.rs`).
 Relative and absolute paths must
 stay inside that directory, including resolved symlinks. A missing file,
 directory, oversized file or archived thread is refused. The thread must have

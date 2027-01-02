@@ -77,7 +77,9 @@ pub fn run() {
                 }
                 None => {
                     agent.full = Some(FLOOR + told + prompt.encode_utf16().count() as u64);
-                    agent.turn(&if bare { aside(&prompt) } else { steps(&prompt) });
+                    // Apart from a conversation, its images are no part of the answer.
+                    let sees = bare && !take(&mut agent.seen).is_empty();
+                    agent.turn(&if bare { aside(&prompt, sees) } else { steps(&prompt) });
                 }
             },
             Input::Compact if keeps() => say(&Output::Failed("It keeps all of it.".into())),

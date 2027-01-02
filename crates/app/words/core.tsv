@@ -207,9 +207,12 @@ This move has a branch here already	This move has a branch here already	Ce dépl
 The Git work did not arrive whole	The Git work did not arrive whole	Le travail Git n'est pas arrivé entier
 The commits that arrived are not those that were announced	The commits that arrived are not those that were announced	Les commits arrivés ne sont pas ceux annoncés
 {path} was changed since it came, so it stays	{path} was changed since it came, so it stays	{path} a changé depuis son arrivée, et reste donc
-not enough free space for {name}: {needed} needed, {free} free	not enough free space for {name}: {needed} needed, {free} free	pas assez de place pour {name} : il faut {needed}, il reste {free}
-the disk is full at {far} of {whole} of {name}; make some room, then install again to resume	the disk is full at {far} of {whole} of {name}; make some room, then install again to resume	le disque est plein après {far} sur {whole} de {name} ; faites de la place, puis relancez pour reprendre
-{error} at {far} of {whole}, and {tries} retries did not get past it; install again to resume	{error} at {far} of {whole}, and {tries} retries did not get past it; install again to resume	{error} après {far} sur {whole}, malgré {tries} essais ; relancez pour reprendre
+not enough free space for {name}: {needed} MB needed, {free} MB free	not enough free space for {name}: {needed} MB needed, {free} MB free	pas assez de place pour {name} : il faut {needed} Mo, il reste {free} Mo
+the disk is full at {far} MB of {whole} MB of {name}; make some room, then install again to resume	the disk is full at {far} MB of {whole} MB of {name}; make some room, then install again to resume	le disque est plein après {far} Mo sur {whole} Mo de {name} ; faites de la place, puis relancez pour reprendre
+{error} at {far} MB of {whole} MB of {name}, and {tries} retries did not get past it; install again to resume	{error} at {far} MB of {whole} MB of {name}, and {tries} retries did not get past it; install again to resume	{error} après {far} Mo sur {whole} Mo de {name}, malgré {tries} nouveaux essais ; relancez pour reprendre
+the connection dropped	the connection dropped	la connexion s'est coupée
+no data for {seconds} s	no data for {seconds} s	aucune donnée pendant {seconds} s
+the server answered {status}	the server answered {status}	le serveur a répondu {status}
 {id} has nothing Boite installed	{id} has nothing Boite installed	Boite n'a rien installé pour {id}
 an install of {id} is already running	an install of {id} is already running	{id} est déjà en cours d'installation
 an install of {id} is running	an install of {id} is running	{id} est en cours d'installation
@@ -459,14 +462,14 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #plugin-off	{id} was turned off.	{id} a été désactivé.
 #plugin-late	{id} download did not finish within {minutes} minutes.	Le téléchargement de {id} n'a pas fini en {minutes} minutes.
 #plugin-sha	{id} download sha256 does not match the one its manifest publishes.	Le sha256 du téléchargement de {id} n'est pas celui que publie son manifeste.
-#plugin-failed	{id} download failed: {error}.	Le téléchargement de {id} a échoué : {error}.
+#plugin-failed	{id} could not be downloaded: its server did not answer. Check the connection of this machine, then try again.	{id} n'a pas pu être téléchargé : son serveur n'a pas répondu. Vérifiez la connexion de cette machine, puis réessayez.
 #plugin-http	{id} download returned HTTP {status}.	Le téléchargement de {id} a répondu HTTP {status}.
 #plugin-large	{id} download is {size} bytes, past the 64 MB a plugin may take.	Le téléchargement de {id} pèse {size} octets, au-delà des 64 Mo permis à un plugin.
 #plugin-stalled	{id} download stalled: no data for {seconds} seconds after {size} bytes.	Le téléchargement de {id} s'est figé : aucune donnée pendant {seconds} secondes après {size} octets.
-#plugin-broke	{id} download broke after {size} bytes: {error}.	Le téléchargement de {id} s'est coupé après {size} octets : {error}.
-#plugin-larger	{id} download exceeds the 64 MB a plugin may take.	Le téléchargement de {id} dépasse les 64 Mo permis à un plugin.
-#plugin-busy-before	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
-#plugin-busy	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
+#plugin-broke	{id} could not be downloaded: the connection dropped on the way. Check it, then try again.	{id} n'a pas pu être téléchargé : la connexion s'est coupée en route. Vérifiez-la, puis réessayez.
+#plugin-larger	{id} download exceeds the 64 MB a plugin may take.	Le téléchargement de {id} dépasse les 64 Mo permis à une extension.
+#plugin-busy-before	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les extensions.
+#plugin-busy	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les extensions.
 #plugin-manifest	{id} has no manifest to reinstall from. Remove it, then add it again from its URL.	{id} n'a plus de manifeste d'où le réinstaller. Retirez-le, puis ajoutez-le à nouveau par son URL.
 #plugin-install-first	Install {id} first: only an installed plugin turns off and on.	Installez d'abord {id} : seul un plugin installé s'active et se désactive.
 #plugin-settings-first	Install {id} first: its settings come from its manifest.	Installez d'abord {id} : ses réglages viennent de son manifeste.
@@ -534,8 +537,9 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #move-back	This move was taken back.	Ce déplacement a été annulé.
 #mochi-moved	This mochi has moved.	Ce mochi a été déplacé.
 #mochi-archived	{name} is archived.	{name} est archivé.
-#remote-mochi	A remote access stays with its mochi. Make another one.	Un accès distant reste avec son mochi. Créez-en un autre.
-#remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès distants, le maximum pour un mochi.
+#mochi-name	Another mochi is already named {name}. Choose another name, or rename that one first.	Un autre mochi s'appelle déjà {name}. Choisissez un autre nom, ou renommez d'abord celui-là.
+#remote-mochi	A remote access stays with its mochi. Make another one.	Un accès à distance reste avec son mochi. Créez-en un autre.
+#remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès à distance, le maximum pour un mochi.
 #remote-notify	Set a notify URL before testing it.	Donnez une URL de notification avant de l'essayer.
 #mail-sign-in	The sign-in of {name} could not begin.	La connexion de {name} n'a pas pu commencer.
 #setting-folder	{folder} is not the path of a folder on this machine.	{folder} n'est pas le chemin d'un dossier de cette machine.
@@ -669,6 +673,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #category-taken	A category is already called {name}.	Une catégorie s'appelle déjà {name}.
 #icon-slow	The folder of the project did not answer in time. Its icon stays the same.	Le dossier du projet n'a pas répondu à temps. Son icône reste la même.
 #import-no-prompt	This session has no prompt to import.	Cette session ne contient aucun message à importer.
+#import-subagent	This session is the work of a subagent. Import the session that started it.	Cette session est celle d'un sous-agent. Importez celle qui l'a lancé.
+#import-damaged	The file of this session is damaged. Choose another session.	Le fichier de cette session est endommagé. Choisissez une autre session.
 #import-account	Only a Claude or Codex account keeps sessions Boite can import.	Seuls les comptes Claude et Codex gardent des sessions que Boite sait importer.
 #translate-nobody	No agent is available here to translate.	Aucun agent n'est disponible ici pour traduire.
 #push-home	Notifications of this device come through {home}, the machine it was paired with. Enable them there.	Les notifications de cet appareil passent par {home}, la machine avec laquelle il a été associé. Activez-les là-bas.

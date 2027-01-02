@@ -170,6 +170,26 @@ async fn a_stop_holds_what_happens_until_its_person_writes() {
     core.stop().await;
 }
 
+/// Its moment came and went in the pause, so nothing but the end of that pause can wake it.
+#[tokio::test]
+async fn what_became_due_while_its_person_paused_it_wakes_it_after() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, own) = born(&mut core, &folder, "Pixel").await;
+    let pause = |paused: bool| json!({ "threadId": own, "config": { "mode": "brief", "resources": "", "remote": true, "paused": paused } });
+    core.ask::<api::talk::Configure>(pause(true)).await;
+    core.event("door", "it opened").await;
+    let mut core =
+        back_later(core, &folder, &format!("{GATHERED}UPDATE timers SET at = 0 WHERE what LIKE '%Facts%'")).await;
+    let armed = "SELECT count(*) FROM timers WHERE what LIKE '%Facts%'";
+    soon("its moment goes by", async || count(&folder, armed) == 0).await;
+    assert_eq!(count(&folder, WAITING), 1);
+    core.ask::<api::talk::Configure>(pause(false)).await;
+    let (_, told) = woken(&mut core, own, Operation::Event).await;
+    assert!(told.contains("it opened"), "{told}");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn what_its_person_takes_back_stops_at_once() {
     let folder = Folder::new();

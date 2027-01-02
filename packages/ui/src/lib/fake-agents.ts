@@ -12,7 +12,7 @@ import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
 import { fakeMovePreview, fakeOlderTargetRefusal, FakeWorkFolders } from './fake-agent-move';
 import { FakeAgentPictures } from './fake-agent-pictures';
-import { fakeWatch, followedWatch, withoutWakes, type AgentRunner, type BotParcel } from './fake-agent-runner';
+import { checkedName, fakeWatch, followedWatch, withoutWakes, type AgentRunner, type BotParcel } from './fake-agent-runner';
 import { routineFields, routineRoom } from './fake-agent-routines';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
 import { FakeAgentRemote } from './fake-agent-remote';
@@ -543,9 +543,9 @@ export class FakeAgents {
   hasPicture(avatar: string): boolean { return this.pictures.has(avatar); }
 
   private saveProfile(p: RpcParams<'agents.profile.save'>, wakes: boolean, morning = true): AgentProfile {
-    if (typeof p.value.name !== 'string' || !p.value.name.trim()) this.refuse('name: expected nonempty text');
     const previous = p.id ? this.profile(p.id) : null;
     if (previous && previous.revision !== p.expectedRevision) this.refuse('profile revision changed');
+    checkedName(p.value, previous, this.liveProfiles());
     if (typeof p.value.avatar === 'string' && isAgentPicture(p.value.avatar) && p.value.avatar !== previous?.avatar && !this.pictures.has(p.value.avatar.trim())) {
       this.refuse(`avatar: ${p.value.avatar} is no picture this machine holds; import it with agents.picture.put first`);
     }

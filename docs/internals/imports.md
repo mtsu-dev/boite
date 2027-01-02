@@ -2,8 +2,9 @@
 
 Importing a Claude Code transcript or a Codex rollout creates a Boite thread
 with its history and CLI session ID. The next turn resumes that session.
-`packages/core/src/imports.ts` picks the reader from the account's protocol:
-`imports/claude.ts` for `claude-sdk`, `imports/codex.ts` for `codex-appserver`.
+`crates/core/src/outside.rs` lists and imports the files; the account's protocol
+picks their reader, `crates/agents/src/claude/past.rs` or
+`crates/agents/src/codex/past.rs`.
 
 ## Where the sessions come from
 
@@ -15,17 +16,16 @@ the account's: its isolation directory for an isolated account, `~/.claude`
 (or `CLAUDE_CONFIG_DIR`) for the default login ([accounts.md](accounts.md)).
 
 `imports.list` takes a project and walks that folder for every Claude account,
-and the Codex home of every Codex account (below), newest file first. Each entry names the account, the session id, the file, its
-size and last write, the time of the first prompt, the title, and the thread
-that already carries the session if one does. A file with no prompt is left
-out, and one whose first prompt was recorded in another directory is skipped
-with a line on the log. The listing reads a file from its start up to the
-first prompt that is not a command ([below](#what-is-a-prompt)), then its last 256 KB for the latest title record, since the CLI
-writes that record again all along the session. A file whose tail holds no
-title, such as an old transcript with one `summary` near its start, is read
-whole. The core keeps each file's entry while its size and last write stay the
-same, and a second `imports.list` for a project that is still being listed
-waits for the same answer, so reopening the list reads only what changed.
+and the Codex home of every Codex account (below), newest file first. Each
+entry names the accounts, the session id, the file, its size and last write,
+the time of the first prompt, the title, and the thread that already carries
+the session if one does. A file with no prompt is left out, and so are one
+whose first prompt was recorded in another directory and one whose session id
+carries anything but letters, digits, dashes and underscores. The listing reads
+at most the first 8 MB of a file, up to the first prompt that is not a command
+([below](#what-is-a-prompt)), then its last 256 KB for the latest title record,
+since the CLI writes that record again all along the session. Nothing is kept
+between two listings.
 
 ### Codex
 
@@ -41,22 +41,15 @@ session `id`, the `cwd` it ran in and its `source`. The listing reads that
 line of every file, keeps the sessions whose `cwd` is the project's folder and
 whose `source` is a string (an object marks a subagent's session), and reads
 on to the first prompt for those only. A first line that is not a JSON
-object, not a `session_meta`, or lacks `payload.id` or `payload.cwd` leaves
-the file out with one warning on the log naming the file, the field and what
-was expected; the listing goes on. Lines are read under a bound
-(`readBoundedLines`): a first line past 1 MB rejects the file the same way
-once that much was read, and a later line past 8 MB is dropped without being
-held, an import naming the dropped line numbers on the log. Over 1001 real
-rollouts the longest first line was 23 KB and the longest line 21.6 MB
-(2026-11-13). Each file's answer is kept while its size
-and last write stay the same, so a home is read once: the first lines of 997
-real rollouts took 0.7 s (2026-11-13, `listRollout` over each file of a
-`~/.codex/sessions`, Linux). The title is the name
+object, not a `session_meta`, longer than 8 MB, or lacks `payload.id` or
+`payload.cwd` leaves the file out of that listing with one warning on the log
+naming the file, the field and what was expected; the listing goes on. A later
+line that is not JSON is skipped. Over 1001 real rollouts the longest first
+line was 23 KB and the longest line 21.6 MB (2026-11-13). The title is the name
 `<home>/session_index.jsonl` gives the session (`thread_name`, the last line
 of an id winning, source `agent`), else the first line of the first prompt.
 
-The conversation comes from the `event_msg` records, in two dialects
-(`imports/codex-rollout.ts`). Since Codex 0.165 they are `item_completed`
+The conversation comes from the `event_msg` records, in two dialects. Since Codex 0.165 they are `item_completed`
 events whose `item` is a `UserMessage`, `AgentMessage`, `Reasoning`,
 `CommandExecution` (a `Bash` card), `FileChange` (an `ApplyPatch` card) or
 `McpToolCall`. Before, they are `user_message`, `agent_message` and
@@ -70,8 +63,10 @@ CLI also files its injected context under the user role. The model is the
 last `turn_context`'s.
 
 `sessionId` is the rollout's `payload.id`, which is the `threadId` the Codex
-driver passes to `thread/resume` (`drivers/codex/session.ts`); the app-server
-finds the rollout in the same home by that id. Codex resumes a rollout only
+codec passes to `thread/resume`; the app-server finds the rollout in the same
+home by that id. The file's name nearly always ends with it too. When it does
+not, `payload.id` counts: `imports.run` opens the file the id names first, then
+the first line of the others. Codex resumes a rollout only
 under the model provider that recorded it.
 
 OpenCode, pi, Antigravity, Grok and Muse Code have their own stores; none is
@@ -109,7 +104,7 @@ so no client ever sees it empty:
   the user's text and images;
 - one assistant message per turn holding, in order, the reasoning (`thinking`
   parts), the tool calls (`tool` parts with the input, the result the CLI
-  recorded, `done` or `error` as the CLI marked it, the output cut at 20 KB)
+  recorded, `done` or `error` as the CLI marked it, the output kept whole)
   and the text, consecutive text blocks of one message joined;
 - subagent conversations (the `isSidechain` records) left out;
 - a call the transcript never answered closed as an error, "no result in the
@@ -124,6 +119,10 @@ so no client ever sees it empty:
   otherwise;
 - `sessionId` set, so the first turn started on the thread passes `resume` to
   the CLI and the conversation goes on where the terminal left it.
+
+Nothing is cut at the import, whatever a tool printed. Long outputs then leave
+with age like those of any other conversation
+([conversation storage](../conversations.md#conversation-storage)).
 
 Usage is not recovered: the turns carry none, and the Usage page counts only
 what Boite ran itself.
@@ -149,26 +148,20 @@ its provider's name.
 
 - the account's agent is neither Claude nor Codex;
 - the session id carries anything but letters, digits, dashes and underscores;
-- no file at the path the folder rule gives, which the error prints;
+- no file of that session in the project's folder, or under the Codex home's
+  `sessions`;
 - the file has no prompt, or only commands the agent never answered;
-- the session is already a thread, which the error names;
-- for Codex: no rollout whose file name ends with the id under the home's
-  `sessions`, a first line that cannot be used (the error names the field), a
-  subagent's rollout, or a `cwd` that is not the project's folder.
+- the session is already a thread;
+- a `cwd` that is not the project's folder;
+- for Codex: a first line that cannot be used (the error names the field), or a
+  subagent's rollout.
 
 ## Proof
 
-`packages/core/test/imports-codex.test.ts` files synthetic rollouts of both
-dialects under an isolated Codex account and checks the listing, the import,
-the cache, the skipped files with their log lines and each refusal.
-`packages/core/test/imports.test.ts` files a fixture transcript under an
-isolated account and checks the listing, the import, the second attempt and
-each refusal; two more fixtures check that Claude Code's own records never
-become prompts and that a session of bare commands is left out. The browser e2e does the same from the project menu on the real
-core. `codex.live.test.ts`, behind `BOITE_E2E_CODEX=1`, runs `codex exec` itself in a
-temporary folder with a word to remember, imports the session it left in
-`~/.codex/sessions`, asks for the word on the imported thread and checks the
-session id is still the rollout's, then deletes that rollout.
-`claude.live.test.ts`, behind `BOITE_E2E_CLAUDE=1`, runs one real turn,
-removes the project so the session is free, imports it from the user's own
-`~/.claude/projects` and resumes it: the agent repeats the word it said.
+`crates/cli/tests/it/outside.rs` files transcripts and rollouts under isolated
+accounts and checks the listing, the import, the second attempt, the files left
+out with their log lines and each refusal. The tests beside the two readers
+(`past.rs`) check both dialects of Codex, that Claude Code's own records never
+become prompts and that a session of bare commands has nothing to import. The
+browser e2e (`tests/e2e/ui.test.ts`, `import-agents.test.ts`) imports from the
+project menu on the real core.

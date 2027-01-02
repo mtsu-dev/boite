@@ -42,10 +42,13 @@ pub async fn look(app: &'static App, id: RoutineId) {
             Ok(routine.check.zip(Some(view.get::<Thread>(mochi.thread())?)))
         })?;
         let found = match asked {
-            Some((command, thread)) => Some(run(app, &command, thread).await?),
+            Some((command, thread)) => {
+                let found = run(app, &command, thread).await?;
+                Some((command, found))
+            }
             None => None,
         };
-        app.write(|tx| routines::looked(tx, id, found.as_ref()))
+        app.write(|tx| routines::looked(tx, id, found.as_ref().map(|(command, found)| (&**command, found))))
     };
     if let Err(error) = looked.await {
         log!("the check of routine {id}: {error:?}");

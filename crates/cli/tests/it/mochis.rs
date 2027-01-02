@@ -9,14 +9,14 @@ use api::{
     messages::{Prompts, Role},
     mochis::{
         Approve, Brain, Changed, Configure, Create, CreateAnswer, Get, GetBrain, GetConfig, GetParams, MochiParams,
-        NewSession, PutOnDesk, Root, Save, SaveBrain, SetLimits, SetRoot, Snapshot, Tell, WatchState, Who,
+        NewSession, PutOnDesk, Root, Save, SaveBrain, SetLimits, SetRoot, Snapshot, Standing, Tell, WatchState, Who,
     },
     notebooks::{AddItem, CloseItem, ListItems, Note, Recall, Write},
     projects::AddCategory,
     routines::{self, Outcome, Routine},
     settings::SettingAsk,
     talk,
-    threads::{Thread, ThreadParams},
+    threads::{Archive, Thread, ThreadParams},
     turns::{Finished, Operation, Turn},
 };
 use serde_json::{Value, json};
@@ -226,6 +226,93 @@ async fn a_check_wakes_it_only_for_what_is_new() {
     until(&mut core, |snapshot| of(snapshot).last_outcome == Some(Outcome::Nothing)).await;
     let ran = "SELECT count(*) FROM turns WHERE data ->> '$.execution.operation' = 'routine'";
     assert_eq!(count(&folder, ran), 1, "the same again costs no turn");
+    core.stop().await;
+}
+
+/// A command that says it began, then prints once it may.
+fn holds(began: &Path, go: &Path) -> String {
+    let [began, go] = [began.display(), go.display()];
+    if cfg!(windows) {
+        format!("New-Item '{began}' | Out-Null; while (!(Test-Path '{go}')) {{ sleep -m 50 }}; echo alpha")
+    } else {
+        format!("touch '{began}'; until [ -e '{go}' ]; do sleep 0.05; done; echo alpha")
+    }
+}
+
+/// What a command printed says nothing of the one that took its place while it ran.
+#[tokio::test]
+async fn a_check_that_changes_while_it_runs_is_looked_at_anew() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
+    let ink = routine(&core, id, hourly, "/say The ink is low.").await;
+    let [began, go] = ["began", "go"].map(|name| folder.path().join(name));
+    let slow = holds(&began, &go);
+    let change = async |core: &Core, check: &str| {
+        core.ask::<routines::Save>(json!({ "id": ink.id, "value": { "check": check } })).await;
+    };
+    change(&core, &slow).await;
+    let mut core = back_later(core, &folder, &missed(&ink)).await;
+    crate::core::soon("its check runs", async || began.exists()).await;
+    change(&core, "echo beta").await;
+    std::fs::write(&go, "").unwrap();
+    let is_done = |one: &Routine| one.id == ink.id && one.last_outcome == Some(Outcome::Done);
+    until(&mut core, |snapshot| snapshot.routines.iter().any(is_done)).await;
+    let told = core.messages(thread).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
+    assert!(told.contains("Check: \"echo beta\"\nOutput: \"beta\""), "{told}");
+    assert!(!told.contains("alpha"), "{told}");
+    core.stop().await;
+}
+
+/// One that its person turned off while it ran runs no other command.
+#[tokio::test]
+async fn a_check_that_changes_while_its_routine_goes_off_is_not_run() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
+    let ink = routine(&core, id, hourly, "/say The ink is low.").await;
+    let [began, go, other] = ["began", "go", "other"].map(|name| folder.path().join(name));
+    let slow = holds(&began, &go);
+    core.ask::<routines::Save>(json!({ "id": ink.id, "value": { "check": slow } })).await;
+    let mut core = back_later(core, &folder, &missed(&ink)).await;
+    crate::core::soon("its check runs", async || began.exists()).await;
+    let off = json!({ "check": format!("echo no > '{}'", other.display()), "enabled": false });
+    core.ask::<routines::Save>(json!({ "id": ink.id, "value": off })).await;
+    std::fs::write(&go, "").unwrap();
+    let is_skipped = |one: &Routine| one.id == ink.id && one.last_outcome == Some(Outcome::Skipped);
+    until(&mut core, |snapshot| snapshot.routines.iter().any(is_skipped)).await;
+    assert!(!other.exists());
+    core.stop().await;
+}
+
+/// Two of one name cannot be told apart, and an agent that names one reaches neither.
+#[tokio::test]
+async fn two_mochis_never_have_one_name() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (pixel, own) = born(&mut core, &folder, "Pixel").await;
+    let (ink, _) = born(&mut core, &folder, "Ink").await;
+    let of = async |id: MochiId| snapshot(&core).await.profiles.into_iter().find(|one| one.id == id).unwrap();
+    let change = async |id: MochiId, value: Value| json!({ "id": id, "expectedRevision": of(id).await.revision, "value": value });
+    let new = json!({ "value": { "name": " pixel ", "domain": "", "instructions": "", "avatar": "", "status": "active",
+        "selection": of(pixel).await.own.selection } });
+    for taken in [new, change(ink, json!({ "name": "PIXEL" })).await] {
+        let refused = core.refused::<Save>(taken).await;
+        assert!(refused.message.contains("Another mochi is already named Pixel"), "{}", refused.message);
+        assert_eq!(refused.data.unwrap()["says"], "mochi-name");
+    }
+    // Its own name, in other letters, is not taken, and one that was put away leaves its own.
+    core.ask::<Save>(change(pixel, json!({ "name": "pixel" })).await).await;
+    core.ask::<Save>(change(pixel, json!({ "status": "archived" })).await).await;
+    core.ask::<Save>(change(ink, json!({ "name": "Pixel" })).await).await;
+    let back = core.refused::<Save>(change(pixel, json!({ "status": "active" })).await).await;
+    assert_eq!(back.data.unwrap()["says"], "mochi-name");
+    // Nor does it come back with its conversation.
+    let back = core.refused::<Archive>(json!({ "threadId": own, "archived": false })).await;
+    assert_eq!(back.data.unwrap()["says"], "mochi-name");
+    assert_eq!(of(pixel).await.own.status, Standing::Archived);
     core.stop().await;
 }
 

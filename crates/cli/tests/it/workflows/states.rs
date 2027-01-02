@@ -1,6 +1,6 @@
 //! A run that waits for somebody, or has done all it may, and what can be done to it and around it then.
 
-use super::{asks, block, control, run, start, states, told, when};
+use super::{answer, asks, block, control, run, start, states, told, when};
 use crate::core::{Folder, commands, git, holds, repository, shown, soon};
 use api::{
     threads::{self, BackgroundWait, Updated},
@@ -83,6 +83,43 @@ async fn a_loop_that_ran_out_of_rounds_has_one_more_for_each_retry() {
     }
     let stopped = control(&core, &run, "stop", None).await;
     assert_eq!(stopped.status, RunStatus::Stopped);
+}
+
+/// The rounds of a loop go on in one conversation, and each has what it used itself.
+#[tokio::test]
+async fn each_round_of_a_loop_says_what_it_used() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let until = json!({ "path": "poll", "equals": "ready" });
+    let steps = json!([{ "id": "poll", "task": "not yet", "repeat": { "from": "poll", "until": until, "max": 2 } }]);
+    let run = run(&core, thread, steps).await;
+    let over = when(&mut core, &run, |run| run.delivered).await;
+    let poll = &over.nodes[0];
+    let [before, now] = [&poll.previous.as_ref().unwrap()[0], &poll.instances[0]];
+    assert_eq!(before.thread_id, now.thread_id);
+    let [first, second] = [before, now].map(|one| one.usage.unwrap().output_tokens);
+    assert!(first > 0 && second > 0, "{first} and {second}");
+    assert_eq!(first + second, poll.usage.unwrap().output_tokens);
+
+    // One that the round before left out has only what this one used.
+    let more = json!({ "path": "pick.next", "equals": "work" });
+    let until = json!({ "path": "end", "equals": "ready" });
+    let steps = json!([
+        { "id": "pick", "task": "/ask what now?", "output": { "next": "string" } },
+        { "id": "work", "when": more, "task": "/say done" },
+        { "id": "end", "after": ["work"], "task": "/say not yet", "repeat": { "from": "pick", "until": until, "max": 3 } },
+    ]);
+    let thread = core.thread(&folder).await.id;
+    let run = super::run(&core, thread, steps).await;
+    for now in ["work", "rest", "work"] {
+        answer(&mut core, "what now?", &block(json!({ "next": now }))).await;
+    }
+    let over = when(&mut core, &run, |run| run.delivered).await;
+    let work = &over.nodes[1];
+    assert_eq!((work.round, work.previous.as_deref().map(<[_]>::len)), (Some(3), Some(0)));
+    let used = work.instances[0].usage.unwrap().output_tokens;
+    assert_eq!(2 * used, work.usage.unwrap().output_tokens);
 }
 
 #[tokio::test]

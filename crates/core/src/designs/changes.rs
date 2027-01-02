@@ -108,7 +108,7 @@ async fn hear(app: &'static App, cwd: PathBuf) {
             if matches!(opened, Ok(None)) && root(&cwd).is_some() {
                 continue;
             }
-            known.changes.0.entry(cwd).and_modify(|known| known.is_heard = false);
+            known.0.entry(cwd).and_modify(|known| known.is_heard = false);
             return;
         };
         let mut is_there = true;
@@ -121,7 +121,7 @@ async fn hear(app: &'static App, cwd: PathBuf) {
                     sleep(SETTLED).await;
                 }
                 _ = closed.changed() => if !is_open(app, &cwd) {
-                    app.designs.lock().changes.0.remove(&cwd);
+                    app.designs.lock().0.remove(&cwd);
                     return;
                 }
             }
@@ -132,7 +132,7 @@ async fn hear(app: &'static App, cwd: PathBuf) {
 
 async fn caught_up(app: &'static App, cwd: &Path) {
     let cwd = cwd.to_path_buf();
-    let caught = spawn_blocking(move || catch_up(app, &mut app.designs.lock().changes, &cwd)).await;
+    let caught = spawn_blocking(move || catch_up(app, &mut app.designs.lock(), &cwd)).await;
     if let Ok(Err(error)) = caught {
         log!("designs: what changed on the disk could not be told: {error:?}");
     }
@@ -166,7 +166,7 @@ pub fn look(app: &'static App, thread: ThreadId) {
         let looked = || -> Result<()> {
             let cwd =
                 app.read(|view| view.one::<String>("SELECT data ->> 'cwd' FROM threads WHERE id = ?1", [thread]))?;
-            catch_up(app, &mut app.designs.lock().changes, Path::new(&cwd.unwrap_or_default()))
+            catch_up(app, &mut app.designs.lock(), Path::new(&cwd.unwrap_or_default()))
         };
         if let Err(error) = looked() {
             log!("designs: what changed on the disk could not be told: {error:?}");

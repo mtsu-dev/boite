@@ -197,13 +197,14 @@ pub async fn ensure(ctx: Ctx, asked: EnsureParams) -> Result<Profile> {
         }
         // One that an older Boite put away.
         if let Some(mochi) = of(tx, kind)?.pop() {
-            let own = Draft { status: Standing::Active, ..mochi.profile.own.clone() };
+            let name = profile::free_name(tx, mochi.name(), Some(mochi.profile.id))?;
+            let own = Draft { status: Standing::Active, name, ..mochi.profile.own.clone() };
             let config = mochi.own_config();
             return profile::rewrite(tx, mochi, own, config);
         }
         let Some(selection) = selection else { refuse!("Turn it on again.") };
-        let Words { name: usual, .. } = words(kind);
-        Ok(profile::born(tx, draft(kind, name.unwrap_or_else(|| usual.into()), selection), Some(kind))?.profile)
+        let name = profile::free_name(tx, name.as_deref().unwrap_or(words(kind).name), None)?;
+        Ok(profile::born(tx, draft(kind, name, selection), Some(kind))?.profile)
     })
 }
 
@@ -237,7 +238,8 @@ pub async fn reset(ctx: Ctx, asked: ResetParams) -> Result<Profile> {
     let selection = route(ctx.app, selection, "reset").await?;
     ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
         let kind = kind(tx)?;
-        again(tx, tx.get(id)?, draft(kind, name.unwrap_or_else(|| words(kind).name.into()), selection))
+        let name = profile::free_name(tx, name.as_deref().unwrap_or(words(kind).name), Some(id))?;
+        again(tx, tx.get(id)?, draft(kind, name, selection))
     })
 }
 
