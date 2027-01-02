@@ -426,13 +426,14 @@ test('on a phone, what is said to a mochi shows over the list of the mochis and 
   await page.waitFor(`!document.querySelector('${id('dictation-where')}') && ${box}?.getBoundingClientRect().width > 0 && document.querySelector('${id('dictation')}')?.dataset.phase === 'recording'`);
   await page.click(id('dictation-stop'));
   await page.waitFor(`${box}.value === 'Please add a test for this change.' && window.__audioFixtures.size === 0`);
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 950, deviceScaleFactor: 1, mobile: false });
-  await page.navigate(`${url}/?fake=1&open=recent`);
-  await page.waitFor(`document.querySelector('${id('dictation-start')}')`);
   expect(page.errors()).toEqual([]);
 }, 60_000);
 
 test('a denied microphone preserves the draft and shows a readable light-theme error', async () => {
+  // Loaded anew: a dictation that a failed test left on would still hold the microphone.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 950, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(`${url}/?fake=1&open=recent`);
+  await page.waitFor(`document.querySelector('${id('dictation-start')}:not(:disabled)')`);
   await page.evaluate(`document.documentElement.dataset.theme = 'light'; navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));`);
   await type('Do not lose this.');
   await page.send('Runtime.evaluate', { expression: `document.querySelector('${id('dictation-start')}').click()`, userGesture: true });

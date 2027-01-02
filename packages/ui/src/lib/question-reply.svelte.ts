@@ -4,6 +4,7 @@ import { isLoading, unresolvedAssetId } from './draft-attachments';
 import { readyToSend } from './composer-attachments';
 import { focusComposer } from './focus';
 import { strings } from './strings';
+import { phoneMedia } from './viewport';
 
 /*
  * A question that takes a written answer is answered from the composer: one
@@ -19,8 +20,9 @@ import { strings } from './strings';
  * draft as the message it was meant to be. The card can still choose it.
  */
 class QuestionReplies {
-  // The phone's folded question never borrows the message box.
-  compact = $state(false);
+  #phone = phoneMedia();
+  /** The phone's folded question never borrows the message box. Known here and not from its card, whose code loads after the box. */
+  get compact(): boolean { return this.#phone.current; }
   written = $state<Record<string, string>>({});
   picks = $state<Record<string, string[]>>({});
   ignored = $state<Record<string, true>>({});
