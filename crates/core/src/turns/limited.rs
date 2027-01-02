@@ -164,7 +164,7 @@ pub fn after_limit(tx: &mut Tx, turn: &Turn, why: Failure, message: &str) -> Res
     let passed = |ahead: &Ahead| ahead.reset.filter(|at| *at <= tx.now);
     let before = Trouble::of(tx, turn.thread_id)?;
     let before = before.reset.or(passed(&before.ahead));
-    note(tx, turn.thread_id, |trouble| trouble.reset = before)?;
+    note(tx, turn.thread_id, |trouble| (trouble.reset, trouble.ahead.spent) = (before, None))?;
     // A provider that repeats the structured reset or bare clock time we just waited for is refusing the same window,
     // even if that clock time would otherwise roll forward 24 hours.
     let same = before.and_then(|before| {
@@ -206,11 +206,9 @@ fn wait_for(tx: &mut Tx, turn: &Turn, mut reset: Option<Time>) -> Result<bool> {
     {
         reset = Some(later);
     }
-    // It went on too early, and its provider did not say the reset again.
-    if trouble.reset.is_none() {
-        reset = reset.or(trouble.ahead.reset.filter(|at| *at > tx.now));
-    }
-    let Some(next) = decide(tx.now, trouble.reset, trouble.limit_tries, reset) else {
+    let next = decide(tx.now, trouble.reset, trouble.limit_tries, reset);
+    // It went on too early, and nothing else says when: the reset that it did not wait for still comes.
+    let Some(next) = next.or_else(|| decide(tx.now, None, 0, trouble.ahead.reset)) else {
         return give_up(tx, turn.thread_id).map(|()| false);
     };
     note(tx, turn.thread_id, |trouble| {
@@ -233,13 +231,6 @@ fn wait_for(tx: &mut Tx, turn: &Turn, mut reset: Option<Time>) -> Result<bool> {
         resets_at: Some(next.resets_at),
     };
     plan(tx, turn, retry)?;
-    if next.attempt == 1 {
-        // What its agent said before it was refused is known already.
-        see(tx, turn.thread_id)?;
-        if let Some(payer) = payer(tx, &tx.get(turn.thread_id)?) {
-            timers::set_first(tx, &Timer::Plans(payer), tx.now)?;
-        }
-    }
     Ok(true)
 }
 
@@ -304,13 +295,27 @@ fn payer(tx: &Tx, thread: &Thread) -> Option<Option<AccountId>> {
     Some((!is_pooled).then_some(thread.account_id))
 }
 
+/// A conversation waits from here on: what is known says something already, and its plan is read until it is back.
+pub fn watch(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    see(tx, thread);
+    let thread = tx.get::<Thread>(thread)?;
+    match payer(tx, &thread).filter(|_| awaited(&thread, tx.now).is_some()) {
+        Some(payer) => timers::set_first(tx, &Timer::Plans(payer), tx.now),
+        None => Ok(()),
+    }
+}
+
+/// The last core may have read no plan for those who wait.
+pub fn recover(tx: &mut Tx) -> Result<()> {
+    tx.rows::<Thread>(LIMITED, [])?.into_iter().try_for_each(|thread| watch(tx, thread.id))
+}
+
 /// A whole reading was kept: of an account, or of those of the gateway. Whoever waits for a plan that was used up, and
 /// that has room now, goes on before its time.
 pub fn reviewed(tx: &mut Tx, account: Option<AccountId>) -> Result<()> {
     for thread in tx.rows::<Thread>(LIMITED, [])? {
         if payer(tx, &thread).is_some_and(|payer| payer == account) {
-            // It costs nobody the reading.
-            see(tx, thread.id).unwrap_or_else(|error| log!("conversation {} after its limit: {error:?}", thread.id));
+            see(tx, thread.id);
         }
     }
     Ok(())
@@ -321,8 +326,13 @@ fn is_held_back(tx: &Tx, thread: ThreadId) -> Result<bool> {
     Ok(team::is_let_be(tx, thread)? || mochis::is_held(tx, thread)?)
 }
 
-/// What the last reading says to a conversation that waits for a reset.
-fn see(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+/// What the last reading says to a conversation that waits for a reset. An error costs nobody the reading, nor a turn
+/// its end.
+fn see(tx: &mut Tx, thread: ThreadId) {
+    heed(tx, thread).unwrap_or_else(|error| log!("conversation {thread} after its limit: {error:?}"));
+}
+
+fn heed(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let thread = tx.get::<Thread>(thread)?;
     let Some(reset) = awaited(&thread, tx.now) else { return Ok(()) };
     let ahead = Trouble::of(tx, thread.id)?.ahead;
@@ -422,7 +432,7 @@ fn go_on(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<()> {
     let resets_at = thread.retry.as_ref().and_then(|retry| retry.resets_at);
     if !is_chosen {
         Pace { last: Some(tx.now), thread: Some(thread.id) }.put(tx, "all")?;
-        note(tx, thread.id, |trouble| (trouble.reset, trouble.ahead.spent) = (resets_at, None))?;
+        note(tx, thread.id, |trouble| trouble.reset = resets_at)?;
     }
     give_up(tx, thread.id)?;
     let (lead, label) = if is_chosen {

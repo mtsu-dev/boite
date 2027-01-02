@@ -691,17 +691,19 @@ It then takes the road of a banked reset: due now, spaced from the others, and
 `room::known` is read again when it fires. If the room is gone or unknown by
 then, the parent of a far subagent does not want it now, or the provider
 refuses without naming a reset, the announced time is planned again. A refusal
-after that time has come gets the bounded retries above. The spent windows, the count and that time are `Trouble.ahead`,
-in SQLite.
+after that time has come gets the bounded retries above. The spent windows, the
+count and that time are `Trouble.ahead`, in SQLite. Each refusal forgets the
+spent windows: a new wait needs a new reading that shows them.
 
 Claude says nothing of its plan while it works, and nobody may have Limits
 open, so `Timer::Plans` reads the plans that somebody waits for: when a wait
 begins, then every 15 minutes (`LOOK`). Each account has its own timer, however
 many conversations wait on it, and a gateway has one. It stops when nobody waits
-for a reset still to come. It goes through `limits::read`, so an account whose
+for a reset still to come, and a core that starts sets those that are missing
+(`limited::recover`). It goes through `limits::read`, so an account whose
 monitoring is off and the `quotaReads` rule are left alone, a reading under a
-minute old is not asked again, and a failure waits five minutes. None of these
-reads is a model request, so none spends quota:
+minute old is not asked again, and a failure waits five minutes (one for a
+gateway). None of these reads is a model request, so none spends quota:
 
 | Source | What the read is |
 | --- | --- |

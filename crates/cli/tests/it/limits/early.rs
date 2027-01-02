@@ -8,7 +8,7 @@ use crate::{
 use api::{
     AccountId, ThreadId, Time, gateway, team,
     threads::{self, Thread},
-    turns::{CancelRetry, Operation, TurnStatus},
+    turns::{CancelRetry, Operation, Resume, TurnStatus},
 };
 use serde_json::{Value, json};
 
@@ -37,12 +37,17 @@ fn looks_at(folder: &Folder, payer: Option<AccountId>) -> Option<i64> {
     folder.journal().query_row("SELECT at FROM timers WHERE what = ?1", [what], |row| row.get(0)).ok()
 }
 
-/// Nobody asked for long, and the time to look again comes as another core starts.
-async fn a_while_later(machine: &Machine, core: Core) -> Core {
+/// The time to look again comes.
+const DUE: &str = "UPDATE timers SET at = 1 WHERE what LIKE '%Plans%'";
+/// The core was one that looked at no plan by itself.
+const OLDER: &str = "DELETE FROM timers WHERE what LIKE '%Plans%'";
+
+/// Nobody asked for long, and another core starts.
+async fn a_while_later(machine: &Machine, core: Core, timers: &str) -> Core {
     core.stop().await;
     machine.age();
     machine.web.calls();
-    machine.folder.journal().execute("UPDATE timers SET at = 1 WHERE what LIKE '%Plans%'", []).unwrap();
+    machine.folder.journal().execute(timers, []).unwrap();
     machine.core().await
 }
 
@@ -81,7 +86,7 @@ async fn the_core_looks_while_somebody_waits_and_goes_on_once_the_plan_is_back()
         ),
     ] {
         machine.web.give("/api/oauth/usage", status, said);
-        core = a_while_later(&machine, core).await;
+        core = a_while_later(&machine, core, DUE).await;
         is_read(&machine).await;
         assert_eq!(machine.asked("usage"), 1, "{why}: one question for both");
         for (thread, planned) in waiting.into_iter().zip(&planned) {
@@ -92,7 +97,7 @@ async fn the_core_looks_while_somebody_waits_and_goes_on_once_the_plan_is_back()
     }
 
     machine.web.give("/api/oauth/usage", 200, claude(50.0));
-    core = a_while_later(&machine, core).await;
+    core = a_while_later(&machine, core, OLDER).await;
     soon("one of them goes on", async || resumed(&core, waiting[0]).await + resumed(&core, waiting[1]).await == 1)
         .await;
     let after = if resumed(&core, waiting[0]).await == 0 { waiting[0] } else { waiting[1] };
@@ -103,7 +108,7 @@ async fn the_core_looks_while_somebody_waits_and_goes_on_once_the_plan_is_back()
 
     // Nobody waits any more: nothing is asked.
     core.ask::<CancelRetry>(json!({ "threadId": after })).await;
-    core = a_while_later(&machine, core).await;
+    core = a_while_later(&machine, core, DUE).await;
     soon("nobody looks", async || looks_at(&machine.folder, Some(claude_account)).is_none()).await;
     assert_eq!((machine.asked("usage"), resumed(&core, after).await), (0, 0));
     core.stop().await;
@@ -186,6 +191,36 @@ async fn a_try_that_was_too_early_leaves_the_hour_that_was_told() {
     let retry = core.row(waits).await.retry.unwrap();
     assert_eq!((retry.attempt, retry.resets_at), (2, Some(Time(passed))));
     assert_eq!(retry.at.0 - refused.finished_at.unwrap().0, 2 * MINUTE);
+
+    // Those tries are over, and a later reset that it did not wait for still comes.
+    core.stop().await;
+    let later = Time::now().0 + HOUR;
+    let sql = format!(
+        "UPDATE documents SET data = json_set(data, '$.ahead.reset', {later}, '$.limit_tries', 3)
+          WHERE id = 'trouble/{waits}';
+         UPDATE timers SET at = 1 WHERE what LIKE '%Retry%'"
+    );
+    folder.journal().execute_batch(&sql).unwrap();
+    core = Core::start(&folder).await;
+    soon("it is refused again", async || resumed(&core, waits).await == 3 && is_planned(&core.row(waits).await)).await;
+    let retry = core.row(waits).await.retry.unwrap();
+    assert_eq!((retry.attempt, retry.resets_at), (1, Some(Time(later))));
+    core.stop().await;
+}
+
+/// The plan was used up in the wait before, which a person ended: that says nothing of what is refused now.
+#[tokio::test]
+async fn each_wait_needs_a_reading_of_its_own() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (waits, works) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    core.turn(waits, "/used 40\n/limit 3600000").await;
+    core.turn(works, "/used 100").await;
+    let turn = turns(&core, waits).await.pop().unwrap();
+    let resumed_by_hand = core.ask::<Resume>(json!({ "threadId": waits, "turnId": turn.id })).await;
+    assert_eq!(core.finished_since(&resumed_by_hand).await.status, TurnStatus::Error);
+    let planned = core.row(waits).await.retry.expect("it waits again");
+    assert_eq!((planned.resets_at.is_some(), resumed(&core, waits).await), (true, 1));
     core.stop().await;
 }
 
@@ -227,7 +262,7 @@ async fn the_accounts_of_a_gateway_are_looked_at_too() {
     let waits = waits_for_claude(&machine, &mut core).await;
 
     machine.web.give("/v1/quotas", 200, pools(40.0));
-    core = a_while_later(&machine, core).await;
+    core = a_while_later(&machine, core, DUE).await;
     soon("it goes on", async || resumed(&core, waits).await == 1).await;
     assert_eq!((machine.asked("/v1/quotas"), machine.asked("oauth")), (1, 0));
     core.stop().await;

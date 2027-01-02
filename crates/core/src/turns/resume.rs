@@ -131,7 +131,9 @@ pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
 
 pub fn plan(tx: &mut Tx, turn: &Turn, retry: Retry) -> Result<()> {
     timers::set(tx, &Timer::Retry(turn.thread_id), retry.at)?;
-    tx.edit(turn.thread_id, |thread: &mut Thread| thread.retry = Some(retry)).map(drop)
+    let is_limit = retry.kind == RetryKind::UsageLimit;
+    tx.edit(turn.thread_id, |thread: &mut Thread| thread.retry = Some(retry))?;
+    if is_limit { limited::watch(tx, turn.thread_id) } else { Ok(()) }
 }
 
 /// Nothing is planned any more.
