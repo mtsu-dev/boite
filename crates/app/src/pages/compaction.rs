@@ -10,7 +10,7 @@ use crate::{
     words::Words,
 };
 use api::{
-    rules::{Items, Whole},
+    rules::Whole,
     settings::{self, AutoCompact, CompactionByType, CompactionPolicy, Moment},
 };
 use egui::{Id, Rect, vec2};
@@ -250,8 +250,7 @@ pub fn rule(form: &mut Form, name: &'static str) {
     change(form, |form, policy, _| {
         let is_on = policy.auto_compact.is_some();
         if form.switch(name, form.view.set.words.say(BY_ITSELF), is_on) {
-            let moments = Items(vec![Moment::Background, Moment::CacheExpiry]);
-            policy.auto_compact = (!is_on).then(|| AutoCompact { moments, ..AutoCompact::default() });
+            policy.auto_compact = (!is_on).then(AutoCompact::default);
         }
     });
 }

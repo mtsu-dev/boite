@@ -2,7 +2,7 @@
   import SettingField from './SettingField.svelte';
   import { untrack } from 'svelte';
   import { CircleCheck, ClockFading, Hourglass, Ruler, Timer, TimerOff } from '@lucide/svelte';
-  import { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, cacheExpiryMinCacheSeconds, cacheExpiryMinTokens, type AutoCompact, type AutoCompactMoment, type CompactionTarget } from '@boite/contracts';
+  import { AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, cacheExpiryMinCacheSeconds, cacheExpiryMinTokens, type AutoCompact, type AutoCompactMoment, type CompactionTarget } from '@boite/contracts';
   import { CompactionWrites, compactionPolicy, type CompactionEdit } from '../lib/compaction-settings';
   import { fill, strings } from '../lib/strings';
   import { formatTokens } from '../lib/format';
@@ -24,8 +24,6 @@
   const own = new CompactionWrites();
   const queue = () => writes ?? own;
 
-  /** Start with idle moments only and leave the independent token limit off. */
-  const FIRST: AutoCompact = { tokens: null, moments: ['background', 'cache-expiry'] };
   const FIRST_TOKENS = 200_000;
   const PRESETS = [100_000, 200_000, 400_000, 800_000];
   /** The cache-expiry floor's choices: any size (null), then sizes from a mochi's default up. */
@@ -197,7 +195,7 @@
         <span class="effect" id="{uid}-on-effect">{strings.settings.effects.autoCompact}</span>
       </span>
       <input id="{uid}-on" aria-labelledby="{uid}-on-name" aria-describedby="{uid}-on-effect" type="checkbox" role="switch" data-testid="auto-compact-on"
-        checked={rule !== null} disabled={!store.settings || saving} onchange={(event) => void save(event.currentTarget.checked ? FIRST : null, event.currentTarget)} />
+        checked={rule !== null} disabled={!store.settings || saving} onchange={(event) => void save(event.currentTarget.checked ? { ...DEFAULT_AUTO_COMPACT, moments: [...DEFAULT_AUTO_COMPACT.moments] } : null, event.currentTarget)} />
     </label>
 
     {#if rule}
