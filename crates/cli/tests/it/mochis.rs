@@ -229,6 +229,16 @@ async fn a_check_wakes_it_only_for_what_is_new() {
     core.stop().await;
 }
 
+/// A command that says it began, then prints once it may.
+fn holds(began: &Path, go: &Path) -> String {
+    let [began, go] = [began.display(), go.display()];
+    if cfg!(windows) {
+        format!("New-Item '{began}' | Out-Null; while (!(Test-Path '{go}')) {{ sleep -m 50 }}; echo alpha")
+    } else {
+        format!("touch '{began}'; until [ -e '{go}' ]; do sleep 0.05; done; echo alpha")
+    }
+}
+
 /// What a command printed says nothing of the one that took its place while it ran.
 #[tokio::test]
 async fn a_check_that_changes_while_it_runs_is_looked_at_anew() {
@@ -238,7 +248,7 @@ async fn a_check_that_changes_while_it_runs_is_looked_at_anew() {
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
     let ink = routine(&core, id, hourly, "/say The ink is low.").await;
     let [began, go] = ["began", "go"].map(|name| folder.path().join(name));
-    let slow = format!("touch '{}'; until [ -e '{}' ]; do sleep 0.05; done; echo alpha", began.display(), go.display());
+    let slow = holds(&began, &go);
     let change = async |core: &Core, check: &str| {
         core.ask::<routines::Save>(json!({ "id": ink.id, "value": { "check": check } })).await;
     };
@@ -264,11 +274,11 @@ async fn a_check_that_changes_while_its_routine_goes_off_is_not_run() {
     let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
     let ink = routine(&core, id, hourly, "/say The ink is low.").await;
     let [began, go, other] = ["began", "go", "other"].map(|name| folder.path().join(name));
-    let slow = format!("touch '{}'; until [ -e '{}' ]; do sleep 0.05; done; echo alpha", began.display(), go.display());
+    let slow = holds(&began, &go);
     core.ask::<routines::Save>(json!({ "id": ink.id, "value": { "check": slow } })).await;
     let mut core = back_later(core, &folder, &missed(&ink)).await;
     crate::core::soon("its check runs", async || began.exists()).await;
-    let off = json!({ "check": format!("touch '{}'", other.display()), "enabled": false });
+    let off = json!({ "check": format!("echo no > '{}'", other.display()), "enabled": false });
     core.ask::<routines::Save>(json!({ "id": ink.id, "value": off })).await;
     std::fs::write(&go, "").unwrap();
     let is_skipped = |one: &Routine| one.id == ink.id && one.last_outcome == Some(Outcome::Skipped);
