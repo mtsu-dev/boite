@@ -3,6 +3,8 @@
 mod begins;
 #[cfg(unix)]
 mod cleanup;
+#[cfg(target_os = "linux")]
+mod copied;
 mod copies;
 mod found;
 mod phone;

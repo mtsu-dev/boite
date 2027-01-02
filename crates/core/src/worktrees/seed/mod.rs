@@ -76,85 +76,114 @@ impl Facts {
 
 /// A worktree as `git worktree add` is asked for it.
 pub(super) struct Wanted<'a> {
-    pub project: &'a str,
     pub path: &'a str,
     pub options: &'a [&'a str],
-    /// The branch or the commit it is asked for by, and that commit.
+    /// The branch or the commit it is asked for by.
     pub what: &'a str,
-    pub commit: &'a str,
-    /// The branch that is made with it.
-    pub new: Option<&'a str>,
+    /// The branch that is made with it, and the commit this starts from.
+    pub new: Option<(&'a str, &'a str)>,
 }
 
-/// Makes a worktree from the seed, for who passed the gate. Says no where git has to make it, and then nothing is left.
-pub(super) async fn add(git: &Git, wanted: &Wanted<'_>) -> bool {
-    let path = Path::new(wanted.path);
-    let Some(seeds) = path.parent().map(|root| root.join(FOLDER)).filter(|seeds| seeds.join(READY).is_dir()) else {
-        return false;
-    };
-    let copy = name(&seeds, "new");
-    let Err(error) = hatch(git, wanted, &seeds.join(READY), &copy).await else { return true };
-    log!(Debug, "git makes the worktree {} itself: {}", wanted.path, error.problem().message);
-    let _ = spawn_blocking(move || erase(&copy)).await;
-    if path.symlink_metadata().is_ok() {
-        let _ = undo::clear(git, wanted.path).await;
-        if let Some(branch) = wanted.new {
-            let _ = git.ask(["update-ref", "-d", &format!("refs/heads/{branch}"), wanted.commit]).await;
+/// A copy of the seed with the files of a commit, which git knows nothing of yet. What is left of it goes with this.
+pub(super) struct Hatched {
+    copy: PathBuf,
+    index: Vec<u8>,
+}
+
+impl Drop for Hatched {
+    fn drop(&mut self) {
+        let copy = std::mem::take(&mut self.copy);
+        drop(spawn_blocking(move || erase(&copy)));
+    }
+}
+
+/// Copies the seed for a worktree at `path`, at its commit. Nobody has to pass the gate for that. None where git has to
+/// make the worktree.
+pub(super) async fn hatch(git: &Git, project: &str, path: &str, commit: &str) -> Option<Hatched> {
+    let seeds = Path::new(path).parent()?.join(FOLDER);
+    if !seeds.join(READY).is_dir() {
+        return None;
+    }
+    let mut hatched = Hatched { copy: name(&seeds, "new"), index: vec![] };
+    match fill(git, project, commit, &seeds.join(READY), &hatched.copy).await {
+        Ok(index) => hatched.index = index,
+        Err(error) => {
+            log!(Debug, "git makes the worktree {path} itself: {}", error.problem().message);
+            return None;
         }
     }
-    false
+    Some(hatched)
 }
 
-async fn hatch(git: &Git, wanted: &Wanted<'_>, seed: &Path, copy: &Path) -> Result<()> {
-    let (path, project) = (Path::new(wanted.path), Path::new(wanted.project));
+/// Makes the copy, and gives its index.
+async fn fill(git: &Git, project: &str, commit: &str, seed: &Path, copy: &Path) -> Result<Vec<u8>> {
     let hook = ["rev-parse", "--git-path", "hooks/post-checkout"];
     let (hook, setup, store) = tokio::join!(git.line(hook), setup(git), store(git));
-    let (hook, setup, store) = (hook?, setup?, store?);
-    let refuse_hook = |folder: &Path| {
-        if folder.join(&hook).exists() {
-            refuse!("a hook of the person runs in every new worktree");
-        }
-        Ok(())
-    };
-    refuse_hook(project)?;
+    let (hook, setup, store) = (Path::new(project).join(hook?), setup?, store?);
+    if does_something(&hook) {
+        refuse!("a hook of the person runs in every new worktree");
+    }
     subvolume::copy(seed, copy)?;
     // Another seed can have taken the place of the one that was there a moment ago.
     let facts = Facts::of(copy)?;
     if (facts.version, &facts.setup) != (VERSION, &setup) {
         refuse!("the seed was made by other settings");
     }
-    let own = copy.join(OWN);
-    let at = Git::at(copy).with_store(store).with_index(own.join("index")).within(CHECKOUT);
-    if facts.commit != wanted.commit {
-        if !turns_into(&at, &facts, wanted.commit).await? {
-            refuse!("the seed is too far from {}", wanted.commit);
+    let index = copy.join(OWN).join("index");
+    let at = Git::at(copy).with_store(store).with_index(index.clone()).within(CHECKOUT);
+    if facts.commit != commit {
+        if !turns_into(&at, &facts, commit).await? {
+            refuse!("the seed is too far from {commit}");
         }
         let workers = workers(git).await?;
-        let turn = ["read-tree", "-m", "-u", &facts.commit, wanted.commit];
+        let turn = ["read-tree", "-m", "-u", &facts.commit, commit];
         at.run(PLAIN.iter().chain(workers).chain(&turn)).await?;
     }
     if !packages::are_ignored(&at, &facts.packages).await? {
         refuse!("git would show the packages of the seed");
     }
-    refuse_hook(copy)?;
-    let index = {
-        let copy = copy.to_path_buf();
-        spawn_blocking(move || index::date(&copy, &copy.join(OWN).join("index"))).await??
-    };
+    let copy = copy.to_path_buf();
+    spawn_blocking(move || index::date(&copy, &index)).await?
+}
 
-    // Git calls a worktree that is locked for this reason one whose files are not all there, and so does a next core.
-    let add = ["worktree", "add", "--quiet", "--no-checkout", "--lock", "--reason", "initializing"];
-    git.run(add.iter().chain(wanted.options).chain(&["--", wanted.path, wanted.what])).await?;
-    let Some(store) = undo::store(path) else { refuse!("{} has no repository", wanted.path) };
-    fs::write(store.join("index"), index)?;
-    fs::write(store.join(SAYS), subvolume::id(copy)?)?;
-    fs::remove_dir_all(&own)?;
-    fs::copy(path.join(OWN), &own)?;
-    subvolume::exchange(copy, path)?;
-    fs::remove_file(store.join("locked"))?;
-    // The folder that git made for it. One that stays goes with the next look at the seeds.
-    let _ = fs::remove_dir_all(copy);
-    Ok(())
+/// Whether a hook is there that does anything. Husky has one of each name, which calls the one that the project has in
+/// the folder above, if any.
+fn does_something(hook: &Path) -> bool {
+    let calls_another = || fs::read_to_string(hook).is_ok_and(|text| text.trim_end().ends_with("/h\""));
+    let has_another = || hook.ancestors().nth(2).is_none_or(|above| above.join("post-checkout").exists());
+    hook.exists() && (!calls_another() || has_another())
+}
+
+impl Hatched {
+    /// Has git know it as a worktree, for who passed the gate. Says no where git has to make that, and then nothing is
+    /// left.
+    pub async fn settle(self, git: &Git, wanted: &Wanted<'_>) -> bool {
+        let path = Path::new(wanted.path);
+        let Err(error) = self.register(git, wanted, path).await else { return true };
+        log!(Debug, "git makes the worktree {} itself: {}", wanted.path, error.problem().message);
+        // Ours is locked until all is done. Another folder there is somebody else's.
+        if undo::is_part(path) {
+            let _ = undo::clear(git, wanted.path).await;
+        }
+        if let Some((branch, commit)) = wanted.new {
+            let _ = git.ask(["update-ref", "-d", &format!("refs/heads/{branch}"), commit]).await;
+        }
+        false
+    }
+
+    async fn register(&self, git: &Git, wanted: &Wanted<'_>, path: &Path) -> Result<()> {
+        // Git calls a worktree that is locked for this reason one whose files are not all there, and so does a next core.
+        let add = ["worktree", "add", "--quiet", "--no-checkout", "--lock", "--reason", "initializing"];
+        git.run(add.iter().chain(wanted.options).chain(&["--", wanted.path, wanted.what])).await?;
+        let Some(store) = undo::store(path) else { refuse!("{} has no repository", wanted.path) };
+        fs::write(store.join("index"), &self.index)?;
+        fs::write(store.join(SAYS), subvolume::id(&self.copy)?)?;
+        let own = self.copy.join(OWN);
+        fs::remove_dir_all(&own)?;
+        fs::copy(path.join(OWN), &own)?;
+        subvolume::exchange(&self.copy, path)?;
+        Ok(fs::remove_file(store.join("locked"))?)
+    }
 }
 
 /// The options that have git write as many files at once as the machine has cores, unless the person chose.
@@ -227,6 +256,8 @@ fn name(seeds: &Path, kind: &str) -> PathBuf {
 fn erase(path: &Path) {
     if subvolume::id(path).and_then(|id| subvolume::remove(path, &id)).is_err() {
         let _ = subvolume::freeze(path, false);
+        // What is copied from here on says nothing of itself, and is no seed.
+        let _ = fs::remove_file(path.join(OWN).join(FACTS));
         let _ = host::remove_folder(path);
     }
 }
@@ -237,6 +268,12 @@ fn own(folder: &Path) -> Option<String> {
     (subvolume::id(folder).ok()? == id).then_some(id)
 }
 
+/// Removes a worktree in one call if it is a copy that was made here. When the system does not allow that, all of it is
+/// there as it was.
+pub(super) fn remove(folder: &Path) -> bool {
+    own(folder).is_some_and(|id| subvolume::remove(folder, &id).is_ok())
+}
+
 /// Lets everybody write again in a worktree that a core was about to remove.
 pub(super) fn thaw(folder: &Path) {
     if own(folder).is_some() {
@@ -245,25 +282,41 @@ pub(super) fn thaw(folder: &Path) {
 }
 
 /// A worktree that is a copy made here, in which nobody writes for as long as this is there.
-pub(super) struct Still {
-    folder: PathBuf,
-    id: String,
-}
+pub(super) struct Still(PathBuf);
 
 impl Still {
     pub fn of(folder: &Path) -> Option<Self> {
-        let still = Self { id: own(folder)?, folder: folder.into() };
-        subvolume::freeze(folder, true).is_ok().then_some(still)
-    }
-
-    /// Removes it in one call. When the system does not allow that, all of it is there as it was.
-    pub fn remove(self) -> bool {
-        subvolume::remove(&self.folder, &self.id).is_ok()
+        own(folder)?;
+        subvolume::freeze(folder, true).ok()?;
+        Some(Self(folder.into()))
     }
 }
 
 impl Drop for Still {
     fn drop(&mut self) {
-        let _ = subvolume::freeze(&self.folder, false);
+        let _ = subvolume::freeze(&self.0, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    #[test]
+    fn a_hook_of_husky_does_something_when_the_project_has_one() {
+        let base = env::temp_dir().join(format!("boite-hooks-{}", std::process::id()));
+        let all = base.join(".husky/_");
+        fs::create_dir_all(&all).unwrap();
+        let hook = all.join("post-checkout");
+        assert!(!does_something(&hook));
+        fs::write(&hook, "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"").unwrap();
+        assert!(!does_something(&hook));
+        fs::write(base.join(".husky/post-checkout"), "bun install\n").unwrap();
+        assert!(does_something(&hook));
+        fs::remove_file(base.join(".husky/post-checkout")).unwrap();
+        fs::write(&hook, "#!/bin/sh\nbun install\n").unwrap();
+        assert!(does_something(&hook));
+        fs::remove_dir_all(&base).unwrap();
     }
 }

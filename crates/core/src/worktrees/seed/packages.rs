@@ -58,13 +58,11 @@ pub(super) async fn bring(project: &str, at: &Git, seed: &Path) -> Result<(Vec<S
     Ok((folders, names))
 }
 
-/// Whether git would show none of these folders.
+/// Whether git would show nothing of these folders.
 pub(super) async fn are_ignored(at: &Git, folders: &[String]) -> Result<bool> {
-    if folders.is_empty() {
-        return Ok(true);
-    }
-    let output = at.finish(["check-ignore", "-z", "--stdin"], folders.join("\0").as_bytes()).await?;
-    Ok(records(&output.stdout).count() == folders.len())
+    let shown = ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "--"];
+    let shown = shown.into_iter().chain(folders.iter().map(String::as_str));
+    Ok(folders.is_empty() || at.run(shown).await?.is_empty())
 }
 
 fn locks(staged: &[u8]) -> Vec<Lock> {

@@ -225,17 +225,16 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
 
 /// Has the folder go in one call before git forgets it, where it can. What git would refuse to remove is left to it.
 async fn go(one: &Listed, force: bool) -> Result<()> {
-    let folder = PathBuf::from(&one.path);
-    let git = Git::at(&folder);
-    let has_modules = undo::store(&folder).is_none_or(|store| store.join("modules").exists());
+    let folder = Path::new(&one.path);
+    let git = Git::at(folder);
+    let has_modules = undo::store(folder).is_none_or(|store| store.join("modules").exists());
     if one.locked.is_some() || has_modules || !emptied::staged(&git).await?.gitlinks.is_empty() {
         return Ok(());
     }
-    let Some(still) = seed::Still::of(&folder) else { return Ok(()) };
-    // Files that came since the last look count, and none comes after this one.
+    // Files that came since the last look count, as they do for git.
     let left = if force { Leftovers::default() } else { Leftovers::of(&git).await? };
     if left.changed.is_empty() && left.untracked.is_empty() {
-        still.remove();
+        seed::remove(folder);
     }
     Ok(())
 }

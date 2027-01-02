@@ -95,14 +95,18 @@ pub async fn plan(app: &'static App, project: &Project, New { branch, start, hur
 
 /// Makes one that was planned, in the repository of `project`.
 pub async fn carry_out(app: &'static App, project: &str, made: &Made) -> Result<()> {
-    let _alone = gate(app, project).await;
-    let git = Git::at(project).of_person().within(CHECKOUT);
-    // Another may have been made since, and that one stays.
-    refuse_taken(&git, project, &made.branch, Path::new(&made.path)).await?;
     let (path, commit, branch) = (&*made.path, &*made.start.commit, &*made.branch);
+    let git = Git::at(project).of_person().within(CHECKOUT);
+    // Many can be copied at once.
+    let hatched = seed::hatch(&git, project, path, commit).await;
+    let _alone = gate(app, project).await;
+    // Another may have been made since, and that one stays.
+    refuse_taken(&git, project, branch, Path::new(path)).await?;
     let options = ["--no-track", "-b", branch];
-    let wanted = Wanted { project, path, options: &options, what: commit, commit, new: Some(branch) };
-    if seed::add(&git, &wanted).await {
+    let wanted = Wanted { path, options: &options, what: commit, new: Some((branch, commit)) };
+    if let Some(hatched) = hatched
+        && hatched.settle(&git, &wanted).await
+    {
         seed::grow(app, project, Path::new(path));
         return Ok(());
     }
@@ -433,9 +437,9 @@ pub(super) async fn back(
     }
     let mut made = false;
     let is_beside = folder.parent() == Some(&root);
-    if is_beside {
-        let new = known.is_none().then_some(&**branch);
-        made = seed::add(&git, &Wanted { project: &project.path, path, options: &options, what, commit, new }).await;
+    if is_beside && let Some(hatched) = seed::hatch(&git, &project.path, path, commit).await {
+        let new = known.is_none().then_some((&**branch, &**commit));
+        made = hatched.settle(&git, &Wanted { path, options: &options, what, new }).await;
     }
     if !made {
         let args: Vec<_> = ["worktree", "add", "--quiet"].into_iter().chain(options).chain([path, what]).collect();

@@ -1,6 +1,10 @@
 //! What is in a worktree besides its commit, and how it is emptied.
 
-use super::{CHECKOUT, removal::SAVED, seed::Still};
+use super::{
+    CHECKOUT,
+    removal::SAVED,
+    seed::{self, Still},
+};
 use crate::{
     disk,
     error::{Result, refuse},
@@ -51,9 +55,9 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
             own.contains(name) && !fuller.contains(name) && written(found) < since
         };
         // No file comes late any more once it is still, and one that did has the rest go one by one.
-        if let Some(still) = Still::of(&folder)
+        if let Some(_still) = Still::of(&folder)
             && all_go(&folder, &left.ignored, goes)?
-            && still.remove()
+            && seed::remove(&folder)
         {
             return Ok(());
         }

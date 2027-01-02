@@ -2,6 +2,7 @@
 
 use super::{
     FACTS, FOLDER, Facts, OWN, PLAIN, READY, VERSION, are_filtered, erase, index, name, packages, setup, store,
+    turns_into,
 };
 use crate::{
     App,
@@ -60,12 +61,12 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
     let commit = base::known(&git, project, base::remote(&git).await?.as_deref()).await?.commit;
     let setup = setup(&git.clone().of_person()).await?;
     let seeds = root.join(FOLDER);
+    sweep(&seeds);
     let old = Facts::of(&seeds.join(READY)).ok().filter(|old| (old.version, &old.setup) == (VERSION, &setup));
     if old.as_ref().is_some_and(|old| old.commit == commit && !old.packages.is_empty()) {
         return Ok(());
     }
     fs::create_dir_all(&seeds)?;
-    sweep(&seeds);
     let next = name(&seeds, "next");
     if let Err(error) = subvolume::make(&next) {
         log!(Info, "worktrees in {} are made by git alone: {error}", root.display());
@@ -74,7 +75,7 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
         return Ok(());
     }
     let grown =
-        match fill(&git, project, &seeds, &next, old, Facts { version: VERSION, commit, setup, ..Facts::default() })
+        match prepare(&git, project, &seeds, &next, old, Facts { version: VERSION, commit, setup, ..Facts::default() })
             .await
         {
             Ok(true) => take_place(&next, &seeds.join(READY)),
@@ -96,7 +97,7 @@ fn take_place(next: &Path, ready: &Path) -> Result<()> {
 }
 
 /// Puts the files and the packages of a commit in a new seed. Says no when it has nothing that the old one has not.
-async fn fill(
+async fn prepare(
     git: &Git,
     project: &str,
     seeds: &Path,
@@ -111,7 +112,7 @@ async fn fill(
     let ready = seeds.join(READY);
     let there = at.clone().over(ready.clone()).with_index(ready.join(OWN).join("index"));
     let near = match old {
-        Some(old) if is_same || super::turns_into(&there, &old, &facts.commit).await? => Some(old),
+        Some(old) if is_same || turns_into(&there, &old, &facts.commit).await? => Some(old),
         _ => None,
     };
     if let Some(old) = near {
