@@ -13,8 +13,9 @@ use tokio::{
 
 /// How much is kept since the last whole picture, in bytes.
 const KEPT: usize = 8 << 20;
-/// How long a request waits for something new, and for a film to start.
-const NEWS: Duration = Duration::from_secs(1);
+/// How long a request waits for something new, and for a film to start. The log calls a whole second slow, and a still
+/// screen would write there without end.
+const NEWS: Duration = Duration::from_millis(900);
 pub const OPENING: Duration = Duration::from_secs(3);
 /// How long a film goes on after somebody last asked for more, so that a page that loads again finds it.
 const HELD: Duration = Duration::from_secs(3);
