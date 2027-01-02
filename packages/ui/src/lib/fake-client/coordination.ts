@@ -33,12 +33,12 @@ export function unregisterCore(ctx: FakeContext): void {
   }
 }
 
-/** Manual links and live group admissions are the two sources of remote trust. */
 /** An address under this core's own id, where it says `here` or `local` as the real core reads them. */
 function ownAddress(ctx: FakeContext, address: AgentAddress): AgentAddress {
   return address.coreId === 'here' || address.coreId === 'local' ? { ...address, coreId: ctx.identity.coreId } : address;
 }
 
+/** Manual links and live group admissions are the two sources of remote trust. */
 function trusted(ctx: FakeContext): CoordinationPeer[] {
   const manual = [...ctx.peers.values()];
   const group = ctx.roster;
