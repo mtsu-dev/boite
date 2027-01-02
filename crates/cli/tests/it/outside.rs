@@ -4,6 +4,7 @@ use crate::core::{Core, Folder};
 use api::{
     accounts,
     imports::{Importable, List, Run},
+    logs,
     projects::{self, ProjectParams},
     threads, trash,
 };
@@ -62,6 +63,7 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     let name = cwd.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
     write(&claude_home.join("projects").join(&name).join("c-1.jsonl"), &claude(&cwd));
     write(&claude_home.join("projects").join(&name).join("c-2.jsonl"), &claude("/elsewhere"));
+    write(&claude_home.join("projects").join(&name).join("c 3@x.jsonl"), &claude(&cwd));
     let day = codex_home.join("sessions/2026/09/11");
     for (session, cwd, source) in
         [("x-1", &*cwd, json!("cli")), ("x-2", "/elsewhere", json!("cli")), ("x-3", &cwd, json!({ "subagent": {} }))]
@@ -143,6 +145,62 @@ async fn a_conversation_is_listed_and_brought_in_once() {
     assert_eq!(core.refused::<Run>(again).await.message, "this session is already a thread");
     assert_eq!(list().await[0].thread_id, Some(thread.id));
     core.ask::<trash::Restore>(json!({ "threadId": thread.id })).await;
+    core.stop().await;
+}
+
+/// The first line of a file of Codex says whose it is, whatever the file is called.
+#[tokio::test]
+async fn a_file_of_codex_is_what_its_first_line_says() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let project = core.ask::<projects::Add>(json!({ "path": folder.path().join("project") })).await;
+    let account = core.ask::<accounts::Add>(json!({ "providerId": "codex", "label": "mine" })).await;
+    let home = Path::new(account.isolation_dir.as_ref().unwrap());
+    let file = |name: &str| home.join(format!("sessions/2026/09/11/rollout-2026-09-11T08-00-00-{name}.jsonl"));
+    let lines = |session: &str| codex(&project.path, session, json!("cli"));
+    write(&file("named"), &lines("inside"));
+    let names = [("named", "Of the file"), ("inside", "Of the session")];
+    let names = names.map(|(id, name)| json!({ "id": id, "thread_name": name }));
+    write(&home.join("session_index.jsonl"), &names);
+    write(&file("helper"), &codex(&project.path, "helper", json!({ "subagent": {} })));
+    // What is wrong with each, and where.
+    let without = |session: &str, field: &str| {
+        let mut lines = lines(session);
+        lines[0]["payload"].as_object_mut().unwrap().remove(field);
+        lines
+    };
+    write(&file("no-id"), &without("no-id", "id"));
+    write(&file("no-cwd"), &without("no-cwd", "cwd"));
+    write(&file("no-start"), &lines("no-start"));
+    let whole = fs::read_to_string(file("no-start")).unwrap();
+    fs::write(file("no-start"), format!("not json\n{whole}")).unwrap();
+    write(&file("a b@c"), &lines("a b@c"));
+
+    let listed = core.call::<List>(ProjectParams { project_id: project.id }).await;
+    let listed: Vec<_> = listed.iter().map(|one| (&*one.session_id, &*one.title)).collect();
+    assert_eq!(listed, [("inside", "Of the session")]);
+    let log = core.ask::<logs::Read>(json!({ "search": "import: " })).await;
+    for (name, flaw) in [("no-id", "payload.id"), ("no-cwd", "payload.cwd"), ("no-start", "line 1")] {
+        let (file, flaw) = (format!("{name}.jsonl"), format!("{flaw}: expected"));
+        let told = log.iter().filter(|one| one.line.message.contains(&file) && one.line.message.contains(&flaw));
+        assert_eq!(told.count(), 1, "{name}");
+    }
+
+    let asked = |session: &str| json!({ "projectId": project.id, "accountId": account.id, "sessionId": session });
+    let refused = async |session: &str| core.refused::<Run>(asked(session)).await;
+    assert_eq!(refused("helper").await.data.unwrap()["says"], "import-subagent");
+    for (session, flaw) in [("no-id", "payload.id"), ("no-cwd", "payload.cwd"), ("no-start", "line 1")] {
+        let refused = refused(session).await;
+        assert!(refused.message.contains(&format!("{flaw}: expected")), "{}", refused.message);
+        assert_eq!(refused.data.unwrap()["says"], "import-damaged");
+    }
+    assert_eq!(refused("named").await.message, "There is no session named.");
+    for session in ["a b@c", "../named", ""] {
+        let message = refused(session).await.message;
+        assert_eq!(message, "a session id is letters, digits, dashes and underscores");
+    }
+    let thread = core.ask::<Run>(asked("inside")).await.read().unwrap();
+    assert_eq!((thread.session_id.as_deref(), &*thread.title), (Some("inside"), "Of the session"));
     core.stop().await;
 }
 

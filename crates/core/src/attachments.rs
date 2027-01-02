@@ -60,8 +60,7 @@ pub fn routes(routes: &mut Routes) {
             Ok(Sent { id: store(ctx.app, &asked.attachment)?.id })
         })
     });
-    // Another prompt may be about to name the same file: it leaves with those that nobody named.
-    routes.read::<Release>(|_, _| Ok(DONE));
+    routes.write::<Release>(|tx, asked| holds::give_back(tx, &asked.ids).map(|()| DONE));
     routes.call::<Read, _>(copies::read);
     routes.read::<Images>(images);
     routes.read::<Hears>(|view, HearsParams { provider_id, account_id, model }| {

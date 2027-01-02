@@ -669,6 +669,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #category-taken	A category is already called {name}.	Une catégorie s'appelle déjà {name}.
 #icon-slow	The folder of the project did not answer in time. Its icon stays the same.	Le dossier du projet n'a pas répondu à temps. Son icône reste la même.
 #import-no-prompt	This session has no prompt to import.	Cette session ne contient aucun message à importer.
+#import-subagent	This session is the work of a subagent. Import the session that started it.	Cette session est celle d'un sous-agent. Importez celle qui l'a lancé.
+#import-damaged	The file of this session is damaged. Choose another session.	Le fichier de cette session est endommagé. Choisissez une autre session.
 #import-account	Only a Claude or Codex account keeps sessions Boite can import.	Seuls les comptes Claude et Codex gardent des sessions que Boite sait importer.
 #translate-nobody	No agent is available here to translate.	Aucun agent n'est disponible ici pour traduire.
 #push-home	Notifications of this device come through {home}, the machine it was paired with. Enable them there.	Les notifications de cet appareil passent par {home}, la machine avec laquelle il a été associé. Activez-les là-bas.

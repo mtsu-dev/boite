@@ -17,7 +17,7 @@ can replace the prompt title during the first turn. It preserves manual names.
   asked meanwhile replaces that first title. The prompt asks for 2 to
   6 words, under forty characters, so the title fits one
   sidebar line. The echo driver answers with `Echo:` and the first five words
-  of the prompt, its directives cut. The Claude driver sends one short call,
+  of the prompt, its directives cut, or `Echo: image` for images alone. The Claude driver sends one short call,
   one turn, no tools, no session written. The Codex driver starts its own
   app-server for an ephemeral thread, read-only sandbox, no approvals, `low`
   effort, no MCP server, plugin or app

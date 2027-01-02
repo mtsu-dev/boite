@@ -12,8 +12,8 @@ use crate::{
 use api::{
     ById, MessageId, ThreadId,
     attachments::{
-        Append, AppendParams, Appended, Begin, BeginParams, Cancel, Hears, HearsParams, Images, Read, Upload,
-        UploadParams,
+        Append, AppendParams, Appended, Begin, BeginParams, Cancel, Hears, HearsParams, Images, Read, Release,
+        ReleaseParams, Upload, UploadParams,
     },
     branches::{self, ForkParams, PointParams},
     messages::{Attachment, Image, Kind, Part, PartParams, Role},
@@ -186,6 +186,36 @@ async fn an_image_is_kept_once_and_shown_before_it_is_there() {
     let rewound = core.rewind(thread, said[1]).await;
     let back = rewound.attachments.iter().map(|file| file.data.as_str()).collect::<Vec<_>>();
     assert_eq!(back, [PIXEL, ""]);
+    core.stop().await;
+}
+
+/// The same bytes have one name: another prompt may be about to say it.
+#[tokio::test]
+async fn a_file_given_back_leaves_soon_unless_a_prompt_has_it() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let upload = async |name: &str| core.call::<Upload>(UploadParams { attachment: text(name, name) }).await.id;
+    let (waits, back, said) = (upload("waits.txt").await, upload("back.txt").await, upload("said.txt").await);
+    core.attach(thread, vec![text("said.txt", "")], vec![Some(&said)]).await;
+    core.call::<Release>(ReleaseParams { ids: vec![back.clone(), said.clone(), "unknown".into()] }).await;
+    let minutes = |id: &str| {
+        let left = "SELECT until / 60000 - CAST(strftime('%s') AS INTEGER) / 60 FROM files WHERE id = ?1";
+        folder.journal().query_row(left, [id], |row| row.get::<_, Option<i64>>(0)).unwrap()
+    };
+    assert!(minutes(&waits).unwrap() > 23 * 60);
+    assert!(minutes(&back).unwrap() <= 11, "{:?} minutes", minutes(&back));
+    assert_eq!(minutes(&said), None, "a message has it");
+    let due = "SELECT at <= (SELECT until FROM files WHERE id = ?1) FROM timers WHERE what = '\"Files\"'";
+    assert!(folder.journal().query_row(due, [&back], |row| row.get::<_, bool>(0)).unwrap());
+
+    core.stop().await;
+    folder.journal().execute("UPDATE files SET until = 1 WHERE id = ?1", [&back]).unwrap();
+    folder.journal().execute("UPDATE timers SET at = 1 WHERE what = '\"Files\"'", []).unwrap();
+    let core = Core::start(&folder).await;
+    let files = folder.data().join("files");
+    soon("it left the disk", async || !files.join(&back).exists()).await;
+    assert!(files.join(&waits).exists() && files.join(&said).exists());
     core.stop().await;
 }
 

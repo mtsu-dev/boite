@@ -357,6 +357,8 @@ export const fr: Translation = {
     'category-taken': "Une catégorie s'appelle déjà {name}.",
     'icon-slow': "Le dossier du projet n'a pas répondu à temps. Son icône reste la même.",
     'import-no-prompt': 'Cette session ne contient aucun message à importer.',
+    'import-subagent': "Cette session est celle d'un sous-agent. Importez celle qui l'a lancé.",
+    'import-damaged': 'Le fichier de cette session est endommagé. Choisissez une autre session.',
     'import-account':
       'Seuls les comptes Claude et Codex gardent des sessions que Boite sait importer.',
     'translate-nobody': "Aucun agent n'est disponible ici pour traduire.",

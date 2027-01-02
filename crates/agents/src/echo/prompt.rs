@@ -181,8 +181,8 @@ pub fn spoken(steps: &[Step], between: &str) -> String {
 }
 
 /// What it answers apart from a conversation: what was meant for this, else an answer or a title made of what it is
-/// shown.
-pub fn aside(prompt: &str) -> Vec<Step> {
+/// shown, which may be images alone.
+pub fn aside(prompt: &str, sees: bool) -> Vec<Step> {
     let told: Vec<_> = prompt.lines().filter_map(|line| line.strip_prefix("/aside ")).collect();
     let inside = |tag: &str| {
         let (_, rest) = prompt.split_once(&format!("<{tag}>\n"))?;
@@ -198,7 +198,8 @@ pub fn aside(prompt: &str) -> Vec<Step> {
         // A command that a person wrote is no subject.
         None => {
             let lines = inside("user").unwrap_or_default().split_inclusive('\n');
-            title(&spoken(&steps(&lines.filter(|line| !line.starts_with('/')).collect::<String>()), " "))
+            let subject = spoken(&steps(&lines.filter(|line| !line.starts_with('/')).collect::<String>()), " ");
+            title(if subject.is_empty() && sees { "image" } else { &subject })
         }
     };
     made.map(|line| Step { acts: false, line }).into_iter().collect()

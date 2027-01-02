@@ -7,6 +7,7 @@ mod changes;
 mod document;
 mod folder;
 mod import;
+mod said;
 mod system;
 
 pub use changes::look;
@@ -23,7 +24,7 @@ use crate::{
 use api::{
     ThreadId, Time,
     designs::{
-        Annotate, AnnotateParams, Annotation, Author, Bundle, Create, CreateParams, Delete, Deleted, Device, Document,
+        Annotate, AnnotateParams, Author, Bundle, Create, CreateParams, Delete, Deleted, Device, Document,
         ExtractSystem, Extracted, Frame, Get, Import, Imported, List, Number, Origin, RemoveFrame, Save, SaveParams,
         Source, Summary, WriteFrame, WriteFrameParams,
     },
@@ -37,15 +38,7 @@ use std::path::PathBuf;
 const ADDS: &str = "Paired devices can only add to what is said of a design.";
 
 /// What the core knows of the designs that somebody looked at. Whoever changes one holds it until it is written.
-pub type Designs = Mutex<Known>;
-
-#[derive(Default)]
-pub struct Known {
-    /// What the owner said on a canvas, since the core started. A folder of the project may come from anywhere: a file
-    /// that says something is the owner's is not believed.
-    said: Vec<(PathBuf, Annotation)>,
-    changes: Changes,
-}
+pub type Designs = Mutex<Changes>;
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(|ctx, asked| at_work(ctx, asked.thread_id, |desk| desk.list()));
@@ -100,16 +93,16 @@ impl Desk {
         // One that is damaged, or not written yet, is not one.
         let mut list: Vec<_> = folders.iter().filter_map(|folder| folder.read().ok()).map(summary).collect();
         order::by_key(&mut list, |design| std::cmp::Reverse(design.updated_at));
-        self.ctx.app.designs.lock().changes.follow(self.ctx.app, &self.cwd);
+        self.ctx.app.designs.lock().follow(self.ctx.app, &self.cwd);
         Ok(list)
     }
 
     fn get(&self, slug: &str) -> Result<Bundle> {
         let folder = self.folder(slug)?;
         let mut known = self.ctx.app.designs.lock();
-        known.changes.follow(self.ctx.app, &self.cwd);
+        known.follow(self.ctx.app, &self.cwd);
         let mut document = folder.read()?;
-        known.believe(&folder, &mut document);
+        said::believe(self.ctx.app, &folder, &mut document)?;
         // The page of a frame may be written after the frame.
         let frames = document.frames.iter();
         let frames = frames.map(|frame| (frame.id.clone(), folder.text(&frame.file).unwrap_or_default())).collect();
@@ -198,29 +191,25 @@ impl Desk {
     }
 
     /// Nobody else writes until it is given back. What is on the disk by then is told first: a write would hide it.
-    fn turn(&self) -> Result<MutexGuard<'static, Known>> {
+    fn turn(&self) -> Result<MutexGuard<'static, Changes>> {
         let app = self.ctx.app;
         let mut known = app.designs.lock();
-        changes::catch_up(app, &mut known.changes, &self.cwd)?;
+        changes::catch_up(app, &mut known, &self.cwd)?;
         Ok(known)
     }
 
-    fn wrote(&self, known: &mut Known, slug: &str, at: Time) -> Result<()> {
-        known.changes.wrote(self.ctx.app, &self.cwd, slug);
+    fn wrote(&self, known: &mut Changes, slug: &str, at: Time) -> Result<()> {
+        known.wrote(self.ctx.app, &self.cwd, slug);
         changes::tell(self.ctx.app, &self.cwd, slug, at, false)
     }
 
     /// Changes a design in its turn, and tells those who look at it.
-    fn change(
-        &self,
-        slug: &str,
-        change: impl FnOnce(&Folder, &mut Known, &mut Document) -> Result<()>,
-    ) -> Result<Document> {
+    fn change(&self, slug: &str, change: impl FnOnce(&Folder, &mut Document) -> Result<()>) -> Result<Document> {
         let mut known = self.turn()?;
         let folder = self.folder(slug)?;
         let mut document = folder.read()?;
-        known.believe(&folder, &mut document);
-        change(&folder, &mut known, &mut document)?;
+        said::believe(self.ctx.app, &folder, &mut document)?;
+        change(&folder, &mut document)?;
         document::check(&document)?;
         folder.save(&mut document)?;
         self.wrote(&mut known, slug, document.updated_at)?;
@@ -233,24 +222,24 @@ impl Desk {
         }
         document::check(&asked)?;
         let author = self.author();
-        self.change(&slug, |folder, known, document| {
+        self.change(&slug, |folder, document| {
             if asked.updated_at != document.updated_at {
                 refuse!(
                     { "says": "design-changed" },
                     "This design changed since it was opened. Load it again and make the change once more."
                 );
             }
-            let said = std::mem::take(&mut document.annotations);
+            let before = std::mem::take(&mut document.annotations);
             if author == Author::User {
                 for one in &mut asked.annotations {
-                    match said.iter().find(|before| words(before) == words(one)) {
+                    match before.iter().find(|before| said::words(before) == said::words(one)) {
                         Some(before) => one.author = before.author,
-                        None => known.sign(folder, one, author),
+                        None => said::sign(self.ctx.app, folder, one, author)?,
                     }
                 }
             } else {
                 // An agent moves what is on the canvas. What was said of it changes one word at a time.
-                asked.annotations = said;
+                asked.annotations = before;
                 asked.annotations.retain(|one| asked.frames.iter().any(|frame| frame.id == one.frame_id));
             }
             if let Some(css) = tokens_css {
@@ -267,7 +256,7 @@ impl Desk {
             Some(path) => Some(folder::text(&self.cwd, &path)?),
             None => html,
         };
-        self.change(&slug, |folder, _, document| {
+        self.change(&slug, |folder, document| {
             match document.frames.iter_mut().find(|known| known.id == frame.id) {
                 Some(known) => *known = frame.clone(),
                 None => {
@@ -283,7 +272,7 @@ impl Desk {
     }
 
     fn remove_frame(&self, slug: &str, id: &str) -> Result<Document> {
-        self.change(slug, |folder, _, document| {
+        self.change(slug, |folder, document| {
             let Some(at) = document.frames.iter().position(|frame| frame.id == id) else {
                 return Err(Error::missing("frame", id));
             };
@@ -301,7 +290,7 @@ impl Desk {
         {
             refuse!("{ADDS}");
         }
-        self.change(&asked.slug, |folder, known, document| {
+        self.change(&asked.slug, |folder, document| {
             let said = &mut document.annotations;
             if let Some(id) = &asked.remove_id {
                 said.retain(|one| one.id != *id);
@@ -317,7 +306,7 @@ impl Desk {
             if !document::is_id(&one.id) {
                 one.id = token::id::<16>("pin_");
             }
-            known.sign(folder, &mut one, author);
+            said::sign(self.ctx.app, folder, &mut one, author)?;
             let before = said.iter_mut().find(|before| before.id == one.id);
             if author == Author::Device {
                 one.resolved = None;
@@ -337,15 +326,17 @@ impl Desk {
     fn extract(&self, slug: Option<&str>) -> Result<Extracted> {
         let system = system::extract(&self.cwd);
         if let Some(slug) = slug.filter(|_| system.token_count > 0) {
-            self.change(slug, |folder, _, document| folder.write(&document.tokens_file, system.tokens_css.as_bytes()))?;
+            self.change(slug, |folder, document| folder.write(&document.tokens_file, system.tokens_css.as_bytes()))?;
         }
         Ok(system)
     }
 
     fn delete(&self, slug: &str) -> Result<Deleted> {
         let mut known = self.turn()?;
-        let deleted = self.folder(slug)?.delete()?;
+        let folder = self.folder(slug)?;
+        let deleted = folder.delete()?;
         if deleted {
+            said::forget(self.ctx.app, &folder)?;
             self.wrote(&mut known, slug, Time::now())?;
         }
         Ok(Deleted { deleted })
@@ -359,30 +350,6 @@ impl Desk {
             _ => Author::User,
         }
     }
-}
-
-impl Known {
-    fn sign(&mut self, folder: &Folder, one: &mut Annotation, author: Author) {
-        one.author = Some(author);
-        if author == Author::User {
-            self.said.push((folder.path.clone(), words(one)));
-        }
-    }
-
-    /// Leaves out that the owner said something, where only the file says so.
-    fn believe(&self, folder: &Folder, document: &mut Document) {
-        for one in document.annotations.iter_mut().filter(|one| one.author == Some(Author::User)) {
-            let said = words(one);
-            if !self.said.iter().any(|(path, known)| *path == folder.path && *known == said) {
-                one.author = None;
-            }
-        }
-    }
-}
-
-/// What a pin says, whoever settled it since.
-fn words(one: &Annotation) -> Annotation {
-    Annotation { author: None, resolved: None, created_at: Time::default(), ..one.clone() }
 }
 
 fn summary(design: Document) -> Summary {
