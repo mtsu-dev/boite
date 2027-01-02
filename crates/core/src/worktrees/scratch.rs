@@ -3,7 +3,10 @@
 //! Each folder in one of them goes after some days without a change, unless its name is kept or something in it can
 //! still be work: a repository with what is nowhere else, a project, a conversation, a program that works there.
 
-use super::listed::key;
+use super::{
+    emptied::{hidden_change, staged},
+    listed::key,
+};
 use crate::{
     App, disk,
     error::{Result, log},
@@ -244,8 +247,11 @@ async fn is_elsewhere(
     };
     let none = |found: String, why: String| if found.is_empty() { Ok(()) } else { Err(why) };
     let status = ["status", "--porcelain=v1", "--untracked-files=normal"];
-    let changed = run(&status, format!("git could not read the repository at {place}")).await?;
-    none(changed, format!("uncommitted changes in {place}"))?;
+    let unread = format!("git could not read the repository at {place}");
+    none(run(&status, unread.clone()).await?, format!("uncommitted changes in {place}"))?;
+    let hidden = async { hidden_change(&git, repository, &staged(&git, repository).await?.hidden).await }.await;
+    let hidden = hidden.map_err(|error| format!("{unread}: {}", error.problem().message))?.unwrap_or_default();
+    none(hidden.clone(), format!("changes in {place} that git was told not to look at ({hidden})"))?;
     if repository.join(".git").is_file() {
         // The branch of a worktree stays in its repository.
         let lonely = ["rev-list", "--max-count=1", "HEAD", "--not", "--branches", "--tags", "--remotes"];

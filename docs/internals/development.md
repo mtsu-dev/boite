@@ -379,7 +379,10 @@ as written, lies in the project, its worktree folder or a listed worktree.
 
 Settings > Worktrees and Manage project offer the same controls. Removing clean
 worktrees requires no force; plain ignored dependencies and build output leave
-with the directory, while nested worktrees or git repositories refuse removal.
+with the directory, while nested worktrees or git repositories refuse removal,
+with `force` too. So does a change in a file marked assume-unchanged or
+skip-worktree, which `git status` does not show (`emptied::hidden_change` in
+`crates/core/src/worktrees/` asks a copy of the index without the marks).
 Dirty or unmerged removal asks first. Archive alone never removes
 a branch or worktree. Restoring a thread whose worktree was removed retains its
 `cwd`. A turn in a thread whose worktree folder is gone, from `turns.start` or
@@ -598,9 +601,10 @@ none of these keeps it:
 - a Boite project, or a conversation not archived, inside it;
 - a process whose working directory is inside it (Linux, from `/proc`);
 - more than 200,000 entries, or more than 50 repositories;
-- a git repository (found by its `.git` entry, rebuilt folders not entered)
-  with uncommitted changes or untracked files, commits `--all` has that no
-  remote-tracking branch has (stashes included), or a worktree outside it;
+- a git repository (found by its `.git` entry, rebuilt folders not entered) with uncommitted changes,
+  those in files `git status` skips included, or untracked files, commits
+  `--all` has that no remote-tracking branch has (stashes included), or a
+  worktree outside it;
   a linked worktree of a repository elsewhere only with changes or a
   detached head no branch, tag or remote has, and its registration is
   pruned once the folder is gone.

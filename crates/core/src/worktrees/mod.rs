@@ -179,7 +179,19 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     let missing = !Path::new(&one.path).is_dir();
     let left = if missing { Leftovers::default() } else { Leftovers::of(&Git::at(&one.path)).await? };
     if !missing {
-        let staged = emptied::staged(&Git::at(&one.path)).await?;
+        let (at, folder) = (Git::at(&one.path), Path::new(&one.path));
+        let staged = emptied::staged(&at, folder).await?;
+        if let Some(file) = emptied::hidden_change(&at, folder, &staged.hidden).await? {
+            refuse!(
+                {
+                    "says": "worktree-hidden", "path": one.path, "file": file, "projectId": project.id,
+                    "field": "path", "expected": "a worktree without a change that git status does not show"
+                },
+                "{file} in {} was changed, and git was told not to look at it (assume-unchanged or skip-worktree). Move \
+                 it out of that folder first.",
+                one.path
+            );
+        }
         emptied::has_no_seed(&one.path).await?;
         if let Some(found) = nested_repository(&one.path, &left, staged).await? {
             refuse_nested(&project, one, &found.to_string_lossy())?;
@@ -232,7 +244,7 @@ async fn go(one: &Listed, force: bool) -> Result<()> {
     }
     let git = Git::at(folder);
     let has_modules = || undo::store(folder).is_none_or(|store| store.join("modules").exists());
-    let is_refused = !force && (has_modules() || !emptied::staged(&git).await?.gitlinks.is_empty());
+    let is_refused = !force && (has_modules() || !emptied::staged(&git, folder).await?.gitlinks.is_empty());
     if one.locked.is_some() || is_refused {
         return Ok(());
     }

@@ -408,6 +408,9 @@ async fn a_scratch_folder_whose_work_is_elsewhere_too_goes() {
     git(&origin, &["worktree", "add", "-q", "-b", "side", &at("linked")]);
     git(&origin, &["worktree", "add", "-q", "--detach", &at("detached")]);
     git(&scratch.join("detached"), &["commit", "-q", "--allow-empty", "-m", "only here"]);
+    git(folder.path(), &["clone", "-q", &origin.to_string_lossy(), &at("hidden")]);
+    git(&scratch.join("hidden"), &["update-index", "--skip-worktree", "src/main.rs"]);
+    write(&scratch.join("hidden"), "src/main.rs", "only copy");
     write(&scratch.join("busy"), "note.txt", "busy");
     write(&scratch.join("talk"), "note.txt", "talk");
     untouched(&scratch, 9);
@@ -427,6 +430,7 @@ async fn a_scratch_folder_whose_work_is_elsewhere_too_goes() {
         (item.action == Action::Keep).then_some(&*item.reason)
     };
     assert_eq!((why("pushed"), why("linked")), (None, None));
+    assert_eq!(why("hidden"), Some("changes in . that git was told not to look at (src/main.rs)"));
     assert_eq!(why("stashed"), Some("commits not pushed in ."));
     assert_eq!(why("detached"), Some("a detached head in . with commits no branch has"));
     assert_eq!(why("talk"), Some(&*format!("the conversation \"Talk\" ({}) works in it", talk.id)));

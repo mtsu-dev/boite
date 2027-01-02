@@ -515,6 +515,35 @@ async fn manual_removal_leaves_a_linked_sibling_alone() {
     core.stop().await;
 }
 
+/// `git status` says nothing of such a file, so nobody hears that it was changed.
+#[tokio::test]
+async fn manual_removal_keeps_a_change_that_git_was_told_not_to_see() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let outer = folder.path().join(&flag[2..]);
+        git(&path, &["worktree", "add", "-b", &flag[2..], outer.to_str().unwrap()]);
+        let before = fs::read(outer.join("src/main.rs")).unwrap();
+        git(&outer, &["update-index", flag, "src/main.rs"]);
+        write(&outer, "src/main.rs", "only copy");
+        assert_eq!(git(&outer, &["status", "--porcelain"]), "");
+        for force in [false, true] {
+            let removal = json!({ "projectId": project.id, "path": outer, "force": force });
+            let problem = core.refused::<worktrees::Remove>(removal).await;
+            let data = problem.data.unwrap();
+            assert_eq!((&data["says"], &data["file"]), (&json!("worktree-hidden"), &json!("src/main.rs")));
+            assert_eq!(fs::read_to_string(outer.join("src/main.rs")).unwrap(), "only copy");
+        }
+        // The mark alone, on a file that is as git has it, loses nothing.
+        fs::write(outer.join("src/main.rs"), before).unwrap();
+        core.ask::<worktrees::Remove>(json!({ "projectId": project.id, "path": outer })).await;
+        assert!(!outer.exists());
+    }
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn new_files_count_whatever_git_was_told_to_say_of_them() {
     let folder = Folder::new();

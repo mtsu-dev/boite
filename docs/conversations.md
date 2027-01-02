@@ -403,8 +403,10 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
 - Show worktrees lists the worktrees still on disk; Remove deletes the folder
   and its branch, and Remove the clean ones clears those with nothing to lose.
   Remove refuses when another worktree or git repository sits inside that
-  folder, even after you confirm. Cleanup, on the same page, sets what Boite
-  deletes by itself (below).
+  folder, even after you confirm. It also refuses, and names the file, when a
+  change is in a file Git was told to ignore (`skip-worktree` or
+  `assume-unchanged`). Move that file out of the folder first. Cleanup, on the
+  same page, sets what Boite deletes by itself (below).
 - When a worktree's folder is deleted by hand or by a script while its branch
   stays, the next message to its conversation, yours or one Boite sends,
   checks the branch out there again with all its commits. Changes that were never committed are gone with
@@ -447,8 +449,9 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   task, such as `~/projects/.temp`. Boite deletes a subfolder nothing changed
   in for Delete scratch after (7 days by default), unless its name is under
   Never delete, a Boite project or an open conversation is in it, a process
-  works in it, or a Git repository in it has uncommitted changes, untracked
-  files, commits no remote has (stashes included) or worktrees elsewhere.
+  works in it, or a Git repository in it has uncommitted
+  changes, untracked files, commits no remote has (stashes included) or
+  worktrees elsewhere.
   Agents are asked to delete the scratch folders they made once done.
 - `boite projects cleanup`, from your terminal, lists what the rules above
   would delete now and why everything else stays, across every project and

@@ -394,6 +394,8 @@ export const fr: Translation = {
     'worktree-main': '{path} est le dossier du projet lui-même, pas un worktree à supprimer.',
     'worktree-nested':
       "{path} contient un autre worktree ou dépôt ({nested}). Supprimez-le ou déplacez-le d'abord.",
+    'worktree-hidden':
+      "{file} a été modifié dans {path}, et Git a pour consigne d'ignorer ses modifications. Sortez-le de ce dossier, puis réessayez.",
     'compact-empty': "Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.",
     'resume-late': "Cette conversation a continué depuis. Il n'y a plus rien à reprendre.",
     'choice-changed':
