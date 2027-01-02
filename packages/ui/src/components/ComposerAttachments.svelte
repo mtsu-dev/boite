@@ -2,6 +2,7 @@
   import { noteLength } from '../lib/voice-note-length';
   import VoiceNoteChip from './VoiceNoteChip.svelte';
   import UploadProgress from './UploadProgress.svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import type { Store } from '../lib/store.svelte';
   import { ChevronUp, FileText, LoaderCircle, X } from '@lucide/svelte';
   import { uploadedFile, type Attachment } from '@boite/contracts';
@@ -33,10 +34,12 @@
   $effect(() => () => pictures.close());
   const images = $derived(attachments.filter(attachment => attachment.kind === 'image'));
   /** Tile widths, in px: the strip is one row and counts what fits from these. */
-  const IMAGE_TILE = 56, FILE_TILE = 168, MORE_TILE = 44, GAP = 6;
+  const IMAGE_TILE = 56, TOUCH_IMAGE_TILE = 100, FILE_TILE = 168, MORE_TILE = 44, GAP = 6;
   let row = $state<DOMRectReadOnly>();
   let expanded = $state(false);
-  const widths = $derived(attachments.map(attachment => attachment.kind === 'image' && !unresolvedAssetId(attachment) ? IMAGE_TILE : FILE_TILE));
+  /** A finger's cross stands beside the picture, never on it: the style sheet below asks the same. */
+  const touch = new MediaQuery('(max-width: 720px), (pointer: coarse)');
+  const widths = $derived(attachments.map(attachment => attachment.kind !== 'image' || unresolvedAssetId(attachment) ? FILE_TILE : touch.current ? TOUCH_IMAGE_TILE : IMAGE_TILE));
   /** Not openable yet: bytes still on the core, or a file still being read here. */
   const unready = (attachment: Attachment) => !!unresolvedAssetId(attachment) || isLoading(attachment);
   const overflows = $derived(!!row?.width && widths.reduce((sum, width) => sum + width, 0) + GAP * (widths.length - 1) > row.width);
@@ -273,8 +276,16 @@
 
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .preview-image img { height: min(28dvh, 260px); }
-    /* A finger's cross: drawn larger, its press the tile's whole top right quarter and more. */
+    /* A finger's cross: drawn larger, its press past it into the tile's corner. */
     .attachment .remove { width: 24px; height: 24px; }
     .attachment .remove::before { inset: -2px -2px -10px -10px; }
   }
+  /* A finger aims at the middle of a picture to enlarge it, where the cross and its press took the tap and threw the
+     picture away: the cross stands beside it, the whole height of the tile its target. */
+  @media (max-width: 720px), (pointer: coarse) {
+    .attachment:not(.document) { padding-right: 44px; }
+    .attachment:not(.document) .remove { top: 0; right: 0; width: 44px; height: 100%; border-radius: 0; background: transparent; }
+    .attachment:not(.document) .remove::before { inset: 0; }
+  }
 </style>
+
