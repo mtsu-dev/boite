@@ -416,7 +416,7 @@
   .way .dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
   .way .ring { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-foreground); }
   .way .number { font-weight: var(--weight-title); font-variant-numeric: tabular-nums; color: var(--color-foreground); }
-  .asks .number { color: var(--color-live); }
+  .asks .number { color: var(--color-live-text); }
   /* The pinned zone's end: a hairline before the cards sorted by what they do. */
   .zone-break { height: 1px; margin: 2px 8px 8px; background: var(--color-border); list-style: none; }
   /* Clipped for the fold without being a scroll box. */

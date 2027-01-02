@@ -320,7 +320,7 @@
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
-  .count { color: var(--color-live); }
+  .count { color: var(--color-live-text); }
   /* Unread contact messages wait on no decision: the muted figure, never Activity's amber. */
   .count.quiet { color: var(--color-muted-foreground); }
 
@@ -331,10 +331,10 @@
     width: auto;
     gap: 8px;
     padding: 0 5px;
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
   .part { display: inline-flex; align-items: center; gap: 5px; }
-  .part.helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
+  .part.helpers { color: color-mix(in oklch, var(--color-accent-text) 60%, var(--color-foreground)); }
   .work-ring { box-sizing: border-box; width: 13px; height: 13px; border: 2px solid currentColor; border-top-color: transparent; border-radius: var(--radius-full); transform: rotate(45deg); }
 
   /* Tooltip cards open above the button, aligned to its left edge so nothing clips off the window's left edge. */

@@ -888,7 +888,7 @@
   .loading-older { flex: 0 0 auto; text-align: center; color: var(--color-muted-foreground); font-size: var(--text-sm); }
 
   .message { display: flex; flex-direction: column; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
-  .unread-divider { display: flex; align-self: stretch; align-items: center; gap: var(--space-2); margin-bottom: var(--chat-block-gap); color: color-mix(in oklab, var(--color-accent) 52%, var(--color-foreground)); font-size: var(--text-xs); font-weight: 600; }
+  .unread-divider { display: flex; align-self: stretch; align-items: center; gap: var(--space-2); margin-bottom: var(--chat-block-gap); color: color-mix(in oklab, var(--color-accent-text) 52%, var(--color-foreground)); font-size: var(--text-xs); font-weight: 600; }
   .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--color-accent); }
   /* The hover-only agent name already reserves the gap below the line. */
   @media (hover: hover) { .unread-divider:has(+ :global(.model-attribution:not(.bot))) { margin: var(--space-2) 0 0; } }

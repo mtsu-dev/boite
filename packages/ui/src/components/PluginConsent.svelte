@@ -187,7 +187,7 @@
   header { display: flex; align-items: flex-start; gap: 12px; }
   .badge {
     flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-lg);
-    background: var(--color-accent-soft); color: var(--color-accent);
+    background: var(--color-accent-soft); color: var(--color-accent-text);
   }
   h2 { margin: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
   .source { margin: 2px 0 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow-wrap: anywhere; }
@@ -206,7 +206,7 @@
   .perm.danger .icon { background: color-mix(in srgb, var(--color-danger) 10%, transparent); }
   .perm input { flex: none; }
   .new {
-    padding: 0 5px; border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-accent);
+    padding: 0 5px; border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-accent-text);
     font-size: var(--text-xs); font-weight: 500;
   }
   .nothing { margin: 0; padding: 10px 12px; font-size: var(--text-sm); color: var(--color-muted-foreground); }

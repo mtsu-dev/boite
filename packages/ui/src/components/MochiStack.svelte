@@ -64,7 +64,7 @@
   .many { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tells { display: flex; flex: none; gap: 12px; color: var(--color-muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
   .tell { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-  .tell[data-state='waiting'] .number { color: var(--color-live); font-weight: var(--weight-title); }
+  .tell[data-state='waiting'] .number { color: var(--color-live-text); font-weight: var(--weight-title); }
   .tell[data-state='error'] .number { color: var(--color-danger); font-weight: var(--weight-title); }
   @container mochi-stack (width < 20em) { .word { display: none; } }
   @container mochi-stack (width < 27em) { .pair .word { display: none; } }
