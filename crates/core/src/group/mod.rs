@@ -346,6 +346,8 @@ pub fn presence(app: &'static App, caller: Caller) {
 
 /// Out of the group: the others are told, and whoever is off hears it from them.
 async fn leave(Ctx { app, .. }: Ctx, _: api::Empty) -> Result<Done> {
+    // The others would not hear it, and it would be out for itself alone.
+    keys::check()?;
     let mut last = app.read(|view| required(view))?;
     let rev = last.next();
     if let Some(own) = last.cores.get_mut(&app.keys.id) {

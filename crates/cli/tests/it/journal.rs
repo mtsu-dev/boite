@@ -2,16 +2,19 @@
 //! damaged, or copied without their log.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, soon},
     import::refused,
+    threads::hasten,
 };
 use api::{
+    Empty,
     announcements::{List, MarkRead},
     code,
-    group::Invite,
+    group::{Invite, Leave},
     messages,
     settings::Set,
-    threads::{Get, Update},
+    threads::{self, Get, Update},
+    trash,
     turns::TurnStatus,
 };
 use serde_json::json;
@@ -19,7 +22,7 @@ use std::{
     fs,
     time::{Duration, Instant},
 };
-use tokio::time::sleep_until;
+use tokio::time::{sleep, sleep_until};
 
 #[tokio::test]
 async fn a_turn_outlasts_a_program_that_holds_the_journal() {
@@ -74,6 +77,8 @@ async fn a_document_that_nobody_can_read_keeps_no_core_from_starting() {
     for name in ["copying", "removed", "left", "talk", "child", "model", "templates", "rewound", "changing"] {
         journal.execute(put, (format!("{name}/{thread}"), b"{corrompu")).unwrap();
     }
+    // One that reads, and makes no sense.
+    journal.execute(put, ("copying/thr_1", br#"["trn_1", 2]"#.as_slice())).unwrap();
     for name in ["paused", "providers", "projects", "categories", "removedAccounts", "announcements", "mochis"] {
         journal.execute(put, (name, b"{corrompu")).unwrap();
     }
@@ -90,6 +95,39 @@ async fn a_document_that_nobody_can_read_keeps_no_core_from_starting() {
     let told = json!(core.ask::<List>(json!({})).await).to_string();
     let place = json!(folder.data().join("unreadable")).to_string();
     assert!(told.contains("local:unreadable-") && told.contains(place.trim_matches('"')), "{told}");
+    core.stop().await;
+}
+
+/// Whoever kept everything has thirty days again with settings that nobody can read, and would lose what is older.
+#[tokio::test]
+async fn nothing_old_is_erased_while_the_settings_cannot_be_read() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let [deleted, done] = [core.thread(&folder).await.id, core.thread(&folder).await.id];
+    core.ask::<threads::Remove>(json!({ "threadId": deleted })).await;
+    core.ask::<threads::Archive>(json!({ "threadId": done, "onlyIfIdle": true })).await;
+    core.stop().await;
+    let journal = folder.journal();
+    let old = "UPDATE trash SET at = 1; UPDATE threads SET data = json_set(data, '$.doneAt', 1) WHERE done > 0;
+               INSERT INTO documents VALUES ('settings', '{corrompu') ON CONFLICT (id) DO UPDATE SET data = '{corrompu';
+               UPDATE timers SET at = 0";
+    journal.execute_batch(old).unwrap();
+
+    let core = Core::start(&folder).await;
+    let looked = "SELECT count(*) FROM timers WHERE what = '\"Tidy\"' AND at > 0";
+    let count = |sql: &str| journal.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    soon("it looks for what is old", async || count(looked) == 1).await;
+    let trash = async || core.call::<trash::Deleted>(Empty {}).await.read().unwrap();
+    sleep(Duration::from_millis(500)).await;
+    let left = trash().await;
+    assert_eq!(left.iter().map(|one| (one.thread.id, one.erased_at)).collect::<Vec<_>>(), [(deleted, None)]);
+    assert!(core.row(done).await.done_at.is_some(), "it stays in the list of those that are done");
+
+    // The settings are right again, and the person says so.
+    core.ask::<Set>(json!({ "muteAgents": true })).await;
+    fs::remove_dir_all(folder.data().join("unreadable")).unwrap();
+    hasten(&core).await;
+    soon("both go as the settings say", async || trash().await.iter().all(|one| one.thread.id == done)).await;
     core.stop().await;
 }
 
@@ -160,9 +198,18 @@ async fn keys_that_nobody_can_read_keep_no_core_from_starting() {
         assert!(read.items.iter().all(|told| told.read), "a person is done with it: {read:?}");
         let alone = core.refused::<Invite>(json!({})).await;
         assert!(alone.message.contains("keys.json"), "{}", alone.message);
+        let stays = core.refused::<Leave>(json!({})).await;
+        assert_eq!(stays.message, alone.message, "the others would not hear it");
         core.stop().await;
         assert_eq!(fs::read(&path).unwrap(), torn.as_bytes(), "it is not for the core to replace");
     }
+    // One that does not open may be whole, and nobody is told to move it away.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let said = refused(&folder).await;
+    assert!(said.contains("keys.json cannot be opened"), "{said}");
+    fs::remove_dir(&path).unwrap();
+
     fs::write(&path, &whole).unwrap();
     Core::start(&folder).await.stop().await;
     assert_eq!(fs::read(&path).unwrap(), whole);

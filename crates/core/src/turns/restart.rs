@@ -173,7 +173,9 @@ fn unready(db: &Db) -> Result<HashSet<(ThreadId, TurnId)>> {
                UNION SELECT substr(documents.id, 9), value FROM documents,
                       json_each(iif(json_valid(documents.data), documents.data, '{}'))
                       WHERE documents.id GLOB 'copying/*'";
-    Ok(db.all(sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?.into_iter().collect())
+    let all = db.all(sql, [], |row| Ok(row.get(0).and_then(|thread| Ok((thread, row.get(1)?)))))?;
+    let read = all.into_iter().filter_map(|one| one.inspect_err(|why| log!("a turn without its folder: {why}")).ok());
+    Ok(read.collect())
 }
 
 /// Starts another agent for a turn whose own may never have begun: the journal knows one before the host does, and

@@ -100,7 +100,8 @@ impl Old {
             return Ok(vec![]);
         }
         let since = Time::now() - DAY * days;
-        if matches!(self, Self::Deleted) && storage::turned(db)? > since {
+        let is_early = storage::turned(db)? > since;
+        if !matches!(self, Self::Archived) && db.has_lost() || matches!(self, Self::Deleted) && is_early {
             return Ok(vec![]);
         }
         let which = if one.is_some() { " AND id = ?2" } else { "" };

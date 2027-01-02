@@ -90,6 +90,7 @@ fn change(tx: &mut Tx, id: SessionId, push: Option<Subscription>) -> Result<Done
 }
 
 fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
+    keys::check()?;
     let paired = devices::own(tx, tx.caller)?;
     if let Some(home) = group::notified_by(tx, tx.app, &paired)? {
         refuse!(

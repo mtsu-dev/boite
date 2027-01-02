@@ -317,9 +317,10 @@ pub fn erase_incognito(tx: &mut Tx) -> Result<()> {
 pub fn deleted(view: &View, _: Empty) -> Result<Json<Vec<DeletedThread>>> {
     let days = settings(view)?.thread_deletion_retention_days.0;
     let turned = storage::turned(view)?;
+    let goes = days > 0 && !view.has_lost();
     let rows = view.all("SELECT data, at FROM trash WHERE id = root ORDER BY at DESC, rowid DESC", [], |row| {
         let at: Time = row.get(1)?;
-        let erased = (days > 0).then(|| at.max(turned) + DAY * days);
+        let erased = goes.then(|| at.max(turned) + DAY * days);
         let times = json!({ "deletedAt": at, "erasedAt": erased });
         Ok(merge(&shown(row.get_ref(0)?.as_str()?, None), &times.to_string()))
     })?;

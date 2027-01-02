@@ -89,9 +89,11 @@ copy any of these files.
 
 - "Some of what Boite had saved cannot be read", in
   [News from Boite](announcements.md): one record, such as your settings, no
-  longer reads. Boite starts with its default for it, so look over your
-  settings. What was there is kept in the `unreadable` folder of the data
-  folder. Delete that folder once you no longer need it.
+  longer reads. Boite starts with its default for it. Look over your settings,
+  and change one to save them again. What was there is kept in the `unreadable`
+  folder of the data folder. For as long as that folder is there, Boite deletes
+  no old conversation or worktree by itself. Delete the folder once your
+  settings are right.
 - "The keys of this machine cannot be read", in News from Boite: `keys.json` is
   damaged. Your conversations are all there, but your other devices, machines
   and contacts do not recognize this machine any more. Put a copy of the file

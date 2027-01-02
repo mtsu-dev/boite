@@ -102,8 +102,14 @@ struct Pass {
 }
 
 async fn pass(app: &'static App, apply: bool, bounded: bool) -> Result<Vec<Item>> {
-    let (projects, rules, heads) = app
-        .read(|view| Ok((view.rows::<Project>("", [])?, settings(view)?.storage_cleanup, pulls::open_heads(view)?)))?;
+    let (projects, rules, heads, has_lost) = app.read(|view| {
+        let rules = settings(view)?.storage_cleanup;
+        Ok((view.rows::<Project>("", [])?, rules, pulls::open_heads(view)?, view.has_lost()))
+    })?;
+    // The rules may not be those that the person chose. Whoever asks for it sees what goes.
+    if bounded && has_lost {
+        return Ok(vec![]);
+    }
     let holders = listed::holders(app).await?;
     let (began, items) = (Instant::now(), vec![]);
     let (removals, proofs) = if bounded { (REMOVALS, PROOFS) } else { (usize::MAX, usize::MAX) };

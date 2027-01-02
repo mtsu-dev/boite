@@ -20,7 +20,7 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -126,6 +126,10 @@ impl Keys {
                 let kept = Kept::make()?;
                 write_private(&path, &serde_json::to_vec(&kept)?)?;
                 kept
+            }
+            // They may be whole: a disk that is away, or rights that are others. Nobody is to move them for that.
+            Err(why) if why.is::<io::Error>() => {
+                return Err(why.context(format!("{} cannot be opened", path.display())));
             }
             Err(why) => {
                 log!(Error, "{} cannot be read, and stays as it is: {why:#}", path.display());

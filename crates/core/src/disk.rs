@@ -17,7 +17,18 @@ pub fn write_whole(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
 /// The same in a folder that is there, for what the next start depends on: a power cut right after leaves it whole.
 pub fn write_lasting(path: &Path, content: &[u8]) -> io::Result<()> {
     let part = part(path);
-    let mut file = File::create(&part)?;
+    last(File::create(&part)?, &part, path, content)
+}
+
+/// The same for a file that only this user can read.
+pub fn write_lasting_private(path: &Path, content: &[u8]) -> io::Result<()> {
+    let part = part(path);
+    let file = host::private_file(&part)?;
+    file.set_len(0)?;
+    last(file, &part, path, content)
+}
+
+fn last(mut file: File, part: &Path, path: &Path, content: &[u8]) -> io::Result<()> {
     file.write_all(content)?;
     file.sync_all()?;
     fs::rename(part, path)?;
@@ -27,7 +38,7 @@ pub fn write_lasting(path: &Path, content: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// The same in a folder that is there, for a file that only this user can read.
+/// Writes one whole in a folder that is there, for this user alone to read.
 pub fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
     let part = part(path);
     let mut file = host::private_file(&part)?;

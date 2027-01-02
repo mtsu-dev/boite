@@ -133,6 +133,10 @@ pub fn sign_in(app: &'static App, id: &str, at: Time, nonce: &str, sig: &str, cl
     if !list::is_id(id) {
         return Err(Error::Invalid("device.id must be the SHA-256 of the key of the device".into()));
     }
+    // It signed for the name this machine had. Where the file is, nobody who only stands at this address is to know.
+    if keys::check().is_err() {
+        return Err(Error::Unavailable("The keys of this machine are damaged. Boite says what to do on it.".into()));
+    }
     let own = &app.keys.id;
     let (is_entering, roster) = standing(app);
     let Some(roster) = roster? else {

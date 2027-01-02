@@ -436,11 +436,18 @@ impl Db {
         };
         match serde_json::from_slice(&text) {
             Ok(document) => Ok(document),
-            Err(why) => {
-                let dir = self.0.path().and_then(|path| Path::new(path).parent()).unwrap_or(Path::new(""));
-                aside::keep(dir, id, &text, &why).map(|()| D::default())
-            }
+            Err(why) => aside::keep(self.dir(), id, &text, &why).map(|()| D::default()),
         }
+    }
+
+    fn dir(&self) -> &Path {
+        self.0.path().and_then(|path| Path::new(path).parent()).unwrap_or(Path::new(""))
+    }
+
+    /// Whether [a default stands in](aside::is_any) for a document that nobody could read. Ask once the settings are
+    /// read: that is what finds them torn.
+    pub fn has_lost(&self) -> bool {
+        aside::is_any(self.dir())
     }
 }
 

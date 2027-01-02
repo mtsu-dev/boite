@@ -4,7 +4,7 @@
 
 use crate::{
     announcements,
-    disk::write_private,
+    disk::write_lasting_private,
     error::{Result, log},
     token,
 };
@@ -30,7 +30,8 @@ pub(super) fn keep(dir: &Path, id: &str, was: &[u8], why: &serde_json::Error) ->
         return Ok(());
     }
     host::private_folder(&dir.join(FOLDER))?;
-    write_private(&path, was)?;
+    // Its default may be written over it next.
+    write_lasting_private(&path, was)?;
     log!(
         Error,
         "the document {id} cannot be read, so its default stands in for it: {why}. It is kept in {}",
@@ -46,9 +47,17 @@ pub fn forget(dir: &Path, thread: ThreadId) -> io::Result<()> {
 }
 
 fn kept(dir: &Path) -> Vec<PathBuf> {
-    let mut all: Vec<_> = fs::read_dir(dir.join(FOLDER)).into_iter().flatten().flatten().map(|it| it.path()).collect();
+    let all = fs::read_dir(dir.join(FOLDER)).into_iter().flatten().flatten().map(|it| it.path());
+    // A write that was cut left another.
+    let mut all: Vec<_> = all.filter(|path| path.extension().is_some_and(|it| it == "json")).collect();
     all.sort();
     all
+}
+
+/// Whether the core goes by defaults where a person may have chosen otherwise. It erases nothing old by itself then: who
+/// kept everything would lose it to the thirty days of everybody.
+pub(super) fn is_any(dir: &Path) -> bool {
+    !kept(dir).is_empty()
 }
 
 /// What a person is told for as long as some of it is there.
@@ -57,11 +66,11 @@ pub fn notice(dir: &Path) -> Option<Announcement> {
     let last = all.iter().filter_map(|path| path.metadata().ok()?.modified().ok()).max()?;
     let folder = dir.join(FOLDER);
     let en = format!(
-        "Boite uses its default values for it, so look over your settings. What was there is kept as it was in {0}. Delete that folder once you no longer need it.",
+        "Boite uses its default values for it. Look over your settings, and change one to save them again. What was there is kept as it was in {0}. For as long as that folder is there, Boite deletes no old conversation or worktree by itself. Delete it once your settings are right.",
         folder.display()
     );
     let fr = format!(
-        "Boite utilise ses valeurs par défaut à la place : vérifiez vos réglages. Ce qui s'y trouvait est conservé tel quel dans {0}. Supprimez ce dossier quand vous n'en aurez plus besoin.",
+        "Boite utilise ses valeurs par défaut à la place. Vérifiez vos réglages, et changez-en un pour les enregistrer de nouveau. Ce qui s'y trouvait est conservé tel quel dans {0}. Tant que ce dossier est là, Boite ne supprime de lui-même aucune ancienne conversation ni aucun ancien worktree. Supprimez-le une fois vos réglages corrects.",
         folder.display()
     );
     // Another one is news again.
