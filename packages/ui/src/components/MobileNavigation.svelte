@@ -51,7 +51,7 @@
   import ThreadListNotice from './ThreadListNotice.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
-  import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
+  import { activeProject, allSnoozed, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
   import { entryKey, listEntries, listEntry, rankedEntries, type ListEntry } from '../lib/list-entry';
   import type { Glance } from '../lib/store/glances.svelte';
@@ -593,7 +593,7 @@
             {#if archivedOpen}<GroupLabel kind="archived" count={archiveCount(group.project, 'archived')} />{/if}
             <RecentDone kind="archived" entries={[group]} {scrollRoot} {now} open={archivedOpen && !folded} header={false} cap={10} onopen={() => show('chat')} />
           </div>
-          {#if groupRows.length === 0 && !group.project.archivedThreads && drafts.length === 0}<p class="empty">{strings.sidebar.noThreads}</p>{/if}
+          {#if groupRows.length === 0 && (!group.project.archivedThreads || allSnoozed(group)) && drafts.length === 0}<p class="empty">{allSnoozed(group) ? strings.sidebar.allSnoozed : strings.sidebar.noThreads}</p>{/if}
           </div></div>
         </section>
       {/each}
