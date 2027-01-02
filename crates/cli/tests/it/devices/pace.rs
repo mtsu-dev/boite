@@ -6,7 +6,7 @@ use crate::{
     drafts::keep,
 };
 use api::{
-    PACED, PACED_PIECE, PIECE_MARK, PROTOCOL, attachments, composer, logs,
+    PACED, PACED_PIECE, PIECE_MARK, PROTOCOL, attachments, close, composer, logs,
     messages::{Attachment, Kind, Part},
     settings,
 };
@@ -251,6 +251,26 @@ async fn requests_that_are_given_up_leave_their_place() {
     }
     ask(&mut far, 6, "settings.get", json!({})).await;
     while !matches!(next(&mut far).await, (None, text) if text.contains("\"id\":6")) {}
+    core.stop().await;
+}
+
+/// What a client is told as its connection ends.
+async fn ends(far: &mut Far) -> (Option<u16>, String) {
+    let mut closes = pin!(far.filter(|frame| ready(frame.opcode() == OpCode::Close)));
+    let frame = timeout(PATIENCE, closes.next()).await.expect("it ends").expect("it says why");
+    (frame.close_code().map(u16::from), frame.close_reason().unwrap().unwrap_or_default().into())
+}
+
+#[tokio::test]
+async fn a_hello_is_text() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let mut far = passed_on(&core).await;
+    let client = json!({ "name": "far", "version": "1" });
+    let hello = json!({ "protocolVersion": PROTOCOL, "token": core.token, "client": client });
+    let hello = json!({ "id": 1, "method": "hello", "params": hello });
+    far.send(Frame::binary(hello.to_string())).await.unwrap();
+    assert_eq!(ends(&mut far).await.0, Some(close::UNAUTHORIZED));
     core.stop().await;
 }
 

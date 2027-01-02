@@ -43,7 +43,7 @@ use tokio::{
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
 /// The largest first message a client may send.
-pub const LARGEST_HELLO: usize = 64 << 10;
+const LARGEST_HELLO: usize = 64 << 10;
 /// How long the secret of a client may be that comes with a grant.
 const NONCE: RangeInclusive<usize> = 16..=256;
 /// How long a client has to say who it is.
@@ -259,12 +259,17 @@ fn called(greeting: Option<&WebFrame>) -> String {
     said.and_then(|said| Some(said.pointer("/params/client/name")?.as_str()?.to_owned())).unwrap_or_default()
 }
 
+/// Whether a first message can be one: a text, as all that comes after it, and a short one.
+pub fn is_hello(frame: &WebFrame) -> bool {
+    frame.opcode() == OpCode::Text && frame.payload().len() <= LARGEST_HELLO
+}
+
 /// Who a client is, from the first thing it says. Also gives the id its answer carries, the name of its program, and the
 /// newer events it understands.
 /// One that is refused is told why before the connection closes: a device decides from it whether to try again.
 fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, Named, Vec<String>), Refusal> {
     let unknown = (close::UNAUTHORIZED, None);
-    let hello = Some(frame.payload()).filter(|hello| hello.len() <= LARGEST_HELLO).map(api::json::mended);
+    let hello = Some(frame).filter(|frame| is_hello(frame)).map(|frame| api::json::mended(frame.payload()));
     let call = hello.as_deref().and_then(|hello| serde_json::from_str::<Call>(hello).ok());
     let Some(Call { id: Some(id), method, params, .. }) = call else { return Err(unknown) };
     let refused = |code, error| Err((code, Some((id.clone(), error))));

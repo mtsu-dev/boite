@@ -30,7 +30,7 @@ use hyper::{
     },
 };
 use serde_json::{Value, json, value::to_raw_value};
-use socket::{HELLO, LARGEST_HELLO, PING, Receiver, SILENCE, Sender, end, tell};
+use socket::{HELLO, PING, Receiver, SILENCE, Sender, end, is_hello, tell};
 use std::{io, net::IpAddr, time::Duration};
 use tokio::{
     sync::watch,
@@ -236,7 +236,7 @@ async fn greet(
         return Ok((None, None));
     }
     let unknown = || (close::UNAUTHORIZED, "The first message has to be a hello.".to_string(), None);
-    let frame = timeout(HELLO, from.next()).await.ok().flatten().filter(|frame| frame.payload().len() <= LARGEST_HELLO);
+    let frame = timeout(HELLO, from.next()).await.ok().flatten().filter(is_hello);
     let mut hello: Value = frame.and_then(|frame| api::json::read(frame.payload()).ok()).ok_or_else(unknown)?;
     if hello["method"] != "hello" || hello["id"].is_null() {
         return Err(unknown());
