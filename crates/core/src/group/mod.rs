@@ -158,7 +158,11 @@ fn refuse_lost(db: &Db) -> Result<()> {
 }
 
 fn required(db: &Db) -> Result<Roster> {
-    roster(db)?.ok_or_else(|| Error::Refused("This machine belongs to no group.".into()))
+    if let Some(roster) = roster(db)? {
+        return Ok(roster);
+    }
+    refuse_lost(db)?;
+    Err(Error::Refused("This machine belongs to no group.".into()))
 }
 
 /// A machine that is in the group.
