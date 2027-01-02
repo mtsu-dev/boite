@@ -53,7 +53,7 @@ pub fn find(view: &View, asked: &FindParams) -> Result<Findings> {
                 findings.offsets.push(offset);
             }
             if weight >= ENOUGH || read >= READ {
-                findings.before = Some(id).filter(|_| offset > 0);
+                findings.before = (offset > 0).then_some(id);
                 offset = 0;
                 break;
             }
