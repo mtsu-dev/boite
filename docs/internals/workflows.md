@@ -443,7 +443,9 @@ with the run's total in its header. The UI marks missing usage as unknown
 and a sum across both measured and unmeasured executions as partial.
 Counts include input, output, cache reads, cache writes and previous attempts,
 including a retry that replaced an archived child. Step cards retain measured
-usage across loop rounds. Fan-out details show each execution's tokens.
+usage across loop rounds. Fan-out details show each execution's tokens, and in
+a loop those of the round shown: rounds that go on in one thread are told apart
+by when their turns finished.
 The UI displays reported counts, including Codex usage that arrives after a
 turn finishes. A revised group-machine report replaces the measurement for
 that turn. A stop receipt identifies the turn stopped on the member even if
