@@ -32,7 +32,7 @@
   import TitleBar from './components/TitleBar.svelte';
   import MachineStatus from './components/MachineStatus.svelte';
   import { Closing } from './lib/closing.svelte';
-  import { chatFocus, focusComposer } from './lib/focus';
+  import { chatFocus, focusComposer, leavePanel } from './lib/focus';
   import { handleAppKey } from './lib/app-keys';
   import { confirm } from './lib/confirm.svelte';
   import { startGlass } from './lib/glass';
@@ -377,7 +377,7 @@
   $effect.pre(() => {
     const moved = panelAt !== panelWas;
     panelWas = panelAt;
-    if (panelShown) panelSlot.show(); else if (moved) panelSlot.drop(); else panelSlot.hide();
+    if (panelShown) panelSlot.show(); else if (moved) panelSlot.drop(); else { leavePanel(); panelSlot.hide(); }
     panelStill = moved || (panelShown && untrack(() => !narrow.current && !appViews.RightPanel.current));
   });
   $effect(() => {
