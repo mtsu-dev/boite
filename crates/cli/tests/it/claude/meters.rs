@@ -279,3 +279,16 @@ async fn what_could_be_asked_next_is_guessed_for_a_person_who_wants_it() {
     assert_eq!(asked.lines().collect::<Vec<_>>(), ["yes", "no", "no"], "for the child, and once it is turned off");
     core.stop().await;
 }
+
+/// Whatever its agent is, and whoever counted for it.
+#[tokio::test]
+async fn a_size_that_no_window_has_is_not_written() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    for prompt in ["/context 5000", "/context 999999999"] {
+        is_done(&core.turn(thread, prompt).await);
+        assert_eq!(meter(&core, thread).await.0, 5000, "{prompt}");
+    }
+    core.stop().await;
+}

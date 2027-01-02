@@ -41,6 +41,9 @@ use serde_json::value::{RawValue, to_raw_value};
 pub use session::{Bridge, Compaction, Env, Launch, Protected, Server, Session, TOKEN};
 use std::time::Duration;
 
+/// No request has as many tokens as this, whatever its model: who counts more does not count.
+pub const MOST: u64 = 100_000_000;
+
 /// One conversation with one agent process.
 pub trait Codec: Send {
     /// A line the agent wrote, without its newline.

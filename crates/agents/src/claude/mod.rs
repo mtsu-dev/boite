@@ -29,6 +29,7 @@ mod stream;
 
 use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, Stand, read::string, uuid, written};
 use api::{
+    logs::Level,
     messages::Tool,
     threads::{PermissionMode, Phase},
     turns::Usage,
@@ -123,6 +124,8 @@ struct Turn {
     interrupted: bool,
     calls: BTreeMap<String, Tool>,
     usage: Usage,
+    /// Some count in it cannot be one, so nobody knows what it used.
+    is_off: bool,
     progress: Option<(Phase, Option<String>)>,
     /// What the API refused last.
     refused: Option<failure::Refused>,
@@ -245,7 +248,11 @@ impl Claude {
             self.task_tools.retain(|id, _| self.background.iter().any(|task| task.id == *id));
             // Nobody knows what it may do from here on.
             self.is_spent |= self.is_changing_mode();
-            out.event(Event::Usage(turn.usage));
+            if turn.is_off {
+                out.event(Event::Log(Level::Warn, "claude: a count of this turn cannot be one: none is kept".into()));
+            } else {
+                out.event(Event::Usage(turn.usage));
+            }
             out.event(Event::Done(outcome));
         }
     }

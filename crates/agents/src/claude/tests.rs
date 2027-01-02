@@ -165,6 +165,35 @@ fn a_turn_ends_once_every_prompt_is_answered() {
     assert_eq!(talk.reads(rest), [usage(2), Event::Done(Outcome::Done)]);
 }
 
+
+/// A gateway may send any number.
+#[test]
+fn a_count_that_no_request_has_is_none() {
+    let counted = |usage: Value| {
+        stream(json!({ "type": "message_start",
+        "message": { "id": "m1", "model": MODEL, "usage": usage } }))
+    };
+    let off = [
+        json!({ "input_tokens": 999_999_999, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 2_000_000 }),
+        json!({ "input_tokens": 3, "cache_read_input_tokens": 9e15, "cache_creation_input_tokens": 1.5 }),
+        json!({ "input_tokens": -5000, "cache_read_input_tokens": 3 }),
+    ];
+    for usage in off {
+        let mut talk = begun();
+        let events = talk.reads([counted(usage.clone()), result(json!({}))]);
+        let is_count = |event: &&Event| match event {
+            Event::Context { tokens, .. } => *tokens > 0,
+            Event::Usage(_) => true,
+            _ => false,
+        };
+        assert_eq!(events.iter().find(is_count), None, "{usage}");
+        assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
+    }
+    let end = json!({ "type": "message_delta", "delta": {}, "usage": { "output_tokens": 123_456_789 } });
+    let events = begun().reads([counted(json!({ "input_tokens": 3 })), stream(end), result(json!({}))]);
+    assert!(!events.iter().any(|event| matches!(event, Event::Usage(_))), "{events:?}");
+}
+
 #[test]
 fn an_older_version_gives_no_cost() {
     let mut talk = Talk::new(&Session::default());

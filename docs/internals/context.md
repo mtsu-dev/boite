@@ -53,7 +53,9 @@ compaction still waits for a selected moment, as described below.
 The core writes the meter at the end of every turn that reports one, through
 `thread.updated`, and keeps it in the journal (`threads.context`, schema 7),
 so a restart shows the last reading. A driver that hands a number that is not
-finite or below zero writes nothing.
+finite, below zero or above 100 million tokens (`agents::MOST`) writes nothing.
+A gateway can send such counts for one request of Claude: the codec then keeps
+no usage for that turn either, since the CLI's sums contain them, and logs it.
 
 ## After a compaction
 

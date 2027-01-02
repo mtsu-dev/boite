@@ -1,6 +1,6 @@
 //! What Claude Code writes, turned into events: all of it but the [answer](super::message).
 
-use super::{Claude, failure, hooks, models, notices};
+use super::{Claude, failure, hooks, models, notices, size::is_off};
 use crate::{
     Background, Cached, Event, Failure, Out, Outcome,
     read::{list, string, words},
@@ -19,6 +19,10 @@ const LARGE: &str = "[1m]";
 impl Claude {
     pub(super) fn read(&mut self, line: &Value, out: &mut Out) {
         self.schedules(line, out);
+        let counts = [&line["message"]["usage"], &line["event"]["message"]["usage"], &line["event"]["usage"]];
+        if let Some(turn) = self.turn.as_mut().filter(|_| counts.into_iter().any(is_off)) {
+            turn.is_off = true;
+        }
         // What a subagent says is no part of the answer.
         if line["parent_tool_use_id"].is_string() {
             return;
