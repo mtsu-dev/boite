@@ -368,7 +368,8 @@ another conversation, start a new draft, archive it or delete it. It never shows
 the sidebar, the command palette or the phone's lists, and its usage leaves
 the Usage page with it. You cannot fork it or move it to a project. Files the
 agent's own CLI writes elsewhere, such as its session transcripts in your home
-folder, stay.
+folder, stay. A paired phone knows only of those it started itself, and gets no
+notification of the others.
 
 ## Worktrees
 

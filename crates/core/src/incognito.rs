@@ -2,18 +2,21 @@
 //! away or their core ends.
 
 use crate::{
-    App,
+    App, Caller,
     error::{Result, log, refuse},
+    hub::ClientId,
     router::Ctx,
     store::{Db, Tx},
     threads,
 };
 use api::{
-    ThreadId,
+    SessionId, ThreadId,
+    devices::Role,
     projects::{Project, ProjectKind},
     threads::{CreateParams, Thread},
 };
 use host::task::{Task, spawn_blocking};
+use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -28,6 +31,53 @@ pub const LEAVE: Duration = Duration::from_millis(500);
 /// Where their folders are, and all that goes with them when a core starts.
 pub fn root(app: &App) -> PathBuf {
     app.dir.join("incognito")
+}
+
+/// Keeps who started a private conversation: to any other device there is none. One below another is of the same device.
+pub fn note(tx: &mut Tx, thread: &Thread) {
+    if !thread.is_private() || tx.app.hub.lock().live().is_private(thread.id) {
+        return;
+    }
+    let (id, parent, by) = (thread.id, thread.parent_thread_id, device(tx.caller));
+    tx.live(move |live| {
+        // What made it may have written it several times, and said in between [whose](note_for) it is.
+        if !live.is_private(id) {
+            let starter = parent.and_then(|parent| live.starter(parent)).or(by);
+            live.keep_private(id, starter);
+        }
+    });
+}
+
+/// The same of one that the core makes for a client, out of what was written there.
+pub fn note_for(tx: &mut Tx, thread: ThreadId, client: ClientId) {
+    let by = tx.app.hub.lock().caller(client).and_then(device);
+    tx.live(move |live| live.keep_private(thread, by));
+}
+
+fn device(caller: Caller) -> Option<SessionId> {
+    if let Caller::Paired(own, Role::Device) = caller { Some(own) } else { None }
+}
+
+/// Those that outlive a core, which are below one on another machine.
+pub fn know_left(app: &App, db: &Db) -> Result<()> {
+    let left = db.all("SELECT id FROM threads INDEXED BY threads_placed WHERE private", [], |row| row.get(0))?;
+    let mut hub = app.hub.lock();
+    left.into_iter().for_each(|thread| hub.live_mut().keep_private(thread, None));
+    Ok(())
+}
+
+/// The conversation a request names that its caller is not to know of, wherever the request has it.
+pub fn named(hidden: &[ThreadId], params: &str) -> Option<ThreadId> {
+    fn find(value: &Value, hidden: &[ThreadId]) -> Option<ThreadId> {
+        let one = |text: &str| text.parse().ok().filter(|thread| hidden.contains(thread));
+        match value {
+            Value::String(text) => one(text),
+            Value::Array(items) => items.iter().find_map(|item| find(item, hidden)),
+            Value::Object(fields) => fields.iter().find_map(|(name, item)| one(name).or_else(|| find(item, hidden))),
+            _ => None,
+        }
+    }
+    find(&serde_json::from_str(params).ok()?, hidden)
 }
 
 /// Makes the folder of a new one, which has its name.

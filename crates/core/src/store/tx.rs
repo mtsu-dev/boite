@@ -321,7 +321,7 @@ impl Tx<'_> {
             hub.emit(&updated);
         }
         if let Some(schedule) = schedule {
-            hub.emit(&schedule);
+            hub.emit_without(&schedule, turns::without);
         }
         if take(&mut self.mochis) {
             hub.emit(&mochis::changed(self.now));

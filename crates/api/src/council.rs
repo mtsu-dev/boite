@@ -2,7 +2,7 @@
 
 use crate::{
     AGENT,
-    Audience::Everyone,
+    Audience::About,
     CouncilId, DEVICE, ThreadId, Time,
     call::{events, methods},
     is_false, none,
@@ -279,7 +279,7 @@ pub struct WriteParams {
 }
 
 events! {
-    Changed = "council.changed", |_| Everyone, DEVICE;
+    Changed = "council.changed", |event| About(event.thread_id), DEVICE;
 }
 
 /// A council or its posts are not what they were.

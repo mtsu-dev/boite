@@ -70,12 +70,14 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Protect>(pastes::protect);
     routes.read::<Pending>(|view, AboutParams { thread_id }| {
         let cards = cards::cards(view, "true", [])?.into_iter().map(|card| card.request);
-        Ok(cards.filter(|card| thread_id.is_none_or(|thread| thread == card.thread_id)).collect())
+        let is_asked = |thread| thread_id.is_none_or(|asked| asked == thread) && !view.hides(thread);
+        Ok(cards.filter(|card| is_asked(card.thread_id)).collect())
     });
     routes.call::<Use, _>(lend);
     routes.read::<Held>(|view, AboutParams { thread_id }| {
         thread_id.map_or(Ok(()), |thread| view.get::<Thread>(thread).map(drop))?;
-        Ok(HeldAnswer { held: view.app.secrets.held(|held| thread_id.is_none_or(|thread| thread == held.thread_id)) })
+        let is_asked = |thread| thread_id.is_none_or(|asked| asked == thread) && !view.hides(thread);
+        Ok(HeldAnswer { held: view.app.secrets.held(|held| is_asked(held.thread_id)) })
     });
     routes.write::<Revoke>(|tx, asked| {
         tx.get::<Thread>(asked.thread_id)?;

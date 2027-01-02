@@ -143,8 +143,11 @@ fn unknown(id: &str) -> Error {
 fn written(text: &str) -> Result<String> {
     let text = text.trim();
     match text.chars().count() {
-        0 => refuse!("a todo needs text"),
-        long if long > LONGEST => refuse!("a todo is at most {LONGEST} characters, this one is {long}"),
+        0 => refuse!({ "field": "text", "expected": format!("1 to {LONGEST} characters") }, "a todo needs text"),
+        long if long > LONGEST => refuse!(
+            { "field": "text", "expected": format!("1 to {LONGEST} characters") },
+            "a todo is at most {LONGEST} characters, this one is {long}"
+        ),
         _ => Ok(text.into()),
     }
 }

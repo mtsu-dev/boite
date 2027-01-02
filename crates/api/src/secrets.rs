@@ -4,7 +4,7 @@
 
 use crate::{
     AGENT,
-    Audience::Everyone,
+    Audience::About,
     DEVICE, Done, ProjectId, ThreadId, Time, TurnId,
     call::{events, methods},
     incidents::Scope,
@@ -338,9 +338,9 @@ pub struct Listed {
 }
 
 events! {
-    Requested = "secret.requested", |_| Everyone, DEVICE;
-    Resolved = "secret.resolved", |_| Everyone, DEVICE;
-    HeldChanged = "secret.held", |_| Everyone, DEVICE;
+    Requested = "secret.requested", |event| About(event.0.thread_id), DEVICE;
+    Resolved = "secret.resolved", |event| About(event.thread_id), DEVICE;
+    HeldChanged = "secret.held", |event| About(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
