@@ -136,7 +136,7 @@ async fn its_memory_is_put_in_order_by_a_small_model() {
     core.ask::<SetEnabled>(json!({ "providerId": "reader", "enabled": true })).await;
     let other = core.thread_with(&folder, "reader").await;
     for (any, model) in [(true, "claude-haiku-5-5"), (false, "big")] {
-        assert_eq!(tidied_on(&core, &other, "big", any).await.as_deref(), Some(model), "any model: {any}");
+        assert_eq!(tidied_on(&core, &other, "big", any, model).await.as_deref(), Some(model), "any model: {any}");
     }
     core.stop().await;
 }
@@ -155,16 +155,16 @@ async fn opencode_puts_its_memory_in_order_on_a_small_model_it_has() {
         let kept = json!({ "catalog": { "models": models, "probedAt": Time::now() } });
         let list = "INSERT OR REPLACE INTO documents (id, data) VALUES ('models/' || ?1, ?2)";
         folder.journal().execute(list, [other.account_id.to_string(), kept.to_string()]).unwrap();
-        assert_eq!(tidied_on(&core, &other, "opencode/big", true).await.as_deref(), Some(model));
+        assert_eq!(tidied_on(&core, &other, "opencode/big", true, model).await.as_deref(), Some(model));
     }
     core.stop().await;
 }
 
 /// The model on which the memory of a new mochi is put in order. It is paused, and says nothing before.
-async fn tidied_on(core: &Core, other: &Thread, model: &str, any: bool) -> Option<String> {
+async fn tidied_on(core: &Core, other: &Thread, model: &str, any: bool, name: &str) -> Option<String> {
     let selection = json!({ "providerId": other.provider_id, "accountId": other.account_id, "model": model,
         "permissionMode": "default" });
-    let value = json!({ "name": format!("Ink {any}"), "status": "paused", "selection": selection });
+    let value = json!({ "name": name, "status": "paused", "selection": selection });
     let id = core.ask::<Save>(json!({ "value": value })).await.id;
     let asked = core.settings(id, |config| config["subagents"]["anyModel"] = json!(any)).await;
     core.ask::<Configure>(asked).await;

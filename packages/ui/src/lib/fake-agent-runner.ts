@@ -1,4 +1,5 @@
-import { watchOrigin, type AgentBrain, type AgentDomainsFile, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSelection, type AgentWatch, type Thread, type Turn } from '@boite/contracts';
+import { RpcErrorCode, watchOrigin, type AgentBrain, type AgentDomainsFile, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSelection, type AgentWatch, type Thread, type Turn } from '@boite/contracts';
+import { RpcFailure } from './client';
 import type { FakeAgents } from './fake-agents';
 
 /** A runtime config without the retired `eventWakes`: a mochi wakes only for the threads it started, was entrusted or watches. */
@@ -93,4 +94,14 @@ export interface BotParcel {
   open?: { file: string | undefined; archived: readonly string[] };
   /** Its `domains.json`, when it is a merged mochi that has one. */
   domains?: AgentDomainsFile;
+}
+
+/** As the core's `refuse_taken`: a mochi that gets a name, or comes back from the archive, never shares it with a live one. */
+export function checkedName(value: { name: string; status?: AgentProfile['status'] }, previous: AgentProfile | null, live: readonly AgentProfile[]): void {
+  const refuse = (message: string, data?: object): never => { throw new RpcFailure({ code: RpcErrorCode.Refused, message, ...(data && { data }) }); };
+  if (typeof value.name !== 'string' || !value.name.trim()) refuse('name: expected nonempty text');
+  const name = value.name.trim().toLowerCase();
+  if ((value.status ?? previous?.status) === 'archived' || (previous && previous.status !== 'archived' && previous.name.toLowerCase() === name)) return;
+  const twin = live.find(a => a.id !== previous?.id && a.name.toLowerCase() === name);
+  if (twin) refuse(`Another mochi is already named ${twin.name}. Choose another name, or rename that one first.`, { says: 'mochi-name', name: twin.name, field: 'name' });
 }

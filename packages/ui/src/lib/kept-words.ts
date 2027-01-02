@@ -1,12 +1,21 @@
 import { fill, strings } from './strings';
 import { strings as english } from './strings/en/kept';
+import { strings as refusals } from './strings/en/said';
 
 /**
  * What the core keeps in its own English, such as why a turn failed, is read by agents too, by older clients, and a year
  * later: it has no code beside it, and is known by its words. The English catalogue holds each as the core writes it
  * (`kept-words.test.ts` finds them in its sources), with a name for what stands in it.
  */
-const SHAPES = Object.entries(english.kept).map(([code, sentence]) => [code as keyof typeof english.kept, sentence.split(/\{(\w+)\}/)] as const);
+const SHAPES = Object.entries(english.kept).map(([code, sentence]) => shaped(() => strings.kept[code as keyof typeof english.kept], sentence));
+
+/** Refusals that the core keeps too, without the code beside them: why the install of a plugin failed. */
+export const KEPT_REFUSALS = ['plugin-late', 'plugin-sha', 'plugin-failed', 'plugin-http', 'plugin-large', 'plugin-stalled', 'plugin-broke', 'plugin-larger', 'plugin-runtime'] as const;
+SHAPES.push(...KEPT_REFUSALS.map(code => shaped(() => strings.said[code], refusals.said[code])));
+
+function shaped(words: () => string, sentence: string) {
+  return { words, parts: sentence.split(/\{(\w+)\}/) };
+}
 
 /**
  * What stands in a sentence, by name, or null when the text is another one. What is between two names is looked for
@@ -29,9 +38,9 @@ function standsIn(text: string, parts: readonly string[]): Record<string, string
 
 /** One of them in the reader's language, with what stands in it. */
 function known(sentence: string): string | null {
-  for (const [code, parts] of SHAPES) {
+  for (const { words, parts } of SHAPES) {
     const found = standsIn(sentence, parts);
-    if (found) return fill(strings.kept[code], Object.fromEntries(Object.entries(found).map(([name, words]) => [name, keptText(words)])));
+    if (found) return fill(words(), Object.fromEntries(Object.entries(found).map(([name, said]) => [name, keptText(said)])));
   }
   return null;
 }

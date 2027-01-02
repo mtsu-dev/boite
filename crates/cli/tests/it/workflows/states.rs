@@ -85,6 +85,24 @@ async fn a_loop_that_ran_out_of_rounds_has_one_more_for_each_retry() {
     assert_eq!(stopped.status, RunStatus::Stopped);
 }
 
+/// The rounds of a loop go on in one conversation, and each has what it used itself.
+#[tokio::test]
+async fn each_round_of_a_loop_says_what_it_used() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let until = json!({ "path": "poll", "equals": "ready" });
+    let steps = json!([{ "id": "poll", "task": "not yet", "repeat": { "from": "poll", "until": until, "max": 2 } }]);
+    let run = run(&core, thread, steps).await;
+    let over = when(&mut core, &run, |run| run.delivered).await;
+    let poll = &over.nodes[0];
+    let [before, now] = [&poll.previous.as_ref().unwrap()[0], &poll.instances[0]];
+    assert_eq!(before.thread_id, now.thread_id);
+    let [first, second] = [before, now].map(|one| one.usage.unwrap().output_tokens);
+    assert!(first > 0 && second > 0, "{first} and {second}");
+    assert_eq!(first + second, poll.usage.unwrap().output_tokens);
+}
+
 #[tokio::test]
 async fn what_a_step_left_running_ends_with_whoever_stops_it() {
     let folder = Folder::new();

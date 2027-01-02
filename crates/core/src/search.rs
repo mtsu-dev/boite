@@ -141,7 +141,7 @@ impl Reach {
                 let others = if is_inside(term) { holding.next().unwrap_or_default() } else { vec![] };
                 begins(&term.words[0], &others)
             }
-            _ => term.words.iter().map(|word| format!("\"{word}\"")).collect::<Vec<_>>().join(" AND "),
+            _ => term.words.iter().map(|word| either(&spellings(word), "")).collect::<Vec<_>>().join(" AND "),
         };
         Ok(terms.iter().map(ask).collect())
     }
@@ -149,12 +149,17 @@ impl Reach {
 
 /// Asks the index for what begins with these letters, or is one of the `others`.
 fn begins(letters: &str, others: &[String]) -> String {
-    let others = others.iter().map(|word| format!(" OR \"{word}\"")).collect::<String>();
-    if others.is_empty() { format!("\"{letters}\"*") } else { format!("(\"{letters}\"*{others})") }
+    let begins = either(&spellings(letters), "*");
+    if others.is_empty() { begins } else { format!("({begins} OR {})", either(others, "")) }
 }
 
-/// The texts of each conversation that have these letters as they are, the last first, for an agent that looks for `v0.3`
-/// or for the middle of a name.
+fn either(words: &[String], after: &str) -> String {
+    let words = words.iter().map(|word| format!("\"{word}\"{after}")).collect::<Vec<_>>();
+    if words.len() == 1 { words.concat() } else { format!("({})", words.join(" OR ")) }
+}
+
+/// The texts of each conversation that have these letters, the last first, for an agent that looks for `v0.3` or for the
+/// middle of a name. The words of it are [side by side](place) there.
 pub fn said(db: &Db, letters: &str) -> Result<HashMap<ThreadId, Vec<i64>>> {
     let pieces = words(letters).map(|word| plain(word.text).collect::<String>()).collect::<Vec<_>>();
     let long = pieces.iter().filter(|piece| piece.chars().count() >= INSIDE).map(|piece| &**piece).collect::<Vec<_>>();
@@ -167,15 +172,17 @@ pub fn said(db: &Db, letters: &str) -> Result<HashMap<ThreadId, Vec<i64>>> {
         return Ok(HashMap::new());
     }
     // One word has them wherever the index has it. Of several, only the text says whether they are side by side.
-    let sql = "SELECT messages.thread, parts.seq FROM words JOIN parts ON parts.seq = words.rowid
+    let sql = "SELECT messages.thread, parts.seq, iif(?2, NULL, coalesce(parts.head ->> 'displayText', parts.head ->> 'text'))
+                 FROM words JOIN parts ON parts.seq = words.rowid
                  JOIN messages ON messages.seq = parts.message
                WHERE words MATCH ?1 AND parts.head LIKE '{\"type\":\"text\"%' AND messages.data ->> 'role' <> 'system'
-                 AND (?2 OR instr(lower(coalesce(parts.head ->> 'displayText', parts.head ->> 'text')), ?3))
                ORDER BY words.rowid DESC";
-    let given = (asked.join(" AND "), pieces.len() == 1, letters.to_lowercase());
+    let has = |text: Option<String>| text.is_none_or(|text| place(&text, letters).is_some());
+    let given = (asked.join(" AND "), pieces.len() == 1);
     let mut said = HashMap::<_, Vec<_>>::new();
-    for (thread, place) in db.all(sql, given, |row| Ok((row.get(0)?, row.get(1)?)))? {
-        said.entry(thread).or_default().push(place);
+    for found in db.all(sql, given, |row| Ok(has(row.get(2)?).then_some((row.get(0)?, row.get(1)?))))? {
+        let Some((thread, part)) = found else { continue };
+        said.entry(thread).or_default().push(part);
     }
     Ok(said)
 }
@@ -187,11 +194,13 @@ fn holding(db: &Db, letters: &[&str]) -> Result<Vec<Vec<String>>> {
         return Ok(vec![]);
     }
     let mut found = vec![Vec::<(i64, String)>::new(); letters.len()];
+    let letters = letters.iter().map(|letters| spellings(letters)).collect::<Vec<_>>();
     let is_hash = |word: &str| word.len() >= 8 && word.bytes().all(|byte| matches!(byte, b'a'..=b'f' | b'0'..=b'9'));
     db.all("SELECT term, doc FROM vocabulary", [], |row| {
         let word = row.get_ref(0)?.as_str()?;
         for (letters, found) in letters.iter().zip(&mut found) {
-            if word.contains(letters) && !word.starts_with(letters) && !is_hash(word) {
+            let has = |letters: &String| word.contains(letters) && !word.starts_with(letters);
+            if letters.iter().any(has) && !is_hash(word) {
                 found.push((row.get::<_, i64>(1)?, word.to_string()));
             }
         }
@@ -317,9 +326,43 @@ pub fn terms(query: &str) -> Vec<Term> {
     terms
 }
 
-/// A text without its accents and capitals, as the index has it.
+/// Two letters written as one, which a keyboard types as two. They are no accent, so the index keeps them as they are.
+const LIGATURES: [(char, &str); 2] = [('\u{153}', "oe"), ('\u{e6}', "ae")];
+
+/// A text without its accents, capitals and ligatures.
 pub fn plain(text: &str) -> impl Iterator<Item = char> {
-    text.nfd().filter(|char| !is_combining_mark(*char)).flat_map(char::to_lowercase)
+    let letters = text.nfd().filter(|char| !is_combining_mark(*char)).flat_map(char::to_lowercase);
+    letters.flat_map(|char| {
+        let two = LIGATURES.iter().find(|(one, _)| *one == char).map(|(_, two)| *two);
+        two.unwrap_or_default().chars().chain(two.is_none().then_some(char))
+    })
+}
+
+/// A [plain] word as the index may have it: as it is, then with its ligatures.
+fn spellings(word: &str) -> Vec<String> {
+    let mut all = vec![word.to_string()];
+    for (one, two) in LIGATURES {
+        if word.contains(two) {
+            all.extend(all.clone().iter().map(|word| word.replace(two, &one.to_string())));
+        }
+    }
+    all
+}
+
+/// Where a text has some words one after the other, whatever their accents and what stands between them: `cafe-creme` is
+/// in `un caf\u{e9} cr\u{e8}me`. In letters of the text.
+pub fn place(text: &str, wanted: &str) -> Option<usize> {
+    let pieces = words(wanted).map(|word| plain(word.text).collect::<String>()).collect::<Vec<_>>().join(" ");
+    let (mut flat, mut starts) = (String::new(), vec![]);
+    for word in words(text) {
+        if !flat.is_empty() {
+            flat.push(' ');
+        }
+        starts.push((flat.len(), word.start));
+        flat.extend(plain(word.text));
+    }
+    let at = flat.find(&pieces).filter(|_| pieces.chars().count() > 1)?;
+    starts.into_iter().take_while(|(from, _)| *from <= at).last().map(|(_, start)| start)
 }
 
 #[cfg(test)]

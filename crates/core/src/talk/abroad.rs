@@ -37,9 +37,14 @@ pub struct Words {
     away: bool,
 }
 
-/// An address as this core writes it, where it may have been given its own name.
+/// An address as this core writes it, where it may have been given its own id, or `here` as agents say.
 pub fn address(app: &App, given: Address) -> Address {
-    if given.core_id == app.keys.id { Address { core_id: HERE.into(), ..given } } else { given }
+    if is_here(app, &given.core_id) { Address { core_id: HERE.into(), ..given } } else { given }
+}
+
+/// Whether the machine in an address is this one.
+fn is_here(app: &App, wanted: &str) -> bool {
+    matches!(wanted, "" | "here") || far::goes_by((&group::own_name(), &app.keys.id), wanted)
 }
 
 /// Why nothing goes between a conversation of this machine and those of another one, or of a contact, when that is so.
@@ -136,8 +141,7 @@ fn left<T>(found: Vec<(Member, T)>, still: &[Member]) -> impl Iterator<Item = (M
 fn named(view: &View, thread: ThreadId, wanted: &str) -> Result<Option<Vec<Member>>> {
     let mut found = reached(view, thread)?;
     found.retain(|other| far::is_called(other, wanted));
-    let is_here = matches!(wanted, "" | "here") || far::goes_by((&group::own_name(), &view.app.keys.id), wanted);
-    Ok((is_here || !found.is_empty()).then_some(found))
+    Ok((is_here(view.app, wanted) || !found.is_empty()).then_some(found))
 }
 
 /// A whole list costs a question to every machine, and one more to each contact behind them. For one address only the

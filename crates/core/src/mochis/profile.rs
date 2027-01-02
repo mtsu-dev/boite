@@ -11,7 +11,7 @@ use super::{
 use crate::{
     error::{Error, Result, refuse},
     providers::models,
-    store::Tx,
+    store::{Db, Tx},
     team, threads,
 };
 use api::{
@@ -42,6 +42,7 @@ const LEAST: f64 = 0.01;
 pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Profile> {
     let Some(id) = asked.id else {
         let draft = read(json!({ "status": "active", "rights": first_rights() }), asked.value)?;
+        refuse_taken(tx, &draft.name, None)?;
         return Ok(born(tx, draft, None)?.profile);
     };
     let before = tx.get::<Mochi>(id)?;
@@ -57,6 +58,12 @@ pub fn change(tx: &mut Tx, before: Mochi, seen: u64, given: Map<String, Value>) 
     refuse_older(&before, seen)?;
     builtin::refuse_words(&before, &draft)?;
     let draft = checked(tx, draft, Some(&before))?;
+    let own = &before.profile.own;
+    let comes_back = own.status == Standing::Archived && draft.status != Standing::Archived;
+    let is_renamed = own.name.to_lowercase() != draft.name.to_lowercase() && draft.status != Standing::Archived;
+    if comes_back || is_renamed {
+        refuse_taken(tx, &draft.name, Some(before.profile.id))?;
+    }
     if let Some(config) = &before.config
         && draft.selection != before.profile.own.selection
         && !allows(tx, &before, config, &draft.selection)?
@@ -74,6 +81,27 @@ pub fn archive(tx: &mut Tx, id: MochiId, seen: Option<u64>) -> Result<Profile> {
     let own = Draft { status: Standing::Archived, ..mochi.profile.own.clone() };
     let config = mochi.own_config();
     rewrite(tx, mochi, own, config)
+}
+
+/// The mochi that has this name, in whatever capitals, but for this one and those that were put away.
+pub fn named(db: &Db, name: &str, but: Option<MochiId>) -> Result<Option<Mochi>> {
+    let name = name.trim().to_lowercase();
+    let is_it = |mochi: &Mochi| {
+        let Profile { id, own, .. } = &mochi.profile;
+        Some(*id) != but && own.status != Standing::Archived && own.name.to_lowercase() == name
+    };
+    Ok(super::all(db)?.into_iter().find(is_it))
+}
+
+fn refuse_taken(db: &Db, name: &str, but: Option<MochiId>) -> Result<()> {
+    if let Some(other) = named(db, name, but)? {
+        let name = other.name();
+        refuse!(
+            { "says": "mochi-name", "name": name, "field": "name" },
+            "Another mochi is already named {name}. Choose another name, or rename that one first."
+        );
+    }
+    Ok(())
 }
 
 fn refuse_older(mochi: &Mochi, seen: u64) -> Result<()> {
