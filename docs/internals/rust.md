@@ -1131,6 +1131,10 @@ merges.
 - A design is its folder, `.boite/designs/<slug>/`, and `Folder` is the one way
   in. Agents write there with their own tools, so `designs::look` compares dates
   when a tool ends, when a file is saved in Boite and when a person comes back.
+  A pin that says it is the owner's is believed only with its mark in the journal
+  (`documents`, `pin/<folder>/<words>`, both hashed), which `designs/said.rs`
+  writes when the owner says it and erases with the design. An unknown one loses
+  its `author`, on the disk too at the next write.
   Nothing watches the disk.
 
 ## The programs of the agents
