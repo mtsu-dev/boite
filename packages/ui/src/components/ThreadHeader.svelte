@@ -242,6 +242,7 @@
             onkeydown={onRenameKey}
             onblur={() => void commitRename()}
             placeholder={strings.thread.renamePlaceholder}
+            aria-label={strings.thread.renamePlaceholder}
             data-testid="thread-rename-input"
             use:focusOnMount
           />

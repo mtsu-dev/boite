@@ -4,7 +4,7 @@
  * running turn: every close path hands the focus back to something instead.
  */
 
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import { touchScreen } from './device';
 import { closeAgentMerge } from './agent-merge.svelte';
 import { closeSnoozePicker } from './snooze-request.svelte';
@@ -69,6 +69,21 @@ export function chatFocus(isBack: () => boolean): (covered: boolean) => void {
  */
 export function keepFocus(event: MouseEvent): void {
   event.preventDefault();
+}
+
+/**
+ * The right panel shuts with the keyboard inside it, by its key or by its last tab closing: the "Panels" button that
+ * opens it again takes the keys, as after its own close button, else the composer. Called before the panel changes.
+ */
+export function leavePanel(): void {
+  if (!document.activeElement?.closest('[data-testid=right-panel]')) return;
+  void tick().then(() => {
+    const active = focusedElement();
+    if (active && !active.closest('[data-testid=right-panel]')) return;
+    const door = [...document.querySelectorAll<HTMLElement>('[data-testid=panel-toggle]')].find((button) => !button.closest('[data-testid=right-panel]') && button.checkVisibility?.() !== false);
+    if (door) door.focus({ preventScroll: true });
+    else focusComposer();
+  });
 }
 
 /** True when the focus is inside `root`, the case a keyboard user is in. */

@@ -74,7 +74,7 @@ pub use desk::{
 pub use facts::{Fact, hears, taken_up, tell, untell, untold};
 pub use given::{End, over as goal_over, put_away};
 pub use guide::guide;
-pub use held::{Source, holds};
+pub use held::{Source, holds, is_held};
 pub use household::{live_in, revoke, uses};
 pub use merge::absent;
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
@@ -113,6 +113,7 @@ use api::{
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -340,7 +341,10 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
     let Some(thread) = who.thread_id else {
         return match who.agent_id {
             Some(id) => db.get(id),
-            None => Err(Error::Invalid("agentId or threadId: expected one of them".into())),
+            None => {
+                let data = json!({ "field": "agentId", "expected": "agentId or threadId" });
+                Err(Error::Wrong("agentId or threadId: expected one of them".into(), data))
+            }
         };
     };
     if let Some(mochi) = of_thread(db, pass::reader(db, thread)?)? {
@@ -354,7 +358,7 @@ fn called(db: &Db, who: Who) -> Result<Mochi> {
     {
         refuse!("This conversation works for a mochi and speaks only through its answer: put it in your report.");
     }
-    refuse!("{thread} is no mochi's thread")
+    refuse!("this conversation, {thread}, is not a mochi's: only a mochi does this, or the user in Boite")
 }
 
 /// By its id, or by a name that only one has.

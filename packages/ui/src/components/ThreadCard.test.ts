@@ -416,6 +416,7 @@ test('a card unmounted with its rename open still writes the title typed so far'
   document.querySelector('[data-testid=thread-row]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
   flushSync();
   const input = document.querySelector<HTMLInputElement>('[data-testid=thread-rename]')!;
+  expect(input.getAttribute('aria-label')).toBeTruthy();
   input.value = 'Typed before it left';
   input.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();

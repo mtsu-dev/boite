@@ -158,7 +158,7 @@
   .line[data-tone='success'] .state-dot { background: var(--color-success); }
   .line[data-tone='offline'] .state-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-muted-foreground); }
   /* A link lost while needed: its word in the turn's amber, so it reads apart from a machine at rest. */
-  .line[data-health='lost'] .state { color: var(--color-live); font-weight: 500; }
+  .line[data-health='lost'] .state { color: var(--color-live-text); font-weight: 500; }
   .rule { height: 1px; background: var(--color-border); }
   footer { padding: 2px var(--overlay-pad); }
   footer .manage { gap: 8px; width: 100%; justify-content: flex-start; padding: 0 var(--space-2); font-size: var(--text-sm); }

@@ -9,7 +9,7 @@ use super::{
     check,
     comeback::{expect, leave_be, since},
     ends::Again,
-    has_running, last, prepare, pump, put_prompt, read_letters, resume,
+    has_running, last, limited, prepare, pump, put_prompt, read_letters, resume,
     run::Run,
     session::{Followed, agent::Agent, follow, lost, wake},
     work_lost,
@@ -96,6 +96,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
         leave_be(tx, closed, old)?;
         goals::recover(tx, closed, old)?;
         workflows::recover(tx, closed, old)?;
+        limited::recover(tx)?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [CLOSED])?;
         Ok((told, old))
     })?;
@@ -178,7 +179,8 @@ fn unready(db: &Db) -> Result<HashSet<(ThreadId, TurnId)>> {
 /// Starts another agent for a turn whose own may never have begun: the journal knows one before the host does, and
 /// nobody heard a word of it.
 fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
-    let begins = run.turn.map_or(Ok(false), |turn| resume::start_again(tx, turn))?;
+    let why = "Boite was restarted before its agent began.";
+    let begins = run.turn.map_or(Ok(false), |turn| resume::start_again(tx, turn, why, false))?;
     if begins {
         dsh::clear(run);
         Run::forget(tx, run.thread)?;

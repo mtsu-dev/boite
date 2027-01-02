@@ -108,7 +108,7 @@ export interface SocketLike {
   close(): void;
   onopen: (() => void) | null;
   onmessage: ((event: SocketMessage) => void) | null;
-  onclose: ((event?: { code?: number }) => void) | null;
+  onclose: ((event?: { code?: number; reason?: string }) => void) | null;
   onerror: (() => void) | null;
 }
 

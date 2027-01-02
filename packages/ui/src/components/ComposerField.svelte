@@ -189,7 +189,9 @@
   }
 
   textarea { display: block; }
-  /* The hint is one line at any width: a box sized to its content would grow a second line for it. */
+  /* The hint is one line at any width: a box sized to its content would grow a second line for it.
+     Chrome reads its ellipsis from the field, never from the placeholder as others do, and draws none while the field has the focus. */
+  textarea { text-overflow: ellipsis; }
   textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .input-paint { max-height: none; }
   /* Both keep a scrollbar's room, shown or not: the paint wraps at the field's width by construction, never at a measured copy of it (lib/composer-size.ts). */
@@ -199,6 +201,12 @@
   /* The strip leaves its own gap. Scrolling the field must not add a partial line of padding. */
   .input-wrap.attached { --composer-input-top: 0px; }
   @media (max-width: 720px), (max-height: 720px) {
+    /* A long draft scrolls in what the card's cap leaves above the controls, which two rows of chips left hanging under it. */
+    .input-wrap:not(.attached) textarea {
+      --available: calc(var(--composer-cap) - var(--bar-height) - 2px - var(--composer-input-gap, 6px));
+      max-height: min(200px, 30dvh, var(--available));
+      max-height: calc(round(down, min(200px, 30dvh, 8lh + 16px, var(--available)) - var(--composer-input-top, 12px), 1lh) + var(--composer-input-top, 12px));
+    }
     /* Reserve the first tile row with its gap (58px) and the card borders (2px).
        Let the strip scroll before cutting a line in the field. */
     .attached textarea {

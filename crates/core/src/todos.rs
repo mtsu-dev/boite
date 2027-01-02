@@ -25,7 +25,11 @@ impl Document for Vec<Todo> {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(|view, asked| Ok(cards(view, asked.thread_id)?.1));
+    routes.read::<List>(|view, asked| {
+        let (_, mut todos) = cards(view, asked.thread_id)?;
+        todos.retain(|todo| todo.thread_id.is_none_or(|thread| !view.hides(thread)));
+        Ok(todos)
+    });
     routes.write::<Add>(add);
     routes.write::<Update>(update);
     routes.write::<Remove>(remove);
@@ -52,7 +56,6 @@ fn put(tx: &mut Tx, project_id: ProjectId, mut todos: Vec<Todo>) -> Result<()> {
     order::by_key(&mut todos, |todo| (todo.status, std::cmp::Reverse(todo.created_at)));
     todos.put(tx, project_id)?;
     let updated = Updated { project_id, todos };
-    tx.emit(&updated);
     // An agent hears of its own project, and of no other.
     let agents = tx.app.hub.lock().agents();
     for thread in agents {
@@ -60,7 +63,19 @@ fn put(tx: &mut Tx, project_id: ProjectId, mut todos: Vec<Todo>) -> Result<()> {
             tx.emit_to(To::Audience(Audience::Watchers(thread), AGENT, Updated::NAME), &updated);
         }
     }
+    tx.emit_without(updated, |Updated { project_id, todos }, hidden| {
+        let is_known = |todo: &&Todo| todo.thread_id.is_none_or(|thread| !hidden.contains(&thread));
+        Updated { project_id: *project_id, todos: todos.iter().filter(is_known).cloned().collect() }
+    });
     Ok(())
+}
+
+/// The cards that an incognito conversation wrote go with it.
+pub fn forget(tx: &mut Tx, project: ProjectId, thread: ThreadId) -> Result<()> {
+    let mut todos = Vec::<Todo>::of(tx, project)?;
+    let known = todos.len();
+    todos.retain(|todo| todo.thread_id != Some(thread));
+    if todos.len() < known { put(tx, project, todos) } else { Ok(()) }
 }
 
 fn add(tx: &mut Tx, AddParams { thread_id, text }: AddParams) -> Result<Todo> {
@@ -115,7 +130,11 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Todo> {
         todo.text = written(text)?;
     }
     todo.status = status.unwrap_or(todo.status);
-    (todo.thread_id, todo.plugin, todo.updated_at) = (Some(asked.thread_id), plugins::actor(tx), tx.now);
+    (todo.plugin, todo.updated_at) = (plugins::actor(tx), tx.now);
+    // A card of everybody stays one.
+    if !tx.app.hub.lock().live().is_private(asked.thread_id) {
+        todo.thread_id = Some(asked.thread_id);
+    }
     let todo = todo.clone();
     put(tx, project, todos)?;
     Ok(todo)
@@ -143,8 +162,11 @@ fn unknown(id: &str) -> Error {
 fn written(text: &str) -> Result<String> {
     let text = text.trim();
     match text.chars().count() {
-        0 => refuse!("a todo needs text"),
-        long if long > LONGEST => refuse!("a todo is at most {LONGEST} characters, this one is {long}"),
+        0 => refuse!({ "field": "text", "expected": format!("1 to {LONGEST} characters") }, "a todo needs text"),
+        long if long > LONGEST => refuse!(
+            { "field": "text", "expected": format!("1 to {LONGEST} characters") },
+            "a todo is at most {LONGEST} characters, this one is {long}"
+        ),
         _ => Ok(text.into()),
     }
 }

@@ -97,6 +97,8 @@ export function appCommands(store: Store, phone: boolean, listShown = false): Pa
   // The way to every shortcut, and to the wheel's, which has nothing to run from a list. The owner's, as its page.
   if (store.owner && !phone) items.push({ id: 'keyboard', kind: 'command', label: strings.palette.keyboard, keywords: words.keyboard });
   items.push({ id: 'task-manager', kind: 'command', label: strings.taskManager.title, keywords: words.taskManager });
+  // A paired device may stop a turn, so it may stop them all.
+  items.push({ id: 'stop-agents', kind: 'command', label: strings.palette.stopAgents, keywords: words.stopAgents });
   // The one way back to an archived thread: no chord, so written like the tour.
   items.push({ id: 'archived', kind: 'command', label: strings.settings.archived.heading, keywords: words.archived });
   items.push(row('reopen-thread', strings.keyboard.commands.reopenThread, words.reopen));

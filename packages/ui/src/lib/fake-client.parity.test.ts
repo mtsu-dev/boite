@@ -139,6 +139,17 @@ test('adding a task at the core limit refuses it without changing the list', asy
   expect(await client.call('threads.tasks.get', { threadId })).toEqual(tasks);
 });
 
+test('a task longer than the core takes is refused without changing the list', async () => {
+  const client = await fake();
+  const threadId = 't-trace';
+  const before = await client.call('threads.tasks.get', { threadId });
+  const text = 'é'.repeat(2001);
+  expect(await code(client.call('threads.tasks.change', { threadId, action: 'add', text }))).toBe(RpcErrorCode.Refused);
+  expect(await code(client.call('threads.tasks.set', { threadId, tasks: [{ id: 'a', text, status: 'pending' }] }))).toBe(RpcErrorCode.Refused);
+  expect(await client.call('threads.tasks.get', { threadId })).toEqual(before);
+  expect(await code(client.call('threads.tasks.change', { threadId, action: 'add', text: `${'é'.repeat(2000)}\n` }))).toBe('answered');
+});
+
 test('conversation search returns the best message and follows archive visibility like the core', async () => {
   const client = await fake();
   const query = '"TRACE tab"';
@@ -232,6 +243,50 @@ test.each(['C:/Users/you/AppData/Local/boite2', 'C:/Users/you/AppData/Local/./bo
     await expect(client.call('files.read', { threadId: thread.id, path })).rejects.toThrow('does not read credential files');
   }
   await expect(client.call('files.read', { threadId: dataThread.id, path: 'internal.txt' })).rejects.toThrow('does not read boite\'s data folder');
+});
+
+test('a paired device knows no incognito conversation but its own, as incognito.rs', async () => {
+  const client = await fake();
+  const drafts = await client.call('projects.drafts', {});
+  const start = { projectId: drafts.id, providerId: 'echo', accountId: 'a-echo', incognito: true };
+  const hidden = (await client.call('threads.create', start)).id;
+  const lines = heard(client, ['thread.created', 'thread.updated', 'thread.removed']);
+  client.becomes('session');
+  const own = (await client.call('threads.create', start)).id;
+  const listed = (await client.call('threads.list', { includeArchived: true })).map(row => row.id);
+  const changes = await client.call('threads.listChanges', {});
+  expect([listed.includes(hidden), changes.threads.some(row => row.id === hidden)]).toEqual([false, false]);
+  expect([listed.includes(own), changes.threads.some(row => row.id === own)]).toEqual([true, true]);
+  for (const call of [
+    () => client.call('threads.get', { threadId: hidden }),
+    () => client.call('threads.update', { threadId: hidden, title: 'Mine' }),
+    () => client.call('threads.archive', { threadId: hidden }),
+  ]) expect(await code(call())).toBe(RpcErrorCode.NotFound);
+  expect((await client.call('threads.get', { threadId: own })).incognito).toBe(true);
+  await client.elsewhere('threads.update', { threadId: hidden, title: 'A surprise' });
+  await client.elsewhere('threads.remove', { threadId: hidden });
+  expect(lines.filter(line => line.includes(hidden))).toEqual([]);
+  expect(lines.some(line => line.includes(own))).toBe(true);
+  client.becomes('owner');
+  expect((await client.call('threads.list', {})).map(row => row.id)).toContain(own);
+});
+
+test('the name of a project or a category takes no control characters, as projects.rs', async () => {
+  const client = await fake();
+  for (const name of ['Two\nlines', 'A\u0007bell', '\u001b[31mRed']) {
+    for (const call of [
+      () => client.call('projects.rename', { projectId: 'p-boite', name }),
+      () => client.call('projects.add', { path: 'D:/workspace/named', name }),
+      () => client.call('projects.addCategory', { name }),
+    ]) await expect(call()).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'name', expected: expect.stringContaining('without control characters') } });
+  }
+});
+
+test('a refusal names the field it is about, as todos.rs, limits/mod.rs and telemetry/sent.rs', async () => {
+  const client = await fake();
+  await expect(client.call('todos.add', { threadId: 't-trace', text: ' ' })).rejects.toMatchObject({ data: { field: 'text' } });
+  await expect(client.call('quotas.list', { requestId: '' })).rejects.toMatchObject({ data: { field: 'requestId' } });
+  await expect(client.call('telemetry.export', {})).rejects.toMatchObject({ data: { field: 'mode' } });
 });
 
 test('a cancelled login fails, closes its terminal without signing in, and is read again, as accounts.ts loginCancel', async () => {

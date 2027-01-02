@@ -49,7 +49,7 @@ export const strings = {
     answerPlaceholder: 'Or type your own answer',
     answerTextPlaceholder: 'Type your answer',
     /** The box while a question at its top takes no text: a message is queued until the answer. */
-    afterAnswerPlaceholder: 'A message waits until you answer',
+    afterAnswerPlaceholder: 'Sends after you answer',
     /** The box while a permission waits on its command row in view, beside its Deny and Allow once: sending declines it first, so the box says so before a word is typed. One line on a 360 px phone. */
     permissionPlaceholder: 'Or decline, tell {name} what to do',
     /** Send while a permission waits and the box holds text: it denies the permission, stops the turn and sends the message as the next one. */
@@ -127,8 +127,8 @@ export const strings = {
     sendWhenLoaded: 'Sends once the files are ready',
     stop: 'Stop',
     queued: 'Sent after the next tool, or when the turn ends',
-    /** A refused send held the pending messages until the user sends again. */
-    queuedPaused: 'Held after a refused send',
+    /** After a refused send, a restart or an archive undone: nothing leaves until the user says so. A refusal gives its reason on its own message. */
+    queuedPaused: 'Held until you send it',
     sendNow: 'Send now',
     sendNowHint: 'Stops the current turn and sends pending messages. Enter in the empty composer does the same.',
     retryQueuedHint: 'Sends all pending messages together again. Enter in the empty composer does the same.',
@@ -200,6 +200,8 @@ export const strings = {
     attachFolder: 'Attach a folder',
     editQueued: 'Edit this pending message, or press Up in the empty composer',
     attachReadError: '{name} could not be read.',
+    /** On the tile of an attached picture the browser cannot draw: damaged, or not a picture at all. */
+    attachUnreadable: 'Unreadable image',
     attachRemove: 'Remove {name}',
     attachAlt: 'Attached file',
     /** The file a pasted text goes in when it is too long for the box. */

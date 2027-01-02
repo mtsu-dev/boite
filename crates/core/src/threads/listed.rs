@@ -37,7 +37,8 @@ pub(super) fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
     };
     let sql =
         "SELECT changes.thread FROM changes LEFT JOIN threads ON id = thread WHERE seq > ?1 AND coalesce(archived, 1)";
-    let removed = view.all(sql, [since.seq as i64], |row| row.get(0))?;
+    let mut removed = view.all(sql, [since.seq as i64], |row| row.get(0))?;
+    removed.retain(|id| !view.hides(*id));
     // One at work moves without its row changing.
     let at_work = json!(view.live.threads().collect::<Vec<_>>()).to_string();
     let filter = "WHERE NOT archived AND (id IN (SELECT thread FROM changes WHERE seq > ?1) OR id IN (SELECT value FROM json_each(?2)))";
@@ -61,7 +62,8 @@ fn after(view: &View, place: &str, most: usize) -> Result<Changes> {
     let sql = "SELECT id, data, updated, rowid FROM threads WHERE NOT archived AND (updated, rowid) < (?1, ?2)
         ORDER BY updated DESC, rowid DESC LIMIT ?3";
     let mut found = view.all(sql, (updated, number, most as i64), |row| {
-        let text = shown(row.get_ref(1)?.as_str()?, view.live.get(row.get(0)?));
+        let id = row.get(0)?;
+        let text = if view.hides(id) { String::new() } else { shown(row.get_ref(1)?.as_str()?, view.live.get(id)) };
         Ok((text, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?))
     })?;
     let (read, mut bytes) = (found.len(), 0);
@@ -75,6 +77,7 @@ fn after(view: &View, place: &str, most: usize) -> Result<Changes> {
     let is_last = read <= fit && read < most;
     let next = found.last().filter(|_| !is_last).map(|(_, updated, number)| format!("{last}/{updated}/{number}"));
     let cursor = Cursor { run: SomeId(view.document("journal")?), seq: last as u64 };
-    let threads = Json::list(found.iter().map(|(text, ..)| text));
+    // One that is hidden keeps its place among the pages, and no more.
+    let threads = Json::list(found.iter().map(|(text, ..)| text).filter(|text| !text.is_empty()));
     Ok(Changes { kind: ChangesKind::Full, cursor, threads, removed: None, next })
 }

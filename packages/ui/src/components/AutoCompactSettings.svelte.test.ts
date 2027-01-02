@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import type { AutoCompact, CompactionTarget, Settings } from '@boite/contracts';
+import { DEFAULT_AUTO_COMPACT, type AutoCompact, type CompactionTarget, type Settings } from '@boite/contracts';
 import type { Store } from '../lib/store.svelte';
 import AutoCompactSettings from './AutoCompactSettings.svelte';
 import KeyedHost from './AutoCompactSettings.test-host.svelte';
@@ -49,15 +49,17 @@ test('a subagent edit preserves common defaults, other types and its background 
   });
 });
 
-test('switching it on asks for no size, and the last moment switched off turns it all off', async () => {
+test('switching it on gives back the default rule, asks for no size, and the last moment switched off turns it all off', async () => {
   const store = render(null);
   expect(input('auto-compact-threshold')).toBeNull();
   await flip('auto-compact-on', true);
-  expect(store.saveSettings).toHaveBeenLastCalledWith({ autoCompact: { tokens: null, moments: ['background', 'cache-expiry'] } });
+  expect(store.saveSettings).toHaveBeenLastCalledWith({ autoCompact: DEFAULT_AUTO_COMPACT });
+  expect(input('auto-compact-background').checked).toBe(false);
   expect(input('auto-compact-turn-end').checked).toBe(false);
   expect(input('auto-compact-threshold').checked).toBe(false);
   expect(input('auto-compact-tokens')).toBeNull();
 
+  await flip('auto-compact-background', true);
   await flip('auto-compact-turn-end', true);
   expect(store.settings.autoCompact?.moments).toEqual(['turn-end', 'background', 'cache-expiry']);
   for (const moment of ['turn-end', 'background', 'cache-expiry']) await flip(`auto-compact-${moment}`, false);

@@ -47,7 +47,8 @@ fn a_person_applies_the_setting_that_an_agent_suggests() {
     for said in [WHY, "Tool summaries (Claude)", "Off → On", "Conversations › Agent replies"] {
         window.see(said);
     }
-    assert!(!window.is_named(Role::Button, "Answer"), "the box answers what has its own buttons");
+    // The box answers nothing that has buttons of its own.
+    window.until("no answer in the box", |window| window.query_by_role_and_label(Role::Button, "Answer").is_none());
     window.click("Apply");
     window.until("the setting", |_| core.settings().tool_summaries);
     window.see("Applied: Tool summaries (Claude) → On");

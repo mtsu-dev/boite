@@ -25,7 +25,8 @@ without an account. Sign in only to use your own plan or key.
 If Boite reports that installed files are missing, choose **Reinstall**.
 
 If Boite is waiting for a gateway account, choose **Check again** to refresh
-the list. The gateway handles sign-in.
+the list. The gateway handles sign-in. When a check finds nothing new, Boite
+says so on the same page.
 
 OpenCode, Grok, Hermes Agent, Mistral Vibe and pi open a terminal under the
 row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,

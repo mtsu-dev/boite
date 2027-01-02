@@ -70,5 +70,5 @@
   .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; color: var(--color-foreground); }
   p { margin: 2px 0 0; font-size: var(--text-xs); line-height: 1.55; color: var(--color-muted-foreground); }
-  .open { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: var(--text-xs); color: var(--color-accent); text-decoration: none; }
+  .open { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: var(--text-xs); color: var(--color-accent-text); text-decoration: none; }
 </style>

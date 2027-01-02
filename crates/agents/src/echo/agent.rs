@@ -34,17 +34,18 @@ const LOOKS: Duration = Duration::from_millis(60);
 
 /// The agent itself: `boite echo`.
 pub fn run() {
+    // Before its first word: one that the system has no thread left for has then said nothing, and starts again.
+    let (pass, inputs) = channel();
+    spawn(move || {
+        let lines = stdin().lock().lines().map_while(Result::ok);
+        lines.filter_map(|line| serde_json::from_str(&line).ok()).try_for_each(|input| pass.send(input))
+    });
     let thread = env::var(api::agent::env::THREAD).unwrap_or_default();
     say(&Output::Session(env::var(SESSION).unwrap_or_else(|_| format!("echo-{thread}"))));
     if let Ok(models) = env::var("BOITE_ECHO_MODELS") {
         let model = |id: &str| Model { id: id.into(), name: id.to_uppercase(), ..Model::default() };
         say(&Output::Models(models.split(' ').map(model).collect()));
     }
-    let (pass, inputs) = channel();
-    spawn(move || {
-        let lines = stdin().lock().lines().map_while(Result::ok);
-        lines.filter_map(|line| serde_json::from_str(&line).ok()).try_for_each(|input| pass.send(input))
-    });
     let mut agent = Agent {
         inputs,
         seen: String::new(),

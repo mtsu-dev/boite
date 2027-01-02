@@ -39,7 +39,8 @@ export interface FleetRun {
 }
 
 export interface BuildsRpcMethods {
-  'builds.list': { params: Record<string, never>; result: Builds };
+  /** An agent names its own thread. */
+  'builds.list': { params: { threadId?: ThreadId }; result: Builds };
   /** The last asked first. While this client watches the thread, each change comes as `builds.ran`. */
   'builds.runs': { params: { threadId: ThreadId }; result: FleetRun[] };
 }

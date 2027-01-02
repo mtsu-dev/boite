@@ -100,12 +100,15 @@ pub fn leave_be(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
         AND NOT EXISTS (SELECT 1 FROM runs WHERE id = going.thread)";
     for turn in tx.rows::<Turn>(without, [])? {
         let is_ours = turn.execution.operation == Some(Operation::Resume);
-        let is_old = turn.started_at.is_some_and(|at| at <= old);
+        // One that waits for its next try is as old as that.
+        let retry = tx.get::<Thread>(turn.thread_id)?.retry;
+        let is_old = retry.map(|retry| retry.at).or(turn.started_at).is_some_and(|at| at <= old);
         if !(is_old || closed && is_ours) || import::is_coming(tx, turn.thread_id)? {
             continue;
         }
         team::cut(tx, turn.thread_id)?;
         let again = if closed { Again::Closed } else { Again::IfAsked };
+        give_up(tx, turn.thread_id)?;
         lost(tx, turn.thread_id, "Boite was restarted before its agent began.", again)?;
     }
     let planned = r#"SELECT what ->> '$.Retry' FROM timers WHERE what LIKE '{"Retry"%'"#;

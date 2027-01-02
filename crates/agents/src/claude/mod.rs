@@ -29,6 +29,7 @@ mod stream;
 
 use crate::{Background, Codec, Command, Event, Out, Outcome, Prompt, Session, Stand, read::string, uuid, written};
 use api::{
+    logs::Level,
     messages::Tool,
     threads::{PermissionMode, Phase},
     turns::Usage,
@@ -68,6 +69,8 @@ pub struct Claude {
     /// How full the window was at the last request, and how large it is.
     tokens: u64,
     window: Option<u64>,
+    /// How large it is at most, as the gateway that serves the model says.
+    most: Option<u64>,
     turn: Option<Turn>,
     message: message::Message,
     asks: BTreeMap<String, asks::Asked>,
@@ -95,6 +98,9 @@ pub struct Claude {
     task_tools: BTreeMap<String, String>,
     /// How it ended while its first prompt waited for that.
     last_word: Option<Value>,
+    /// What its models did for the conversation up to its last result, by their names, as that result says.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    told: Value,
     /// It runs our hook before each call that may change a file. One that an older Boite started does not.
     asks_first: bool,
     /// The calls that wait for the copy of the files, while it is made.
@@ -123,6 +129,8 @@ struct Turn {
     interrupted: bool,
     calls: BTreeMap<String, Tool>,
     usage: Usage,
+    /// Some count in it cannot be one, so nobody knows what it used.
+    is_off: bool,
     progress: Option<(Phase, Option<String>)>,
     /// What the API refused last.
     refused: Option<failure::Refused>,
@@ -191,6 +199,7 @@ impl Claude {
             running_mode: mode(session.permission_mode).into(),
             ultrathink: session.effort.as_deref() == Some(ULTRATHINK),
             asked: session.asked_model().map(String::from),
+            most: session.window,
             is_cut: session.resume_at.is_some(),
             focus: session.focus().map(String::from),
             has_copies: session.has_copies(),
@@ -245,7 +254,11 @@ impl Claude {
             self.task_tools.retain(|id, _| self.background.iter().any(|task| task.id == *id));
             // Nobody knows what it may do from here on.
             self.is_spent |= self.is_changing_mode();
-            out.event(Event::Usage(turn.usage));
+            if turn.is_off {
+                out.event(Event::Log(Level::Warn, "claude: a count of this turn cannot be one: none is kept".into()));
+            } else {
+                out.event(Event::Usage(turn.usage));
+            }
             out.event(Event::Done(outcome));
         }
     }
@@ -425,6 +438,17 @@ impl Codec for Claude {
 
     fn makes_room(&mut self, waiting: bool, asked: bool, out: &mut Out) {
         self.set_queued_room(waiting, asked, out);
+    }
+
+    /// It guesses the next prompt after the result of a turn, and no line of it says what that took.
+    fn bills(&self) -> Option<&str> {
+        self.session.as_deref().filter(|_| self.turn.is_none() && self.told.is_object())
+    }
+
+    fn billed(&mut self, tally: &Value, out: &mut Out) {
+        out.events.extend(stream::since(&self.told, &tally["modelUsage"]).map(Event::Late));
+        // Whoever reads that again after a crash counts nothing twice.
+        self.told = tally["modelUsage"].clone();
     }
 
     fn save(&self) -> Box<RawValue> {

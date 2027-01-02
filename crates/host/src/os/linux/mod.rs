@@ -191,6 +191,13 @@ pub fn of(pid: Pid) -> Option<Process> {
     parse(pid, &fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
+/// The folder that each git works in, as far as this user may know.
+pub fn git_places() -> impl Iterator<Item = PathBuf> {
+    let programs = fs::read_dir("/proc").into_iter().flatten().flatten().map(|program| program.path());
+    let all = programs.filter(|program| fs::read(program.join("comm")).is_ok_and(|name| name == b"git\n"));
+    all.filter_map(|program| fs::read_link(program.join("cwd")).ok())
+}
+
 /// How this run of a program is told from a later one that was given its number: no step of the clock moves it.
 pub fn start_key() -> Option<String> {
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;

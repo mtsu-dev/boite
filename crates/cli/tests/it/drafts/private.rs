@@ -1,7 +1,10 @@
 //! What a person wants no trace of: only the connection it was written on has it, and only while it lasts.
 
 use super::{item, key, note, put, text, try_put, waiting, written};
-use crate::core::{Core, Folder, soon, words};
+use crate::{
+    core::{Core, Folder, soon, words},
+    devices::{paired, paired_as},
+};
 use api::{
     Empty, code,
     composer::{self, Asset, AssetPutParams, PageParams, Record, Section, Updated},
@@ -172,5 +175,36 @@ async fn what_waits_in_an_archived_project_goes_when_it_is_back() {
         core.said(thread.id).await == ["Wait for me"] && core.said(made.id).await == ["And for me"]
     })
     .await;
+    core.stop().await;
+}
+
+/// The core makes the conversation of what a phone wrote, and it is the phone's all the same.
+#[tokio::test]
+async fn a_private_draft_of_a_phone_becomes_a_conversation_of_that_phone() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (phone, mut events) = paired_as(&core, "pwa").await;
+    let other = paired(&core).await;
+    let drafts = core.call::<projects::Drafts>(Empty {}).await;
+    let account = core.account("echo").await.unwrap();
+    let mut value = hidden("", json!([]), json!([item("a", "Between us")]));
+    value["draft"]["projectId"] = json!(drafts.id);
+    value["choice"] = json!({ "providerId": "echo", "accountId": account.id, "permissionMode": "default",
+        "model": null, "effort": null });
+    put(&phone, &key(Section::Drafts, "secret"), 0, value).await;
+    let thread = loop {
+        let event = events.next().await.unwrap();
+        if event.is::<Updated>() {
+            let Updated(record) = event.read().unwrap();
+            if record.key.section == Section::Inputs {
+                break record.key.id;
+            }
+        }
+    };
+    core.next_finished().await;
+    let asked = json!({ "threadId": thread });
+    phone.raw("threads.get", &asked).await.unwrap();
+    core.client.raw("threads.get", &asked).await.unwrap();
+    assert_eq!(other.raw("threads.get", &asked).await.unwrap_err().code, code::NOT_FOUND);
     core.stop().await;
 }

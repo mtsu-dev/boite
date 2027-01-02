@@ -318,7 +318,13 @@ fn tell(tx: &mut Tx, record: &Record, but: Option<ClientId>, long: bool) -> Resu
         }
         return Ok(());
     }
-    let to = |accepts| To::Others { but, accepts, hearers: Updated::HEARERS, event: Updated::NAME };
+    let to = |accepts| To::Others {
+        audience: record.key.audience(),
+        but,
+        accepts,
+        hearers: Updated::HEARERS,
+        event: Updated::NAME,
+    };
     if long {
         let Record { key, revision, updated_at, .. } = record.clone();
         tx.emit_to(to(Some((Revised::NAME, true))), &Revised { key, revision, updated_at });

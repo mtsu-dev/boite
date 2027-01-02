@@ -161,6 +161,15 @@ impl Gateway {
         Ok(Some(listed.offers.into_iter().filter(|offer| self.is_offered(offer)).collect()))
     }
 
+    /// How large the window is that it says a model has, by the name its agent knows it by.
+    pub(super) fn window(&self, db: &Db, model: &str) -> Result<Option<u64>> {
+        let offers = self.offers(db)?.unwrap_or_default();
+        Ok(offers.into_iter().find_map(|offer| {
+            let window = offer.context;
+            window.filter(|_| offer.model.id == model || self.shown(offer).id == model)
+        }))
+    }
+
     fn is_offered(&self, offer: &Offer) -> bool {
         let id = &*offer.model.id;
         let vendor = vendor(id);

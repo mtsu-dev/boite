@@ -51,6 +51,8 @@ wherever a shortcut says Ctrl.
 3. F6 moves to the next area: the sidebar on the open row, the conversation on
    the last message, the message box, then the side panel on its active tab.
    Left and Right move between the panel's tabs.
+   Hiding the panel, or closing its last tab, moves the keyboard to the
+   button that opens it.
 4. Ctrl+L brings the keyboard back to the message box from anywhere else.
 5. In a terminal, its program keeps all of these keys. Ctrl+J hides the
    terminal and gives the keyboard back to the message box, where they work
@@ -83,7 +85,9 @@ or use the desktop app.
 
 Ctrl+K lists the commands too, each with its shortcut. Keyboard shortcuts
 opens Settings, Keyboard, and while the chat shows a message box, its model,
-effort, permissions and Attach files are there. On a phone showing the conversation
+effort, permissions and Attach files are there. The commands that act on a
+conversation, such as Rename and Find, are listed once one is open: a new draft
+does not have them. On a phone showing the conversation
 list, the commands of the conversation left open behind it are not offered. The
 Keyboard page is the computer owner's: a paired device does not show it.
 

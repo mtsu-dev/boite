@@ -78,7 +78,7 @@ impl Boite {
     /// The word at a place, or what is missing there.
     pub fn word(&self, index: usize, what: &str) -> Result<&str> {
         match self.args.words.get(index) {
-            Some(word) if !word.is_empty() => Ok(word),
+            Some(word) if !word.trim().is_empty() => Ok(word),
             _ => usage!("{} needs {what}", self.called),
         }
     }

@@ -109,8 +109,20 @@ html[data-theme='grain'] body::after {
   }
 
   html[data-theme='grain'] .chat,
-  html[data-theme='grain'] .settings > section {
+  html[data-theme='grain'] .settings > section,
+  html[data-theme='grain'] .settings-screen {
     background: color-mix(in oklab, var(--color-background) 62%, transparent);
+  }
+
+  /* The search stands on the page itself: a card's ground keeps its placeholder at 4.5:1. */
+  html[data-theme='grain'] .mobile-settings .search label {
+    background: var(--color-surface);
+  }
+
+  /* A settings screen that slides is opaque: it carries the fade under the same ground, so its words read alike. */
+  html[data-theme='grain'] .mobile-settings {
+    --settings-ground: color-mix(in oklab, var(--color-background) 62%, transparent);
+    --screen-background: linear-gradient(var(--settings-ground), var(--settings-ground)), var(--grain-fade) no-repeat var(--color-background);
   }
 }
 

@@ -11,7 +11,7 @@ use api::{
     messages::{PartChanged, Role},
     team::{self, PauseOrigin},
     threads::Thread,
-    turns::{Operation, Turn, TurnStatus},
+    turns::{Operation, Stop, StopParams, Turn, TurnStatus},
     workflows::{self, Run, RunStatus},
 };
 use serde_json::{Value, json};
@@ -92,7 +92,7 @@ async fn a_turn_that_was_cut_goes_on_for_as_long_as_the_person_said() {
         core.hear::<PartChanged>(|part| part.thread_id == thread).await;
         core = off(core, &folder, ago).await;
         assert_eq!(goes_on(&core, thread).await, expected, "{longest}, {ago} ms");
-        core.ask::<api::turns::Stop>(json!({ "threadId": thread })).await;
+        core.ask::<Stop>(json!({ "threadId": thread })).await;
     }
     core.stop().await;
 }
@@ -103,19 +103,29 @@ async fn a_prompt_that_waited_goes_after_as_long() {
         let folder = Folder::new();
         let mut core = six_hours(&folder).await;
         let thread = core.thread(&folder).await.id;
-        core.turn(thread, "still wanted").await;
+        let turn = core.turn(thread, "still wanted").await.id;
         // As if its agent had been held for an update when the power went.
         let waits =
             "UPDATE turns SET data = json_remove(json_set(data, '$.status', 'queued'), '$.startedAt', '$.finishedAt');
              DELETE FROM runs";
         folder.journal().execute_batch(waits).unwrap();
+        let wake = json!({ "at": Time::now().0 + 1000 * HOUR, "prompt": "later", "reason": null, "turnId": turn });
+        let wakes = format!("UPDATE threads SET data = json_set(data, '$.wake', json('{wake}'))");
+        folder.journal().execute_batch(&wakes).unwrap();
         let core = off(core, &folder, hours * HOUR).await;
         if expected {
             let done = async || open(&core, thread).await.1[0].status == TurnStatus::Done;
             soon("it is answered", done).await;
         } else {
-            let (_, turns) = open(&core, thread).await;
-            assert_eq!((turns[0].status, turns[0].queue_hold.is_some()), (TurnStatus::Queued, true));
+            let is_held = |turn: &Turn| (turn.status, turn.queue_hold.is_some()) == (TurnStatus::Queued, true);
+            let (row, turns) = open(&core, thread).await;
+            assert!(is_held(&turns[0]) && row.wake.is_some(), "{turns:?}");
+            // Stopping what goes on there leaves it to the person, unless it is the one that is named.
+            assert!(core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: None }).await.stopped);
+            let (row, turns) = open(&core, thread).await;
+            assert!(is_held(&turns[0]) && row.wake.is_none(), "{turns:?}");
+            assert!(core.call::<Stop>(StopParams { thread_id: thread, expected_turn_id: Some(turn) }).await.stopped);
+            assert_eq!(open(&core, thread).await.1[0].status, TurnStatus::Stopped);
         }
         core.stop().await;
     }
@@ -220,6 +230,36 @@ async fn what_was_planned_after_an_error_is_tried_after_as_long() {
         soon("it plans to go on", async || core.row(thread).await.retry.is_some()).await;
         let core = off(core, &folder, hours * HOUR).await;
         assert_eq!(goes_on(&core, thread).await, expected);
+        core.stop().await;
+    }
+}
+
+/// A machine with no process left is started again while a prompt waits for one.
+#[tokio::test]
+async fn a_prompt_that_waited_for_a_process_goes_after_as_long() {
+    for (hours, expected) in SIDES {
+        let folder = Folder::new();
+        let mut core = six_hours(&folder).await;
+        let thread = core.thread(&folder).await.id;
+        let turn = core.turn(thread, "hello").await.id;
+        // As it is when its agent found none: the turn runs, has no agent, and its next try is planned.
+        core.crash().await;
+        folder.goes_down();
+        let at = Time::now().0 - hours * HOUR;
+        let retry = json!({ "kind": "capacity", "turnId": turn, "at": at, "attempt": 5, "attempts": 6 });
+        let sql = format!(
+            "DELETE FROM runs; DELETE FROM commands;
+             UPDATE turns SET data = json_remove(json_set(data, '$.status', 'running', '$.startedAt', {at}), '$.finishedAt');
+             UPDATE threads SET data = json_set(data, '$.status', 'running', '$.retry', json('{retry}'));
+             INSERT OR REPLACE INTO timers (what, at) VALUES (json_object('Retry', '{thread}'), {at});"
+        );
+        folder.journal().execute_batch(&sql).unwrap();
+        core = alone(&folder).await;
+        if expected {
+            soon("its agent starts", async || open(&core, thread).await.1[0].status == TurnStatus::Done).await;
+        } else {
+            assert!(!goes_on(&core, thread).await);
+        }
         core.stop().await;
     }
 }

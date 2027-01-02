@@ -72,7 +72,7 @@ impl Watched {
 
 pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(|ctx, _| list(ctx.app));
-    routes.call::<Usage, _>(|ctx, asked| usage(ctx.app, asked));
+    routes.call::<Usage, _>(usage);
     routes.call::<Machine, _>(|ctx, _| machine::snapshot(ctx.app));
     routes.call::<Memory, _>(|ctx, _| memory(ctx.app));
     routes.call::<KillTree, _>(|Ctx { app, .. }, asked| async move {
@@ -243,7 +243,7 @@ fn live(app: &App, thread: ThreadId, program: String, agent: &Measure) -> Vec<Pr
     live
 }
 
-async fn usage(app: &'static App, UsageParams { watch }: UsageParams) -> Result<Snapshot> {
+async fn usage(Ctx { app, caller, .. }: Ctx, UsageParams { watch }: UsageParams) -> Result<Snapshot> {
     let runs = app.read(|view| view.rows::<Run>("", []))?;
     let is_watched = app.watched.counts(watch);
     let measures = if is_watched { whole::watch(app, &runs).await } else { whole::measure(app, &runs, vec![]).await };
@@ -279,7 +279,10 @@ async fn usage(app: &'static App, UsageParams { watch }: UsageParams) -> Result<
             ..usage
         }
     };
-    Ok(Snapshot { sampled_at: Time::now(), agents: agents(app, measures)?.into_iter().map(row).collect() })
+    let hidden = app.hub.lock().live().hidden(caller);
+    let is_shown = |agent: &Agent| agent.thread.as_ref().is_none_or(|thread| !hidden.contains(&thread.id));
+    let agents = agents(app, measures)?.into_iter().filter(is_shown).map(row).collect();
+    Ok(Snapshot { sampled_at: Time::now(), agents })
 }
 
 /// One that ended between two looks did more than was seen, so what is known is never all.

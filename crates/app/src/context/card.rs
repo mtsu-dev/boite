@@ -59,6 +59,10 @@ const FORGOTTEN: Text = Text(
     "The provider no longer keeps this conversation: the next message pays its full input again.",
     "Le fournisseur ne garde plus cette conversation : le prochain message paie à nouveau toute son entrée.",
 );
+const MISSED: Text = Text(
+    "The last turn read nothing from the cache and paid its full input. If this repeats, the provider or the gateway does not reuse this conversation's cache.",
+    "Le dernier tour n'a rien lu dans le cache et a payé toute son entrée. Si cela se répète, le fournisseur ou la passerelle ne réutilise pas le cache de cette conversation.",
+);
 const SWITCHED: Text = Text("Model or account changed.", "Modèle ou compte changé.");
 
 /// The one agent that notes what it was given.
@@ -133,7 +137,8 @@ pub(super) fn show(
         ui.add_space(8.0);
         line(ui, set, words.say(unread(thread)), theme.muted);
     }
-    if let Some(stats) = view.store.facts.known::<Stats>().filter(|stats| stats.thread_id == thread.id) {
+    let stats = view.store.facts.known::<Stats>().filter(|stats| stats.thread_id == thread.id);
+    if let Some(stats) = stats {
         rule(ui, set);
         for (name, number) in [(COMPACTIONS, stats.compactions), (PROMPTS, stats.prompts)] {
             fact(ui, set, words.say(name), &words.grouped(number.into()));
@@ -149,7 +154,7 @@ pub(super) fn show(
         }
     }
     if let Some(cache) = cache {
-        remembered(ui, view, cache);
+        remembered(ui, view, cache, stats.is_some_and(|stats| stats.prompts > 1));
     }
 }
 
@@ -246,8 +251,9 @@ fn compact(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
     line(ui, set, words.say(why.unwrap_or(HINT)), set.theme.muted);
 }
 
-/// How long the provider remembers it, and what that means for the next message.
-fn remembered(ui: &mut Ui, view: &View, cache: Cache) {
+/// How long the provider remembers it, and what that means for the next message. The first turn has nothing to read from
+/// it: `had_some` once there was another.
+fn remembered(ui: &mut Ui, view: &View, cache: Cache, had_some: bool) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     rule(ui, set);
     let ink = match cache.state {
@@ -271,12 +277,13 @@ fn remembered(ui: &mut Ui, view: &View, cache: Cache) {
         (None, CacheSource::Documented) => format!("{lasts} · {}", words.say(DOCUMENTED)),
     };
     fact(ui, set, words.say(LIFETIME), &lasts);
-    if cache.kept.read_tokens > 0 {
-        fact(ui, set, words.say(READ), &words.grouped(cache.kept.read_tokens));
-    }
+    fact(ui, set, words.say(READ), &words.grouped(cache.kept.read_tokens));
     match cache.state {
         State::Cold => line(ui, set, words.say(FORGOTTEN), theme.muted),
         State::Switched => line(ui, set, words.say(SWITCHED), theme.muted),
+        State::Warm(_) | State::Maybe(_) if had_some && cache.kept.read_tokens == 0 => {
+            line(ui, set, words.say(MISSED), theme.muted);
+        }
         State::Warm(_) | State::Maybe(_) => {}
     }
 }

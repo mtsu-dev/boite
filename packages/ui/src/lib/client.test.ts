@@ -41,9 +41,9 @@ class FakeSocket implements SocketLike {
     this.sent.push(data);
   }
 
-  close(code?: number): void {
+  close(code?: number, reason?: string): void {
     this.closed = true;
-    this.onclose?.({ code });
+    this.onclose?.({ code, reason });
   }
 
   open(): void {
@@ -842,6 +842,16 @@ describe('WsClient', () => {
     const pending = client.call('threads.list', {}).catch((error: Error) => error.message);
     socket.close(1009);
     expect(await pending).toBe('the core refused a frame over 16 MB and closed the connection');
+  });
+
+  test('a close for too many long requests says which limit it was', async () => {
+    const { client, socket } = connected();
+    socket.open();
+    socket.receive({ id: socket.frame(0).id, result: { core: CORE, principal: 'owner' } });
+    await client.connect();
+    const pending = client.call('threads.list', {}).catch((error: Error) => error.message);
+    socket.close(1009, 'No more than 2 long requests may come at a time.');
+    expect(await pending).toBe('the core closed the connection: No more than 2 long requests may come at a time.');
   });
 
   test('resuming replaces a half-open socket without replaying a pending prompt', async () => {

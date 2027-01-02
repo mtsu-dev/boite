@@ -1,6 +1,6 @@
 //! How the process of an agent ends, and what that says of its turn.
 
-use super::{agent::Agent, due::PATIENCE};
+use super::{agent::Agent, due::PATIENCE, look::bill};
 use crate::{
     artifacts::answers,
     errand::patience,
@@ -93,6 +93,12 @@ impl Agent {
                 self.run.pictures = answers::pictures(self.app, &self.run, &out.events, true).await;
             }
             self.commit(|_, _, _| Ok(out))?;
+        } else if let Some(tally) = self.codec.bills().and_then(|its| bill(&self.run.session, its)) {
+            self.commit(|_, codec, _| {
+                let mut out = Out::default();
+                codec.billed(&tally, &mut out);
+                Ok(out)
+            })?;
         }
         let exit = self.exit.unwrap_or_default();
         let complaint = dsh::explain(&said);
@@ -113,7 +119,8 @@ impl Agent {
                 (None, None) => "could not run".into(),
             };
             let agent = tx.get::<Thread>(run.thread)?.provider_id;
-            if exit.code.is_none() && exit.signal.is_none() && !vanished {
+            let could_not_run = exit.code.is_none() && exit.signal.is_none() && !vanished;
+            if could_not_run {
                 let event = (&*agent, "driver.process.spawn-failed");
                 let message = format!("the {agent} agent could not be started");
                 story::about(run.thread, Level::Warn, event, message, Value::Null);
@@ -122,7 +129,9 @@ impl Agent {
                 let said = if complaint.is_empty() { String::new() } else { format!(": {complaint}") };
                 let why = format!("the {agent} agent {how}{said}");
                 let is_unborn = (run.read == 0 || self.codec.unanswered().is_some()) && !run.interrupted;
-                if !is_unborn || !run.protocol.starts_again(exit.code, complaint) || !resume::start_again(tx, turn)? {
+                let is_full = resume::is_full(complaint, could_not_run);
+                let may_start = is_unborn && (is_full || run.protocol.starts_again(exit.code, complaint));
+                if !may_start || !resume::start_again(tx, turn, &why, is_full)? {
                     run.end(tx, turn, End::Cut { why, again })?;
                 }
             } else if was_idle && !self.closed && !vanished && exit.code != Some(0) {

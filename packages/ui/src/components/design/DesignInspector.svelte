@@ -429,7 +429,7 @@
 
   .badge.accent {
     background: var(--color-accent-soft);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   .content {
@@ -615,7 +615,7 @@
   .choice.active {
     border-color: var(--color-accent);
     background: var(--color-accent-soft);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   .choice.active:hover:not(:disabled) {
@@ -654,7 +654,7 @@
 
   .el-tag {
     font-size: 11px;
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     font-weight: 600;
   }
 
@@ -771,7 +771,7 @@
   .pin-num {
     flex: none;
     font-weight: 600;
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   .pin-frame {

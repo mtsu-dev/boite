@@ -66,7 +66,12 @@ export function reconcileRows(held: readonly ThreadSummary[], fresh: ThreadSumma
 type Placed = { projectId: ProjectId | null; agentSessionId?: string | null; parentThreadId?: ThreadId | null; parentIsBot?: boolean };
 /** Project conversations include work delegated by a bot; ordinary helpers stay under their parent. */
 export function projectThread(thread: Placed, parent?: Pick<Placed, 'agentSessionId'>): boolean {
-  return thread.projectId !== null && !thread.agentSessionId && (!thread.parentThreadId || thread.parentIsBot === true || !!parent?.agentSessionId);
+  return thread.projectId !== null && !thread.agentSessionId && (!thread.parentThreadId || botWork(thread, parent));
+}
+
+/** Work a bot delegated, in a project or not. */
+export function botWork(thread: Placed, parent?: Pick<Placed, 'agentSessionId'>): boolean {
+  return thread.parentIsBot === true || !!parent?.agentSessionId;
 }
 
 /**

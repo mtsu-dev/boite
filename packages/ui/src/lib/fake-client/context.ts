@@ -97,6 +97,7 @@ import { delegationProject } from './delegation-project';
 import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, workflowChild } from './delegation';
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
+import { hidesThread } from './private-threads';
 import { DATA_DIR, T0, toSummary } from './shared';
 import { fakeSpeechModels } from './speech';
 import { createAgentSession, threadMethods } from './threads';
@@ -517,7 +518,7 @@ export class FakeContext {
     this.brainLinkPermission = options.brainLinkPermission ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('brainLinkPermission') === '1');
     const asked = (name: string) => typeof location !== 'undefined' && new URLSearchParams(location.search).get(name) === '1';
     this.link = options.link !== undefined ? options.link : asked('plainLink') ? 'plain' : asked('privateLink') ? 'private' : 'encrypted';
-    this.bus = new FakeBus(options.principal ?? 'owner', { threadId: () => this.agentThreadId, projectOf: id => this.threads.get(id)?.projectId ?? null, partType: (id, messageId, partIndex) => this.threads.get(id)?.messages.find(message => message.id === messageId)?.parts[partIndex]?.type, familyOf: id => ({ parentThreadId: this.threads.get(id)?.parentThreadId ?? null, mochi: !!this.threads.get(id)?.agentSessionId }) });
+    this.bus = new FakeBus(options.principal ?? 'owner', { threadId: () => this.agentThreadId, projectOf: id => this.threads.get(id)?.projectId ?? null, partType: (id, messageId, partIndex) => this.threads.get(id)?.messages.find(message => message.id === messageId)?.parts[partIndex]?.type, familyOf: id => ({ parentThreadId: this.threads.get(id)?.parentThreadId ?? null, mochi: !!this.threads.get(id)?.agentSessionId }), hides: id => hidesThread(this, id) });
     watchSubagentParents(this);
     this.agents = new FakeAgents(revision => {
       this.emit('agents.changed', { revision });

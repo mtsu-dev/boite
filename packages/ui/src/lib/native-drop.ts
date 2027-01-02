@@ -7,6 +7,7 @@
  * changes machine or project.
  */
 import { ATTACHMENT_MAX_BYTES } from '@boite/contracts';
+import { shortFileName } from './format';
 import { fill, strings } from './strings';
 
 export type DroppedEntry = { path: string; name: string; directory: boolean; size: number };
@@ -104,7 +105,7 @@ export async function routeDrop(paths: string[], actions: DropActions): Promise<
         try {
           read.push(await readDropped(file));
         } catch {
-          actions.fail(fill(strings.composer.attachReadError, { name: file.name }));
+          actions.fail(fill(strings.composer.attachReadError, { name: shortFileName(file.name) }));
         }
       }
       if (read.length > 0) await take(read);

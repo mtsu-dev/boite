@@ -515,7 +515,7 @@
   .git-details summary { display: flex; align-items: center; gap: 8px; cursor: pointer; width: fit-content; list-style: none; }
   .git-details > div { padding: 12px 0; }
   .error-indicator { color: var(--color-danger); font-weight: 600; }
-  .warning { color: var(--color-live); }
+  .warning { color: var(--color-live-text); }
   .folders { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-x: hidden; overflow-y: auto; padding: 12px; margin-bottom: 16px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
   .folder { justify-content: flex-start; flex-shrink: 0; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {

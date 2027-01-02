@@ -127,6 +127,7 @@ export const strings = {
     addProject: 'Add a project',
     noProjects: 'No project yet.',
     noThreads: 'No conversation yet.',
+    allSnoozed: 'Every conversation here is hidden until later. Find it in Recent.',
     threadCountOne: '{count} conversation',
     threadCountMany: '{count} conversations',
     noMatch: 'Nothing matches.',

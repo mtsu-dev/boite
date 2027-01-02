@@ -154,7 +154,7 @@ export function resolveProject(ctx: FakeContext, threadId: ThreadId | undefined,
     throw refuse(`${byName.length} projects are named ${wanted}; name one by its id or folder`, { threadId, field: 'project', project: wanted, candidates: byName.map((p) => ({ id: p.id, path: p.path })), expected: 'a project id or folder' });
   }
   const found = byId ?? byPath ?? byName[0];
-  if (!found) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `no project ${wanted} in Boite`, data: { threadId, field: 'project', project: wanted, expected } });
+  if (!found) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `no project ${wanted} in Boite; boite projects lists them`, data: { threadId, field: 'project', project: wanted, expected } });
   return found;
 }
 

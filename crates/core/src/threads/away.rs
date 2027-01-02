@@ -22,7 +22,7 @@ use crate::{
     settings::{settings, storage},
     store::{Tx, View},
     team::{self, far},
-    terminals, tickets, transcripts, turns, usage, windows, workflows, worktrees,
+    terminals, tickets, todos, transcripts, turns, usage, windows, workflows, worktrees,
 };
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
@@ -241,6 +241,7 @@ pub(super) fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         let thread =
             Thread { archived, done_at: None, snoozed_until: None, ..leave(tx, &thread, "Conversation deleted")? };
         if incognito {
+            thread.project_id.map_or(Ok(()), |project| todos::forget(tx, project, id))?;
             erase(tx, id)?;
             messages::remove_all(tx, id)?;
             usage::forget(tx, id)?;

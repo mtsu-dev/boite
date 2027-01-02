@@ -39,10 +39,12 @@ function oneEdit(a: string, b: string): boolean {
     || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
 }
 
-interface FieldMatch extends SearchRange { score: number }
+interface FieldMatch extends SearchRange { score: number; /** A word of it is only found one letter away. */ typo?: boolean }
 const rangeOf = ({ start, end }: FieldMatch): SearchRange => ({ start, end });
 /** What an exact phrase is worth, before its field's penalty: nothing lands better. */
 const BEST_SCORE = 115;
+/** What a word one letter away is worth. */
+const TYPO_SCORE = 67;
 /** A word looked for. A pure number names a PR (or another number) exactly. */
 interface Token { value: string; number: boolean }
 interface Term { needle: string; exact: boolean; tokens: Token[] }
@@ -61,6 +63,7 @@ function matchTerm({ needle, exact, tokens }: Term, text: SearchText): FieldMatc
   return {
     score: Math.min(...parts.map(part => part.score)) - 5,
     start: Math.min(...parts.map(part => part.start)), end: Math.max(...parts.map(part => part.end)),
+    typo: parts.some(part => part.typo),
   };
 }
 
@@ -78,10 +81,10 @@ function bestWord({ value: needle, number }: Token, text: SearchText): FieldMatc
       if (!best || best.score < 100) best = { score: 100, start: word.start, end: word.end };
     } else if (!number) {
       const at = value.indexOf(needle);
-      const score = at > 0 ? 72 : at < 0 ? 67 : index === 0 ? 94 : 90;
+      const score = at > 0 ? 72 : at < 0 ? TYPO_SCORE : index === 0 ? 94 : 90;
       if ((!best || best.score < score) && (at >= 0 || oneEdit(needle, value))) {
         const { start, end } = at < 0 ? { start: 0, end: word.end - word.start } : originalSearchRange(text.text.slice(word.start, word.end), value, at, at + needle.length);
-        best = { score, start: word.start + start, end: word.start + end };
+        best = { score, start: word.start + start, end: word.start + end, typo: at < 0 };
       }
       let joined = value;
       for (let next = index + 1; next < words.length && joined.length < needle.length && needle.startsWith(joined); next++) {
@@ -147,6 +150,11 @@ export class ThreadMatcher {
       sum += best.score;
     }
     return this.#terms.length === 0 ? null : sum / this.#terms.length;
+  }
+
+  /** A word of the query is only found one letter away. */
+  guessed(texts: readonly SearchText[]): boolean {
+    return this.#terms.some((_, term) => this.#best(term, texts)?.match.typo);
   }
 
   match(texts: readonly SearchText[]): ThreadMatch | null {

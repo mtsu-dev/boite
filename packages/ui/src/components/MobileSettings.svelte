@@ -409,7 +409,8 @@
   /* A ghost button is muted; a row title reads like any other settings label. */
   .row { display: flex; align-items: center; width: 100%; height: auto; min-height: 48px; gap: var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--text-base); font-weight: 400; text-align: left; border-radius: 0; white-space: normal; color: var(--color-foreground); }
   .row + .row { border-top: 1px solid var(--color-border); }
-  .row span { flex: 1; min-width: 0; }
+  /* The name keeps its longest word whole: on a 320 px screen the value beside it is the one cut. */
+  .row span { flex: 1; min-width: min-content; }
   .row :global(svg) { flex: none; color: var(--color-subtle); }
   /* The screen's one header: the app's own steps aside over a page (App.svelte), so this one takes the top inset. */
   header { flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 52px; padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left)); border-bottom: 1px solid var(--color-border); }

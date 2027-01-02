@@ -234,6 +234,14 @@ test('phone Back folds the question before leaving the thread and keeps the pick
   } finally { restore(); }
 });
 
+test('on a phone the box sends a message, never an answer, while the card of a waiting question still loads', () => {
+  onTestFinished(phoneWidth());
+  const store = new Store();
+  store.openThread = { id: 'thread', status: 'running', turns: [], activity: null } as unknown as Thread;
+  store.pendingQuestions = [{ ...question('blocking', 1), async: false }];
+  expect(replyTarget(store)).toBeNull();
+});
+
 test('Answer in Activity opens the question it named on a phone, where cards arrive folded', () => {
   const restore = phoneWidth();
   onTestFinished(() => { restore(); showDecision(''); });

@@ -1,8 +1,11 @@
 //! What Claude Code writes, turned into events: all of it but the [answer](super::message).
 
-use super::{Claude, failure, hooks, models, notices};
+use super::{
+    Claude, failure, hooks, models, notices,
+    size::{is_off, is_off_in_all},
+};
 use crate::{
-    Background, Cached, Event, Failure, Out, Outcome,
+    Background, Cached, Event, Failure, MOST, Out, Outcome,
     read::{list, string, words},
 };
 use api::{
@@ -19,6 +22,10 @@ const LARGE: &str = "[1m]";
 impl Claude {
     pub(super) fn read(&mut self, line: &Value, out: &mut Out) {
         self.schedules(line, out);
+        let counts = [&line["message"]["usage"], &line["event"]["message"]["usage"], &line["event"]["usage"]];
+        if let Some(turn) = self.turn.as_mut().filter(|_| counts.into_iter().any(is_off)) {
+            turn.is_off = true;
+        }
         // What a subagent says is no part of the answer.
         if line["parent_tool_use_id"].is_string() {
             return;
@@ -245,7 +252,15 @@ impl Claude {
             self.window = window;
             self.fills(self.tokens, out);
         }
+        if line["modelUsage"].is_object() {
+            self.told = line["modelUsage"].clone();
+        }
         let Some(turn) = &mut self.turn else { return };
+        turn.is_off |= is_off_in_all(&line["model_usage_since_last_result"]);
+        if turn.is_off {
+            // It is written without a count, and what comes after it would pass for the whole.
+            self.told = Value::Null;
+        }
         add(&mut turn.usage, line);
         turn.busy = false;
         // It could not go back to where the conversation was cut, and must not go on with what was taken out of it.
@@ -254,6 +269,15 @@ impl Claude {
         if swaps {
             take(&mut turn.added).into_values().for_each(|message| out.event(Event::Untold(message)));
         } else if !turn.waiting.is_empty() && !is_lost && line["startup_failure_reason"].is_null() {
+            // The turn goes on with what waits, and ends as that does.
+            let refused = turn.refused.take();
+            if !turn.interrupted && fails(refused.as_ref(), line) {
+                let model = self.asked.as_deref().unwrap_or_default();
+                let outcome = failure::outcome(refused.as_ref(), line, &turn.limits, model);
+                if let Outcome::Failed { message, .. } = outcome {
+                    out.event(Event::part(Part::Error { message }));
+                }
+            }
             // What waits was asked for after what was stopped.
             turn.interrupted = false;
             return;
@@ -266,10 +290,7 @@ impl Claude {
         } else if is_lost {
             let said = list(&line["errors"]).filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
             Outcome::Failed { why: Failure::Lost, message: said }
-        } else if turn.refused.is_some()
-            || line["is_error"] == true
-            || line["subtype"].as_str().is_some_and(|how| how != "success")
-        {
+        } else if fails(turn.refused.as_ref(), line) {
             failure::outcome(turn.refused.as_ref(), line, &turn.limits, self.asked.as_deref().unwrap_or_default())
         } else {
             Outcome::Done
@@ -277,16 +298,24 @@ impl Claude {
         self.end(outcome, out);
     }
 
-    /// How large the window of the model is. An answer can come from several: the others worked for this one.
+    /// How large the window of the model is. An answer can come from several: the others worked for this one. The program
+    /// gives a model it does not know the largest window, and only says `[1m]` of one it knows.
     fn window_in(&self, used: &Value) -> Option<u64> {
         let used = used.as_object()?;
         let own = self.model.as_deref().and_then(|model| {
             let is_own = |name: &str| name == model || name.strip_prefix(model).is_some_and(|end| end.starts_with('-'));
             used.iter().find(|(name, _)| is_own(name.trim_end_matches(LARGE)))
         });
-        let (_, own) = own.or_else(|| used.iter().next().filter(|_| used.len() == 1))?;
-        own["contextWindow"].as_u64().filter(|window| *window > 0)
+        let (name, own) = own.or_else(|| used.iter().next().filter(|_| used.len() == 1))?;
+        let most = self.most.filter(|_| !self.is_elsewhere && !name.ends_with(LARGE));
+        let window = own["contextWindow"].as_u64().filter(|window| *window > 0)?;
+        Some(most.map_or(window, |most| window.min(most)))
     }
+}
+
+/// Whether an answer ended otherwise than it should.
+fn fails(refused: Option<&failure::Refused>, line: &Value) -> bool {
+    refused.is_some() || line["is_error"] == true || line["subtype"].as_str().is_some_and(|how| how != "success")
 }
 
 /// What the answer took, with the calls the program makes on the side: a summary, a title, a check.
@@ -319,6 +348,23 @@ fn add(usage: &mut Usage, line: &Value) {
     if written > short {
         *usage.cache_write_hour_tokens.get_or_insert_default() += written - short;
     }
+}
+
+/// What its models did between two of its counts, if anything. Each is of the whole conversation, whatever its process.
+pub(super) fn since(told: &Value, now: &Value) -> Option<Usage> {
+    let mut usage = Usage::default();
+    for (model, now) in now.as_object()? {
+        let told = &told[model];
+        let more = |name: &str| now[name].as_u64().unwrap_or_default().saturating_sub(told[name].as_u64().unwrap_or(0));
+        usage.input_tokens += more("inputTokens");
+        usage.output_tokens += more("outputTokens");
+        usage.cache_read_tokens += more("cacheReadInputTokens");
+        usage.cache_write_tokens += more("cacheCreationInputTokens");
+        *usage.cache_write_hour_tokens.get_or_insert_default() += more("cacheCreationEphemeral1hInputTokens");
+        let cost = now["costUSD"].as_f64().unwrap_or_default() - told["costUSD"].as_f64().unwrap_or_default();
+        *usage.cost_usd_equivalent.get_or_insert_default() += cost.max(0.0);
+    }
+    (1..=MOST).contains(&usage.tokens()).then_some(usage)
 }
 
 /// What a request left in the cache. The end of a conversation, which the next one needs most, is kept the least.

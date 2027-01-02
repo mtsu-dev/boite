@@ -199,10 +199,10 @@ async fn what_its_person_takes_back_stops_at_once() {
     let read = core.ask::<Get>(json!({ "threadId": own })).await;
     assert_eq!((read.profiles.len(), read.account_grants.len()), (1, 0));
     let other = core.thread(&folder).await.id;
-    assert!(core.refused::<Get>(json!({ "threadId": other })).await.message.contains("is no mochi's thread"));
+    assert!(core.refused::<Get>(json!({ "threadId": other })).await.message.contains("is not a mochi's"));
     core.subscribe(other).await;
     let said = core.answer(other, &commands(["mochi notice x", "mochi unschedule x", "mochi mail plan {}"])).await;
-    assert_eq!(said.matches("is no mochi's thread").count(), 3, "{said}");
+    assert_eq!(said.matches("is not a mochi's").count(), 3, "{said}");
     core.stop().await;
 }
 

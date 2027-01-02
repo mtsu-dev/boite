@@ -5,6 +5,7 @@ use crate::{
     goals,
     router::Routes,
     store::{Db, Document, Tx},
+    words::start,
 };
 use agents::task;
 use api::{
@@ -21,6 +22,8 @@ use std::sync::LazyLock;
 
 /// Nobody reads a longer list.
 const LONGEST: usize = 200;
+/// The most characters of one task: each look at the list gives all of it again.
+const LONG: usize = 2000;
 
 impl Document for Activity {
     const NAME: &'static str = "activity";
@@ -54,6 +57,10 @@ fn checked(tasks: Vec<Task>) -> Result<Vec<Task>> {
         if task.text.trim().is_empty() {
             refuse!({ "id": task.id }, "task {} needs text", task.id);
         }
+        let count = task.text.chars().count();
+        if count > LONG {
+            refuse!({ "id": task.id }, "a task is at most {LONG} characters, task {} has {count}", task.id);
+        }
     }
     Ok(tasks)
 }
@@ -61,6 +68,9 @@ fn checked(tasks: Vec<Task>) -> Result<Vec<Task>> {
 /// What an agent keeps by itself is cut to what is shown.
 pub fn set(tx: &mut Tx, thread: ThreadId, mut tasks: Vec<Task>) -> Result<Activity> {
     tasks.truncate(LONGEST);
+    for task in tasks.iter_mut().filter(|task| task.text.len() > LONG) {
+        task.text = start(&task.text, LONG);
+    }
     let before = activity(tx, thread)?;
     let dismissed = before.tasks_dismissed && are_done(&tasks);
     save(tx, thread, Activity { tasks, tasks_dismissed: dismissed, ..before })
@@ -196,6 +206,13 @@ pub fn changed(mut tasks: Vec<Task>, change: Change) -> Result<Vec<Task>> {
             "The list is full: {LONGEST} tasks."
         ),
         Change::Add { text } => {
+            let count = text.trim().chars().count();
+            if count > LONG {
+                refuse!(
+                    { "says": "task-long", "max": LONG, "count": count },
+                    "A task is at most {LONG} characters, this one is {count}."
+                );
+            }
             let last = tasks.iter().filter_map(|task| number(&task.id).parse::<u32>().ok()).max();
             let id = format!("t{}", last.unwrap_or(0) + 1);
             tasks.push(Task { id, text: text.trim().into(), status: TaskStatus::Pending });

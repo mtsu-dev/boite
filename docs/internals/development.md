@@ -454,6 +454,9 @@ or **retires** it (folder only, the branch keeps every commit and
   thread there is open but idle or errored, none ran a process there, and
   neither the threads' `updatedAt` nor git's last write to the worktree is
   newer than that many days. Such a worktree is only ever retired.
+  A `storageCleanup` in the journal that this version cannot read counts as 0
+  days, `any-local-files` and no scratch folder, and stays there as it is until
+  the person chooses again (`in_force` in `crates/core/src/settings/mod.rs`).
 - HEAD is on a branch. A detached HEAD stays: once its folder goes, the
   commit would hang on a witness ref that can move during the removal.
 - With no thread standing there, the branch starts with `boite/`, no draft
@@ -879,8 +882,9 @@ the question and `agent.done` until it reports protection or disconnects. This
 keeps older connected UIs from clearing parked input on an archive event;
 disconnected clients cannot report their input. The current UI retains unsent
 composer input, paused queues, preview undo and unsaved panel drafts when an
-older core's merged-PR archive arrives. Manual archive and deletion keep their
-explicit clearing behavior.
+older core's merged-PR archive arrives. A manual archive, and a deletion that
+can be undone (`thread.removed` with `undoable: true`), keep the unsent input
+too; only a permanent deletion clears it on the core.
 
 ### Moving a thread
 

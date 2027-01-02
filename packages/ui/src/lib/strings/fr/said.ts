@@ -70,6 +70,7 @@ export const fr: Translation = {
     'files-vast': '{folder} contient trop de fichiers pour en garder une copie.',
     'files-flood': "Trop de choses ont changé d'un coup dans {folder} pour en garder une copie.",
     'task-empty': "Une tâche a besoin d'un texte.",
+    'task-long': 'Une tâche contient au plus {max} caractères, celle-ci en a {count}.',
     'tasks-full': 'La liste est pleine : {max} tâches.',
     'terminal-closing': 'Ce terminal est encore en train de se fermer. Rouvrez-le dans un instant.',
     'archived-terminals': 'Cette conversation est archivée. Restaurez-la pour utiliser ses terminaux.',

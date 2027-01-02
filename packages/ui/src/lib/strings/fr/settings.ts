@@ -33,6 +33,7 @@ export const fr: Translation = {
     back: 'Retour aux conversations',
     search: 'Rechercher un réglage',
     searchEmpty: 'Aucun réglage ne correspond',
+    searchWords: { theme: 'dark light mode nuit jour noir blanc foncé', voice: 'micro dictée vocal parole', privacy: 'télémétrie telemetry pistage' },
     connectProvider: 'Connecter un fournisseur',
     /** The state line under a tile of the desktop's Settings home. */
     providersReady: '{count} connectés',
@@ -342,7 +343,7 @@ export const fr: Translation = {
     asyncQuestions: 'Laisser les agents poser des questions sans s\'arrêter',
     toolSummaries: 'Résumés des outils (Claude)',
     promptSuggestions: 'Suggérer le message suivant',
-    promptSuggestionsHint: 'Utilise la suggestion de l\'agent lui-même (Claude, Codex), sans coût supplémentaire : aucune requête à part. Seulement dans les conversations que vous menez, pas dans les sous-agents, les workflows, les conseils ni les mochis. Codex la demande après chaque tour ; une conversation Claude déjà ouverte prend le changement au prochain démarrage de son processus Claude.',
+    promptSuggestionsHint: 'Utilise la suggestion de l\'agent lui-même (Claude, Codex). Claude l\'écrit avec une requête de plus au modèle de la conversation après une réponse, et le tour compte ce qu\'elle coûte. Seulement dans les conversations que vous menez, pas dans les sous-agents, les workflows, les conseils ni les mochis. Codex la demande après chaque tour ; une conversation Claude déjà ouverte prend le changement au prochain démarrage de son processus Claude.',
     toolSummariesHint: 'Claude décrit chaque série d\'appels d\'outils en une ligne au lieu de les compter. Chaque ligne est une requête à son petit modèle, Haiku, facturée au compte de la conversation. S\'applique au démarrage d\'un processus Claude.',
     titleModel: 'Modèle des titres',
     titleModelHint: 'Nomme une conversation après sa première réponse. Automatique prend l\'agent de la conversation sur son petit modèle.',

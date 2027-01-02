@@ -63,11 +63,6 @@
   let at = $derived(shown ? asked.indexOf(shown) : 0);
   const phone = phoneMedia();
   let questionOpen = $state(true);
-  $effect.pre(() => {
-    const replies = repliesOf(store);
-    replies.compact = phone.current;
-    return () => { replies.compact = false; };
-  });
   // The first one in order. New arrivals keep the one on screen, its picks and its fold; the pager still wins.
   $effect(() => {
     if (!asked.some((question) => question.id === shownId)) { shownId = asked[0]?.id ?? null; questionOpen = !phone.current || !asked[0] || !plain(asked[0]); }
@@ -311,7 +306,7 @@
   .from-child { display: flex; align-items: center; gap: 8px; min-height: var(--control); min-width: 0; padding: 4px 4px 0 var(--dock-inset); color: var(--color-muted-foreground); }
   .from-child > :global(svg) { flex: none; margin-inline: 1px; }
   .from-child > .ui-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .open-child { flex: none; padding-inline: 10px; color: var(--color-accent); }
+  .open-child { flex: none; padding-inline: 10px; color: var(--color-accent-text); }
   .question-row > :global(svg) { flex: none; color: var(--color-live); }
   .question-toggle { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 6px; height: var(--control-sm); padding: 0 6px; font-weight: 400; color: var(--color-foreground); justify-content: flex-start; }
   .question-toggle > :global(svg) { flex: none; color: var(--color-muted-foreground); transition: transform var(--motion-duration) var(--motion-curve); }

@@ -316,9 +316,8 @@ export class Drafts {
       this.#follow(draftKey(s.draft), options.box.attachments);
       return;
     }
-    if (options.fresh && open && !options.draftId && open.projectId === projectId && vacant(this.ctx.composer.composerStates.draft)) return;
-    // The open draft's own row leaves it as it is; a copy, so the composer takes the keyboard as for any draft opened.
-    if (open && options.draftId !== undefined && draftKey(open) === options.draftId) { s.draft = { ...open }; return; }
+    // New conversation on an empty one, or the open draft's own row, leaves it as it is; a copy, so the composer takes the keyboard as for any draft opened.
+    if (open && (options.draftId !== undefined ? draftKey(open) === options.draftId : options.fresh && open.projectId === projectId && vacant(this.ctx.composer.composerStates.draft))) { s.draft = { ...open }; return; }
     this.park();
     const saved = options.draftId !== undefined ? this.saved[options.draftId]
       : options.fresh ? undefined : this.#latest(projectId);

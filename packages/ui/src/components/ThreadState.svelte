@@ -167,8 +167,8 @@
     gap: 4px;
     color: var(--color-muted-foreground);
   }
-  .state.waiting { color: var(--color-live); }
-  .state:is(.working, .queued, .delegating, .monitoring, .background, .watching) { color: var(--color-accent); }
+  .state.waiting { color: var(--color-live-text); }
+  .state:is(.working, .queued, .delegating, .monitoring, .background, .watching) { color: var(--color-accent-text); }
   .state.error { color: var(--color-danger); }
   .state.done { color: var(--color-success); }
   /* The desktop list's word goes only where the title beside it would keep under about 12 characters a line:
@@ -182,8 +182,8 @@
   }
   /* The sub-agents chip: the robot and the number on a faint wash of the state's hue, amber once a child asks.
      It stays when a narrow list drops the word: the count is the row's only sign of its children. */
-  .agents { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; margin-left: 2px; border-radius: var(--radius-sm); background: color-mix(in srgb, currentColor 14%, transparent); font-weight: 600; color: var(--color-accent); }
-  .agents.asking { color: var(--color-live); }
+  .agents { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; margin-left: 2px; border-radius: var(--radius-sm); background: color-mix(in srgb, currentColor 14%, transparent); font-weight: 600; color: var(--color-accent-text); }
+  .agents.asking { color: var(--color-live-text); }
   /* Active turn (`working`): an accent arc that turns (still while queued). Passive waits never spin: they breathe
      slowly on the shared 60 Hz grid (`--loop-ease-out-quint-48`) and pause with the window at rest (`--loops`). */
   .work-ring { flex: none; box-sizing: border-box; width: 9px; height: 9px; border: 1.5px solid var(--color-accent); border-top-color: transparent; border-radius: var(--radius-full); transform: rotate(45deg); }
@@ -191,7 +191,7 @@
   .state :global(.pulse) { flex: none; animation: pulse 1.6s var(--loop-ease-out-quint-48) infinite var(--loops); }
   /* The user's turn is an amber dot; generic background work is a smaller accent dot; a failure has its own shape (FailMark.svelte); a stop is neutral, never red. */
   .dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-live); }
-  .bg-dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: currentColor; }
+  .bg-dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-accent); }
   .state :global(svg) { flex: none; }
   .interrupted :global(svg) { color: var(--color-subtle); }
   /* Still under reduced motion, as Spinner.svelte. */

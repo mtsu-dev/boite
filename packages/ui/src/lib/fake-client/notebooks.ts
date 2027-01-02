@@ -52,7 +52,7 @@ export class FakeNotebooks {
   /** The mochi a call names: the owner's agentId, or the one whose thread calls, which acts for itself only (`namedMochi`). */
   #mochiOf(p: { threadId?: string; agentId?: string }): string {
     if (p.threadId === undefined) return p.agentId ?? this.#refuse('agentId: expected an agent, or the thread of one');
-    const owner = this.#ownerOf(p.threadId) ?? this.#refuse(`threadId: ${p.threadId} is no mochi's thread`);
+    const owner = this.#ownerOf(p.threadId) ?? this.#refuse(`threadId: this conversation, ${p.threadId}, is not a mochi's: only a mochi does this, or the user in Boite`);
     if (p.agentId !== undefined && p.agentId !== owner) this.#refuse('agentId: an agent acts for itself only');
     return owner;
   }

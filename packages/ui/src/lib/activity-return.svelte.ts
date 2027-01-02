@@ -27,10 +27,16 @@ export const activityReturn = new ActivityReturn();
 const PAGE = '[data-testid=activity-list]';
 const PHONE_PAGE = '[data-testid=mobile-list]';
 
+/** The actions from the top of what the page shows: a long list draws only the rows around it, so the ones above have no fixed number. */
+function actionsIn(page: HTMLElement): HTMLElement[] {
+  const top = page.getBoundingClientRect().top;
+  return [...page.querySelectorAll<HTMLElement>('[data-testid=thread-verb]')].filter(action => action.getBoundingClientRect().top >= top);
+}
+
 /** Called by a row's action before it opens the thread: remembers the page's scroll and which action was pressed. */
 export function leaveForAct(store: Store, threadId: ThreadId, from: Element | null = document.activeElement, phone = false): void {
   const page = document.querySelector<HTMLElement>(phone ? PHONE_PAGE : PAGE);
-  const index = from && page ? [...page.querySelectorAll('[data-testid=thread-verb]')].indexOf(from) : -1;
+  const index = from && page ? actionsIn(page).findIndex(action => action === from) : -1;
   activityReturn.away = { store, threadId, scroll: page?.scrollTop ?? 0, index: Math.max(0, index), arrived: false, phone };
 }
 
@@ -78,7 +84,10 @@ export async function restoreActivity(page: HTMLElement): Promise<void> {
   if (!back) return;
   await tick();
   page.scrollTop = back.scroll;
-  const actions = page.querySelectorAll<HTMLElement>('[data-testid=thread-verb]');
+  // The windowed rows follow a scroll: told now, they are drawn before the keyboard looks for one.
+  page.dispatchEvent(new Event('scroll'));
+  await tick();
+  const actions = actionsIn(page);
   const target = actions[Math.min(back.index, actions.length - 1)] ?? page;
   target.focus({ preventScroll: true });
 }

@@ -37,10 +37,11 @@ export function refusal(message: string, data?: Record<string, unknown>): RpcFai
 
 /** The core's `checkText` in `todos.ts`: a card needs text, and a line of it. */
 export function todoText(text: unknown): string {
-  if (typeof text !== 'string' || text.trim().length === 0) throw refusal('a todo needs text');
+  const data = { field: 'text', expected: `1 to ${TODO_TEXT_MAX} characters` };
+  if (typeof text !== 'string' || text.trim().length === 0) throw refusal('a todo needs text', data);
   const trimmed = text.trim();
   if (trimmed.length > TODO_TEXT_MAX) {
-    throw refusal(`a todo is at most ${TODO_TEXT_MAX} characters, this one is ${trimmed.length}`);
+    throw refusal(`a todo is at most ${TODO_TEXT_MAX} characters, this one is ${trimmed.length}`, data);
   }
   return trimmed;
 }
@@ -149,4 +150,9 @@ export function chunkText(text: string, pieces: number, chunkSize?: number): str
   const out: string[] = [];
   for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
   return out;
+}
+
+/** As the core's `words::is_blank`: a title of spaces and of characters drawn as nothing, such as U+200B. */
+export function blankTitle(title: string): boolean {
+  return /^[\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]*$/u.test(title);
 }

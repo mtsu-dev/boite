@@ -7,15 +7,16 @@ mod past;
 mod sums;
 
 use crate::{
-    App,
+    App, Caller,
     error::{Error, Result},
     order,
     prices::{self, Table},
     router::{Ctx, Routes},
-    store::{Db, Tx},
+    store::{Db, Tx, View},
 };
 use api::{
     ProjectId, ThreadId, Time, TurnId,
+    devices::Role,
     threads::{AboutParams, Thread},
     turns::Usage,
     usage::{Detail, Get, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
@@ -23,7 +24,7 @@ use api::{
 use host::task::spawn_blocking;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 use sums::{Models, Sorted, Sums, Total, add, over, total, used};
@@ -46,9 +47,14 @@ pub fn routes(routes: &mut Routes) {
 async fn read<T: Send + 'static>(ctx: Ctx, find: impl FnOnce(&Spending) -> Result<T> + Send + 'static) -> Result<T> {
     let read = move || {
         let prices = prices::now(ctx.app);
-        ctx.app.read(|db| find(&Spending { db, prices, is_guest: ctx.caller.is_guest() }))
+        ctx.app.read(|db| find(&Spending { db, prices, is_guest: ctx.caller.is_guest(), own: own(db, ctx.caller) }))
     };
     spawn_blocking(read).await?
+}
+
+/// The incognito conversations that count for a device: those it started itself. Everybody else has them all.
+fn own(view: &View, caller: Caller) -> Option<HashSet<ThreadId>> {
+    matches!(caller, Caller::Paired(_, Role::Device)).then(|| view.live.own(caller))
 }
 
 /// Stands for the conversation of a turn when the Boite before this one could not tell whether it was incognito. It counts
@@ -118,6 +124,8 @@ struct Spending<'a> {
     prices: Arc<Table>,
     /// A device sees no conversation and no project that was removed. The totals have them.
     is_guest: bool,
+    /// The only incognito ones to count, if not all.
+    own: Option<HashSet<ThreadId>>,
 }
 
 /// Every conversation there is, deleted ones and those of a removed project included: where it is, whether nobody else sees
@@ -164,8 +172,12 @@ impl Spending<'_> {
         }
         let mut places = self.places()?;
         used(self.db, "1", [], |thread, used| {
+            let place = places.get_mut(thread);
+            if place.as_ref().is_some_and(|place| self.hides(place)) {
+                return;
+            }
             totals.total = totals.total + used;
-            if let Some(place) = places.get_mut(thread) {
+            if let Some(place) = place {
                 add(&mut place.sums, 0, Some(used));
             }
         })?;
@@ -173,6 +185,11 @@ impl Spending<'_> {
         let shown = places.into_values().filter(|place| !place.sums.is_empty() && !(self.is_guest && place.is_gone));
         totals.by_thread.extend(shown.filter_map(|place| Some((place.id?, place.sums[0].usage))));
         Ok(totals)
+    }
+
+    fn hides(&self, place: &Place) -> bool {
+        let is_own = |own: &HashSet<ThreadId>| place.id.is_some_and(|id| own.contains(&id));
+        place.is_incognito && !self.own.as_ref().is_none_or(is_own)
     }
 
     fn detail(&self, asked: &ThreadParams) -> Result<Detail> {
@@ -320,7 +337,7 @@ mod tests {
         let edges: Vec<_> = (0..=days).map(|day| day * DAY).collect();
         let mut asked = json!({ "edges": edges });
         asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        let spending = Spending { db, prices: Arc::new(Table::shipped()), is_guest };
+        let spending = Spending { db, prices: Arc::new(Table::shipped()), is_guest, own: is_guest.then(HashSet::new) };
         spending.past(serde_json::from_value(asked).unwrap()).unwrap()
     }
 
@@ -360,9 +377,9 @@ mod tests {
 
         let here = past(&db, true, 2, json!({ "projectId": project, "providerId": "claude" }));
         assert_eq!((here.rows.len(), here.threads.len(), here.projects.len(), here.incognito.tokens()), (2, 1, 2, 0));
-        assert_eq!(past(&db, true, 2, json!({ "projectId": null, "providerId": "codex" })).rows.len(), 1);
+        assert_eq!(past(&db, true, 2, json!({ "projectId": null, "providerId": "codex" })).rows.len(), 0);
 
-        let spending = Spending { db: &db, prices: Arc::new(Table::shipped()), is_guest: false };
+        let spending = Spending { db: &db, prices: Arc::new(Table::shipped()), is_guest: false, own: None };
         let asked = json!({ "threadId": open, "edges": [0, 3 * DAY] });
         let turns = spending.detail(&serde_json::from_value(asked).unwrap()).unwrap().turns;
         let ran = turns.iter().filter(|turn| turn.model.as_deref() == Some("claude-opus-5-5")).count();

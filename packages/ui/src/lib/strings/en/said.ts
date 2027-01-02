@@ -69,6 +69,7 @@ export const strings = {
     'files-vast': '{folder} holds too much to keep a copy.',
     'files-flood': 'Too much changed at once in {folder} to keep a copy.',
     'task-empty': 'A task needs a text.',
+    'task-long': 'A task is at most {max} characters, this one is {count}.',
     'tasks-full': 'The list is full: {max} tasks.',
     'terminal-closing': 'This terminal is still closing. Open it again in a moment.',
     'archived-terminals': 'This conversation is archived. Restore it to use its terminals.',

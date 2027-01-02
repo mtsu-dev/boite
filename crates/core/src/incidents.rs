@@ -153,14 +153,21 @@ fn actor(tx: &Tx, is_far: bool) -> Result<Actor> {
             let Thread { title, provider_id, model, .. } = tx.get(thread)?;
             let model = [Some(provider_id), model].into_iter().flatten().filter(|name| !name.is_empty());
             let model = Some(model.collect::<Vec<_>>().join("/")).filter(|model| !model.is_empty());
+            let is_private = is_private(tx, thread);
             let label = match &*title {
                 _ if is_far => "Agent of another project",
+                _ if is_private => "Agent",
                 "" => "Agent",
                 title => title,
             };
-            Actor { thread_id: Some(thread), model, ..of(ActorKind::Agent, label) }
+            Actor { thread_id: (!is_private).then_some(thread), model, ..of(ActorKind::Agent, label) }
         }
     })
+}
+
+/// Of an incognito conversation nothing says that it was ever there, not even its name on what it reported.
+fn is_private(tx: &Tx, thread: ThreadId) -> bool {
+    tx.app.hub.lock().live().is_private(thread)
 }
 
 fn list(db: &Db, caller: Caller, asked: ListParams) -> Result<Listed> {
@@ -216,6 +223,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
     let (caller, now) = (tx.caller, tx.now);
     let (project_id, is_far) = place(tx, caller, asked.scope)?;
     let actor = actor(tx, is_far)?;
+    let thread_id = asked.scope.thread_id.filter(|thread| !is_private(tx, *thread));
     let title = title(&asked.title)?;
     let body = asked.body.map_or_else(|| Ok(String::new()), |body| text(&body, "body", LONGEST_BODY))?;
     let tags = asked.tags.as_deref().map(tags).transpose()?.unwrap_or_default();
@@ -227,7 +235,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
         let mut incident = Incident {
             id,
             project_id,
-            thread_id: asked.scope.thread_id,
+            thread_id,
             title: title.clone(),
             body: body.clone(),
             status: IncidentStatus::Open,
