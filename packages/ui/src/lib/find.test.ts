@@ -85,3 +85,27 @@ test('a settled answer is searched as drawn: its choices fence leaves the text a
   const [hit] = findHits([proved], 'drop csv');
   expect(findExcerpt(proved, hit!, 'drop csv').match).toBe('Drop CSV');
 });
+
+test('accents, joined letters and no-break spaces hide no word, and its range covers it as written', () => {
+  const text = 'Le CAFE\u0301 de l\u2019\u00e9t\u00e9 : gar\u00e7on na\u00efve, \u0152UVRE d\u00e9j\u00e0 z\u00e9bulon, vingt\u00a0francs';
+  const entry = message('m-1', 'user', [{ type: 'text', text }]);
+  const root = document.createElement('p');
+  root.textContent = text;
+  const written = (query: string) => {
+    const hits = findHits([entry], query);
+    expect.soft(findRanges(root, query).map(range => range.toString()), query).toEqual(hits.map(hit => findExcerpt(entry, hit, query).match));
+    return hits.map(hit => text.slice(hit.at).split(/[ ,]/)[0] + '|' + findExcerpt(entry, hit, query).match);
+  };
+  expect.soft(written('cafe')).toEqual(['CAFE\u0301|CAFE\u0301']);
+  expect.soft(written('CAF\u00c9')).toEqual(['CAFE\u0301|CAFE\u0301']);
+  expect.soft(written('garcon')).toEqual(['gar\u00e7on|gar\u00e7on']);
+  expect.soft(written('gar\u00e7on')).toEqual(['gar\u00e7on|gar\u00e7on']);
+  expect.soft(written('naive')).toEqual(['na\u00efve|na\u00efve']);
+  expect.soft(written('oeuvre')).toEqual(['\u0152UVRE|\u0152UVRE']);
+  expect.soft(written('\u0153uvre')).toEqual(['\u0152UVRE|\u0152UVRE']);
+  expect.soft(written('deja zebulon')).toEqual(['d\u00e9j\u00e0|d\u00e9j\u00e0 z\u00e9bulon']);
+  expect.soft(written('vingt francs')).toEqual(['vingt\u00a0francs|vingt\u00a0francs']);
+  // One letter of a joined pair is the whole sign: half of it cannot be painted.
+  expect.soft(written('vre')).toEqual(['VRE|VRE']);
+  expect.soft(findHits([entry], 'o').map(hit => findExcerpt(entry, hit, 'o').match)).toEqual(['o', '\u0152', 'o']);
+});

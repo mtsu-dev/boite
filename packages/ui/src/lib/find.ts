@@ -1,5 +1,6 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
 import { promptText, readProof, visibleAnswer } from './answer-text';
+import { needleOf, occurrences } from './find-text';
 import { planOf } from './plan';
 import { choicesLabel } from './choices-label';
 import { settledText } from './decisions-fence';
@@ -19,18 +20,8 @@ export interface FindHit {
   at: number;
 }
 
-/** Default lowercasing expands dotted I into i plus a combining dot. Keep one code unit so excerpts and DOM ranges index the original text. */
-function findText(text: string): string {
-  return text.replaceAll('\u0130', 'I').toLowerCase();
-}
-
-function occurrences(text: string, needle: string): number[] {
-  if (!needle) return [];
-  const hay = findText(text);
-  const found: number[] = [];
-  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) found.push(at);
-  return found;
-}
+/** Between two texts drawn apart: no query holds it, so no match runs from one to the other. */
+const BREAK = '\0';
 
 /**
  * What each part of a message shows as text, in the order the page draws it:
@@ -44,7 +35,7 @@ function readable(message: Message): { part: number; text: string; command?: str
       // Offsets in the text the rows cut (`shownText`): a settled answer's choices left it for the note.
       const text = settledText(message, part) ? partChoices(part, shown).text : shown;
       const proof = part.proof && message.role === 'assistant' ? readProof(text) : null;
-      return [proof ? { part: index, text: `${proof.line}\n${proof.note}`, command: proof.command } : { part: index, text }];
+      return [proof ? { part: index, text: `${proof.line}${BREAK}${proof.note}`, command: proof.command } : { part: index, text }];
     }
     if (part.type === 'tool') {
       const plan = planOf(part.name, part.input);
@@ -57,23 +48,23 @@ function readable(message: Message): { part: number; text: string; command?: str
   // merged with a proof's or missing when the message ends on a tool, on the row that draws the message's end.
   const choices = messageChoices(message);
   // As drawn: the pill's count, then each choice and its other reading; the "or" between them is not read (`data-find-skip`).
-  if (choices.length) read.push({ part: message.parts.length, text: [choicesLabel(choices.length), ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join('\n') });
+  if (choices.length) read.push({ part: message.parts.length, text: [choicesLabel(choices.length), ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join(BREAK) });
   return read;
 }
 
 /**
- * Every occurrence of `query` in the thread, oldest first, without case. It
+ * Every occurrence of `query` in the thread, oldest first, without case or accents. It
  * reads the messages, not the page, so a match in a message the window has not
  * drawn is still counted and can be jumped to.
  */
 export function findHits(messages: readonly Message[], query: string): FindHit[] {
-  const needle = findText(query.trim());
+  const needle = needleOf(query);
   if (!needle) return [];
   // A query is one line, so no occurrence spans two parts: counted part by part, they are the message's.
   return messages.flatMap((message) => {
     let nth = 0;
     return readable(message).flatMap(({ part, text }) =>
-      occurrences(text, needle).map((at) => ({ messageId: message.id, nth: nth++, part, at })));
+      occurrences(text, needle).map(({ start }) => ({ messageId: message.id, nth: nth++, part, at: start })));
   });
 }
 
@@ -84,33 +75,33 @@ export function findHits(messages: readonly Message[], query: string): FindHit[]
  */
 export function findExcerpt(message: Message, hit: Pick<FindHit, 'part' | 'at'>, query: string, before = 28, after = 72): { lead: string; match: string; tail: string } {
   const text = readable(message).find((entry) => entry.part === hit.part)?.text ?? '';
-  const length = query.trim().length;
-  const flat = (value: string) => value.replace(/\s+/g, ' ');
+  const match = occurrences(text, needleOf(query)).find(({ start }) => start === hit.at);
+  const stop = match?.end ?? hit.at;
+  const flat = (value: string) => value.replace(/[\s\0]+/g, ' ');
   let start = Math.max(0, hit.at - before);
   if (start > 0) { const space = text.indexOf(' ', start); if (space >= 0 && space < hit.at) start = space + 1; }
-  let end = Math.min(text.length, hit.at + length + after);
-  if (end < text.length) { const space = text.lastIndexOf(' ', end); if (space > hit.at + length) end = space; }
+  let end = Math.min(text.length, stop + after);
+  if (end < text.length) { const space = text.lastIndexOf(' ', end); if (space > stop) end = space; }
   return {
     lead: (start > 0 ? '…' : '') + flat(text.slice(start, hit.at)).trimStart(),
-    match: text.slice(hit.at, hit.at + length),
-    tail: flat(text.slice(hit.at + length, end)).trimEnd() + (end < text.length ? '…' : ''),
+    match: text.slice(hit.at, stop),
+    tail: flat(text.slice(stop, end)).trimEnd() + (end < text.length ? '…' : ''),
   };
 }
 
-/** The ranges of `query` in the text drawn under `root`, without case, in reading order. */
+/** The ranges of `query` in the text drawn under `root`, without case or accents, in reading order. */
 export function findRanges(root: Node, query: string): Range[] {
-  const needle = findText(query.trim());
+  const needle = needleOf(query);
   if (!needle) return [];
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = findText(node.nodeValue ?? '');
-    const first = text.indexOf(needle);
-    if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command, [data-find-skip]')) continue;
-    for (let at = first; at >= 0; at = text.indexOf(needle, at + needle.length)) {
+    const found = occurrences(node.nodeValue ?? '', needle);
+    if (!found.length || node.parentElement?.closest('.proof-output, .proof button, .proof .command, [data-find-skip]')) continue;
+    for (const { start, end } of found) {
       const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + needle.length);
+      range.setStart(node, start);
+      range.setEnd(node, end);
       ranges.push(range);
     }
   }
