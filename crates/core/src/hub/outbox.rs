@@ -19,6 +19,9 @@ use tokio::sync::{mpsc, oneshot};
 
 /// A client that lets this much pile up is not keeping up. It is disconnected, and starts over from an answer.
 const BEHIND: usize = 32 << 20;
+/// How much of that one frame counts for at most. A long answer is what its client asked for and not what it missed, so
+/// one of whatever length says nothing of how it follows. Several that it does not take do.
+const HEAVIEST: usize = BEHIND / 4;
 
 /// A value of whatever type, written as JSON: what is around it is compiled once and not for each type.
 pub trait Written {
@@ -116,6 +119,10 @@ impl Frame {
     }
 }
 
+fn weight(bytes: usize) -> usize {
+    bytes.min(HEAVIEST)
+}
+
 /// What waits for one client, from both ends: whoever has something for it, and the task that sends it.
 pub fn channel() -> (Outbox, Outgoing) {
     let (items, rest) = mpsc::unbounded_channel();
@@ -146,7 +153,7 @@ enum Item {
 impl Outbox {
     /// `false` once the client is gone or too far behind.
     pub fn push(&self, frame: Frame) -> bool {
-        let waiting = self.waiting.fetch_add(frame.bytes.len(), Relaxed);
+        let waiting = self.waiting.fetch_add(weight(frame.bytes.len()), Relaxed);
         waiting < BEHIND && self.items.send(Item::Now(frame)).is_ok()
     }
 
@@ -209,7 +216,7 @@ impl Outgoing {
             }
             match self.items.recv().await? {
                 Item::Now(frame) => {
-                    self.waiting.fetch_sub(frame.bytes.len(), Relaxed);
+                    self.waiting.fetch_sub(weight(frame.bytes.len()), Relaxed);
                     return Some(frame);
                 }
                 Item::Later(slot) => self.slot = Some(slot),
@@ -221,7 +228,7 @@ impl Outgoing {
     /// Keeps a long answer for when there is nothing else to say. `is_paced`: its client says when it has a piece.
     pub fn keep(&mut self, frame: Frame, is_paced: bool) {
         let all = frame.bytes.len();
-        self.waiting.fetch_add(all, Relaxed);
+        self.waiting.fetch_add(weight(all), Relaxed);
         self.long.push_back((
             all,
             if is_paced { Box::new(frame.cut(PACED_PIECE, r#","paced":true"#)) } else { Box::new(frame.sent()) },
@@ -237,10 +244,10 @@ impl Outgoing {
         while let Some((left, mut pieces)) = self.long.pop_front() {
             let piece = pieces.next();
             // The line before each piece makes the whole a little longer.
-            let gone = piece.as_ref().map_or(left, |piece| left.min(piece.len()));
-            self.waiting.fetch_sub(gone, Relaxed);
+            let rest = piece.as_ref().map_or(0, |piece| left.saturating_sub(piece.len()));
+            self.waiting.fetch_sub(weight(left) - weight(rest), Relaxed);
             if piece.is_some() {
-                self.long.push_back((left - gone, pieces));
+                self.long.push_back((rest, pieces));
                 return piece;
             }
         }
@@ -302,10 +309,24 @@ mod tests {
         }
         assert_eq!((order, outgoing.keeps(), outgoing.is_behind()), (vec![1, 2, 1, 2, 1], false, false));
         outgoing.keep(long(3, BEHIND), true);
-        assert!(outgoing.is_behind());
+        assert!(!outgoing.is_behind(), "one answer is what its client asked for, whatever its length");
         let piece = outgoing.piece().unwrap();
         let line = format!(r#"{PIECE_MARK}{{"id":3,"bytes":{PACED_PIECE},"total":{},"paced":true}}"#, BEHIND + 36);
         assert_eq!(piece.split(|byte| *byte == b'\n').next(), Some(line.as_bytes()));
-        assert!(!outgoing.is_behind(), "it is on its way");
+        for id in 4..7 {
+            assert!(!outgoing.is_behind(), "{} are on their way", id - 3);
+            outgoing.keep(long(id, BEHIND / 4), true);
+        }
+        assert!(outgoing.is_behind(), "nobody takes that many");
+    }
+
+    #[tokio::test]
+    async fn a_long_answer_that_waits_loses_no_event() {
+        let (outbox, mut outgoing) = channel();
+        let frame = |count| Frame::answer(&to_raw_value(&1).unwrap(), Ok(&"a".repeat(count)));
+        assert!(outbox.push(frame(BEHIND)) && outbox.push(frame(1)), "its client stays");
+        assert!(outgoing.next().await.is_some() && outgoing.next().await.is_some(), "it has both");
+        while outbox.push(frame(BEHIND / 32)) {}
+        assert!(outgoing.next().await.is_none(), "one that takes nothing is let go");
     }
 }

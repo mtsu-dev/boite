@@ -71,6 +71,11 @@ two of them take turns (`hub/outbox.rs`). A client that says when it has a piece
 (`server/pieces.rs`): they never wait in line there, and an event or another answer
 overtakes them. A long request comes the same way, two at a time.
 
+A client for which 32 MiB pile up is closed with 1013 (`BEHIND`). One frame counts
+for 8 MiB of that at most, for a long answer is what its client asked for: a
+published file of any size comes whole, and four that nobody takes end the
+connection.
+
 Who may call a method stands beside its name: the owner always, a paired device
 (`DEVICE`), an agent (`AGENT`). An agent speaks for its own conversation: the
 router refuses any other `threadId`. A test compares these with
