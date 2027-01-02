@@ -260,6 +260,17 @@ test('a paired device knows no incognito conversation but its own, as incognito.
   expect((await client.call('threads.list', {})).map(row => row.id)).toContain(own);
 });
 
+test('the name of a project or a category takes no control characters, as projects.rs', async () => {
+  const client = await fake();
+  for (const name of ['Two\nlines', 'A\u0007bell', '\u001b[31mRed']) {
+    for (const call of [
+      () => client.call('projects.rename', { projectId: 'p-boite', name }),
+      () => client.call('projects.add', { path: 'D:/workspace/named', name }),
+      () => client.call('projects.addCategory', { name }),
+    ]) await expect(call()).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'name', expected: expect.stringContaining('without control characters') } });
+  }
+});
+
 test('a refusal names the field it is about, as todos.rs, limits/mod.rs and telemetry/sent.rs', async () => {
   const client = await fake();
   await expect(client.call('todos.add', { threadId: 't-trace', text: ' ' })).rejects.toMatchObject({ data: { field: 'text' } });

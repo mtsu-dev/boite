@@ -29,8 +29,8 @@ export function projectCategoryMethods(ctx: FakeContext): Pick<FakeMethods,
   };
   const named = (method: string, name: unknown): string => {
     const trimmed = typeof name === 'string' ? name.trim() : '';
-    if (!trimmed || trimmed.length > PROJECT_CATEGORY_NAME_MAX) {
-      const expected = `a string of 1 to ${PROJECT_CATEGORY_NAME_MAX} characters after trimming`;
+    if (!trimmed || trimmed.length > PROJECT_CATEGORY_NAME_MAX || /\p{Cc}/u.test(trimmed)) {
+      const expected = `a string of 1 to ${PROJECT_CATEGORY_NAME_MAX} characters after trimming, without control characters`;
       throw refusal(`${method}.name must be ${expected}`, { field: 'name', expected });
     }
     return trimmed;

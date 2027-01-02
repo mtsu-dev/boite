@@ -173,8 +173,8 @@ pub fn edit(tx: &mut Tx, id: ProjectId, change: impl FnOnce(&mut Project)) -> Re
 /// A name as it is kept, or why it is none.
 fn named(method: &str, name: &str, longest: usize) -> Result<String> {
     let name = name.trim();
-    if name.is_empty() || name.encode_utf16().count() > longest {
-        let expected = format!("a string of 1 to {longest} characters after trimming");
+    if name.is_empty() || name.encode_utf16().count() > longest || name.contains(char::is_control) {
+        let expected = format!("a string of 1 to {longest} characters after trimming, without control characters");
         refuse!({ "field": "name", "expected": expected }, "{method}.name must be {expected}");
     }
     Ok(name.into())
