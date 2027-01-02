@@ -318,6 +318,12 @@ impl Protocol {
         }
     }
 
+    /// Whether a session keeps the instructions it began with until it is made shorter, whatever another process of it is
+    /// started with.
+    pub fn keeps_instructions(self) -> bool {
+        self == Self::Claude
+    }
+
     /// What reads the file it keeps of a conversation. Boite does not know those of the others.
     pub fn past(self) -> Option<Box<dyn past::Reader>> {
         match self {

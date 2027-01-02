@@ -2001,7 +2001,10 @@ The CLI records a session's system prompt on its first request and sends that
 record until compaction, even when a later launch passes different text. A
 thread started before this change keeps its empty prompt until it compacts or
 starts a new session; a change to the guide reaches a running session the same
-way.
+way, except for the subagents and coordination guides: `guide/told.rs` keeps a
+hash of both as the session has them and puts a changed one ahead of the next
+prompt. A compaction sets the hashes again from the instructions its process was
+started with.
 
 ## Reasoning and tool summaries
 

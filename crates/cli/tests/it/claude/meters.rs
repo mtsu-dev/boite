@@ -36,6 +36,7 @@ while read -r line; do
             said=$(cat "HERE/begins");;
         *'"type":"user"'*)
             echo turn >> "HERE/turns"
+            printf '%s\n' "$line" >> "HERE/prompts"
             uuid=${line##*'"uuid":"'}
             echo '{"type":"system","subtype":"init","session_id":"s1","model":"one","permissionMode":"default"}'
             printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "${uuid%%'"'*}"
@@ -348,6 +349,28 @@ async fn the_window_of_a_model_is_the_one_its_gateway_says() {
     for (window, why) in [(8000, "what the gateway has of it"), (1_000_000, "one that it knows by its larger window")] {
         is_done(&core.turn(thread, "hello").await);
         assert_eq!(meter(&core, thread).await.1, Some(window), "{why}");
+    }
+    core.stop().await;
+}
+
+/// The session of Claude Code keeps what it began with, whatever its next process is started with.
+#[tokio::test]
+async fn what_changed_of_its_guide_comes_with_the_next_prompt() {
+    let end = [ends(None)];
+    let (folder, mut core, thread) = played(&[&end, &end, &end, &[sums_up(Some(10)), ends(None)], &end, &end]).await;
+    let guide = |words: &str| json!({ "boiteInstructions": { "coordination.guide": words } });
+    let told = [None, Some("Speak up."), None, Some("Whisper."), None, Some("Sing.")];
+    for (number, words) in told.into_iter().enumerate() {
+        if let Some(words) = words {
+            core.set(guide(words)).await;
+        }
+        is_done(&core.turn(thread, "hello").await);
+        let prompts = fs::read_to_string(folder.path().join("here/prompts")).unwrap();
+        let prompt = prompts.lines().nth(number).unwrap();
+        for known in ["Speak up.", "Whisper.", "Sing."] {
+            assert_eq!(prompt.contains(known), words == Some(known), "{number}: {prompt}");
+        }
+        assert_eq!(prompt.contains("Boite coordination"), words.is_some(), "{number}: {prompt}");
     }
     core.stop().await;
 }
