@@ -739,4 +739,12 @@
   @media (max-width: 409px) {
     .chips :global(.effort > .trigger .name) { display: none; }
   }
+  /* A page zoomed to 400% (360 by 225 px) has no height for a second row: the
+     context is its ring alone, its words in the sheet it opens, and the effort
+     and the mode fold to their icons where one row cannot hold their words. */
+  @media (max-width: 720px) and (max-height: 400px) {
+    .chips { flex-wrap: nowrap; }
+    .chips :global(.context :is(.percent, .cache-chip)) { display: none; }
+    .chips:global(.tight) :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
+  }
 </style>
