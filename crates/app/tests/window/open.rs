@@ -189,6 +189,8 @@ fn a_mochi_waits_for_a_go() {
     window.see("Exactly what goes:");
     window.see("Not done: mail");
     assert!(has_button(&window.harness, "Not yet"));
+    // An agent that answers at once takes the line out of a window of the usual height.
+    window.harness.set_size(vec2(1280.0, 1400.0));
     window.click("Go ahead");
     window.see("Go given Publish?");
     window.gone("Go ahead");
