@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PromptObserver } from '../test/resize-observer';
-import { CHIPS_SNUG, CHIPS_TIGHT, fitChipWords } from './chip-words';
+import { CHIPS_BARE, CHIPS_SNUG, CHIPS_TIGHT, fitChipWords } from './chip-words';
 
 /** A row whose widths jsdom does not lay out: the test says them, words shown or not. */
-function row(widths: { row: number; box: number; label: number; labelBox: number; tightRow?: number; snugRow?: number }): HTMLElement {
+function row(widths: { row: number; box: number; label: number; labelBox: number; tightRow?: number; snugRow?: number; bareRow?: number; bareSnugRow?: number }): HTMLElement {
   const node = document.createElement('div');
   node.innerHTML = '<div class="picker"><button class="trigger"><span class="label">Echo</span></button></div><div class="effort"><button class="trigger"><span class="ui-label">Effort High</span></button></div>';
   const label = node.querySelector<HTMLElement>('.label')!;
   const tight = () => node.classList.contains(CHIPS_TIGHT);
+  const bare = () => node.classList.contains(CHIPS_BARE);
   const snug = () => node.classList.contains(CHIPS_SNUG);
-  Object.defineProperty(node, 'scrollWidth', { get: () => tight() ? widths.tightRow ?? widths.row : snug() ? widths.snugRow ?? widths.row : widths.row });
+  Object.defineProperty(node, 'scrollWidth', { get: () => bare() ? (snug() ? widths.bareSnugRow : widths.bareRow) ?? widths.row : tight() ? widths.tightRow ?? widths.row : snug() ? widths.snugRow ?? widths.row : widths.row });
   Object.defineProperty(node, 'clientWidth', { configurable: true, get: () => widths.box });
   Object.defineProperty(label, 'scrollWidth', { get: () => widths.label });
   Object.defineProperty(label, 'clientWidth', { get: () => widths.labelBox });
@@ -85,4 +86,17 @@ test('a row even the level overflows drops to the icons alone', () => {
   expect(node.classList.contains(CHIPS_TIGHT)).toBe(true);
   expect(node.classList.contains(CHIPS_SNUG)).toBe(false);
   stop();
+});
+
+test('a row its icons still overflow takes the context words away, and gives the level and mode theirs back if they fit', () => {
+  const widths = { row: 640, box: 276, label: 40, labelBox: 40, snugRow: 500, tightRow: 337, bareSnugRow: 330, bareRow: 260 };
+  const node = row(widths);
+  const stop = fitChipWords(node);
+  expect([...node.classList]).toEqual([CHIPS_TIGHT, CHIPS_BARE]);
+  stop();
+  widths.box = 335;
+  const wider = row(widths);
+  const stopWider = fitChipWords(wider);
+  expect([...wider.classList]).toEqual([CHIPS_SNUG, CHIPS_BARE]);
+  stopWider();
 });

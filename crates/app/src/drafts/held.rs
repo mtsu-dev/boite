@@ -4,7 +4,7 @@
 use super::{Drafts, Unsent, Written, both::both, key, unsaved, written::Sent};
 use crate::{
     app::Shown,
-    files::{File, Given, Waiting, Whole},
+    files::{File, Given, Waiting},
     sending::Place,
     texts::Text,
     vault,
@@ -311,8 +311,8 @@ impl Keep {
             write(file, others.iter().chain(&held)).await?;
             let mut why = None;
             for waiting in held.iter_mut().flat_map(|one| &mut one.files) {
-                let whole = waiting.whole.as_ref().filter(|_| !own.contains(&waiting.kept));
-                let Some(whole) = whole.and_then(Whole::all) else { continue };
+                let whole = if own.contains(&waiting.kept) { None } else { waiting.all() };
+                let Some(whole) = whole else { continue };
                 match vault::write(&bytes(file, &waiting.kept), whole).await {
                     Ok(()) => drop(own.insert(waiting.kept.clone())),
                     // One that there is no room for takes nothing else with it, and has another try with the next change.
@@ -575,7 +575,8 @@ impl Drafts {
         let counts = |(shown, written): &(&Shown, &Written)| {
             let private = written.private || matches!(shown, Shown::Unsent(Unsent { incognito: true, .. }));
             let has_bytes = written.has_bytes();
-            let changed = || written.is_unsure() || written.sent.is_some() || has_bytes || written.has_flight();
+            let is_only_in_it = || has_bytes || written.has_flight() || written.has_unread();
+            let changed = || written.is_unsure() || written.sent.is_some() || is_only_in_it();
             // A core that is there may be too busy for a file, or not answer for long.
             let is_late = has_bytes || written.is_lost;
             let is_only_here = !written.leaving.is_empty() || (is_away || known || is_late) && changed();

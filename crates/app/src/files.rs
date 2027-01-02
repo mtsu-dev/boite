@@ -1,6 +1,9 @@
 //! Files that go with a prompt: read or pasted, shown in the box, and given to the core before the prompt that names them.
 
+mod given;
 pub mod light;
+
+pub use given::{Given, Read, inside};
 
 use crate::{
     app::{Order, View},
@@ -16,24 +19,20 @@ use crate::{
     voice,
     words::Words,
 };
-use anyhow::{Context as _, Result, bail};
 use api::{
     MessageId,
-    attachments::{IMAGES, LARGEST, MOST},
+    attachments::LARGEST,
     composer::Named,
     messages::{Attachment, Kind},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use egui::{Color32, ColorImage, Id, Rect, Sense, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
-use image::{DynamicImage, ImageFormat, RgbaImage};
-use light::{Held, Made};
+use light::Held;
 use serde::{Deserialize, Serialize};
 use std::{
-    fmt, fs,
-    panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    fmt,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
@@ -78,8 +77,19 @@ pub struct File {
     waits: Option<Waits>,
     /// The core is there, and has yet to say that it took it: a window that goes before that keeps it here.
     flight: Option<Waits>,
+    /// What the next window reads, for as long as this one did not.
+    unread: Option<Unread>,
     /// The core took it from this window, and no box there named it since.
     pub is_given: bool,
+}
+
+/// One that a person gave and that is still being read.
+struct Unread {
+    /// What it is kept under here.
+    kept: String,
+    /// Nothing else has one that was copied.
+    copied: Option<Arc<ColorImage>>,
+    path: Option<String>,
 }
 
 /// One that the core was not there for: it is given again once it is back.
@@ -134,14 +144,28 @@ pub struct Waiting {
     /// Its bytes are beside this, and large.
     #[serde(skip)]
     pub whole: Option<Whole>,
+    /// One that was copied. It is let go of once it was read: another write has what came of it.
+    #[serde(skip)]
+    copied: Weak<ColorImage>,
     #[serde(skip)]
     pub bytes: Option<Vec<u8>>,
-    /// There was no room for them.
+    /// They are not beside this: there was no room for them, or the window went before it had read them.
     #[serde(default)]
     pub missing: bool,
+    /// Where they are to be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
     /// What stands for them, where the core has them already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sent: Option<Attachment>,
+}
+
+impl Waiting {
+    /// Its bytes, when they are in this window.
+    pub fn all(&self) -> Option<Vec<u8>> {
+        let whole = self.whole.as_ref().and_then(Whole::all);
+        whole.or_else(|| light::at_once(&given::drawn(&*self.copied.upgrade()?)?))
+    }
 }
 
 /// A recording that can be heard before it is sent. It is over when this goes.
@@ -163,149 +187,10 @@ impl Note {
     }
 }
 
-/// What a person gave.
-#[derive(Clone, Debug)]
-pub enum Given {
-    Path(PathBuf),
-    /// A file that a browser gave, with its name.
-    Bytes(String, Vec<u8>),
-    /// One that it could not give, or that is too large for a page.
-    Lost(String),
-    Picture(Arc<ColorImage>),
-    /// One that went with a prompt they took back.
-    Sent(Box<Attachment>),
-}
-
-/// A file that was read.
-pub struct Read {
-    pub file: Attachment,
-    /// All of it, when it is too large to go at once.
-    pub bytes: Option<Vec<u8>>,
-    small: Option<ColorImage>,
-}
-
-impl Given {
-    pub fn name(&self) -> String {
-        match self {
-            Self::Path(path) => path.file_name().unwrap_or_default().to_string_lossy().into(),
-            Self::Bytes(name, _) | Self::Lost(name) => name.clone(),
-            Self::Picture(_) => "image.png".into(),
-            Self::Sent(file) => file.name.clone().unwrap_or_else(|| file.mime_type.clone()),
-        }
-    }
-
-    /// Whether it looks like a picture before it is read.
-    pub fn is_picture(&self) -> bool {
-        match self {
-            Self::Path(path) => is_picture(path),
-            Self::Bytes(name, _) => is_picture(Path::new(name)),
-            Self::Lost(_) => false,
-            Self::Picture(_) => true,
-            Self::Sent(file) => file.kind == Kind::Image,
-        }
-    }
-
-    /// Reads it, away from the window: a large one takes a while.
-    pub fn read(self) -> Result<Read> {
-        let name = self.name();
-        // What reads a picture may fail on one that is made wrong.
-        let read = catch_unwind(AssertUnwindSafe(|| self.opened(name.clone())));
-        read.unwrap_or_else(|_| bail!("{name} could not be read"))
-    }
-
-    fn opened(self, name: String) -> Result<Read> {
-        let given = |bytes: Vec<u8>| {
-            let made = light::alone(&bytes);
-            (bytes, made)
-        };
-        let (bytes, made) = match self {
-            Self::Path(path) => given(fs::read(&path).with_context(|| format!("{name} could not be read"))?),
-            Self::Bytes(_, bytes) => given(bytes),
-            Self::Lost(_) => bail!("{name} could not be read"),
-            Self::Picture(picture) => {
-                let [width, height] = picture.resolution().map(|side| side as u32);
-                let points = picture.pixels().iter().flat_map(Color32::to_srgba_unmultiplied).collect();
-                let picture = RgbaImage::from_raw(width, height, points).map(DynamicImage::from);
-                (Vec::new(), Some(picture.and_then(light::copied).context("the picture is not whole")?))
-            }
-            Self::Sent(file) => {
-                let small = BASE64_STANDARD.decode(&file.data).ok().and_then(|bytes| kept::small(&bytes));
-                return Ok(Read { small, ..Read::sent(*file) });
-            }
-        };
-        let (name, bytes) = match made {
-            Some(Made { bytes, format }) => (light::renamed(&name, format), bytes),
-            None => (name, bytes),
-        };
-        let format = image::guess_format(&bytes).ok().map(|format| format.to_mime_type());
-        let picture = format.filter(|format| IMAGES.contains(format));
-        let mime_type = picture.or_else(|| plays(&name)).unwrap_or(if std::str::from_utf8(&bytes).is_ok() {
-            "text/plain"
-        } else {
-            "application/octet-stream"
-        });
-        let kind = if picture.is_some() { Kind::Image } else { Kind::File };
-        let whole = bytes.len() as u64 <= LARGEST;
-        let data = if whole { BASE64_STANDARD.encode(&bytes) } else { String::new() };
-        let small = picture.and_then(|_| kept::small(&bytes));
-        let file = Attachment { kind, mime_type: mime_type.into(), data, name: Some(name) };
-        Ok(Read { file, bytes: (!whole).then_some(bytes), small })
-    }
-}
-
-impl Read {
-    /// One the core has all the pieces of.
-    pub fn sent(file: Attachment) -> Self {
-        Self { file, bytes: None, small: None }
-    }
-}
-
-/// By its name.
-fn is_picture(path: &Path) -> bool {
-    ImageFormat::from_path(path).is_ok_and(|format| IMAGES.contains(&format.to_mime_type()))
-}
-
-/// What a film or a sound is, by its name: its message plays it.
-fn plays(name: &str) -> Option<&'static str> {
-    Some(match &*Path::new(name).extension()?.to_string_lossy().to_ascii_lowercase() {
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "mkv" => "video/x-matroska",
-        "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
-        "wav" => "audio/wav",
-        "ogg" | "opus" => "audio/ogg",
-        "flac" => "audio/flac",
-        _ => return None,
-    })
-}
-
 /// How many bytes these letters stand for.
 fn weight(data: &str) -> u64 {
     let filler = data.bytes().rev().take_while(|sign| *sign == b'=').count();
     (data.len() / 4 * 3).saturating_sub(filler) as u64
-}
-
-/// The files of a folder, and of those in it. The core takes no more than so many with one prompt.
-pub fn inside(folder: PathBuf) -> Vec<PathBuf> {
-    let (mut folders, mut files) = (vec![folder], Vec::new());
-    while let Some(folder) = folders.pop()
-        && files.len() < MOST
-    {
-        let Ok(entries) = fs::read_dir(folder) else {
-            continue;
-        };
-        for path in entries.flatten().map(|entry| entry.path()) {
-            // What a system or a tool keeps there is not what the person means.
-            if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')) {
-                continue;
-            }
-            if path.is_dir() { folders.push(path) } else { files.push(path) }
-        }
-    }
-    files.truncate(MOST);
-    files
 }
 
 impl File {
@@ -329,22 +214,35 @@ impl File {
             before: Vec::new(),
             waits: None,
             flight: None,
+            unread: None,
             is_given: false,
         }
     }
 
+    /// One that a person just gave, which is being read.
+    pub fn given(given: &Given) -> Self {
+        let (copied, path) = match given {
+            Given::Picture(picture) => (Some(picture.clone()), None),
+            Given::Path(path) => (None, path.to_str().map(String::from)),
+            _ => (None, None),
+        };
+        let unread = Some(Unread { kept: MessageId::new().to_string(), copied, path });
+        Self { unread, ..Self::coming(given.name(), given.is_picture()) }
+    }
+
     /// One that waited in the window before this one, with what is to be read again.
     pub fn waited(waiting: Waiting) -> (Self, Given) {
-        let Waiting { kept, name, is_picture, bytes, sent, .. } = waiting;
+        let Waiting { kept, name, is_picture, bytes, path, sent, .. } = waiting;
         // The core has it: a page that closes before it is read again still knows that.
         let whole = sent.clone().map(|file| Whole { file: Arc::new(file), bytes: None });
-        let waits = Some(Waits { kept, whole, goes: true });
-        let file = Self { waits, ..Self::coming(name.clone(), is_picture) };
+        let waits = Some(Waits { kept: kept.clone(), whole, goes: true });
+        let unread = path.clone().map(|path| Unread { kept, copied: None, path: Some(path) });
+        let file = Self { waits, unread, ..Self::coming(name.clone(), is_picture) };
         let given = match (sent, bytes) {
             // The core may have let go of what it had.
             (_, Some(bytes)) => Given::Bytes(name, bytes),
             (Some(sent), None) => Given::Sent(sent.into()),
-            (None, None) => Given::Lost(name),
+            (None, None) => path.map_or(Given::Lost(name), |path| Given::Path(path.into())),
         };
         (file, given)
     }
@@ -423,17 +321,26 @@ impl File {
 
     /// What to keep here of it, at this place.
     pub fn waiting(&self, at: Option<usize>) -> Option<Waiting> {
-        let waits = self.waits.as_ref().or(self.flight.as_ref())?;
+        let waits = self.waits.as_ref().or(self.flight.as_ref());
+        let whole = waits.and_then(|waits| waits.whole.as_ref());
+        let unread = self.unread.as_ref().filter(|_| whole.is_none());
         Some(Waiting {
-            kept: waits.kept.clone(),
+            kept: waits.map(|waits| &waits.kept).or(unread.map(|unread| &unread.kept))?.clone(),
             at,
             name: self.name.clone().unwrap_or_default(),
             is_picture: self.is_picture,
-            whole: waits.whole.clone(),
+            whole: whole.cloned(),
+            copied: unread.and_then(|unread| unread.copied.as_ref()).map(Arc::downgrade).unwrap_or_default(),
             bytes: None,
-            missing: false,
-            sent: waits.whole.as_ref().filter(|whole| whole.is_there()).map(|whole| Attachment::clone(&whole.file)),
+            missing: unread.is_some_and(|unread| unread.copied.is_none()),
+            path: unread.and_then(|unread| unread.path.clone()),
+            sent: whole.filter(|whole| whole.is_there()).map(|whole| Attachment::clone(&whole.file)),
         })
+    }
+
+    /// Whether a person gave it and it is still being read.
+    pub const fn is_unread(&self) -> bool {
+        self.unread.is_some()
     }
 
     /// One the core has already.
@@ -449,6 +356,8 @@ impl File {
 
     /// Takes what was read of it, which tells what it is.
     pub fn show(&mut self, ctx: &egui::Context, read: &mut Read) {
+        // One of the window before this one stays there by its path until the core has it.
+        self.unread.take_if(|_| self.waits.is_none());
         if let Some(small) = read.small.take() {
             let small = kept::sharp(ctx, small);
             self.picture = Some(ctx.load_texture(format!("file {}", self.number), small, TextureOptions::LINEAR));
@@ -494,7 +403,7 @@ impl File {
         if self.bytes == bytes {
             self.is_given |= self.named.is_none();
             self.before.extend(self.named.replace(named).map(|named| named.asset_id));
-            (self.is_old, self.waits, self.flight) = (false, None, None);
+            (self.is_old, self.waits, self.flight, self.unread) = (false, None, None, None);
         }
     }
 
@@ -865,13 +774,6 @@ mod tests {
         assert_eq!(places(200.0, false), (2, Some((124.0, 0.0))));
         assert_eq!(places(200.0, true), (10, Some((62.0, 144.0))));
         assert_eq!((height(&files, 613.0, false), height(&[], 613.0, false)), (52.0, 0.0));
-    }
-
-    #[test]
-    fn a_film_that_is_sent_can_be_played() {
-        let kind = |name: &str| Given::Bytes(name.into(), vec![0xff, 0]).read().unwrap().file.mime_type;
-        let names = ["one.MP4", "two.mp3", "three.bin", "four"].map(kind);
-        assert_eq!(names, ["video/mp4", "audio/mpeg", "application/octet-stream", "application/octet-stream"]);
     }
 
     #[test]

@@ -2,8 +2,9 @@
   import { noteLength } from '../lib/voice-note-length';
   import VoiceNoteChip from './VoiceNoteChip.svelte';
   import UploadProgress from './UploadProgress.svelte';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import type { Store } from '../lib/store.svelte';
-  import { ChevronUp, FileText, LoaderCircle, X } from '@lucide/svelte';
+  import { ChevronUp, FileText, ImageOff, LoaderCircle, X } from '@lucide/svelte';
   import { uploadedFile, type Attachment } from '@boite/contracts';
   import { bytes, percent } from '../lib/format';
   import { decodedBytes } from '../lib/attachments';
@@ -33,12 +34,16 @@
   $effect(() => () => pictures.close());
   const images = $derived(attachments.filter(attachment => attachment.kind === 'image'));
   /** Tile widths, in px: the strip is one row and counts what fits from these. */
-  const IMAGE_TILE = 56, FILE_TILE = 168, MORE_TILE = 44, GAP = 6;
+  const IMAGE_TILE = 56, TOUCH_IMAGE_TILE = 100, FILE_TILE = 168, MORE_TILE = 44, GAP = 6;
   let row = $state<DOMRectReadOnly>();
   let expanded = $state(false);
-  const widths = $derived(attachments.map(attachment => attachment.kind === 'image' && !unresolvedAssetId(attachment) ? IMAGE_TILE : FILE_TILE));
-  /** Not openable yet: bytes still on the core, or a file still being read here. */
-  const unready = (attachment: Attachment) => !!unresolvedAssetId(attachment) || isLoading(attachment);
+  /** A finger's cross stands beside the picture, never on it: the style sheet below asks the same. */
+  const touch = new MediaQuery('(max-width: 720px), (pointer: coarse)');
+  /** Pictures the browser could not draw: damaged, or not a picture. Their tile says so, and opens nothing. */
+  const unreadable = new SvelteSet<Attachment>();
+  const widths = $derived(attachments.map(attachment => attachment.kind !== 'image' || unresolvedAssetId(attachment) || unreadable.has(attachment) ? FILE_TILE : touch.current ? TOUCH_IMAGE_TILE : IMAGE_TILE));
+  /** Not openable: bytes still on the core, a file still being read here, or a picture that cannot be drawn. */
+  const unready = (attachment: Attachment) => !!unresolvedAssetId(attachment) || isLoading(attachment) || unreadable.has(attachment);
   const overflows = $derived(!!row?.width && widths.reduce((sum, width) => sum + width, 0) + GAP * (widths.length - 1) > row.width);
   /** How many tiles show before the "+N" one; every tile when the row has room, is open or is not laid out yet. */
   const shown = $derived.by(() => {
@@ -116,29 +121,30 @@
     {@const label = attachment.name ?? strings.composer.attachAlt}
     {@const pending = unresolvedAssetId(attachment)}
     {@const loading = isLoading(attachment)}
+    {@const broken = unreadable.has(attachment)}
     {@const transfer = (attachment as DraftAttachment).transfer}
-    <div class="attachment" style:width="{widths[at]}px" class:highlighted={highlighted === attachment} class:selected={visible === attachment && preview.shown} class:document={attachment.kind === 'file' || !!pending} class:loading
+    <div class="attachment" style:width="{widths[at]}px" class:highlighted={highlighted === attachment} class:selected={visible === attachment && preview.shown} class:document={attachment.kind === 'file' || !!pending || broken} class:broken class:loading
       data-testid="composer-attachment" data-loading={loading || undefined} aria-busy={loading || undefined}
       title={pending ? strings.errors.draftAttachment : attachment.kind === 'image' ? `${imageLabel(images.indexOf(attachment) + 1)} · ${loading ? strings.composer.attachLoading : label}` : label}>
       {#if loading && attachment.kind === 'image'}
         <span class="tile-loading" role="img" aria-label={`${imageLabel(images.indexOf(attachment) + 1)} · ${strings.composer.attachLoading}`}><LoaderCircle size={16} strokeWidth={2} class="spinner" /></span>
-      {:else if attachment.kind === 'image' && !pending}
+      {:else if attachment.kind === 'image' && !pending && !broken}
         {@const thumb = pictures.thumb(attachment)}
         <button type="button" class="image-open" data-testid="composer-image-open"
           aria-label={fill(strings.composer.imagePreview, { image: imageLabel(images.indexOf(attachment) + 1) })}
           aria-expanded={visible === attachment && preview.shown} onmousedown={keepFocus} onclick={() => pick(attachment)}>
-          {#if thumb}<img src={thumb} alt={label} />{/if}
+          {#if thumb}<img src={thumb} alt={label} onerror={() => unreadable.add(attachment)} />{/if}
         </button>
       {:else if !loading && !pending && noteLength(attachment) !== null && attachment.data && !attachment.data.includes(':')}
         <VoiceNoteChip {attachment} />
       {:else}
-        {#if loading}<LoaderCircle size={20} strokeWidth={1.5} class="spinner" />{:else}<FileText size={20} strokeWidth={1.5} />{/if}
+        {#if loading}<LoaderCircle size={20} strokeWidth={1.5} class="spinner" />{:else if broken}<ImageOff size={20} strokeWidth={1.5} />{:else}<FileText size={20} strokeWidth={1.5} />{/if}
         <span class="file-info"><span>{label}</span>
           {#if transfer && transfer.total > 0}
             <small>{percent(Math.floor(transfer.done * 100 / transfer.total))} · {bytes(transfer.total)}</small>
             <progress aria-label={label} value={transfer.done} max={transfer.total}></progress>
           {:else}
-            <small>{loading ? strings.composer.attachLoading : pending ? strings.composer.attachPending : bytes(uploadedFile(attachment.data)?.bytes ?? decodedBytes(attachment.data))}</small>
+            <small>{loading ? strings.composer.attachLoading : pending ? strings.composer.attachPending : broken ? strings.composer.attachUnreadable : bytes(uploadedFile(attachment.data)?.bytes ?? decodedBytes(attachment.data))}</small>
           {/if}
         </span>
       {/if}
@@ -267,14 +273,24 @@
     .attachment:hover .remove, .attachment:focus-within .remove { opacity: 1; transform: none; }
   }
   .attachment.document .remove { background: transparent; }
+  /* A picture that cannot be drawn offers its way out at rest. */
+  .attachment.broken .remove { opacity: 1; transform: none; }
+  .attachment.broken small { color: var(--color-danger); }
   .attachment .remove:hover:not(:disabled) { background: var(--color-danger); color: var(--color-on-danger); }
   /* The press reaches past the drawn cross to the tile's corner, the rest of a picture left to its preview. */
   .attachment .remove::before { content: ''; position: absolute; inset: -2px -2px -6px -6px; }
 
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .preview-image img { height: min(28dvh, 260px); }
-    /* A finger's cross: drawn larger, its press the tile's whole top right quarter and more. */
+    /* A finger's cross: drawn larger, its press past it into the tile's corner. */
     .attachment .remove { width: 24px; height: 24px; }
     .attachment .remove::before { inset: -2px -2px -10px -10px; }
+  }
+  /* A finger aims at the middle of a picture to enlarge it, where the cross and its press took the tap and threw the
+     picture away: the cross stands beside it, the whole height of the tile its target. */
+  @media (max-width: 720px), (pointer: coarse) {
+    .attachment:not(.document) { padding-right: 44px; }
+    .attachment:not(.document) .remove { top: 0; right: 0; width: 44px; height: 100%; border-radius: 0; background: transparent; opacity: 1; transform: none; }
+    .attachment:not(.document) .remove::before { inset: 0; }
   }
 </style>
