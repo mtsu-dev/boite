@@ -60,6 +60,7 @@ export const fr: Translation = {
     cacheSourceDocumented: 'doc',
     cacheRange: (lifetime: string, most: string) => `${lifetime} à ${most}`,
     cacheReadLast: 'Lu au dernier tour',
+    cacheMissed: 'Le dernier tour n\'a rien lu dans le cache et a payé toute son entrée. Si cela se répète, le fournisseur ou la passerelle ne réutilise pas le cache de cette conversation.',
     minutes: (n: number) => `${n} min`,
     hours: (n: number) => `${n} h`,
     none: 'Aucune conversation ouverte',

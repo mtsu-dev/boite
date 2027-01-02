@@ -60,6 +60,7 @@ export const strings = {
     cacheSourceDocumented: 'docs',
     cacheRange: (lifetime: string, most: string) => `${lifetime} to ${most}`,
     cacheReadLast: 'Read last turn',
+    cacheMissed: 'The last turn read nothing from the cache and paid its full input. If this repeats, the provider or the gateway does not reuse this conversation\'s cache.',
     minutes: (n: number) => `${n} min`,
     hours: (n: number) => `${n} h`,
     none: 'No conversation open',
