@@ -9,9 +9,12 @@ use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Cursor, Write},
+    net::Shutdown,
     os::unix::net::{UnixListener, UnixStream},
+    process::Command,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
         mpsc::{Receiver, channel},
     },
     thread,
@@ -21,6 +24,10 @@ use std::{
 struct System {
     /// Where the core hears which programs run.
     watch: UnixStream,
+    /// The same each time it calls again.
+    watched: Receiver<UnixStream>,
+    /// Whether it shows nothing either.
+    is_away: Arc<AtomicBool>,
     /// What was done to them, each line as the core wrote it.
     heard: Arc<Mutex<Vec<Value>>>,
 }
@@ -44,12 +51,13 @@ fn films(line: &UnixStream, color: [u8; 3]) {
 }
 
 /// Answers the core for as long as it lives.
-fn serves(listener: &UnixListener, heard: &Arc<Mutex<Vec<Value>>>) -> Receiver<UnixStream> {
+fn serves(listener: &UnixListener, heard: &Arc<Mutex<Vec<Value>>>, is_away: &Arc<AtomicBool>) -> Receiver<UnixStream> {
     let (watches, watched) = channel();
-    let (listener, heard) = (listener.try_clone().unwrap(), heard.clone());
+    let (listener, heard, is_away) = (listener.try_clone().unwrap(), heard.clone(), is_away.clone());
     thread::spawn(move || {
         for line in listener.incoming() {
             let (line, heard, watches) = (line.unwrap(), heard.clone(), watches.clone());
+            let is_away = is_away.clone();
             thread::spawn(move || {
                 let mut asks = BufReader::new(line.try_clone().unwrap()).lines().map_while(Result::ok);
                 let asked: Value = serde_json::from_str(&asks.next().unwrap_or_default()).unwrap_or_default();
@@ -58,6 +66,7 @@ fn serves(listener: &UnixListener, heard: &Arc<Mutex<Vec<Value>>>) -> Receiver<U
                         says(&line, &json!({ "watching": { "v": 1 } }));
                         let _ = watches.send(line);
                     }
+                    Some("view") if is_away.load(Relaxed) => {}
                     Some("view") => {
                         films(&line, [40, 120, 200]);
                         for done in asks {
@@ -74,14 +83,22 @@ fn serves(listener: &UnixListener, heard: &Arc<Mutex<Vec<Value>>>) -> Receiver<U
 
 impl System {
     fn with_core(name: &str) -> Option<(Self, Core)> {
-        let (heard, mut watched) = (Arc::default(), None);
+        let (heard, is_away, mut watched) = (Arc::default(), Arc::default(), None);
         let core = Core::among(name, 0, |home| {
             let socket = home.join("agents.sock");
-            watched = Some(serves(&UnixListener::bind(&socket).unwrap(), &heard));
+            watched = Some(serves(&UnixListener::bind(&socket).unwrap(), &heard, &is_away));
             vec![("BOITEOS_AGENTS_SOCKET", socket.display().to_string()), ("BOITE_ROOT_REQUESTS", "1".into())]
         })?;
-        let watch = watched.unwrap().recv_timeout(STUCK).expect("the core calls");
-        Some((Self { watch, heard }, core))
+        let watched = watched.unwrap();
+        let watch = watched.recv_timeout(STUCK).expect("the core calls");
+        Some((Self { watch, watched, is_away, heard }, core))
+    }
+
+    /// Starts again, and says nothing before `runs`.
+    fn returns(&mut self) {
+        self.is_away.store(true, Relaxed);
+        self.watch.shutdown(Shutdown::Both).unwrap();
+        self.watch = self.watched.recv_timeout(STUCK).expect("the core calls again");
     }
 
     fn runs(&self, thread: ThreadId, programs: &[&str]) {
@@ -89,6 +106,7 @@ impl System {
             json!({ "id": name, "thread": "box", "boite_thread": thread, "name": "play", "title": format!("./{name}"),
                 "width": 640, "height": 360, "since_ms": 1000 - at, "held": false })
         };
+        self.is_away.store(false, Relaxed);
         says(&self.watch, &json!({ "screens": programs.iter().enumerate().map(screen).collect::<Vec<_>>() }));
     }
 
@@ -261,4 +279,45 @@ fn a_hand_that_comes_once_its_panel_is_left_goes_back() {
     });
     let release = json!({ "release": true });
     assert_eq!(system.did(&mut window, &release), [release]);
+}
+
+#[test]
+fn a_program_is_neither_over_nor_live_while_nobody_knows() {
+    let Some((mut system, core)) = System::with_core("unknown") else { return };
+    let thread = core.conversation("The maze", "Here");
+    let door = core.guarded();
+    let mut window = core.window();
+    window.click("The maze");
+    window.see("Worked for");
+    system.runs(thread, &["maze"]);
+    window.until("its screen", |window| picture(window, "maze").is_some());
+
+    // The line is cut for an instant. The picture is still the same, and the window has it anew.
+    window.click("Take control");
+    window.see("You have control");
+    door.cuts();
+    window.see("You are watching");
+    window.click("Take control");
+    window.see("You have control");
+    window.click("Give back");
+
+    // The system starts again: the window says so, and then shows the same program.
+    let failed = "The screen does not show: BoiteOS does not answer. Boite tries again by itself.";
+    system.returns();
+    window.see(failed);
+    system.runs(thread, &["maze"]);
+    window.gone(failed);
+    window.click("Take control");
+    window.see("You have control");
+    // It stays away. Nobody saw the program end.
+    system.returns();
+    window.see(failed);
+    window.see("Nothing on the screen yet.");
+    assert!(picture(&window.harness, "maze").is_none(), "a program that nobody knows of");
+
+    system.runs(thread, &["race"]);
+    window.click("Take control");
+    window.see("You have control");
+    assert!(Command::new("kill").arg(core.child.id().to_string()).status().unwrap().success());
+    window.gone("You have control");
 }

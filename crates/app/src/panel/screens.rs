@@ -93,11 +93,15 @@ pub struct Screens {
     last: Option<Last>,
     came: Option<ColorImage>,
     shown: Option<TextureHandle>,
+    /// It is from before the core was away, and the core has not answered since.
+    stale: bool,
     /// Why there is no picture of now.
     failed: Option<String>,
     /// Why the last thing was not done.
     problem: Option<String>,
     turn: Option<Turn>,
+    /// The last hand that this window had: the core may name it a moment longer than the window has it.
+    had: Option<String>,
     takes: bool,
     /// The keyboard goes to the screen in the next frame.
     lands: bool,
@@ -156,7 +160,12 @@ impl Screens {
     /// Whether its picture is that of now.
     fn is_live(&self) -> bool {
         let of = self.last.as_ref().map(|last| &last.of);
-        self.failed.is_none() && self.watched().is_some_and(|one| Some(&one.id) == of)
+        !self.stale && self.failed.is_none() && self.watched().is_some_and(|one| Some(&one.id) == of)
+    }
+
+    /// Whether somebody else has its mouse and its keyboard.
+    fn is_elsewhere(&self, one: &Screen) -> bool {
+        one.hand.as_ref().is_some_and(|hand| Some(hand) != self.had.as_ref()) && self.turn.is_none() && !self.takes
     }
 
     fn put(&mut self, there: Result<Vec<Screen>, String>) {
@@ -172,6 +181,13 @@ impl Screens {
         // The next program comes to the front, but never from under the hand of a person.
         if let Some(begun) = all.iter().rfind(|one| !known.contains(&one.id)).filter(|_| self.turn.is_none()) {
             self.picked = Some(begun.id.clone());
+        }
+        // Nobody saw the end of one that did not show any more.
+        if there.is_ok()
+            && self.failed.is_some()
+            && self.last.take_if(|last| all.iter().all(|one| one.id != last.of)).is_some()
+        {
+            (self.came, self.shown) = (None, None);
         }
         self.there = Some(there);
         if before != self.watched().map(|one| one.id.clone()) {
@@ -190,10 +206,18 @@ impl Screens {
         (self.hand, self.text) = (Hand::default(), String::new());
     }
 
+    /// A connection that is gone took the mouse and the keyboard with it, and nobody knows what goes on.
+    fn cut(&mut self) {
+        self.give();
+        self.stale = true;
+    }
+
     fn next(&mut self, asks: &Asks) {
         let Some(screen) = self.watched().filter(|_| self.asked.is_none()) else { return };
         let (screen_id, title) = (screen.id.clone(), screen.title.clone());
-        let after = self.last.as_ref().filter(|last| last.of == screen_id).map(|last| last.after.clone());
+        // A picture that is not known to be of now comes again, even if it is the same.
+        let last = self.last.as_ref().filter(|last| !self.stale && last.of == screen_id);
+        let after = last.map(|last| last.after.clone());
         let params = StreamParams { thread_id: asks.thread, screen_id: screen_id.clone(), pictures: Some(true), after };
         let still = |film: &Film| {
             let goes_on = matches!(film.state, Playing::Starting | Playing::Live);
@@ -215,7 +239,7 @@ impl Screens {
         match answer {
             Ok(((after, size), image)) => {
                 (self.came, self.last) = (Some(image), Some(Last { of, title, size, after }));
-                (self.failed, self.wait) = (None, Duration::ZERO);
+                (self.failed, self.wait, self.stale) = (None, Duration::ZERO, false);
             }
             Err(why) => (self.failed, self.wait) = (why, AGAIN),
         }
@@ -261,10 +285,15 @@ impl Screens {
             }
             pane.takes = false;
             match answer {
-                Ok(turn) => (pane.turn, pane.hand, pane.lands) = (Some(turn), Hand::default(), true),
+                Ok(turn) => pane.has(turn),
                 Err(problem) => pane.problem = Some(problem),
             }
         });
+    }
+
+    fn has(&mut self, turn: Turn) {
+        self.had = Some(turn.with.hand.clone());
+        (self.turn, self.hand, self.lands) = (Some(turn), Hand::default(), true);
     }
 
     /// Tells the core what was done, in the order it was.
@@ -301,8 +330,7 @@ fn seen(film: Film) -> Result<(Seen, ColorImage), Option<String>> {
 
 impl Pane for Screens {
     fn ask(&mut self, asks: &Asks) {
-        // A connection that is gone took the mouse and the keyboard with it.
-        self.give();
+        self.cut();
         self.anew();
         asks.ask::<Self, List>(ThreadParams { thread_id: asks.thread }, |pane, shows, _| {
             pane.put(shows.map(|shows| shows.screens));
@@ -344,6 +372,10 @@ mod tests {
     use api::{Time, screens::Point};
     use std::sync::mpsc::channel;
 
+    fn screen(id: &str) -> Screen {
+        Screen { id: id.parse().unwrap(), title: "./game".into(), width: 640, height: 360, since: Time(0), hand: None }
+    }
+
     #[test]
     fn a_hand_that_is_refused_once_is_given_up() {
         // Nothing says there where a core listens, so each question is refused.
@@ -371,16 +403,37 @@ mod tests {
     }
 
     #[test]
+    fn what_was_there_before_the_line_was_cut_is_neither_live_nor_of_somebody_else() {
+        let folder = std::env::temp_dir().join(format!("boite-cut-{}", std::process::id()));
+        let (link, store) = (Link::new(&Desk::plain(folder), || {}).unwrap(), Store::default());
+        let asks = Asks { link: &link, store: &store, thread: ThreadId::new(), of: &Surface::Screen };
+        let mut one = screen("a:1");
+        let with = HandParams { thread_id: asks.thread, screen_id: one.id.clone(), hand: "mine".into() };
+        let picture = || {
+            let seen = (After { id: "film".into(), seq: 1 }, vec2(640.0, 360.0));
+            Ok((seen, ColorImage::filled([1, 1], egui::Color32::WHITE)))
+        };
+        let mut pane = Screens::default();
+        pane.put(Ok(vec![one.clone()]));
+        pane.gets(picture(), one.id.clone(), one.title.clone());
+        pane.has(Turn { with, gives: Box::new(|_| {}), waiting: Vec::new(), flying: 0 });
+        assert!(pane.is_live());
+
+        pane.ask(&asks);
+        assert!(!pane.is_live(), "nobody knows yet whether it still runs");
+        // The core has not let go of the hand of the line that was cut.
+        one.hand = Some("mine".into());
+        pane.put(Ok(vec![one.clone()]));
+        assert!(!pane.is_elsewhere(&one), "it was this window");
+        pane.gets(picture(), one.id.clone(), one.title.clone());
+        assert!(pane.is_live());
+        one.hand = Some("other".into());
+        assert!(pane.is_elsewhere(&one));
+    }
+
+    #[test]
     fn only_the_first_play_of_a_conversation_comes_to_the_front() {
         let (mut played, thread, other) = (Played::default(), ThreadId::new(), ThreadId::new());
-        let screen = |id: &str| Screen {
-            id: id.parse().unwrap(),
-            title: "./game".into(),
-            width: 640,
-            height: 360,
-            since: Time(0),
-            hand: None,
-        };
         let mut hears = |thread_id, ids: &[&str]| {
             played.hears(&Changed { thread_id, screens: ids.iter().map(|id| screen(id)).collect() })
         };

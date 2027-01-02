@@ -70,6 +70,9 @@ fn is_touched(ui: &Ui) -> bool {
 
 impl Screens {
     pub(super) fn draw(&mut self, ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
+        if !view.store.connected && !self.stale {
+            self.cut();
+        }
         let (set, words, mut room) = (view.set, view.set.words, ui.max_rect());
         if self.all().len() > 1 {
             self.strip(ui, view, room.with_max_y(room.top() + STRIP), orders);
@@ -91,7 +94,7 @@ impl Screens {
         let said = match (&self.there, &watched, &self.failed, &self.last) {
             (None, ..) => return,
             (Some(Err(problem)), ..) => problem.clone(),
-            (_, Some(_), Some(why), _) => words.fill(FAILED, why.trim_end_matches('.')),
+            (_, Some(_), Some(why), _) => words.fill(FAILED, words.kept(why).trim_end_matches('.')),
             (_, Some(_), None, _) => words.say(STARTING).into(),
             (_, None, _, Some(last)) => words.fill(ENDED, &last.title),
             (_, None, _, None) => words.say(EMPTY).into(),
@@ -138,10 +141,10 @@ impl Screens {
     fn bar(&mut self, ui: &mut Ui, view: &View, place: Rect, one: &Screen, orders: &mut Vec<Order>) {
         let (set, words, theme) = (view.set, view.set.words, view.set.theme);
         let has = self.turn.is_some();
-        let (said, ink, dot) = match &one.hand {
-            _ if has => (YOURS, theme.foreground, theme.accent),
-            Some(_) if !self.takes => (THEIRS, theme.muted, theme.success),
-            _ => (WATCHING, theme.muted, theme.success),
+        let (said, ink, dot) = match () {
+            () if has => (YOURS, theme.foreground, theme.accent),
+            () if self.is_elsewhere(one) => (THEIRS, theme.muted, theme.success),
+            () => (WATCHING, theme.muted, theme.success),
         };
         let (name, look, deed) =
             if has { (GIVE, Look::Outline, Deed::Give) } else { (TAKE, Look::Primary, Deed::Take) };
