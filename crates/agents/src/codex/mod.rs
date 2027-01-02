@@ -285,7 +285,8 @@ impl Codex {
             "account/rateLimits/updated" => self.limits(&params["rateLimits"], out),
             "thread/prediction/updated" => self.predicted(params, out),
             "skills/changed" => self.list_skills(true, out),
-            "thread/tokenUsage/updated" => self.usage(params, is_current, out),
+            // Codex says an old count again as it goes on with a conversation, and may leave out of which turn it was.
+            "thread/tokenUsage/updated" => self.usage(params, is_current && !params["turnId"].is_null(), out),
             "turn/started" => self.started(&params["turn"]),
             "hook/completed" => self.hook_ran(&params["run"], is_current, out),
             "item/completed" if self.left.remove(&text(&params["item"]["id"])).is_some() => {
