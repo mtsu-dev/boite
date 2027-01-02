@@ -11,7 +11,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
-use child::{Child, MUTE, ended, feed, follow, hear};
+use child::{Child, DEAF, MUTE, ended, feed, follow, hear};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     env, fs, mem,
@@ -28,7 +28,8 @@ use tokio::{
 pub use traffic::Counts;
 use traffic::Watched;
 
-/// Output a child may be ahead of the core by. Beyond it the child waits, as it would on a slow terminal.
+/// Output a child may be ahead of the core by. Beyond it the child waits, as it would on a slow terminal. What is typed
+/// into a terminal may be as far ahead of what runs there.
 pub const AHEAD: usize = 32 << 20;
 /// The same for its errors, which nobody acknowledges: these are on their way to the core.
 const ASIDE: usize = 1 << 20;
@@ -226,7 +227,7 @@ impl Host {
             }),
             Order::Measure { inside, traffic } => self.measure(inside, traffic),
             Order::Read { child, from } => self.read(child, from),
-            Order::Write { child, at } => self.with(child, |child| child.write(at, body)),
+            Order::Write { child, at } => self.write(child, at, body),
             Order::CloseInput { child } => self.with(child, Child::close),
             Order::Ack { child, upto } => self.with(child, |child| child.forget(upto)),
             Order::Resize { child, size } => self.with(child, |child| {
@@ -247,6 +248,15 @@ impl Host {
     fn with(&mut self, child: ChildId, act: impl FnOnce(&mut Child)) {
         if let Some(child) = self.children.get_mut(&child) {
             act(child);
+        }
+    }
+
+    fn write(&mut self, id: ChildId, at: u64, bytes: Bytes) {
+        let Some(child) = self.children.get_mut(&id) else { return };
+        let was_deaf = child.is_deaf;
+        child.write(at, bytes);
+        if child.is_deaf && !was_deaf {
+            self.tell(News::Errors { child: id }, Bytes::from_static(DEAF));
         }
     }
 
@@ -341,6 +351,8 @@ impl Host {
                 disk: Watched::default(),
                 network: Watched::default(),
                 input: Some(input),
+                typed: spec.terminal.map(|_| Arc::new(Semaphore::new(AHEAD))),
+                is_deaf: false,
                 ending,
                 unread: VecDeque::new(),
                 unread_from: 0,
