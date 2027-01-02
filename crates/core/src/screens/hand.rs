@@ -28,6 +28,11 @@ pub struct Hand {
 }
 
 impl Hand {
+    /// Everybody is told which one has it, and only the client that took it has a use for that.
+    fn is(&self, client: ClientId, id: &str) -> bool {
+        self.client == client && self.id == id
+    }
+
     /// What is down goes up.
     fn lift(&mut self) -> Vec<Value> {
         let keys = self.keys.drain(..).map(|key| Act::Key { key, down: false });
@@ -70,16 +75,16 @@ impl View {
     }
 
     /// Whether this hand still has them.
-    pub fn act(&self, hand: &str, acts: &[Act]) -> bool {
+    pub fn act(&self, client: ClientId, hand: &str, acts: &[Act]) -> bool {
         let mut has = self.hand.lock();
-        let Some(has) = has.as_mut().filter(|has| has.id == hand) else { return false };
+        let Some(has) = has.as_mut().filter(|has| has.is(client, hand)) else { return false };
         has.looks.now(OPENING);
         self.tell(acts.iter().map(|act| has.does(act)).collect());
         true
     }
 
-    pub fn give_back(&self, hand: &str) -> bool {
-        let Some(mut last) = self.hand.lock().take_if(|has| has.id == hand) else { return false };
+    pub fn give_back(&self, client: ClientId, hand: &str) -> bool {
+        let Some(mut last) = self.hand.lock().take_if(|has| has.is(client, hand)) else { return false };
         let mut lines = last.lift();
         lines.push(json!({ "release": true }));
         self.tell(lines);
@@ -96,7 +101,7 @@ impl View {
 
 /// Takes them back from a client that leaves, or that watches no more.
 pub fn keep(app: &'static App, client: ClientId, view: Arc<View>, hand: String) {
-    let Some(looks) = view.hand.lock().as_ref().filter(|has| has.id == hand).map(|has| has.looks.clone()) else {
+    let Some(looks) = view.hand.lock().as_ref().filter(|has| has.is(client, &hand)).map(|has| has.looks.clone()) else {
         return;
     };
     let left = app.hub.lock().departure(client);
@@ -105,7 +110,7 @@ pub fn keep(app: &'static App, client: ClientId, view: Arc<View>, hand: String) 
             () = left => {}
             () = looks.forgotten() => {}
         }
-        if let Err(error) = give_back(app, &view, &hand) {
+        if let Err(error) = give_back(app, &view, client, &hand) {
             log!("the mouse and the keyboard of a screen: {error:?}");
         }
     });

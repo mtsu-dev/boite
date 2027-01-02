@@ -230,6 +230,10 @@ async fn whoever_has_the_hand_lets_go_of_every_key_when_it_goes() {
     assert_eq!((view.hears().await, view.hears().await), (up, there.clone()));
     core.refused::<Input>(with(&mine, held)).await;
     core.ask::<Release>(on(thread, "a:1", json!({ "hand": mine }))).await;
+    // Everybody is told which hand has it, and only the one who took it has a use for that.
+    let other = core.refused::<Input>(with(&theirs, json!([{ "kind": "move", "x": 1, "y": 2 }]))).await.message;
+    assert_eq!(other, nobody);
+    core.ask::<Release>(on(thread, "a:1", json!({ "hand": theirs }))).await;
     let down = with(&theirs, json!([{ "kind": "key", "key": "space", "down": true }]));
     phone.call::<Input>(&serde_json::from_value(down).unwrap()).await.unwrap();
     assert_eq!(view.hears().await["input"]["key"], "space");

@@ -12,6 +12,7 @@ mod view;
 use crate::{
     App, boiteos,
     error::{Result, log, refuse},
+    hub::ClientId,
     reel::Roll,
     router::{Ctx, Routes, in_turn},
     store::Tx,
@@ -238,7 +239,7 @@ async fn input(ctx: Ctx, asked: InputParams) -> Result<Done> {
         refuse!("{wrong}");
     }
     let view = ctx.app.screens.0.lock().views.get(&screen_id).filter(|view| view.thread == thread_id).cloned();
-    if !view.is_some_and(|view| view.act(&hand, &inputs)) {
+    if !view.is_some_and(|view| view.act(ctx.client, &hand, &inputs)) {
         refuse!({ "screenId": screen_id }, "the mouse and the keyboard of this screen are not yours any more");
     }
     Ok(DONE)
@@ -248,15 +249,15 @@ async fn release(ctx: Ctx, asked: HandParams) -> Result<Done> {
     check(ctx, asked.thread_id)?;
     let view = ctx.app.screens.0.lock().views.get(&asked.screen_id).cloned();
     if let Some(view) = view.filter(|view| view.thread == asked.thread_id) {
-        give_back(ctx.app, &view, &asked.hand)?;
+        give_back(ctx.app, &view, ctx.client, &asked.hand)?;
     }
     Ok(DONE)
 }
 
 /// Whoever had this hand only watches now.
-fn give_back(app: &'static App, view: &View, hand: &str) -> Result<()> {
+fn give_back(app: &'static App, view: &View, client: ClientId, hand: &str) -> Result<()> {
     app.write(|tx| {
-        if view.give_back(hand) {
+        if view.give_back(client, hand) {
             tell(tx, view.thread);
         }
         Ok(())
