@@ -30,7 +30,7 @@ use crate::{
     agent, contacts,
     error::{Error, Result, refuse},
     hub::Running,
-    messages, mochis, moves,
+    messages, mochis, moves, push,
     router::Routes,
     snooze,
     store::{Db, Document, Kept, Row, Tx, View},
@@ -107,7 +107,10 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<MarkRead>(|tx, MarkReadParams { thread_id, interruption_at }| {
         match interruption_at {
             Some(at) => put_away(tx, thread_id, |stopped| stopped == at)?,
-            None => mark_read(tx, thread_id)?,
+            None => {
+                mark_read(tx, thread_id)?;
+                push::read(tx, thread_id)?;
+            }
         }
         Ok(DONE)
     });

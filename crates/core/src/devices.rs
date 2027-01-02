@@ -33,7 +33,7 @@ use std::{collections::HashMap, time::Duration};
 const GRANT: Duration = Duration::from_secs(10 * 60);
 /// How long the word of a client counts that somebody looks at it, and since when nobody must have touched it for that
 /// word to be worth nothing.
-const LOOK: Duration = Duration::from_secs(25);
+pub const LOOK: Duration = Duration::from_secs(25);
 const IDLE: Duration = Duration::from_secs(45);
 
 /// What is under way at the door. A core that starts again has given no link.

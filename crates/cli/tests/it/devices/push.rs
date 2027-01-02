@@ -1,16 +1,17 @@
 //! Notifications, as a browser receives them.
 
-use super::Phone;
+use super::{Phone, paired_as};
 use crate::{
     core::{Core, Folder, record},
     mochis::born,
     team::only_echo,
 };
 use api::{
-    Empty, code,
-    devices::{Focus, FocusParams, Pair, PairParams},
+    Empty, ThreadId, Time, code,
+    devices::{Focus, FocusParams, Pair, PairParams, Role},
     push::{self, Keys, Kind, Label, Notification, Subscription, Wanted},
     questions::Asked,
+    threads::{MarkRead, MarkReadParams},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use client::Client;
@@ -233,5 +234,117 @@ async fn a_phone_with_its_own_switches_hears_a_mochi_and_a_card() {
     core.turn(thread, "/run boite delegate spawn \"/ask Black?\" --title Helper").await;
     let asked = browser.open(&delivery(&service, 201).await.1);
     assert_eq!((asked.title.as_str(), asked.body.as_str(), asked.thread_id), ("Helper", "Black?", Some(thread)));
+    core.stop().await;
+}
+
+fn looks(thread: ThreadId) -> FocusParams {
+    FocusParams { thread_id: Some(thread), attentive: true, ..FocusParams::default() }
+}
+
+async fn listen(phone: &Client) -> Browser {
+    let browser = Browser::new();
+    phone.call::<push::Subscribe>(&browser.subscription()).await.unwrap();
+    browser
+}
+
+/// What a phone is told next.
+async fn next(service: &TcpListener, browser: Browser) -> (String, Option<Kind>) {
+    let note = browser.open(&delivery(service, 201).await.1);
+    (note.body, note.kind)
+}
+
+fn done(words: &str) -> (String, Option<Kind>) {
+    (words.into(), Some(Kind::Finished))
+}
+
+#[tokio::test]
+async fn what_is_done_waits_while_its_person_is_at_a_computer() {
+    let folder = Folder::new();
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut core = Core::start_with(&folder, [("BOITE_WEB", service.local_addr().unwrap().to_string())]).await;
+    let (phone, _events) = paired_as(&core, "phone").await;
+    let [shown, other, asks] =
+        [core.thread(&folder).await.id, core.thread(&folder).await.id, core.thread(&folder).await.id];
+
+    // Another phone holds nothing back, even one that says it is a desktop app.
+    let (second, _events) = paired_as(&core, "shell").await;
+    second.call::<Focus>(&looks(shown)).await.unwrap();
+    let browser = listen(&phone).await;
+    core.turn(other, "/say One").await;
+    assert_eq!(next(&service, browser).await, done("One"));
+    second.call::<Focus>(&FocusParams::default()).await.unwrap();
+
+    // What waits keeps back neither a question nor an error.
+    let link = core.call::<Pair>(PairParams { role: Role::Owner }).await;
+    let mut hello = Phone::new().offer(&link.grant);
+    hello.client.name = "shell".into();
+    let (laptop, _, _events) = Client::open(&core.url, &hello).await.unwrap();
+    laptop.call::<Focus>(&looks(shown)).await.unwrap();
+    let browser = listen(&phone).await;
+    core.turn(other, "/say Two").await;
+    core.prompt(asks, "/ask Ready?").await;
+    assert_eq!(next(&service, browser).await, ("Ready?".into(), Some(Kind::Questions)));
+    let browser = listen(&phone).await;
+    core.turn(shown, "/say Three").await;
+    core.turn(other, "/fail no").await;
+    assert_eq!(next(&service, browser).await.1, Some(Kind::Errors));
+
+    // One was read, and the other goes as soon as nobody is there.
+    let browser = listen(&phone).await;
+    core.call::<MarkRead>(MarkReadParams { thread_id: other, interruption_at: None }).await;
+    laptop.call::<Focus>(&FocusParams::default()).await.unwrap();
+    assert_eq!(next(&service, browser).await, done("Three"));
+    assert_eq!(waiting(&folder), 0);
+    core.stop().await;
+}
+
+fn waiting(folder: &Folder) -> i64 {
+    folder.journal().query_row("SELECT count(*) FROM news", [], |row| row.get(0)).unwrap()
+}
+
+#[tokio::test]
+async fn what_is_done_waits_two_minutes_at_most_and_through_a_restart() {
+    let folder = Folder::new();
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let web = || [("BOITE_WEB", service.local_addr().unwrap().to_string())];
+    let mut core = Core::start_with(&folder, web()).await;
+    let link = core.call::<Pair>(PairParams::default()).await;
+    let key = Phone::new();
+    let (phone, welcome, _events) = Client::open(&core.url, &key.offer(&link.grant)).await.unwrap();
+    let (shown, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let (desk, _, _events) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
+    desk.call::<Focus>(&looks(shown)).await.unwrap();
+    listen(&phone).await;
+    core.turn(other, "/say Kept").await;
+    // It says goodbye to the computer before it ends, which is not that its person left.
+    core.hand_over().await;
+    assert_eq!(waiting(&folder), 1);
+
+    // The computer is not back yet.
+    let mut core = Core::start_with(&folder, web()).await;
+    let hello = key.proof(&welcome.core.core_id, Time::now());
+    let (phone, _, _events) = Client::open(&core.url, &hello).await.unwrap();
+    let browser = listen(&phone).await;
+    core.turn(other, "/fail no").await;
+    assert_eq!(next(&service, browser).await.1, Some(Kind::Errors));
+    core.stop().await;
+    assert_eq!(waiting(&folder), 1);
+
+    // The turn ended two minutes ago, and somebody is still there.
+    let mut core = Core::start_with(&folder, web()).await;
+    let hello = key.proof(&welcome.core.core_id, Time::now());
+    let (phone, _, _events) = Client::open(&core.url, &hello).await.unwrap();
+    let (desk, _, _events) = Client::connect(&core.url, &core.token, "shell").await.unwrap();
+    let browser = listen(&phone).await;
+    let earlier = "UPDATE news SET data = json_set(data, '$.at', at - 120000)";
+    folder.journal().execute(earlier, []).unwrap();
+    desk.call::<Focus>(&looks(shown)).await.unwrap();
+    assert_eq!(next(&service, browser).await, done("Kept"));
+    assert_eq!(waiting(&folder), 0);
+
+    // It was told once.
+    let browser = listen(&phone).await;
+    core.turn(other, "/fail no").await;
+    assert_eq!(next(&service, browser).await.1, Some(Kind::Errors));
     core.stop().await;
 }

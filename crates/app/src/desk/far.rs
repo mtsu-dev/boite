@@ -154,7 +154,8 @@ impl Far {
         } else {
             None
         };
-        let client = Named { name: "app".into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
+        // By this name a core knows the window of a computer from a page on a phone.
+        let client = Named { name: "shell".into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
         let hello = Hello {
             token: key,
             grant: None,
