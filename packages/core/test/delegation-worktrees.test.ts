@@ -154,6 +154,19 @@ test('a child that commits keeps its worktree, and its result names the branch t
   expect(existsSync(join(s.repo, 'fix.txt'))).toBe(false);
 }, 90_000);
 
+test('a git that ended holds no checkout while its usage is awaited', async () => {
+  const s = await setup();
+  // Windows tells what a process used after its end, or never: here it never does.
+  const { procs } = s.h.core;
+  const late = spyOn(procs, 'capability').mockReturnValue({ os: 'windows', mode: 'events', note: 'usage that never comes' });
+  const assigned = spyOn(procs['unassigned'], 'add').mockImplementation(() => procs['unassigned']);
+  try {
+    const child = await s.client.call('delegation.spawn', { threadId: s.threadId, task: 'Read.', worktree: true, requestId: 'late-usage' });
+    await waitFor(() => s.results().length === 1, SLOW_GIT_MS);
+    expect(s.h.core.delegation.worktrees.get(child.thread.id)).toMatchObject({ state: 'removed' });
+  } finally { late.mockRestore(); assigned.mockRestore(); }
+}, 90_000);
+
 test.each(['during stop', 'ignored during stop', 'ignored after the last status'])('a child keeps new files: %s', async timing => {
   const s = await setup();
   if (timing !== 'during stop') {

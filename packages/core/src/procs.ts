@@ -588,6 +588,11 @@ export class ProcRegistry {
     return this.#live.get(threadId)?.size ?? 0;
   }
 
+  /** Whether one still runs: the last of `liveCount` can have ended, and only wait for what it used (`onExit`). */
+  isRunning(threadId: ThreadId): boolean {
+    return [...this.#live.get(threadId)?.keys() ?? []].some(pid => !this.exitTimers.has(pid));
+  }
+
   /** How many pids the thread's history holds, live and recently exited. Read by the tests. */
   knownCount(threadId: ThreadId): number {
     return this.known.get(threadId)?.size ?? 0;
