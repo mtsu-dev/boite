@@ -26,7 +26,7 @@ use web_time::{Duration, Instant};
 const FILES: usize = 20;
 /// How long after a core that is there could not take a file it is asked again, in seconds.
 const LATER: f64 = 3.0;
-/// How long the window waits for the files that it still reads, as it goes.
+/// How long the window waits for the files that it still reads, as it goes. What was copied is on the disk by then.
 const READS: Duration = Duration::from_secs(5);
 
 /// A file in the box of what is shown, by its number.
@@ -391,7 +391,7 @@ impl Composer {
                 link.aside(move || Heard::Inside(shown, files()).into());
                 continue;
             }
-            let file = File::coming(given.name(), given.is_picture());
+            let file = File::given(&given);
             let place = (shown, file.number);
             let written = self.drafts.of(shown);
             written.files.push(file);
@@ -480,7 +480,7 @@ impl Composer {
     }
 
     fn waits_until_written(&mut self, link: &Link, is_there: bool, wait: Duration) {
-        // A file that is not read yet is nowhere else, whether the core is there or not.
+        // One that is not read yet does not go to the next window, unless it was copied: the disk has that as it came.
         let is_reading = self.folders > 0 || self.drafts.is_reading();
         let mut until = Instant::now() + if is_reading { wait.max(READS) } else { wait };
         self.drafts.leave();
@@ -530,7 +530,7 @@ impl Composer {
 mod tests {
     use super::*;
     use crate::{desk::Desk, waiting::Wish};
-    use api::{ThreadId, attachments::LARGEST};
+    use api::{ThreadId, Time, attachments::LARGEST};
     use std::fs;
 
     /// It waited for the answer that the core was away, and a window that closed before that left nothing of it.
@@ -552,6 +552,64 @@ mod tests {
         let heard = read(place, Given::Bytes("sizes.txt".into(), b"80 by 200".to_vec()));
         assert!(composer.hear(&ctx, (&link, false), heard).is_none());
         assert!(composer.file(place.1).unwrap().is_waiting());
+        drop(link);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    /// Nothing else had it, and a window that goes waits only so long for what it reads: a busy computer took longer. The
+    /// core has the text by then, which names it.
+    #[test]
+    fn a_picture_that_is_not_read_yet_is_there_in_the_next_window() {
+        let folder = std::env::temp_dir().join(format!("boite-given-copied-{}", std::process::id()));
+        let link = Link::new(&Desk::plain(folder.clone()), || {}).unwrap();
+        let disk = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let file = folder.join("unsent.json");
+        let goes = |composer: &mut Composer| {
+            composer.drafts.leave();
+            composer.drafts.writes_again();
+            if let Ok(keep) = composer.drafts.holds(f64::MAX, true) {
+                assert!(disk.block_on(keep.write(&file)));
+            }
+            let all = fs::read_dir(folder.join("unsent")).into_iter().flatten().flatten();
+            all.map(|kept| kept.file_name()).collect::<Vec<_>>()
+        };
+        let heard = || {
+            let mut news = link.news.iter();
+            news.find_map(|news| if let News::Box(heard) = news { Some(heard) } else { None }).unwrap()
+        };
+        let (ctx, shown) = (Context::default(), Shown::Thread(ThreadId::new()));
+        let colors = (0..6_u8).map(|at| egui::Color32::from_rgb(at, 40 * at, 255 - at)).collect();
+        let picture = Given::Picture(egui::ColorImage::new([3, 2], colors).into());
+        let mut private = Composer::default();
+        private.drafts.of(shown).private = true;
+        private.attach(&ctx, &link, shown, vec![picture.clone()]);
+        assert!(goes(&mut private).is_empty(), "a private one leaves nothing");
+        drop(heard());
+
+        let mut composer = Composer::default();
+        composer.attach(&ctx, &link, shown, vec![picture]);
+        let (letter, asked) = composer.drafts.due(f64::MAX).0.remove(0);
+        let record =
+            Record { key: asked.key, revision: 1, updated_at: Time(1), value: asked.value, private_mode: None };
+        assert_eq!(composer.drafts.kept(letter, Ok(PutAnswer { accepted: true, record })), None);
+        // It is not told yet that it was read.
+        let raw = goes(&mut composer);
+        let mut next = Composer::default();
+        let held = disk.block_on(next.drafts.left().read(&file, None));
+        let mut reads = next.drafts.held(held);
+        assert_eq!(reads.len(), 1, "it is lost");
+        let (place, given) = reads.remove(0);
+        let read = given.read().unwrap().file;
+        let same = image::load_from_memory(&BASE64_STANDARD.decode(read.data).unwrap()).unwrap().to_rgb8();
+        assert!((0..6).all(|at| same.get_pixel(at % 3, at / 3).0 == [at as u8, 40 * at as u8, 255 - at as u8]));
+        let written = next.drafts.of(shown);
+        assert_eq!((written.files[0].number, written.text.trim()), (place.1, "[Image 1]"));
+
+        // Once it is read, that one takes the place of the copy.
+        drop(composer.hear(&ctx, (&link, false), *heard()));
+        let light = goes(&mut composer);
+        assert_eq!((raw.len(), light.len()), (1, 1));
+        assert_ne!(raw, light);
         drop(link);
         let _ = fs::remove_dir_all(folder);
     }
