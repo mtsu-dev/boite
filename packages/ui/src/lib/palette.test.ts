@@ -3,6 +3,11 @@ import { paletteSections, rankItems, scoreFields, scoreMatch, threadGroup, type 
 import { SearchText } from './palette-search';
 
 describe('scoreMatch', () => {
+  test('a ligature is typed as two letters', () => {
+    expect(scoreMatch('oeuvre', 'ŒUVRE du matin')).toBe(scoreMatch('œuvre', 'Oeuvre du matin'));
+    expect(scoreMatch('coeur', 'Un cœur')).not.toBeNull();
+  });
+
   test('a prefix beats a word start, which beats a substring, which beats scattered letters', () => {
     const prefix = scoreMatch('port', 'Port the scheduler') ?? -1;
     const wordStart = scoreMatch('sched', 'Port the scheduler') ?? -1;

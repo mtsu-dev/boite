@@ -8,7 +8,9 @@ pub fn plain(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
-    text.nfd().filter(|sign| !is_combining_mark(*sign)).flat_map(char::to_lowercase).collect()
+    let signs = text.nfd().filter(|sign| !is_combining_mark(*sign)).flat_map(char::to_lowercase);
+    // Two letters written as one are typed as two.
+    signs.collect::<String>().replace('\u{153}', "oe").replace('\u{e6}', "ae")
 }
 
 /// Whether a text has every word that is written.
@@ -108,10 +110,12 @@ mod tests {
     fn words_are_found_without_their_accents_and_in_any_order() {
         assert!(answers("Réglages de l'Écran", "ecran reglages"));
         assert!(!answers("Réglages", "reglages clavier"));
+        assert!(answers("ŒUVRE", "oeuvre") && answers("oeuvre", "œuvre"));
         let said = |text: &'static str, written| -> Vec<&str> {
             places(text, written).into_iter().map(|place| &text[place]).collect()
         };
         assert_eq!(said("Été à Évry", "evry ete"), ["Été", "Évry"]);
+        assert_eq!(said("Un cœur", "coeu"), ["cœu"]);
         assert_eq!(said("banana", "nan ana"), ["anan"], "what overlaps is one place");
     }
 }

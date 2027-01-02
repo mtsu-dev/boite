@@ -20,11 +20,13 @@ export function foldSearch(text: string): string {
   return text.replace(/[^\x00-\x7f]/gu, bareLetter).toLowerCase();
 }
 
+/** Two letters written as one are typed as two; NFD leaves them whole. */
+const LIGATURES: Record<string, string> = { œ: 'oe', Œ: 'OE', æ: 'ae', Æ: 'AE' };
 /** Each accented letter met, without its marks: a search folds thousands of titles between two letters typed. */
 const bare = new Map<string, string>();
 function bareLetter(letter: string): string {
   let found = bare.get(letter);
-  if (found === undefined) bare.set(letter, found = letter.normalize('NFD').replace(/\p{M}/gu, ''));
+  if (found === undefined) bare.set(letter, found = LIGATURES[letter] ?? letter.normalize('NFD').replace(/\p{M}/gu, ''));
   return found;
 }
 

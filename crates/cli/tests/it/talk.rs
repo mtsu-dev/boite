@@ -66,13 +66,20 @@ async fn an_agent_finds_the_last_things_that_were_said_of_something() {
     for prompt in ["First paint", "Then paint it", "Open the door", "At last a lick of paint"] {
         core.turn(other, prompt).await;
     }
-    let find = async |query: &str| {
+    let find = async |core: &Core, query: &str| {
         let found = core.ask::<talk::Search>(json!({ "threadId": own, "query": query })).await.matches;
         found.into_iter().flat_map(|found| found.excerpts).collect::<Vec<_>>()
     };
     // Its agent repeats each of them.
-    assert_eq!(find("paint").await, ["At last a lick of paint", "At last a lick of paint", "Then paint it"]);
-    assert_eq!(find("lick door").await[..2], ["At last a lick of paint", "Open the door"]);
+    assert_eq!(find(&core, "paint").await, ["At last a lick of paint", "At last a lick of paint", "Then paint it"]);
+    assert_eq!(find(&core, "lick door").await[..2], ["At last a lick of paint", "Open the door"]);
+    core.turn(other, "Le caf\u{e9} cr\u{e8}me, v0.3").await;
+    for query in ["cafe-creme", "caf\u{e9},creme", "v0.3"] {
+        assert_eq!(find(&core, query).await.len(), 2, "{query}");
+    }
+    for query in ["creme-cafe", "v0.4"] {
+        assert_eq!(find(&core, query).await, [""; 0], "{query}");
+    }
 }
 
 /// Somebody may ask much later why something was done so.

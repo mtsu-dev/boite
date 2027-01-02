@@ -41,6 +41,10 @@ async fn what_was_said_is_found_and_nothing_else() {
     assert_eq!(core.found_in("hidden").await, [(id, Role::User)], "the prompt names it, the call is not searched");
     assert_eq!(core.found_in("\"cafe open\"").await, []);
     assert_eq!(core.found_in("\" * OR NEAR(").await, [], "no word of it is a command");
+    core.turn(id, "Un CH\u{152}UR et sa man\u{153}uvre").await;
+    for query in ["choeur", "ch\u{153}ur", "choe", "\"choeur et\"", "oeuvre", "\u{153}uvre"] {
+        assert_eq!(core.found_in(query).await, [(id, Role::Assistant)], "{query}");
+    }
     for nothing in ["", " \t", "\"\" .. "] {
         assert_eq!(core.found_in(nothing).await, [], "{nothing:?} looks for nothing");
     }

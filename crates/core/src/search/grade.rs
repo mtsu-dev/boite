@@ -20,7 +20,7 @@ pub(super) fn is_open(word: &str) -> bool {
 pub(super) struct Word<'a> {
     pub text: &'a str,
     after: &'a str,
-    start: usize,
+    pub start: usize,
     end: usize,
 }
 

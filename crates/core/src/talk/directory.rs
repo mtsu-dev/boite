@@ -233,8 +233,8 @@ pub fn find_all(
         places(db, word, &Chat::Open, &mut said)?;
     }
     let mut away = put_aside(db, reached)?;
-    away.retain(|(id, called)| words.iter().all(|word| called.contains(word) || said[word].contains_key(id)));
-    order::by_key(&mut away, |(_, called)| Reverse(words.iter().filter(|word| called.contains(*word)).count()));
+    away.retain(|(id, called)| words.iter().all(|word| is_in(called, word) || said[word].contains_key(id)));
+    order::by_key(&mut away, |(_, called)| Reverse(words.iter().filter(|word| is_in(called, word)).count()));
     let most = found.len() + FOUND;
     for (id, _) in away {
         let Some((thread, state)) = anywhere(db, id)? else { continue };
@@ -262,6 +262,11 @@ pub fn best(mut matches: Vec<Match>) -> Vec<Match> {
     matches
 }
 
+/// Whether what a conversation is called has a word, which may be [several](search::place) in one.
+fn is_in(text: &str, word: &str) -> bool {
+    text.to_lowercase().contains(word) || search::place(text, word).is_some()
+}
+
 /// A conversation that has every word, in one of its fields or in what was said. `said` keeps where each word was said.
 fn matched(db: &Db, contact: Contact, words: &[String], chat: &Chat, said: &mut Said) -> Result<Option<Match>> {
     let fields = [
@@ -271,7 +276,7 @@ fn matched(db: &Db, contact: Contact, words: &[String], chat: &Chat, said: &mut 
         ("agent", Some(&contact.agent)),
         ("resources", Some(&contact.resources)),
     ];
-    let has = |value: Option<&String>, word: &String| value.is_some_and(|value| value.to_lowercase().contains(word));
+    let has = |value: Option<&String>, word: &String| value.is_some_and(|value| is_in(value, word));
     let mut matched: Vec<String> = fields
         .iter()
         .filter(|(_, value)| words.iter().any(|word| has(*value, word)))
@@ -326,8 +331,9 @@ fn excerpts(db: &Db, places: &[i64], word: &str, chat: &Chat) -> Result<Vec<(i64
 /// The words of a text around one of them.
 fn around(text: &str, word: &str) -> String {
     let line = words::line(text);
-    let at =
-        line.to_lowercase().find(word).map_or(0, |at| line.char_indices().filter(|(index, _)| *index < at).count());
+    let as_it_is = line.to_lowercase().find(word);
+    let as_it_is = as_it_is.map(|at| line.char_indices().filter(|(index, _)| *index < at).count());
+    let at = as_it_is.or_else(|| search::place(&line, word)).unwrap_or_default();
     let start = at.saturating_sub(EXCERPT / 2);
     let shown = line.chars().skip(start).take(EXCERPT).collect::<String>();
     let (before, after) =

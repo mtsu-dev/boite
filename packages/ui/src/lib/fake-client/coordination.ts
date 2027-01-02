@@ -1,5 +1,5 @@
 /** Coordination between threads, on this core and on the other fake cores it trusts. */
-import { archivedContacts, archiveReach, contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRelation, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
+import { archivedContacts, archiveReach, contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, foldSearch, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRelation, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { mochiWorksIn } from './checks';
 import { archiveProject } from './project-archive';
@@ -581,6 +581,9 @@ export function coordinationMethods(ctx: FakeContext, archive: FakeMethods['thre
     'collaboration.search': async (params) => {
       const words = [...new Set(params.query.toLowerCase().split(/\s+/).filter(word => word.length >= 2))];
       if (words.length === 0) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'query: expected at least one word of two characters or more' });
+      // As the core's `is_in`: `cafe-creme` is in "un café crème".
+      const flat = (text: string) => (foldSearch(text).match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
+      const has = (text: string, word: string) => text.toLowerCase().includes(word) || (flat(word).length > 1 && flat(text).includes(flat(word)));
       const matches: AgentMatch[] = [];
       for (const { contact, core } of reachable(ctx, params.threadId)) {
         const fields = { title: contact.title, project: contact.project ?? '', branch: contact.branch ?? '', agent: contact.agent ?? '', resources: contact.resources } as const;
@@ -590,15 +593,15 @@ export function coordinationMethods(ctx: FakeContext, archive: FakeMethods['thre
         const matched = new Set<AgentMatch['matched'][number]>();
         const chatWords: string[] = [];
         const all = words.every(word => {
-          const hits = (Object.keys(fields) as (keyof typeof fields)[]).filter(field => fields[field].toLowerCase().includes(word));
+          const hits = (Object.keys(fields) as (keyof typeof fields)[]).filter(field => has(fields[field], word));
           for (const hit of hits) matched.add(hit);
-          const inChat = chat.some(text => text.toLowerCase().includes(word));
+          const inChat = chat.some(text => has(text, word));
           if (inChat) chatWords.push(word);
           return hits.length > 0 || inChat;
         });
         if (!all) continue;
         if (chatWords.length > 0) matched.add('chat');
-        const excerpts = chat.filter(text => text.toLowerCase().includes(chatWords[0] ?? '\u0000')).slice(-3).map(text => text.slice(0, 200));
+        const excerpts = chat.filter(text => chatWords[0] !== undefined && has(text, chatWords[0])).slice(-3).map(text => text.slice(0, 200));
         matches.push({ ...contact, matched: [...matched], excerpts });
       }
       return { matches, unavailable: [] };
