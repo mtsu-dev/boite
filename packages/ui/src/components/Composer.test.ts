@@ -541,6 +541,21 @@ test('Ctrl+Z in the box an archive left the keyboard in brings the conversation 
   await waitFor(() => store.openThread?.id === 't-trace');
 });
 
+test('a conversation deleted then restored by Undo comes back with its unsent text, which the core kept', async ({ queueApp: _app }) => {
+  await openIdle('t-trace');
+  await type('unsent words');
+  const saved = async () => (await store.client!.call('composer.get', { section: 'inputs', id: 't-trace' })).value?.input.text;
+  await expect.poll(saved).toBe('unsent words');
+  const put = vi.spyOn(store.client!, 'call');
+  await store.removeThread('t-trace');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(put.mock.calls.filter(([method, params]) => method === 'composer.put' && (params as RpcParams<'composer.put'>).id === 't-trace')).toEqual([]);
+  expect(await saved()).toBe('unsent words');
+  await store.restoreDeletedThread('t-trace');
+  await store.open('t-trace');
+  await waitFor(() => input().value === 'unsent words');
+});
+
 test('on a touch keyboard Enter writes a new line and only the button sends', async ({ app: _app }) => {
   touchKeyboard();
   await openIdle('t-trace');

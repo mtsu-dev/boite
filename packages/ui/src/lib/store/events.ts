@@ -223,8 +223,8 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('todos.updated', ({ projectId, todos }) => {
     s.todos = { ...s.todos, [projectId]: todos };
   });
-  on('thread.removed', ({ threadId }) => {
-    void threads.removed(threadId).catch(error => ctx.fail(error));
+  on('thread.removed', ({ threadId, undoable }) => {
+    void threads.removed(threadId, undoable).catch(error => ctx.fail(error));
   });
 
   on('turn.toolCompleted', ({ threadId, turnId, boundary }) => {
