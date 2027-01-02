@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { desktopShell } from '../lib/shell-platform';
   import { lockedBy } from '../lib/policy';
   import type { Store } from '../lib/store.svelte';
@@ -11,7 +12,8 @@
    * when the core starts, and closing the window leaves the core running, so
    * nothing in the old flow ever applied it. In the desktop app this restarts
    * the core the way an update does: running turns end their tool call and the
-   * next core resumes them; the shell starts that core again.
+   * next core resumes them; the shell starts that core again. Anywhere else the
+   * setting is enough: the core opens its listeners while it runs.
    */
   let { store, loopback, firewall, restarting = $bindable(false) }: {
     store: Store;
@@ -35,6 +37,21 @@
     await firewall?.allow();
     if (canRestart) await restart(true);
   }
+
+  /**
+   * Without a restart, the core opens its listeners by itself a moment after
+   * the setting, wherever that was turned on, and then says its new addresses.
+   * A link on show that still names loopback is drawn again at each of the
+   * two, never twice for the same.
+   */
+  const addresses = $derived(store.group?.cores.find((core) => core.coreId === store.group?.self)?.addresses.join(' ') ?? '');
+  let drawnFor: string | null = null;
+  $effect(() => {
+    if (store.settings?.listenOnLan !== true) { drawnFor = null; return; }
+    if (canRestart || !loopback || store.connection !== 'ready' || drawnFor === addresses) return;
+    drawnFor = addresses;
+    untrack(() => void store.addDevice());
+  });
 
   /**
    * Restarts the core so it listens as the setting now says, and waits until
@@ -90,7 +107,7 @@
       <p class="hint warn">{text.loopback}</p>
       {#if !canRestart}<p class="hint">{strings.group.lanHint}</p>{/if}
     {/if}
-    {#if canRestart && phase !== 'restarting' && loopback}
+    {#if phase !== 'restarting' && loopback}
       <div class="actions">
         <button type="button" class="primary" data-testid="lan-reach-button" disabled={store.connection !== 'ready' || lockedBy(store.policy, 'network.lan') !== null} onclick={() => void reach()}>
           <span class="ui-label">{text.button}</span>

@@ -273,3 +273,48 @@ test('the command filter ignores accents, as the Settings search does', async ()
     expect(document.body.textContent).toContain('Ouvrir les réglages');
   } finally { await setLocaleSetting('system'); }
 });
+
+test('the keyboard stays on the row: in the recorder while it listens, back on the shortcut once it is cancelled or saved', async () => {
+  const store = page({});
+  await settle();
+  const chord = () => row('new-thread').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!;
+  const record = async () => {
+    chord().focus();
+    chord().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.activeElement).toBe(row('new-thread').querySelector('[data-testid=keybinding-capture]'));
+  };
+  await record();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.activeElement).toBe(chord());
+  // The save holds every button for a moment: the keyboard comes back once it is over.
+  let saved = (_: null) => {};
+  store.setKeybinding.mockImplementationOnce(() => new Promise(resolve => { saved = resolve; }));
+  await record();
+  press({ key: 'r', ctrlKey: true, altKey: true });
+  await settle();
+  expect(chord().disabled).toBe(true);
+  saved(null);
+  await settle();
+  expect(document.activeElement).toBe(chord());
+  // A press elsewhere ends the recording and takes the keyboard there.
+  await record();
+  document.querySelector<HTMLInputElement>('[data-testid=keybindings-filter]')!.focus();
+  await settle();
+  expect(document.activeElement).toBe(document.querySelector('[data-testid=keybindings-filter]'));
+});
+
+test('a cancelled recording is announced by a status that was already on the page', async () => {
+  page({});
+  await settle();
+  const status = document.querySelector('[data-testid=keybinding-said]');
+  expect(status?.getAttribute('role')).toBe('status');
+  expect(status?.textContent).toBe('');
+  row('pin').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+  await settle();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.querySelector('[data-testid=keybinding-said]')).toBe(status);
+  expect(status?.textContent).toBe('Recording cancelled. The shortcut did not change.');
+});

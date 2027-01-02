@@ -11,6 +11,8 @@ The Keyboard page groups the commands (General, Side panel, Thread and
 composer, Terminal, Theme) under a search field that matches a label, an id or a chord.
 Clicking a chord starts recording: hold the modifiers, press the key, and the
 row saves on the key press. Escape alone cancels, as does leaving the window.
+Saved or cancelled, the keyboard goes back to the chord of that row.
+A live region in the page's bar, there from the start, says that it was cancelled.
 A chord with no modifier is refused on the row. A chord another command
 already has asks first, and "Move it here" takes it from that command. The row's
 reset button returns one command to its default; each key's clear button takes

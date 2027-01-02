@@ -115,11 +115,24 @@
     problem = null;
     cancelled = null;
     confirmingReset = false;
-    // A row low on the page records out of sight otherwise.
+    // The recorder takes the place of the button pressed, and its keyboard. A row low on the page records out of sight otherwise.
     void tick().then(() => {
       const box = document.querySelector<HTMLElement>('[data-recording] [data-testid=keybinding-capture]');
+      box?.focus({ preventScroll: true });
       if (box && typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
     });
+  }
+
+  /**
+   * What had the keyboard on a row is gone (the recorder, a removed key) or
+   * was held during a save: its shortcut takes the keyboard back. One that is
+   * anywhere else by now stays there.
+   */
+  async function keepKeyboard(id: KeybindingCommand, index = 0) {
+    await tick();
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const chords = page?.querySelectorAll<HTMLButtonElement>(`[data-testid=keybinding-row][data-command="${id}"] [data-testid=keybinding-edit]`) ?? [];
+    (chords[index] ?? chords[0])?.focus({ preventScroll: true });
   }
 
   /**
@@ -134,8 +147,7 @@
 
   /**
    * From a refused line to its row, listening: the filter clears so the row is
-   * there, and the focus moves into it so the recording outlives the move. The
-   * chord pressed then goes through `save`, conflicts included; the file only
+   * there, and the focus moves into it with the recorder. The chord pressed then goes through `save`, conflicts included; the file only
    * changes once the user has pressed one.
    */
   async function recordFor(id: KeybindingCommand) {
@@ -144,12 +156,18 @@
     await tick();
     const row = page?.querySelector<HTMLElement>(`[data-testid=keybinding-row][data-command="${id}"]`);
     row?.scrollIntoView({ block: 'center' });
-    row?.querySelector<HTMLButtonElement>('.keys button')?.focus({ preventScroll: true });
   }
 
   function stop() {
     recording = null;
     held = [];
+  }
+
+  /** Stopped from the row itself, which keeps the keyboard. */
+  function cancel() {
+    const row = recording;
+    stop();
+    if (row) void keepKeyboard(row.id, row.index);
   }
 
   /** Who else answers to this key where it would apply: the table's own rule decides, so `mod+k` and `ctrl+k` meet here. */
@@ -159,7 +177,7 @@
     return keyHolder(store.bindings, id, parsed.chord, key.when, mac) ?? null;
   }
 
-  async function apply(id: KeybindingCommand, chord: KeybindingEntry | 'default') {
+  async function apply(id: KeybindingCommand, chord: KeybindingEntry | 'default', index = 0) {
     cancelled = null;
     busy = true;
     try {
@@ -167,24 +185,28 @@
       problem = failure === null ? null : { id, message: failure };
     } finally {
       busy = false;
+      void keepKeyboard(id, index);
     }
   }
 
   /** A command's keys after a change to one of them: written, unless the changed key is another command's where it applies. */
   function propose(id: KeybindingCommand, keys: KeyBinding[], changed: KeyBinding) {
     problem = null;
+    const index = keys.indexOf(changed);
     // A key the command already has where it applies: said here, the core would refuse it in its own words.
     if (keys.filter((key) => key.key === changed.key && key.when === changed.when).length > 1) {
       const parsed = parseChord(changed.key);
       problem = { id, message: fill(strings.keyboard.alreadyHas, { keys: parsed.ok ? chordParts(parsed.chord, mac).join('+') : changed.key }) };
+      void keepKeyboard(id, index);
       return;
     }
     const other = takenBy(id, changed);
     if (other !== null) {
       conflict = { id, keys, chord: changed.key, when: changed.when, other };
+      void keepKeyboard(id, index);
       return;
     }
-    void apply(id, written(id, keys));
+    void apply(id, written(id, keys), index);
   }
 
   /** The other command gives up only the key that meets this one; its other keys stay. */
@@ -203,6 +225,7 @@
       problem = failure === null ? null : { id, message: failure };
     } finally {
       busy = false;
+      void keepKeyboard(id);
     }
   }
 
@@ -241,8 +264,10 @@
       if (event.key === 'Escape' && (conflict !== null || confirmingReset)) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        const asked = conflict?.id;
         conflict = null;
         confirmingReset = false;
+        if (asked) void keepKeyboard(asked);
       }
       return;
     }
@@ -253,7 +278,7 @@
     if (event.repeat) return;
     const bare = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
     if (event.key === 'Escape' && bare) {
-      stop();
+      cancel();
       problem = null;
       cancelled = id;
       return;
@@ -359,19 +384,21 @@
 <svelte:window onkeydowncapture={onkeydown} onkeyupcapture={onkeyup} onpointerdowncapture={onoutside} onfocusincapture={onoutside} onblur={stop} />
 
 {#snippet capture(wheel: boolean)}
-  <span class="capture" data-testid="keybinding-capture" role="status">
+  <span class="capture" data-testid="keybinding-capture" role="status" tabindex="-1">
     {#if held.length > 0}
       {#each held as part, index (part)}{#if index > 0}<span class="plus ui-label">+</span>{/if}<kbd class="kbd">{part}</kbd>{/each}<span class="plus ui-label">+</span>{#if wheel}<span class="ui-label">{strings.keyboard.wheelKey}</span>{/if}
     {:else}
       <span class="ui-label">{wheel ? strings.keyboard.recordWheel : strings.keyboard.record}</span>
     {/if}
   </span>
-  <button class="quiet small" onclick={stop}><span class="ui-label">{strings.common.cancel}</span></button>
+  <button class="quiet small" onclick={cancel}><span class="ui-label">{strings.common.cancel}</span></button>
 {/snippet}
 
 <div class="page" data-testid="keyboard-page" bind:this={page}>
   <!-- Reset all shares the filter's line: coming or going, it never moves the rows under the pointer. -->
   <div class="bar">
+    <!-- On the page before it speaks: the row's own line comes with its words, which a screen reader does not announce. -->
+    <span class="visually-hidden" role="status" data-testid="keybinding-said">{cancelled ? strings.keyboard.cancelled : ''}</span>
     {#if anyCustom && confirmingReset}
       <div class="row-note reset-confirm" role="alert" data-testid="keybindings-reset-confirm">
         <span class="ui-label">{fill(customCount === 1 ? strings.keyboard.resetAllAskOne : strings.keyboard.resetAllAsk, { count: String(customCount) })}</span>
@@ -431,7 +458,7 @@
               <span class="ui-label">{fill(strings.keyboard.conflict, { chord: chosen.ok ? chordParts(chosen.chord, mac).join('+') : conflict.chord, command: commandLabel(conflict.other) })}</span>
               <span class="note-actions">
                 <button class="primary small" data-testid="keybinding-replace" onclick={() => void replace()}><span class="ui-label">{strings.keyboard.replace}</span></button>
-                <button class="quiet small" onclick={() => (conflict = null)}><span class="ui-label">{strings.common.cancel}</span></button>
+                <button class="quiet small" onclick={() => { conflict = null; void keepKeyboard(row.id); }}><span class="ui-label">{strings.common.cancel}</span></button>
               </span>
             </div>
           {/if}
@@ -555,7 +582,7 @@
     color: var(--color-muted-foreground);
   }
   .search:focus-within {
-    border-color: var(--color-edge);
+    border-color: var(--color-accent);
   }
   .search input {
     flex: 1;

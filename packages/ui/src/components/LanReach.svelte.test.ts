@@ -36,6 +36,8 @@ function card(localCore = true) {
     deviceInvite: invite('http://127.0.0.1:7337') as DeviceInvite | null,
     settings: { listenOnLan: false, publicUrl: null },
     core: { endpoint: { host: '127.0.0.1', port: 7337 } },
+    group: { self: 'me', cores: [{ coreId: 'me', addresses: ['http://127.0.0.1:7337'] }] },
+    listen() { listening = true; store.group = { self: 'me', cores: [{ coreId: 'me', addresses: ['http://192.168.1.52:7337'] }] }; },
     client: {
       call: vi.fn(async (method: string) => {
         calls.push(method);
@@ -71,11 +73,36 @@ test('a loopback link shows no QR code, and the button turns the network on, res
   expect(document.querySelector('[data-testid=add-device]')?.textContent).toContain(strings.group.scanTitle);
 });
 
-test('a core the desktop app did not start keeps the manual hint and no button', async () => {
-  card(false);
+test('a core the desktop app did not start opens the network without a restart, and the link follows once it listens', async () => {
+  const { store, calls } = card(false);
   await settle();
-  expect(document.querySelector('[data-testid=lan-reach-button]')).toBeNull();
   expect(document.querySelector('[data-testid=lan-reach]')?.textContent).toContain(strings.group.lanHint);
+  document.querySelector<HTMLButtonElement>('[data-testid=lan-reach-button]')!.click();
+  await settle();
+  expect(store.settings.listenOnLan).toBe(true);
+  expect(calls).not.toContain('core.restart');
+  // The core opens its listener a moment after the setting, then says its new address: the link is drawn again for it.
+  expect(store.deviceInvite?.url).toContain('127.0.0.1');
+  store.listen();
+  await settle();
+  expect(store.deviceInvite?.url).toBe('http://192.168.1.52:7337/?grant=g#join=boite-invite');
+  expect(document.querySelector('[data-testid=lan-reach]')).toBeNull();
+  const drawn = store.addDevice.mock.calls.length;
+  await settle();
+  expect(store.addDevice).toHaveBeenCalledTimes(drawn);
+});
+
+test('a link left on show is drawn again when the local network is turned on in Settings', async () => {
+  const { store } = card(false);
+  await settle();
+  store.listen();
+  await settle();
+  // An address alone, from a group, is no reason: the person has not opened the network.
+  expect(store.addDevice).not.toHaveBeenCalled();
+  store.settings = { ...store.settings, listenOnLan: true };
+  await settle();
+  expect(store.addDevice).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[data-testid=lan-reach]')).toBeNull();
 });
 
 test('isLoopback names the links that only reach the computer opening them', () => {

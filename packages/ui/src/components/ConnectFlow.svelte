@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { ArrowLeft, Check, ChevronRight, X } from '@lucide/svelte';
   import { subscriptionProxyOnly, type Account, type ProviderSummary } from '@boite/contracts';
   import ProviderMethods from './ProviderMethods.svelte';
@@ -32,6 +32,9 @@
   const sending = new Set<string>();
   let busy = $state(false);
   let detecting = $state(false);
+  /** Checks that came back with the service as it was: each is said, since the answer is often too quick to see. */
+  let unchanged = $state<{ count: number; text: string }>({ count: 0, text: '' });
+  $effect(() => { void [store.connectDialog, providerId, step]; untrack(() => { unchanged.text = ''; }); });
   /** An install asked for here: the sign-in follows the download on its own. */
   let chained = $state(false);
 
@@ -158,12 +161,19 @@
 
   async function checkAgain() {
     if (!provider || detecting) return;
+    const { id, name } = provider, before = step;
+    let answered = true;
     detecting = true;
+    unchanged.text = '';
     try {
-      if (step === 'manual') await store.reloadProviders();
+      if (step === 'manual') answered = await store.reloadProviders();
       else if (gateway) await store.reload();
-      else for (const account of accounts) await store.checkAccount(account.id);
+      else for (const account of accounts) answered = await store.checkAccount(account.id) !== null && answered;
     } finally { detecting = false; }
+    // A check that failed has its own error. One that changed the step shows the next.
+    await tick();
+    if (!answered || store.connection !== 'ready' || provider?.id !== id || step !== before) return;
+    unchanged = { count: unchanged.count + 1, text: fill(before === 'manual' ? strings.connect.stillMissing : strings.connect.stillSignedOut, { provider: gateway?.name ?? name }) };
   }
 
   async function sendCode(event: SubmitEvent) {
@@ -320,6 +330,8 @@
                 {#if free && provider.login}<button type="button" class="quiet" data-testid="connect-sign-in-more" disabled={busy} onclick={() => void signIn()}><span class="ui-label">{strings.connect.signInMore}</span></button>{/if}
               </div>
             {/if}
+            <!-- On the page before it speaks. Drawn again at each check, so a second one shows too. -->
+            <div role="status" data-testid="connect-checked">{#key unchanged.count}<p class="muted checked">{unchanged.text}</p>{/key}</div>
           </div>
         {/if}
       </div>
@@ -409,6 +421,9 @@
   .step { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
   .step p { font-size: var(--text-sm); line-height: 1.5; }
   .dialog:has(:global([data-testid=provider-methods] article + article)) { width: min(776px, calc(100vw - 32px)); }
+  .checked { animation: fade var(--dur-3) var(--ease-out-quint); }
+  .step > [role=status]:has(.checked:empty) { display: contents; }
+  .checked:empty { display: none; }
   .done { display: flex; align-items: center; gap: 8px; }
   .bad { color: var(--color-danger); white-space: pre-wrap; word-break: break-word; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
