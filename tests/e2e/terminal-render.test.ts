@@ -66,7 +66,15 @@ test("a real shell draws ANSI colours and a full-screen program edge to edge, an
       await page.waitFor(`document.querySelector('[data-testid=panel-maximize]').ariaPressed === '${pressed}'`);
       await settled(page);
       expect(await page.evaluate<number>(columns)).toBe(width);
+      expect(await page.evaluate("document.querySelector('.body > main').inert")).toBe(pressed === "true");
     }
+    // Covered, the chat takes no key: the one that goes to the message box shows it first.
+    await page.click("[data-testid=panel-maximize]");
+    await page.waitFor("document.querySelector('.body > main').inert");
+    await chord(page, "l", "KeyL", 76);
+    await page.waitFor(`document.activeElement?.matches('[data-testid=composer-input]') && document.querySelector('[data-testid=panel-maximize]').ariaPressed === 'false'`);
+    await page.evaluate("document.querySelector('[data-testid=terminal-drawer] .xterm-helper-textarea').focus()");
+    await settled(page);
     await chord(page, "b", "KeyB", 66, 3);
     await page.waitFor('!document.querySelector("[data-testid=right-panel]")');
     await page.click("[data-testid=terminal-drawer] .xterm-screen");

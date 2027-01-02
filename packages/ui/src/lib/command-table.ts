@@ -9,6 +9,7 @@ import { listGone } from './list-absent';
 import { drawnProjects, sidebarRows, stepAround, type SidebarRow } from './sidebar-rows.svelte';
 import { focusComposer, focusWithin } from './focus';
 import { reachable, stepRegion } from './regions';
+import { rightPanel } from './right-panel.svelte';
 import { workspace } from './workspace.svelte';
 import { inbox } from './inbox.svelte';
 import { projectView } from './project-view.svelte';
@@ -26,6 +27,11 @@ type CommandDefinition = {
   ownerOnly?: boolean;
   run?: (store: Store, inShell: boolean) => void;
 };
+
+/** What acts in the chat shows it first: a maximized panel covers it. */
+function uncoverChat(store: Store): void {
+  if (store.panelOpen && rightPanel.maximized) rightPanel.maximized = false;
+}
 
 export function drawerCommandAvailable(store: Store): boolean {
   const open = store.openThread;
@@ -140,13 +146,13 @@ const commandTable: readonly CommandDefinition[] = [
   // A paired device adds too once its core allows it (`deviceProjects`).
   { id: 'add-project', label: () => strings.palette.addProject, run: (store) => { if (store.addsProjects) store.projectPickerOpen = true; } },
   { id: 'pin', label: () => strings.keyboard.commands.pin, run: (store) => { const open = store.openThread; if (open) void store.pin(open.id); } },
-  { id: 'rename', label: () => strings.palette.rename, run: (store) => { if (!store.openThread) return; store.showChat(); store.renameRequested = true; } },
+  { id: 'rename', label: () => strings.palette.rename, run: (store) => { if (!store.openThread) return; store.showChat(); uncoverChat(store); store.renameRequested = true; } },
   { id: 'retitle', label: () => strings.palette.retitle, run: (store) => { const open = store.openThread; if (open) void store.retitle(open.id); } },
   // The message box on screen opens its chip, or its file chooser; nothing happens where there is none.
-  { id: 'composer-model', label: () => strings.keyboard.commands.composerModel, run: () => { openComposerControl('composer-picker'); } },
-  { id: 'composer-effort', label: () => strings.keyboard.commands.composerEffort, run: () => { openComposerControl('composer-effort'); } },
-  { id: 'composer-mode', label: () => strings.keyboard.commands.composerMode, run: () => { openComposerControl('composer-mode'); } },
-  { id: 'composer-attach', label: () => strings.keyboard.commands.composerAttach, run: () => { openComposerControl('composer-file'); } },
+  { id: 'composer-model', label: () => strings.keyboard.commands.composerModel, run: (store) => { uncoverChat(store); openComposerControl('composer-picker'); } },
+  { id: 'composer-effort', label: () => strings.keyboard.commands.composerEffort, run: (store) => { uncoverChat(store); openComposerControl('composer-effort'); } },
+  { id: 'composer-mode', label: () => strings.keyboard.commands.composerMode, run: (store) => { uncoverChat(store); openComposerControl('composer-mode'); } },
+  { id: 'composer-attach', label: () => strings.keyboard.commands.composerAttach, run: (store) => { uncoverChat(store); openComposerControl('composer-file'); } },
   // The message box's `/undo`: no label, so it stays out of the palette and the keyboard table.
   { id: 'undo', run: (store) => { void undoLastTurn(store); } },
   { id: 'redo', run: (store) => { void putBackTurn(store); } },
@@ -172,6 +178,7 @@ const commandTable: readonly CommandDefinition[] = [
     if (!store.openThread) store.deviceNotice(() => strings.terminal.needsThread, 'minor');
     if (!drawerCommandAvailable(store)) return;
     if (store.page !== 'chat') store.showChat();
+    uncoverChat(store);
     store.toggleTerminal();
   } },
   { id: 'terminal-new', label: () => strings.keyboard.commands.terminalNew, ownerOnly: true },
@@ -189,11 +196,11 @@ const commandTable: readonly CommandDefinition[] = [
   // A new thread has nothing to find in yet: there the same chord picks its project.
   { id: 'find', label: () => strings.keyboard.commands.find, run: (store) => {
     const open = store.openThread;
-    if (open) { store.showChat(); store.findOpen = true; store.findRequest += 1; }
+    if (open) { store.showChat(); uncoverChat(store); store.findOpen = true; store.findRequest += 1; }
     else if (store.draft && store.page === 'chat') store.projectChoiceRequest += 1;
   } },
   // Activity covers the chat with no message box: it closes first.
-  { id: 'focus-composer', label: () => strings.keyboard.commands.focusComposer, run: (store) => { inbox.open = false; if (store.page !== 'chat') store.showChat(); void tick().then(() => focusComposer({ typing: true })); } },
+  { id: 'focus-composer', label: () => strings.keyboard.commands.focusComposer, run: (store) => { inbox.open = false; if (store.page !== 'chat') store.showChat(); uncoverChat(store); void tick().then(() => focusComposer({ typing: true })); } },
   { id: 'region-next', label: () => strings.keyboard.commands.regionNext, run: () => { stepRegion(1); } },
   { id: 'region-previous', label: () => strings.keyboard.commands.regionPrevious, run: () => { stepRegion(-1); } },
   { id: 'thread-previous', label: () => strings.keyboard.commands.threadPrevious, run: (store) => { stepThread(store, -1); } },

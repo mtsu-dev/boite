@@ -367,6 +367,38 @@ test('past thirty changed files each diff starts folded, the file asked for open
   }
 });
 
+test('a file more than the diffs drawn open takes no row, and no focus, from the list', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    const reads = gate(store);
+    const upTo = (total: number) => reads.editStatus((status) => ({ ...status, changes: [...status.changes, ...Array.from({ length: total - status.changes.length }, (_, index) => ({ path: `src/many/file-${index}.ts`, status: 'modified' as const, oldPath: null, staged: false, additions: 1, deletions: 0 }))] }));
+    upTo(30);
+    const panel = { update() {} } as unknown as BoundPanel;
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface: { id: 'changes', kind: 'changes', path: PATH }, panel } });
+    flushSync();
+    await reads.releaseAll();
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid=changes-row]')];
+    const row = rows().find((one) => one.dataset.path === PATH)!;
+    expect(rows()).toHaveLength(30);
+    row.focus();
+    upTo(31);
+    document.querySelector<HTMLButtonElement>('[data-testid=changes-refresh]')!.click();
+    flushSync();
+    await reads.releaseAll();
+    expect(rows().find((one) => one.dataset.path === 'src/many/file-3.ts')?.getAttribute('aria-expanded')).toBe('false');
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(row);
+  } finally {
+    if (component) await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = '';
+  }
+});
+
 test('of two answers for one file, the newer read stays on screen though the older lands last', async () => {
   const client = new FakeClient({ delayMs: 0 });
   const store = new Store();

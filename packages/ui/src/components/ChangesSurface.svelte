@@ -145,7 +145,7 @@
   let folded = $state<Record<string, boolean>>({});
   const isOpen = (path: string) => !(folded[path] ?? (entries.length > FOLD_PAST && path !== selected));
   /** What a windowed list keeps drawn wherever it is scrolled: the file asked for, which a jump looks for, and the opened ones. */
-  let kept = $derived([...(selected === null ? [] : [selected]), ...Object.keys(folded).filter((path) => folded[path] === false)]);
+  let kept = $derived(entries.flatMap(({ path }) => path === selected || isOpen(path) ? [path] : []));
   function toggle(path: string): void {
     const opening = !isOpen(path);
     folded = { ...folded, [path]: !opening };
@@ -422,12 +422,8 @@
     {#if !error && status && status.changes.length === 0 && entries.length === 0}
       <EmptyState compact testid="changes-empty" line={own ? strings.changes.agentClean : strings.changes.clean} />
     {/if}
-    {#if entries.length > FOLD_PAST}
-      <!-- A long list draws the files in view, and the ones opened, whose diffs keep what was unfolded in them. -->
-      <WindowList items={entries} keyOf={(entry) => entry.path} scrollRoot={body} retainKey={kept} estimate={narrow ? 45 : 35} row={file} />
-    {:else}
-      {#each entries as entry (entry.path)}{@render file(entry)}{/each}
-    {/if}
+    <!-- A long list draws the files in view, and the ones opened, whose diffs keep what was unfolded in them. -->
+    <WindowList items={entries} keyOf={(entry) => entry.path} scrollRoot={body} retainKey={kept} estimate={narrow ? 45 : 35} whole row={file} />
   </div>
 </div>
 

@@ -396,7 +396,8 @@
   });
   // This device's screen stays lit while the conversation in sight works, the app in front and connected (`lib/keep-screen-on.svelte.ts`).
   // A dialog over it (`modal`: export, linked threads, a confirmation, a project picker) or the search palette waits on the user, who has the turn.
-  const panelCovers = $derived(narrow.current ? panelSlot.open : rightPanel.maximized && !rightPanel.floating && store.panelOpen);
+  const panelMaximized = $derived(rightPanel.maximized && !rightPanel.floating && store.panelOpen);
+  const panelCovers = $derived(narrow.current ? panelSlot.open : panelMaximized);
   $effect(() => keepScreenOn.want(documentVisible && store.connection === 'ready' && store.caughtUp && !modal && !store.paletteOpen && !panelCovers && chatCovers.open === 0 && (store.page === 'chat' ? !chatCovered : store.page === 'agents' && agentsChat.shown) && openConversationWorks(store)));
 
   // The native tray menu, in the UI's language at start and after each change (lib/tray-labels.ts).
@@ -590,7 +591,7 @@
   {/if}
   <TitleBar {store} edge={!desktopReady || listFolded} listless={listGone} desktop={desktopReady} />
 
-  <div class="body" class:under-settings={settingsOverChat} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded} class:touring={tour && appViews.Onboarding.current !== undefined}>
+  <div class="body" class:under-settings={settingsOverChat} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && panelMaximized} class:sidebar-folded={sidebarFolded} class:touring={tour && appViews.Onboarding.current !== undefined}>
     {#if !frameReady}
       <p class="empty boot" class:long={longStart !== undefined}>{longStart === undefined ? strings.app.loading : strings.app[longStart]}</p>
     {:else if earlyPairing}
@@ -642,7 +643,7 @@
           {#if contacts.HomePage}{#key store}<contacts.HomePage {store} />{/key}{:else}<p class="empty">{contacts.homeError || strings.app.loading}</p>{/if}
         </div></main>
       {:else}
-      <main>
+      <main inert={panelMaximized && !narrow.current}>
         <div class="thread-chat framed">
           <ChatCard {store} activity={inbox.open && (inShell || !narrow.current)} covered={chatCovered} {chatView} />
         </div>
@@ -815,8 +816,9 @@
   }
 
   /* Maximized, the panel covers the chat (RightPanel.svelte), which keeps its
-     width behind it: nothing in it rewraps, and its terminal keeps its columns. */
-  .body.panel-maximized main { clip-path: inset(0 100% 0 0); pointer-events: none; }
+     width behind it: nothing in it rewraps, and its terminal keeps its columns.
+     The Mochis page brings a `main` of its own. */
+  .body.panel-maximized :global(main) { clip-path: inset(0 100% 0 0); pointer-events: none; }
 
   .boot {
     margin: auto;
