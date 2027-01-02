@@ -13,5 +13,5 @@ import type { Core } from '../core.ts';
  */
 export function occupiesCheckout(core: Core, thread: Pick<ThreadSummary, 'id' | 'archived' | 'status'> & { deleted?: boolean }): boolean {
   if (thread.deleted !== true && recordHoldsCheckout(thread)) return true;
-  return core.procs.liveCount(thread.id as ThreadId) > 0 || core.terminals.threadProcesses(thread.id as ThreadId) > 0;
+  return core.procs.isRunning(thread.id as ThreadId) || core.terminals.threadProcesses(thread.id as ThreadId) > 0;
 }

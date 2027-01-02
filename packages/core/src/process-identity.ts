@@ -1,3 +1,5 @@
+import type { NativeProcessExit } from './platform/types.ts';
+
 /**
  * The `exe` of a process nothing could name: Windows stops answering for an image's
  * full path once the process exits, and a Git Bash fork can be gone within 10 ms.
@@ -26,4 +28,12 @@ export function unseenIdentity(next: ProcessIdentity, previous: KnownProcess): b
   // An unknown event is kept conservative: today's occupant cannot identify
   // an earlier event for a short-lived process that has already exited.
   return next.startedAt !== null && previous.identity.startedAt !== null && next.startedAt > previous.identity.startedAt;
+}
+
+/** Whether a native exit is of this process, not of an earlier or later one on its pid. */
+export function exitMatches(exit: Pick<NativeProcessExit, 'incarnation' | 'startedAt'>, identity: ProcessIdentity): boolean {
+  if (exit.incarnation != null && identity.incarnation !== null && exit.incarnation !== identity.incarnation) return false;
+  if (exit.startedAt != null && identity.startedAt !== null && exit.startedAt !== identity.startedAt) return false;
+  // A pid-only exit cannot prove it belongs to a captured native incarnation.
+  return exit.incarnation != null || exit.startedAt != null || identity.incarnation === null;
 }

@@ -12,8 +12,8 @@ set -euo pipefail
 
 # The Bun every release runs on: android-server-bundle.ts copies this pin into
 # server-release.json, so an update downloads the same build.
-BUN_VERSION=1.4.5
-BUN_SHA256=587471d26c8cc685debc5655cd5bf6d95d052a3b4a4956bdc922f8c6f1779396
+BUN_VERSION=1.5.0
+BUN_SHA256=9610f78e357d65578f6ce79f0737c8b7ac9e4f0388df43f9986da330b58552df
 
 REPOSITORY=mtsu-dev/boite
 REF=main

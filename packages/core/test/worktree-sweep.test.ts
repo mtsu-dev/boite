@@ -333,8 +333,8 @@ describe('worktrees.remove', () => {
     put({ archived: true, archivedAt: 1, doneAt: 1, status: 'running' });
     await held();
     put({ status: 'idle' });
-    const procs = harness.core.procs, liveCount = procs.liveCount.bind(procs);
-    const live = spyOn(procs, 'liveCount').mockImplementation((id) => (id === thread.id ? 1 : liveCount(id)));
+    const procs = harness.core.procs, isRunning = procs.isRunning.bind(procs);
+    const live = spyOn(procs, 'isRunning').mockImplementation((id) => (id === thread.id ? true : isRunning(id)));
     try { await held(); } finally { live.mockRestore(); }
     const shells = spyOn(harness.core.terminals, 'threadProcesses').mockImplementation((id) => (id === thread.id ? 1 : 0));
     try { await held(); } finally { shells.mockRestore(); }

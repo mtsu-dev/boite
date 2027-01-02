@@ -13,10 +13,10 @@ build step writes in detail.
   needs Rust 1.95 or newer (`rust-version` in `apps/shell/src-tauri/Cargo.toml`);
   CI builds with the current stable. Distribution packages of `rustc` are often
   older: Debian 13 ships 1.85, which cannot build the shell.
-- Bun 1.4.5, exactly the version `packageManager` names in `package.json`. CI
+- Bun 1.5.0, exactly the version `packageManager` names in `package.json`. CI
   and the Docker image install that version too. The install command takes the
-  version: `curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5"` on Linux
-  and macOS, `iex "& {$(irm https://bun.sh/install.ps1)} -Version 1.4.5"` on
+  version: `curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"` on Linux
+  and macOS, `iex "& {$(irm https://bun.sh/install.ps1)} -Version 1.5.0"` on
   Windows. The sequences below read the version from `package.json`, so they
   stay right when it changes.
 - A network connection during the build: it downloads Bun's baseline runtime
@@ -25,7 +25,7 @@ build step writes in detail.
 With another Bun, `bun install` may work, but building the core stops:
 
 ```text
-the compiled core would carry Bun 1.4.4, and package.json pins bun@1.4.5. Install Bun 1.4.5, or set BOITE_ALLOW_BUN_MISMATCH=1 for a build that is not shipped.
+the compiled core would carry Bun 1.4.5, and package.json pins bun@1.5.0. Install Bun 1.5.0, or set BOITE_ALLOW_BUN_MISMATCH=1 for a build that is not shipped.
 ```
 
 The compiled core embeds the Bun that built it, so the pin decides what ships.

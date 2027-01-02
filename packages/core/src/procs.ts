@@ -6,7 +6,7 @@ import type { Journal } from './journal.ts';
 import { MemoryGuard } from './memory-guard.ts';
 import type { MemoryProcess } from './memory-guard-logic.ts';
 import { registryPlatform } from './platform/index.ts';
-import { type KnownProcess, type ProcessIdentity, unseenIdentity } from './process-identity.ts';
+import { exitMatches, type KnownProcess, type ProcessIdentity, unseenIdentity } from './process-identity.ts';
 import type { CapturedProcessTree, GuardStatus, NativeProcessExit, NativeProcessInfo, ProcessPlatform, SubtreeLineage } from './platform/types.ts';
 import { bunUsageOf, ResourceCollection, resourceOwners } from './resource-usage.ts';
 import { traceWrite } from './trace-writes.ts';
@@ -588,6 +588,11 @@ export class ProcRegistry {
     return this.#live.get(threadId)?.size ?? 0;
   }
 
+  /** Whether one still runs: the last of `liveCount` can have ended, and only wait for what it used (`onExit`). */
+  isRunning(threadId: ThreadId): boolean {
+    return [...this.#live.get(threadId)?.keys() ?? []].some(pid => !this.exitTimers.has(pid));
+  }
+
   /** How many pids the thread's history holds, live and recently exited. Read by the tests. */
   knownCount(threadId: ThreadId): number {
     return this.known.get(threadId)?.size ?? 0;
@@ -744,14 +749,7 @@ export class ProcRegistry {
       currentIncarnation: entry?.identity.incarnation ?? null});
     if (entry === undefined) return;
     if (expected !== undefined && entry.record !== expected) return;
-    if (fromJob !== undefined) {
-      if (fromJob.incarnation != null && entry.identity.incarnation !== null
-        && fromJob.incarnation !== entry.identity.incarnation) return;
-      if (fromJob.startedAt != null && entry.identity.startedAt !== null
-        && fromJob.startedAt !== entry.identity.startedAt) return;
-      // A pid-only exit cannot prove it belongs to a captured native incarnation.
-      if (fromJob.incarnation == null && fromJob.startedAt == null && entry.identity.incarnation !== null) return;
-    }
+    if (fromJob !== undefined && !exitMatches(fromJob, entry.identity)) return;
     if (this.#startups.get(threadId)?.pid === pid) this.finishStartup(threadId);
     // Node's exit has no usage. Let the completion-port event carry it, while
     // retaining a bounded fallback if the worker missed a short-lived process.

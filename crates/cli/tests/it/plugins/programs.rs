@@ -2,7 +2,11 @@
 
 use super::*;
 use crate::core::{runs, soon};
+#[cfg(unix)]
+use crate::internet::Internet;
 use api::plugins::{App, Autostart, Dev, SetEnabled, Uninstall};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 /// Says that it runs in a file beside it, and stays until it is told to fall.
 const SERVICE: &str = "\
@@ -106,5 +110,42 @@ async fn a_service_that_gave_up_can_be_stopped() {
     assert!(why.contains("clock could not start: "), "{why}");
     let stopped = json!(core.ask::<App>(control("stop")).await)["app"].clone();
     assert_eq!((&stopped["status"], &stopped["error"]), (&json!("stopped"), &Value::Null), "{stopped}");
+    core.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_service_runs_offline_with_the_bun_of_the_boite_before() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let names = ["bun-linux-x64-baseline", "bun-linux-aarch64", "bun-darwin-x64", "bun-darwin-aarch64"];
+    // One that a core stopped in the middle of is no Bun.
+    for (version, name) in ["1.0.0", ".bench"].iter().flat_map(|version| names.map(|name| (version, name))) {
+        let place = folder.data().join("tools/bun").join(version).join(name);
+        fs::create_dir_all(&place).unwrap();
+        if *version == "1.0.0" { drop(bun_at(&place.join("bun"))) } else { write(&place, "bun", "half of it") }
+    }
+    let core = internet.core(&folder).await;
+    let service = json!({ "runtime": "bun", "executable": "clock", "permissions": [], "provides": { "service": {} } });
+    let place = written(&folder, "clock", service);
+    write(&place, "clock.js", SERVICE);
+    core.ask::<Dev>(json!({ "path": place })).await;
+    let (first, _) = started(&core, &folder, 1).await;
+
+    // It does not wait for the download again each time something starts.
+    write(&folder.data(), "plugin-data/clock/falls", "");
+    started(&core, &folder, 2).await;
+    gone(first).await;
+    let package: Value = serde_json::from_str(include_str!("../../../../../package.json")).unwrap();
+    let release = package["packageManager"].as_str().unwrap().replace('@', "-v");
+    let tries = names
+        .map(|name| internet.asked(&format!("github.com/oven-sh/bun/releases/download/{release}/{name}.zip")).len());
+    assert_eq!(tries.iter().sum::<usize>(), 1, "{tries:?}");
+    core.stop().await;
+
+    // Where nothing answers, it does not wait for the tries of a download, which take half a minute.
+    let since = Instant::now();
+    let core = Core::start_with(&folder, []).await;
+    started(&core, &folder, 3).await;
+    assert!(since.elapsed() < Duration::from_secs(20), "{:?}", since.elapsed());
     core.stop().await;
 }
