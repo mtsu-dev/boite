@@ -25,8 +25,10 @@ panel.
 
 To stop all the agents at once, on every connected machine, open the command
 palette (Ctrl+K, or the magnifying glass on a phone) and choose Stop every agent.
-It says how many turns are under way and asks before it stops them, subagents
-included. The conversations stay, and you can go on in them.
+It says how many conversations are at work, or go on by themselves later, and
+asks before it stops them, subagents included. One that waits for its usage
+limit to reset no longer goes on by itself. The conversations stay, and you can
+go on in them. A prompt held for you after a long absence stays held.
 
 The view updates every 2 seconds while it is on screen. On a paired phone you
 can read the same numbers and open the agent's conversation, but not stop

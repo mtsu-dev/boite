@@ -253,7 +253,7 @@ test('council threads omit conversation export from both the palette and thread 
   expect(threadExport.request).toBeNull();
 });
 
-test('one command stops every turn of every connected machine, parents first, once the user saw how many', async ({ ready }) => {
+test('one command stops every agent of every connected machine, parents first, once the user saw how many', async ({ ready }) => {
   const [here, there, away] = [await ready(), await ready(), await ready()];
   workspace.machines = [here, there, away].map(({ store }, at) => ({ id: `m${at}`, label: `m${at}`, store }));
   away.store.detach();
@@ -263,12 +263,16 @@ test('one command stops every turn of every connected machine, parents first, on
   child.parentThreadId = parent.id;
   const calls = [here, there].map(({ client }) => vi.spyOn(client, 'call'));
   const stopped = () => calls.map(call => call.mock.calls.filter(([method]) => method === 'turns.stop').map(([, params]) => (params as { threadId: string }).threadId));
-  const under = async ({ client }: typeof here) => { const { running, queued } = await client.call('scheduler.get', {}); return [...running, ...queued]; };
-  const [mine, theirs] = [await under(here), await under(there)];
-  expect(mine.some(turn => turn.threadId === child.id)).toBe(true);
+  const under = async ({ client, store }: typeof here) => {
+    const { running, queued } = await client.call('scheduler.get', {});
+    const later = store.threads.filter(thread => thread.retry || thread.wake || thread.backgroundWork);
+    return [...new Set([...[...running, ...queued].map(turn => turn.threadId), ...later.map(thread => thread.id)])];
+  };
+  const [mine, theirs] = [[parent.id, ...await under(here)], await under(there)];
+  expect(mine).toContain(child.id);
 
   runCommand(here.store, 'stop-agents', false);
-  await vi.waitFor(() => expect(confirm.current?.body).toContain(`${mine.length + theirs.length} turns`));
+  await vi.waitFor(() => expect(confirm.current?.body).toContain(`${mine.length + theirs.length} conversations`));
   confirm.answer(false);
   await Promise.resolve();
   expect(stopped()).toEqual([[], []]);
@@ -276,14 +280,15 @@ test('one command stops every turn of every connected machine, parents first, on
   runCommand(here.store, 'stop-agents', false);
   await vi.waitFor(() => expect(confirm.current).not.toBeNull());
   confirm.answer(true);
-  await vi.waitFor(() => expect(stopped().map(ids => ids.length)).toEqual([mine.length + 1, theirs.length]));
+  await vi.waitFor(() => expect(stopped().map(ids => ids.length)).toEqual([mine.length, theirs.length]));
   const [first, second] = stopped();
-  expect(new Set(first)).toEqual(new Set([parent.id, ...mine.map(turn => turn.threadId)]));
+  expect(new Set(first)).toEqual(new Set(mine));
   expect(first!.indexOf(parent.id)).toBeLessThan(first!.indexOf(child.id));
-  expect(new Set(second)).toEqual(new Set(theirs.map(turn => turn.threadId)));
+  expect(new Set(second)).toEqual(new Set(theirs));
 
   // With nothing left to stop, it says so and asks nothing.
   for (const call of calls) call.mockResolvedValue({ running: [], queued: [] });
+  for (const { store } of [here, there]) for (const thread of store.threads) Object.assign(thread, { retry: null, wake: null, backgroundWork: null });
   runCommand(here.store, 'stop-agents', false);
   await vi.waitFor(() => expect(here.store.error).toBe(strings.palette.stopEvery.none));
   expect(confirm.current).toBeNull();

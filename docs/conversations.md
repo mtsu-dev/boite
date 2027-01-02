@@ -311,8 +311,8 @@ the composer text, which act on the message box as their shortcuts do, and
 the model, effort, permissions and Attach files of the box the chat shows.
 Stashing empties the box and a note says so, with Take it back. A second text
 stashed goes under the first, and both come back together. Stop every agent
-[ends all the turns under way](task-manager.md#open-the-task-manager), on every
-connected machine, after it says how many there are.
+[ends all that goes on](task-manager.md#open-the-task-manager), on every
+connected machine, after it says in how many conversations.
 
 - With a conversation open, Files lists the files of its project whose name
   matches what you typed, such as `readme`. Choose one to open it in the side

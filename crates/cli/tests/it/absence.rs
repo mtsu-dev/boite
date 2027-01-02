@@ -224,6 +224,36 @@ async fn what_was_planned_after_an_error_is_tried_after_as_long() {
     }
 }
 
+/// A machine with no process left is started again while a prompt waits for one.
+#[tokio::test]
+async fn a_prompt_that_waited_for_a_process_goes_after_as_long() {
+    for (hours, expected) in SIDES {
+        let folder = Folder::new();
+        let mut core = six_hours(&folder).await;
+        let thread = core.thread(&folder).await.id;
+        let turn = core.turn(thread, "hello").await.id;
+        // As it is when its agent found none: the turn runs, has no agent, and its next try is planned.
+        core.crash().await;
+        folder.goes_down();
+        let at = Time::now().0 - hours * HOUR;
+        let retry = json!({ "kind": "capacity", "turnId": turn, "at": at, "attempt": 5, "attempts": 6 });
+        let sql = format!(
+            "DELETE FROM runs; DELETE FROM commands;
+             UPDATE turns SET data = json_remove(json_set(data, '$.status', 'running', '$.startedAt', {at}), '$.finishedAt');
+             UPDATE threads SET data = json_set(data, '$.status', 'running', '$.retry', json('{retry}'));
+             INSERT OR REPLACE INTO timers (what, at) VALUES (json_object('Retry', '{thread}'), {at});"
+        );
+        folder.journal().execute_batch(&sql).unwrap();
+        core = alone(&folder).await;
+        if expected {
+            soon("its agent starts", async || open(&core, thread).await.1[0].status == TurnStatus::Done).await;
+        } else {
+            assert!(!goes_on(&core, thread).await);
+        }
+        core.stop().await;
+    }
+}
+
 /// What somebody closed waits for them, however long they let the rest go on.
 #[tokio::test]
 async fn what_was_closed_stays_closed_whatever_the_limit() {

@@ -89,8 +89,8 @@ export const fr: Translation = {
     stopAgents: 'Arrêter tous les agents',
     stopEvery: {
       title: 'Arrêter tous les agents ?',
-      one: '1 tour est en cours.',
-      many: '{count} tours sont en cours.',
+      one: '1 conversation travaille ou reprendra d\'elle-même.',
+      many: '{count} conversations travaillent ou reprendront d\'elles-mêmes.',
       stays: 'Chacun s\'arrête là où il en est, sous-agents compris, sur toutes les machines connectées. Les conversations restent, et vous pouvez les reprendre.',
       confirm: 'Arrêter',
       none: 'Aucun agent ne travaille.'

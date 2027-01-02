@@ -102,8 +102,8 @@ export const strings = {
     /** Asked before it, and said when nothing runs. */
     stopEvery: {
       title: 'Stop every agent?',
-      one: '1 turn is under way.',
-      many: '{count} turns are under way.',
+      one: '1 conversation is at work or goes on by itself later.',
+      many: '{count} conversations are at work or go on by themselves later.',
       stays: 'Each one stops where it is, subagents included, on every connected machine. The conversations stay, and you can go on in them.',
       confirm: 'Stop',
       none: 'No agent is working.'

@@ -1,27 +1,15 @@
-import type { ThreadId, TurnId } from '@boite/contracts';
+import type { ThreadId, ThreadSummary, TurnId } from '@boite/contracts';
 import { confirm } from './confirm.svelte';
 import { count as formatCount } from './format';
 import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
 import { workspace } from './workspace.svelte';
 
-interface Work { store: Store; turns: { threadId: ThreadId; turnId: TurnId }[] }
-
-/** The turns that run or wait to start on each connected machine, as its core has them: a list leaves some out. */
-async function underWay(stores: readonly Store[]): Promise<Work[]> {
-  const found = await Promise.all(stores.map(async store => {
-    const client = store.connection === 'ready' ? store.client : null;
-    if (!client) return null;
-    try {
-      const { running, queued } = await client.call('scheduler.get', {});
-      return { store, turns: [...running, ...queued] };
-    } catch (error) {
-      if (store.client === client) store.reportError(error);
-      return null;
-    }
-  }));
-  return found.filter(work => work !== null);
-}
+/**
+ * What goes on in each conversation of a machine: its turns in the order to stop them, none for one that is at rest and
+ * goes on by itself.
+ */
+interface Work { store: Store; turns: Map<ThreadId, TurnId[]> }
 
 /** The conversations that started this one, the nearest first. */
 function above(store: Store, threadId: ThreadId): ThreadId[] {
@@ -30,23 +18,57 @@ function above(store: Store, threadId: ThreadId): ThreadId[] {
   return parents;
 }
 
+/** Whether subagents of this one work, or wait for an answer, on another machine. */
+const isAway = ({ remoteSubagents: away }: ThreadSummary): boolean => !!away && away.working + away.asking > 0;
+
+/** What goes on or is to on each connected machine. Its core has the turns: a list leaves some out. */
+async function underWay(stores: readonly Store[]): Promise<Work[]> {
+  const found = await Promise.all(stores.map(async store => {
+    const client = store.connection === 'ready' ? store.client : null;
+    if (!client) return null;
+    try {
+      const { running, queued } = await client.call('scheduler.get', {});
+      const turns: Work['turns'] = new Map();
+      // The ones that wait first, or the end of the one that runs would start them. One held for the user does not start.
+      for (const { threadId, turnId } of [...queued.filter(turn => !turn.queueHold).toReversed(), ...running]) {
+        turns.set(threadId, [...turns.get(threadId) ?? [], turnId]);
+      }
+      for (const row of store.threads) {
+        if (!turns.has(row.id) && (row.retry || row.wake || row.backgroundWork || isAway(row))) turns.set(row.id, []);
+      }
+      // A parent at rest waits for its subagents.
+      for (const id of [...turns.keys()].flatMap(id => above(store, id))) if (!turns.has(id)) turns.set(id, []);
+      return { store, turns };
+    } catch (error) {
+      if (store.client === client) store.reportError(error);
+      return null;
+    }
+  }));
+  return found.filter(work => work !== null);
+}
+
 /**
- * Stops the turns of one machine. A parent goes before its subagents, even one at rest that only waits for them: told
- * that they were stopped one by one, it would begin a turn to go on without them.
+ * Stops some conversations of a machine. A parent goes before its subagents: told that they were stopped one by one, it
+ * would begin a turn to go on without them.
  */
-async function stopTurns({ store, turns }: Work): Promise<void> {
+async function stop({ store, turns }: Work, threads: Iterable<ThreadId>): Promise<void> {
   const client = store.client;
   if (!client) return;
-  const levels: Map<ThreadId, TurnId | undefined>[] = [];
-  const own = new Map(turns.map(turn => [turn.threadId, turn.turnId]));
-  for (const { threadId } of turns) {
+  const levels: Set<ThreadId>[] = [];
+  for (const threadId of threads) {
     const line = [threadId, ...above(store, threadId)];
-    line.forEach((id, at) => { (levels[line.length - 1 - at] ??= new Map()).set(id, own.get(id)); });
+    line.forEach((id, at) => { (levels[line.length - 1 - at] ??= new Set()).add(id); });
   }
   for (const level of levels) {
-    await Promise.all([...level].map(async ([threadId, expectedTurnId]) => {
-      try { await client.call('turns.stop', { threadId, ...(expectedTurnId ? { expectedTurnId } : {}) }); }
-      catch (error) { if (store.client === client) store.reportError(error); }
+    await Promise.all([...level].map(async threadId => {
+      const own = turns.get(threadId);
+      // Stopped already.
+      if (!own) return;
+      turns.delete(threadId);
+      try {
+        for (const expectedTurnId of own) await client.call('turns.stop', { threadId, expectedTurnId });
+        if (own.length === 0) await client.call('turns.stop', { threadId });
+      } catch (error) { if (store.client === client) store.reportError(error); }
     }));
   }
 }
@@ -54,7 +76,7 @@ async function stopTurns({ store, turns }: Work): Promise<void> {
 /** Stops what every agent does now, on every connected machine, once the user has seen how much that is. */
 export async function stopEveryAgent(shown: Store): Promise<void> {
   const stores = workspace.machinesOr(shown).map(machine => machine.store);
-  const count = (await underWay(stores)).reduce((sum, { turns }) => sum + turns.length, 0);
+  const count = (await underWay(stores)).reduce((sum, { turns }) => sum + turns.size, 0);
   const words = strings.palette.stopEvery;
   if (count === 0) {
     shown.deviceNotice(() => strings.palette.stopEvery.none, 'minor');
@@ -67,6 +89,10 @@ export async function stopEveryAgent(shown: Store): Promise<void> {
     cancelLabel: strings.common.cancel,
     danger: true
   });
+  if (!agreed) return;
   // Turns began and ended while the question waited: what is stopped is what runs now.
-  if (agreed) await Promise.all((await underWay(stores)).map(stopTurns));
+  const work = await underWay(stores);
+  // A subagent may work on another machine than its parent, which has to go first there too.
+  await Promise.all(work.map(one => stop(one, one.store.threads.filter(isAway).map(row => row.id))));
+  await Promise.all(work.map(one => stop(one, [...one.turns.keys()])));
 }
