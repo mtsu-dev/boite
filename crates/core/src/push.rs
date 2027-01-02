@@ -301,16 +301,11 @@ fn hand_over(app: &'static App, began: Time) -> Result<Option<Time>> {
         return Ok(None);
     }
     let (due, through, next) = app.write(|tx| {
-        let is_ending = app.ending.borrow().is_some();
         let mut next: Option<Time> = None;
         let (mut due, mut through) = (vec![], vec![]);
         let read = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
         for (seq, news) in tx.all("SELECT seq, data FROM news ORDER BY seq", [], read)? {
             let news: News = serde_json::from_str(&news)?;
-            // A core that ends sends its clients away first. Nobody left for that: the next one has what waits.
-            if is_ending && !news.urgent {
-                continue;
-            }
             // What a helper asks leads to the conversation that it works for, and is said there too.
             let shown = [news.thread_id, news.note.thread_id].into_iter().flatten();
             let looks: Vec<_> =
@@ -319,6 +314,11 @@ fn hand_over(app: &'static App, began: Time) -> Result<Option<Time>> {
             let returning = (news.since.unwrap_or(news.at) < began).then(|| began + LOOK);
             let at_computer = tx.app.hub.lock().at_computer().max(returning);
             let watched = looks.iter().map(|(_, until)| *until).max();
+            // A core that ends sends its clients away. Nobody left for that: the next one has what waits. It says that
+            // it ends before they go, so this is asked once they were counted.
+            if !news.urgent && app.ending.borrow().is_some() {
+                continue;
+            }
             if let Some(until) = news.waits(tx.now, watched, at_computer) {
                 next = Some(next.map_or(until, |next| next.min(until)));
                 continue;
