@@ -7,7 +7,8 @@ contacts column would leave the chat under its 360 px minimum beside a 300 px
 panel, it lies over the chat (`panelOverChat`). A surface's head in the strip gives up its words
 as the strip narrows (`PanelTools.room`): under 320 px the diff layout control
 keeps its icon alone, under 245 px the file count loses its word ("7, +16 −7"),
-under 205 px the lines stand alone; a docked panel of 300 to 360 px leaves the
+under 205 px the lines stand alone. Changes sheds the same words, Review's too, at any
+width its figures do not fit (`lib/head-squeeze.ts`); a docked panel of 300 to 360 px leaves the
 head 148 to 208 px. The files head ends its folder name in an ellipsis, then drops
 it, and its filter keeps its glyph alone; it never goes under its filter and
 refresh, so the tabs scroll first (`FilesSurface.svelte`). At 720 px and below it covers the chat; **Chat** or Back hides it without

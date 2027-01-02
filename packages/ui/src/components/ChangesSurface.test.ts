@@ -443,3 +443,26 @@ test('three thousand changed files draw the rows in view, in the list and in its
     store.detach(); client.close(); document.body.innerHTML = '';
   }
 });
+
+test('a count wider than its chip makes the head drop words until every digit shows', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  let component;
+  const head = () => document.querySelector<HTMLElement>('.surface-head');
+  // jsdom lays nothing out: the chip fits once the head dropped two of its words.
+  const content = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(() => (Number(head()?.dataset['squeeze'] ?? 0) < 2 ? 200 : 160));
+  const box = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(160);
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    const surface: Surface = { id: 'changes', kind: 'changes', path: PATH };
+    component = mount(ChangesSurface, { target: document.body, props: { store, surface, panel: { update() {} } as unknown as BoundPanel } });
+    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=changes-count]')).not.toBeNull(); });
+    await vi.waitFor(() => { flushSync(); expect(head()?.dataset['squeeze']).toBe('2'); });
+  } finally {
+    if (component) await unmount(component);
+    content.mockRestore(); box.mockRestore();
+    store.detach(); client.close(); document.body.innerHTML = '';
+  }
+});

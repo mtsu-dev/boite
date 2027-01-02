@@ -9,6 +9,9 @@
   import type { MenuItem } from '../lib/menu';
   import { changeCount, changeText } from '../lib/change-count';
   import { onView } from '../lib/on-view';
+  import { squeezeHead } from '../lib/head-squeeze';
+  import { panelTools } from '../lib/panel-tools.svelte';
+  import { diffPrefs } from '../lib/diff-prefs.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
   import PanelListRow from './PanelListRow.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -190,6 +193,18 @@
     return { added: sum.added + (lines.added ?? 0), removed: sum.removed + (lines.removed ?? 0) };
   }, { added: 0, removed: 0 }));
 
+  /** The chip's own box cuts what does not fit: the head drops words until the count is whole. */
+  let picker = $state<HTMLElement>();
+  const tools = panelTools();
+  $effect(() => {
+    void [width, tools?.room, changes.length, total.added, total.removed, reviewable, codeWidth >= SPLIT_MIN_WIDTH, diffPrefs.wrap, diffPrefs.split];
+    const trigger = picker?.querySelector<HTMLElement>('.trigger');
+    if (!trigger) return;
+    const head = trigger.closest<HTMLElement>('.surface-head');
+    squeezeHead(trigger);
+    return () => { delete head?.dataset['squeeze']; };
+  });
+
   // On mount, and again on every turn that ends: the working tree is what the
   // agent is changing, so the list is stale the moment a turn finishes.
   $effect(() => {
@@ -359,7 +374,7 @@
   <!-- Its head: the files and their one count (the chip lists them), the layout, the refresh. -->
   <SurfaceHead>
     {#if status && changes.length > 0}
-      <span class="picker">
+      <span class="picker" bind:this={picker}>
         <Menu items={files} onpick={pickPath} placement="bottom" variant="text" label={strings.changes.fileList} testid="changes-pager">
           <span class="total" data-testid="changes-count"><ChangeCount files={changes.length} added={total.added} removed={total.removed} /></span>
           <ChevronDown class="caret" size={13} strokeWidth={1.75} />
@@ -437,6 +452,8 @@
     display: inline-flex;
     font-variant-numeric: tabular-nums;
   }
+
+  :global(.surface-head[data-squeeze]:not([data-squeeze='1'])) .review .ui-label { display: none; }
 
   .picker { flex: 0 1 auto; display: flex; min-width: 0; color: var(--color-foreground); }
   .picker :global(.menu), .picker :global(.trigger) { min-width: 0; max-width: 100%; }
