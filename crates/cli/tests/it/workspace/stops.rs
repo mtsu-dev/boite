@@ -11,7 +11,8 @@ use api::{
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::json;
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
+use tokio::time::{Instant, sleep_until};
 
 /// How long a checkout takes that a git goes on with after a crash. The next core waits for it.
 const SLOW: u32 = 20;
@@ -73,6 +74,7 @@ async fn a_worktree_that_was_coming_back_is_whole_for_the_next_prompt() {
         let asked = serde_json::from_value(json!({ "threadId": thread.id, "prompt": "hello" })).unwrap();
         let asking = host::task::spawn(async move { client.call::<turns::Start>(&asked).await.map(drop) });
         soon("its folder comes back", async || begun.exists()).await;
+        let over = Instant::now() + Duration::from_secs(u64::from(SLOW) + 3);
         ends(core, crashes).await;
         assert!(asking.await.unwrap().is_err());
 
@@ -82,6 +84,39 @@ async fn a_worktree_that_was_coming_back_is_whole_for_the_next_prompt() {
         core.subscribe(thread.id).await;
         assert_eq!(core.turn(thread.id, "hello again").await.status, TurnStatus::Done);
         is_whole(&core.row(thread.id).await);
+        if crashes {
+            // A git that outlived that core takes its own worktree away as it fails, and by then this one is there.
+            sleep_until(over).await;
+            is_whole(&core.row(thread.id).await);
+        }
         core.stop().await;
     }
+}
+
+/// The next core throws away what nobody got, and the git of the one before is still at it.
+#[tokio::test]
+async fn a_worktree_that_is_asked_for_again_after_a_crash_stays() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let mut core = Core::start(&folder).await;
+    let project = add_project(&core, &path).await;
+    let begun = slow_checkout(&path, SLOW);
+    let mine = json!({ "worktree": { "branch": "mine" } });
+    tokio::select! {
+        made = converse(&core, &project, mine.clone()) => panic!("nothing slowed it down: {made:?}"),
+        () = soon("its folder is being made", async || begun.exists()) => {}
+    }
+    let over = Instant::now() + Duration::from_secs(u64::from(SLOW) + 3);
+    core.crash().await;
+
+    core = Core::start(&folder).await;
+    let mut made = None;
+    soon("its name is free again", async || {
+        made = converse(&core, &project, mine.clone()).await.ok();
+        made.is_some()
+    })
+    .await;
+    sleep_until(over).await;
+    is_whole(&core.row(made.unwrap().id).await);
+    core.stop().await;
 }

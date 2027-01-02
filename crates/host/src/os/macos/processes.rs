@@ -7,7 +7,10 @@ use crate::{
     },
     server::Counts,
 };
-use libc::{CTL_KERN, KERN_PROCARGS2, PROC_PIDTBSDINFO, RUSAGE_INFO_V4, SZOMB, proc_bsdinfo, rusage_info_v4};
+use libc::{
+    CTL_KERN, KERN_PROCARGS2, PROC_PIDTBSDINFO, PROC_PIDVNODEPATHINFO, RUSAGE_INFO_V4, SZOMB, proc_bsdinfo,
+    proc_vnodepathinfo, rusage_info_v4,
+};
 use rustix::process::{Pid, getpid};
 use std::{
     ffi::OsString,
@@ -27,6 +30,10 @@ pub const FOLLOWS: (&str, &str, &str) =
 const WORDS: usize = 1 << 20;
 
 pub fn processes() -> Vec<Process> {
+    pids().filter_map(of).collect()
+}
+
+fn pids() -> impl Iterator<Item = Pid> {
     // SAFETY: without a place to write to, it only says how many there are.
     let count = unsafe { libc::proc_listallpids(null_mut(), 0) };
     // A few more may start meanwhile.
@@ -34,7 +41,25 @@ pub fn processes() -> Vec<Process> {
     // SAFETY: the system writes no more than the size it is given.
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(&pids[..]) as i32) };
     pids.truncate(usize::try_from(count).unwrap_or(0));
-    pids.into_iter().filter_map(|pid| of(Pid::from_raw(pid)?)).collect()
+    pids.into_iter().filter_map(Pid::from_raw)
+}
+
+/// The folder that each git works in. The system says it only of those of the same user.
+pub fn git_places() -> impl Iterator<Item = PathBuf> {
+    pids().filter(|pid| program(*pid).is_some_and(|program| program.ends_with("git"))).filter_map(place)
+}
+
+fn place(pid: Pid) -> Option<PathBuf> {
+    let size = size_of::<proc_vnodepathinfo>() as i32;
+    // SAFETY: it is made of numbers, and the system writes no more than the size it is given.
+    let (about, wrote) = unsafe {
+        let mut about: proc_vnodepathinfo = zeroed();
+        let wrote = libc::proc_pidinfo(pid.as_raw_pid(), PROC_PIDVNODEPATHINFO, 0, from_mut(&mut about).cast(), size);
+        (about, wrote)
+    };
+    let path = about.pvi_cdir.vip_path.as_flattened().iter().map(|letter| letter.cast_unsigned());
+    let path: Vec<_> = path.take_while(|letter| *letter != 0).collect();
+    (wrote == size && !path.is_empty()).then(|| OsString::from_vec(path).into())
 }
 
 pub fn of(pid: Pid) -> Option<Process> {
