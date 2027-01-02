@@ -1,5 +1,6 @@
 //! Why something did not happen: a reason to show the person who asked, or a fault of ours to log.
 
+use crate::words;
 use api::{Problem, code};
 use rusqlite::ErrorCode;
 use serde_json::{Value, json};
@@ -51,6 +52,8 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
     }
 }
 
+/// How many letters of a text a client is told in an error. One that is longer holds what it sent itself.
+const TOLD: usize = 16_000;
 /// Between a parameter and what it takes.
 const MUST: &str = " must be ";
 
@@ -100,6 +103,12 @@ impl Error {
         }
     }
 
+    /// The same as its [problem](Self::problem), for the client that made the call.
+    pub fn told(&self) -> Problem {
+        let Problem { code, message, data } = self.problem();
+        Problem { code, message: words::cut(&message, TOLD), data: data.map(short) }
+    }
+
     pub fn problem(&self) -> Problem {
         let (code, message) = match self {
             Self::Refused(message) if field(message).is_some_and(|(_, expected)| expected.is_some()) => {
@@ -140,6 +149,16 @@ impl Error {
             _ => None,
         };
         Problem { code, message: message.into(), data }
+    }
+}
+
+/// A value, each text in it cut where it is long.
+fn short(value: Value) -> Value {
+    match value {
+        Value::String(text) => words::cut(&text, TOLD).into(),
+        Value::Array(all) => all.into_iter().map(short).collect(),
+        Value::Object(all) => all.into_iter().map(|(name, value)| (name, short(value))).collect(),
+        value => value,
     }
 }
 

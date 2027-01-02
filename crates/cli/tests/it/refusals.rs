@@ -165,3 +165,18 @@ async fn what_a_button_meets_has_a_code() {
     assert_eq!(says(core.refused::<ResumeTeam>(thread).await), "archived-team");
     core.stop().await;
 }
+
+/// What a client sent is not sent back to it whole.
+#[tokio::test]
+async fn a_refusal_repeats_no_more_than_the_start_of_a_long_value() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let long = "\u{e9}".repeat(1_000_000);
+    let gone = core.misread::<Get>(json!({ "threadId": long })).await;
+    assert_eq!(gone.code, code::NOT_FOUND);
+    assert!(gone.message.starts_with("unknown thread \u{e9}\u{e9}") && gone.message.ends_with("..."));
+    let said = json!(gone).to_string();
+    assert!(said.len() < 100_000, "{} bytes", said.len());
+    assert_eq!(gone.data.unwrap()["field"], "threadId");
+    core.stop().await;
+}

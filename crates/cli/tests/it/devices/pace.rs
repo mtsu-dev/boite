@@ -6,14 +6,14 @@ use crate::{
     drafts::keep,
 };
 use api::{
-    PACED, PACED_PIECE, PIECE_MARK, PROTOCOL, attachments, composer, logs,
-    messages::{Attachment, Kind},
+    PACED, PACED_PIECE, PIECE_MARK, PROTOCOL, attachments, close, composer, logs,
+    messages::{Attachment, Kind, Part},
     settings,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::{future::ready, pin::pin, time::Instant};
+use std::{fs, future::ready, pin::pin, time::Instant};
 use tokio::{
     net::{TcpSocket, TcpStream},
     time::timeout,
@@ -251,6 +251,72 @@ async fn requests_that_are_given_up_leave_their_place() {
     }
     ask(&mut far, 6, "settings.get", json!({})).await;
     while !matches!(next(&mut far).await, (None, text) if text.contains("\"id\":6")) {}
+    core.stop().await;
+}
+
+/// What a client is told as its connection ends.
+async fn ends(far: &mut Far) -> (Option<u16>, String) {
+    let mut closes = pin!(far.filter(|frame| ready(frame.opcode() == OpCode::Close)));
+    let frame = timeout(PATIENCE, closes.next()).await.expect("it ends").expect("it says why");
+    (frame.close_code().map(u16::from), frame.close_reason().unwrap().unwrap_or_default().into())
+}
+
+#[tokio::test]
+async fn a_client_that_sends_too_much_is_told_so() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let mut far = passed_on(&core).await;
+    greet(&mut far, &core, &[]).await;
+    for id in 2..5 {
+        let line = json!({ "id": id, "more": true });
+        far.send(Frame::text(format!("{PIECE_MARK}{line}\n{{"))).await.unwrap();
+    }
+    let (code, reason) = ends(&mut far).await;
+    assert_eq!(code, Some(close::TOO_MUCH), "{reason}");
+    assert!(reason.contains("2 long requests"), "{reason}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_hello_is_text() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let mut far = passed_on(&core).await;
+    let client = json!({ "name": "far", "version": "1" });
+    let hello = json!({ "protocolVersion": PROTOCOL, "token": core.token, "client": client });
+    let hello = json!({ "id": 1, "method": "hello", "params": hello });
+    far.send(Frame::binary(hello.to_string())).await.unwrap();
+    assert_eq!(ends(&mut far).await.0, Some(close::UNAUTHORIZED));
+    core.stop().await;
+}
+
+/// Its bytes in base64 are more than may pile up for a client that does not follow.
+#[tokio::test]
+async fn a_large_file_that_was_published_comes_whole() {
+    let folder = Folder::new();
+    let bytes = 25 << 20;
+    fs::write(folder.path().join("project/big.bin"), vec![7; bytes]).unwrap();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    core.turn(thread, "/run boite attach big.bin").await;
+    let messages = core.messages(thread).await;
+    let shown = messages.iter().find_map(|message| match message.parts.last()?.read().unwrap() {
+        Part::Artifact(artifact) => Some((message.head.id, artifact.id)),
+        _ => None,
+    });
+    let (message, artifact) = shown.expect("it is published");
+    let mut far = passed_on(&core).await;
+    greet(&mut far, &core, &[]).await;
+    let asked = json!({ "threadId": thread, "messageId": message, "artifactId": artifact, "ticket": false });
+    ask(&mut far, 2, "artifacts.read", asked).await;
+    let (mut came, mut total) = (0, None);
+    while total.is_none_or(|total| came < total) {
+        if let (Some(line), piece) = next(&mut far).await {
+            came += piece.len() as u64;
+            total = line["total"].as_u64();
+        }
+    }
+    assert!(came > bytes.div_ceil(3) as u64 * 4, "{came}");
     core.stop().await;
 }
 

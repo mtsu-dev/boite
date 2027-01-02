@@ -139,6 +139,25 @@ async fn ctrl_c_ends_what_runs_in_a_shell() {
     core.stop().await;
 }
 
+/// What runs there reads nothing, and the host keeps what is typed until somebody does. The console of Windows takes it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_that_reads_nothing_does_not_fill_the_memory() {
+    let folder = Folder::new();
+    let mut core = start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let shell = open(&core, thread, 80).await;
+    write(&core, shell.id, TYPED.endless).await;
+    until(&mut core, TYPED.runs).await;
+    let typed = format!("{}\n", "x".repeat(1023)).repeat(1024);
+    for _ in 0..40 {
+        write(&core, shell.id, &typed).await;
+    }
+    until(&mut core, "nothing in this terminal reads it").await;
+    core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
+    core.stop().await;
+}
+
 /// As in any terminal: `npm run dev &`, then `exit`.
 #[cfg(unix)]
 #[tokio::test]

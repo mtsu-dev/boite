@@ -321,7 +321,11 @@ async fn serve(app: &'static App, id: TerminalId, mut child: Child, asks: &mut U
                     // The first of it goes at once: a person waits for the echo of what they type.
                     due = Some(due.map_or(passed + PACE, |due: Instant| due.min(passed + PACE)));
                 }
-                Output::Errors(bytes) => fresh.extend_from_slice(&bytes),
+                // The host says something there itself.
+                Output::Errors(bytes) => {
+                    fresh.extend_from_slice(&bytes);
+                    due = Some(due.unwrap_or(passed + PACE));
+                }
                 Output::Exited(exit) => {
                     print(app, id, &(mask.over(known, text(&mut fresh)) + &mask.rest(known)), end);
                     child.forget();

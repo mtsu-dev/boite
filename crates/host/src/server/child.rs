@@ -26,6 +26,13 @@ const ENDS: Duration = Duration::from_secs(1);
 /// Why it is ended if it does not, for whoever reads how its turn went.
 pub const MUTE: &[u8] = b"\nIt closed its output and went on without it, so Boite ended it.";
 
+/// What a person reads in a terminal that took no more of what they typed.
+pub const DEAF: &[u8] = b"\r\nBoite dropped what was typed here: nothing in this terminal reads it, and 32 MB wait \
+    already.\r\n";
+
+/// Something for the input of a child, and the room it takes until that has it.
+pub type Fed = (Bytes, Option<OwnedSemaphorePermit>);
+
 /// What still comes from a child that is over comes without a pause this long.
 const PAUSE: Duration = Duration::from_millis(100);
 /// No pipe holds more of what a child wrote before it ended.
@@ -46,7 +53,11 @@ pub struct Child {
     pub measured: (Instant, Duration),
     pub disk: Watched,
     pub network: Watched,
-    pub input: Option<mpsc::UnboundedSender<Bytes>>,
+    pub input: Option<mpsc::UnboundedSender<Fed>>,
+    /// What may be typed ahead of a terminal. Nothing that goes to a pipe may be lost, so there is none.
+    pub typed: Option<Arc<Semaphore>>,
+    /// The last of what was typed there is gone, for nothing read what came before.
+    pub is_deaf: bool,
     /// Whether it was told to end, and all that comes from it.
     pub ending: watch::Sender<bool>,
     /// What it wrote and the core has not acknowledged, oldest first.
@@ -119,8 +130,11 @@ impl Child {
         let known = self.status.received.saturating_sub(at).min(bytes.len() as u64) as usize;
         let new = bytes.slice(known..);
         self.status.received += new.len() as u64;
-        if let Some(input) = &self.input {
-            let _ = input.send(new);
+        let Some(input) = &self.input else { return };
+        let room = self.typed.as_ref().map(|typed| typed.clone().try_acquire_many_owned(new.len() as u32));
+        self.is_deaf = matches!(room, Some(Err(_)));
+        if !self.is_deaf {
+            let _ = input.send((new, room.and_then(Result::ok)));
         }
     }
 
@@ -237,8 +251,8 @@ pub async fn ended(
     exit
 }
 
-pub async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Bytes>) {
-    while let Some(bytes) = pending.recv().await {
+pub async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Fed>) {
+    while let Some((bytes, _room)) = pending.recv().await {
         if pipe.write_all(&bytes).await.is_err() || pipe.flush().await.is_err() {
             return;
         }
