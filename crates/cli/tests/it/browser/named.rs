@@ -120,9 +120,26 @@ async fn a_script_opens_its_pages_in_the_tab_it_is_aimed_at() {
     assert_eq!(typed.addresses().await, [&*around, &*form, &*second]);
 
     typed.say(&["tab", &last]).await;
-    let refused = typed.run(&["run", "-", "--tab", "browser:nowhere", &live], opens).await.unwrap_err();
-    assert!(refused.contains("no browser tab browser:nowhere in this conversation"), "{refused}");
+    let private = "await page.open(args[0], { profile: 'private' })";
+    for script in [opens, private] {
+        let refused = typed.run(&["run", "-", "--tab", "browser:nowhere", &live], script).await.unwrap_err();
+        assert!(refused.contains("no browser tab browser:nowhere in this conversation"), "{script}: {refused}");
+    }
     assert_eq!(typed.addresses().await, [&*around, &*form, &*second]);
+
+    // A step that names another tab is the only one there.
+    let once = "
+      await page.command('open', args[0], '--tab', args[1]);
+      const title = await page.get('title');
+      await page.open(args[2]);
+      return [title, await page.get('title')].join();
+    ";
+    let ran = typed.run(&["run", "-", "--tab", &one, &live, &two, &second], once).await.unwrap();
+    assert_eq!(ran.lines().last(), Some("Around,Second"), "{ran}");
+    assert_eq!(typed.addresses().await, [&*second, &*live, &*second]);
+    for (tab, page) in [(&one, &around), (&two, &form), (&last, &second)] {
+        typed.say(&["open", "-q", "--tab", tab, page]).await;
+    }
 
     // One that asks for a new tab has it, and goes on there.
     let news = "

@@ -118,6 +118,12 @@ impl Boite {
     ) -> Result<Ran> {
         let start = format!("{SCOPE}\nstart({}, {}, {})", json!(source), json!(name), json!(args));
         let is_aimed = tab.is_some();
+        // Its first step may ask for a new tab, and nobody would hear that this one is not there.
+        if let Some(wanted) = &tab
+            && self.tab_of(Some(wanted)).await.is_none()
+        {
+            bail!("no browser tab {wanted} in this conversation; browser status lists them");
+        }
         let (mut next, mut sites) = (Script { start: Some(start), ..Script::default() }, BTreeSet::new());
         let over = loop {
             let told = self.act(None, Action::Script(next)).await?.value.unwrap_or_default();
@@ -173,8 +179,10 @@ impl Boite {
             sites.extend([url.as_str(), reply["url"].as_str().unwrap_or_default()].into_iter().filter_map(host));
         }
         let of = reply["tabId"].as_str().map(String::from);
-        // The tab that a script was aimed at stays its own, but for the one that it asks for or opens.
-        if matches!(action, Action::Activate) || (matches!(action, Action::Open { .. }) && tab.is_some()) {
+        // The tab that a script was aimed at stays its own, but for the one that it asks for or opens. A tab named for
+        // one step is for that step.
+        let opens = matches!(action, Action::Open { .. }) && asked.tab.is_none() && tab.is_some();
+        if opens || matches!(action, Action::Activate) {
             *tab = of.or(tab.take());
         }
         let is_read = matches!(
