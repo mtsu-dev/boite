@@ -13,6 +13,7 @@ use api::{ThreadId, accounts::Account, projects::Project, threads::Thread};
 use host::task::spawn_blocking;
 use serde_json::json;
 use std::{
+    collections::HashMap,
     env,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -231,6 +232,12 @@ impl Kept {
             || self.files.iter().any(|file| path == file || target == file)
     }
 
+    /// Whether a folder is, or is in, one where logins are.
+    fn has_login(&self, folder: &Path, target: &Path) -> bool {
+        self.login_around(target).is_some()
+            || self.stores.iter().any(|store| folder.starts_with(store) || target.starts_with(store))
+    }
+
     /// The parts of a path in the home folder, unless nobody keeps a login there.
     fn in_home(&self, target: &Path) -> Option<Vec<String>> {
         let inside = target.strip_prefix(&self.home).ok().filter(|_| !target.starts_with(&self.temporary))?;
@@ -262,6 +269,65 @@ impl Kept {
     fn login_within(&self, target: &Path) -> Option<&'static str> {
         let is_in_home = target.starts_with(&self.home) && target != self.home;
         STORES.iter().chain(&LOGINS).find(|login| is_in_home && self.home.join(login).starts_with(target)).copied()
+    }
+}
+
+/// What a caller is told the names of, without any of it being opened: to a device, nothing that it may not read.
+pub struct Names(Option<Told>);
+
+struct Told {
+    /// The folder they are in, and where it leads.
+    folder: PathBuf,
+    base: PathBuf,
+    kept: Kept,
+}
+
+impl Names {
+    pub fn of(ctx: Ctx, folder: &Path) -> Result<Self> {
+        if !ctx.caller.is_guest() {
+            return Ok(Self(None));
+        }
+        Ok(Self(Some(Told { folder: folder.into(), base: real(folder), kept: Kept::of(ctx.app, false)? })))
+    }
+
+    /// Refuses a folder that is or is in one of logins. The home folder is none: what a device may add is in there.
+    pub fn may_browse(&self, folder: &Path) -> Result<()> {
+        let Some(Told { kept, .. }) = &self.0 else { return Ok(()) };
+        let target = real(folder);
+        if target.starts_with(&kept.data) || kept.has_login(folder, &target) || has_keys(&target) {
+            let expected = "a folder outside boite's data folder and the folders that hold logins";
+            return Err(Error::Because(
+                format!("a paired device does not browse {}; open it on the owner's machine", folder.display()),
+                json!({ "field": "path", "path": folder, "reason": "device-kept", "expected": expected }),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The files of a project that are named, given from its folder. Each folder is looked at once.
+    pub fn filter<'a>(&self) -> impl FnMut(&'a str) -> bool {
+        let mut folders = HashMap::<&str, bool>::new();
+        move |file| {
+            let Some(told) = &self.0 else { return true };
+            let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
+            *folders.entry(folder).or_insert_with(|| told.has(folder))
+                && !is_secret(name)
+                && ![&told.folder, &told.base].iter().any(|root| told.kept.files.contains(&root.join(file)))
+        }
+    }
+}
+
+impl Told {
+    /// The same rules as [`Guest::check`], for a project.
+    fn has(&self, folder: &str) -> bool {
+        let Self { base, kept, .. } = self;
+        let target = base.join(folder);
+        let is_work = base != &kept.data && base.starts_with(&kept.data);
+        let is_hidden = kept.home.starts_with(base) && kept.hidden(&target).is_some();
+        (is_work || !target.starts_with(&kept.data))
+            && !is_hidden
+            && !kept.has_login(&self.folder.join(folder), &target)
+            && !has_keys(Path::new(folder))
     }
 }
 

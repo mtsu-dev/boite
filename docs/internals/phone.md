@@ -275,7 +275,10 @@ A paired device adds projects with the same Add a project form, on the machine
 it picks in it, once that machine's core says so (`CoreInfo.features.deviceProjects`;
 an older core offers no button, and the form names it as too old). It browses folder
 names with `projects.browse` and registers one with `projects.add`; nothing in
-a folder is read before then. That core checks the path, absolute and an
+a folder is read before then. Browsing leaves out Boite's data folder, the login
+folders below and the key folders such as `.ssh`, and refuses one that is asked
+for by its path, with the same data as `projects.add`. The home folder and
+folders such as `.config` stay open, since projects are found through them. That core checks the path, absolute and an
 existing directory there, and refuses Boite's data folder, a folder inside it,
 the home folder, a folder that contains it, a disk root, and a folder that is or is inside `.git`, `.ssh`, `.gnupg`, `.aws`, `.azure`,
 `.kube` or `.docker`, and a folder that is, holds or is inside one of the home
@@ -325,7 +328,8 @@ state, private keys, Java keystores; `workdir.ts` has the list). Where every
 CLI keeps its login is denied as a whole rather than by name: when the thread's
 folder or its project is the home folder or holds it, a device reads none of the
 home folder's hidden entries, `AppData` or `Library`, so a new agent CLI's folder
-is covered before anyone lists it. The temporary folder and the cloud drives under
+is covered before anyone lists it. `projects.files`, which the `@` menu of the
+composer asks, names no file that the device could not read by these rules. The temporary folder and the cloud drives under
 `Library/CloudStorage` and `Library/Mobile Documents` are not among them. A project
 or shared worktree folder the owner keeps inside one of them (`~/.worktrees`, iCloud
 Drive, the data folder) is a root of its own and keeps its reads. In a shared

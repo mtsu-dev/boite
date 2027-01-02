@@ -7,6 +7,7 @@ use crate::{
     disk::key,
     error::{Error, Result, log, refuse},
     files,
+    router::Ctx,
 };
 use api::{
     ProjectId,
@@ -184,7 +185,7 @@ pub async fn there_is(app: &'static App, project: &Project) -> Result<()> {
     spawn_blocking(move || look_for(app, &project)).await?
 }
 
-pub(super) fn browse(path: Option<String>) -> Result<Browsed> {
+pub(super) fn browse(ctx: Ctx, path: Option<String>) -> Result<Browsed> {
     let home = || env::home_dir().unwrap_or_else(|| "/".into());
     let folder = path.map_or_else(home, PathBuf::from);
     if !folder.is_absolute() {
@@ -194,6 +195,8 @@ pub(super) fn browse(path: Option<String>) -> Result<Browsed> {
         );
     }
     let folder = plain(&folder)?;
+    let names = files::Names::of(ctx, &folder)?;
+    names.may_browse(&folder)?;
     let entries = fs::read_dir(&folder).map_err(|error| {
         let why = format!("projects.browse.path: cannot read directory \"{}\": {error}", folder.display());
         unfit(&folder, reason(&error), why)
@@ -201,6 +204,7 @@ pub(super) fn browse(path: Option<String>) -> Result<Browsed> {
     let mut directories: Vec<_> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| names.may_browse(&entry.path()).is_ok())
         .map(|entry| Folder {
             name: entry.file_name().to_string_lossy().into(),
             path: entry.path().to_string_lossy().into(),

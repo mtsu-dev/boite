@@ -140,6 +140,58 @@ async fn a_device_adds_a_folder_of_work_and_none_that_holds_a_login() {
     core.stop().await;
 }
 
+/// What nobody may read has no name there either.
+#[tokio::test]
+async fn a_device_is_told_no_name_of_what_it_may_not_read() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let project = folder.path().join("project");
+    for name in ["notes.txt", ".env", ".env.example", ".ssh/config", "deploy/server.key", "deploy/run.sh"] {
+        write(&project, name, "token\n");
+    }
+    git(&project, &["init", "-q"]);
+    let id = core.thread(&folder).await.project_id.unwrap();
+    let phone = let_in(&core).await;
+    let named = async |client: &Client, query: &str| {
+        let asked = json!({ "projectId": id, "query": query });
+        let mut files = ask::<projects::ListFiles>(client, asked).await.unwrap().files;
+        files.sort();
+        files
+    };
+    // The owner asks first, and what they were told is not kept for the device.
+    let all = [".env", ".env.example", ".ssh/config", "deploy/run.sh", "deploy/server.key", "notes.txt"];
+    assert_eq!(named(&core.client, "").await, all);
+    assert_eq!(named(&phone, "").await, [".env.example", "deploy/run.sh", "notes.txt"]);
+    assert_eq!(named(&core.client, "").await, all);
+    for (query, files) in [(".env", &[".env.example"][..]), ("server", &[]), ("config", &[])] {
+        assert_eq!(named(&phone, query).await, files, "{query}");
+    }
+
+    let home = folder.home();
+    for name in ["work/app", "work/.aws/app", ".config/gh", ".config/app", ".ssh/old"] {
+        fs::create_dir_all(home.join(name)).unwrap();
+    }
+    fs::create_dir_all(folder.data().join("inside")).unwrap();
+    let at = |path: &Path| json!({ "path": path });
+    let shown = async |client: &Client, path: &Path| {
+        let shown = ask::<projects::Browse>(client, at(path)).await.unwrap();
+        shown.directories.into_iter().map(|folder| folder.name).collect::<Vec<_>>()
+    };
+    let has = |names: &[String], name: &str| names.iter().any(|it| it == name);
+    let (mine, theirs) = (shown(&core.client, &home).await, shown(&phone, &home).await);
+    assert!(has(&mine, ".ssh") && has(&mine, ".config") && has(&mine, "work"), "{mine:?}");
+    assert!(!has(&theirs, ".ssh") && has(&theirs, ".config") && has(&theirs, "work"), "{theirs:?}");
+    assert_eq!(shown(&phone, &home.join(".config")).await, ["app"]);
+    assert_eq!(shown(&phone, &home.join("work")).await, ["app"]);
+    for path in [home.join(".ssh"), home.join("work/.aws/app"), home.join(".config/gh"), folder.data()] {
+        let refused = ask::<projects::Browse>(&phone, at(&path)).await.unwrap_err();
+        let data = refused.data.unwrap();
+        assert_eq!((&data["field"], &data["reason"]), (&json!("path"), &json!("device-kept")), "{}", refused.message);
+        ask::<projects::Browse>(&core.client, at(&path)).await.expect("the owner does");
+    }
+    core.stop().await;
+}
+
 /// The owner was told that no phone shows what they hide. A phone that started one has it, and no other phone does.
 #[tokio::test]
 async fn a_device_knows_no_incognito_conversation_but_its_own() {

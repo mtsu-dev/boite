@@ -80,11 +80,11 @@ pub fn routes(routes: &mut Routes) {
             Ok(Looked { repository, missing })
         })
     });
-    routes.call::<Browse, _>(|_, BrowseParams { path }| in_background(move || folders::browse(path)));
+    routes.call::<Browse, _>(|ctx, BrowseParams { path }| in_background(move || folders::browse(ctx, path)));
     routes.call::<ListFiles, _>(|ctx, asked| async move {
         let project = ctx.app.read(|view| view.get::<Project>(asked.project_id))?;
         let limit = asked.limit.unwrap_or(OFFERED).clamp(1, MOST_OFFERED);
-        find::files(ctx.app, project.path.into(), asked.query, limit).await
+        find::files(ctx, project.path.into(), asked.query, limit).await
     });
     routes.call::<Drafts, _>(|ctx, _| in_background(move || drafts(ctx)));
     routes.read::<Icon>(icon::image);
