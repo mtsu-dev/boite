@@ -2,8 +2,12 @@
 
 use super::{Core, Window};
 use api::{ThreadId, messages, threads, turns};
+use app::App;
 use egui::{ColorImage, Event, Key, Modifiers, Rect, accesskit::Role};
-use egui_kittest::kittest::{self, NodeT, Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{self, NodeT, Queryable},
+};
 use rusqlite::Connection;
 use serde_json::{from_value, json};
 use std::{sync::Arc, time::Duration};
@@ -379,11 +383,15 @@ fn a_letter_is_never_its_envelope() {
     let mut window = core.window();
     window.click("The station");
     window.see("Received from The bikes");
-    let said = window.harness.query_all_by_role(Role::Label).filter_map(|label| label.accesskit_node().value());
-    // The agent that repeats says it after words of its own.
-    let is_raw = |said: &String| said.starts_with("Boite agent coordination.") && said.contains("\"address\"");
-    let raw: Vec<_> = said.filter(is_raw).collect();
-    assert!(raw.is_empty(), "the envelope shows: {raw:?}");
+    // Its agent repeats what it is given: the envelope is its answer, and shows nowhere else.
+    let raw = |window: &Harness<App>| {
+        let said = window.query_all_by_role(Role::Label).filter_map(|label| label.accesskit_node().value());
+        said.filter(|said| said.starts_with("Boite agent coordination.") && said.contains("\"address\"")).count()
+    };
+    window.until("what its agent repeats", |window| raw(window) > 0);
+    core.rests(station);
+    window.wait();
+    assert_eq!(raw(&window.harness), 1, "the envelope shows beside the letter");
 }
 
 /// As a clean-up leaves the parts of this kind.

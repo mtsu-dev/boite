@@ -153,7 +153,7 @@ impl Window<'_> {
     }
 
     /// Clicks what is at this place once it stays there: the news of the core can move it away from the pointer, and
-    /// something else would take the click.
+    /// something else would take the click. Pushed out of the window, nothing would: a person scrolls to it again.
     #[track_caller]
     pub(super) fn hit(&mut self, what: &str, place: impl Fn(&Harness<App>) -> Option<Rect>) {
         let start = Instant::now();
@@ -163,9 +163,15 @@ impl Window<'_> {
             self.harness.event(Event::PointerMoved(at.center()));
             self.harness.step();
             if place(&self.harness) == Some(at) {
-                break at.center();
+                if self.harness.ctx.content_rect().contains(at.center()) {
+                    break at.center();
+                }
+                let placed = kittest::By::new().predicate(|node| node.bounding_box().is_some());
+                let there = self.harness.query_all(placed).rfind(|one| one.rect() == at);
+                there.into_iter().for_each(|one| one.scroll_to_me());
+                self.harness.run_steps(30);
             }
-            assert!(start.elapsed() < STUCK, "{what} never stays at its place");
+            assert!(start.elapsed() < STUCK, "{what} never stays at its place in the window");
         };
         for pressed in [true, false] {
             let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
