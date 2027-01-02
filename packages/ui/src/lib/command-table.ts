@@ -28,9 +28,11 @@ type CommandDefinition = {
   run?: (store: Store, inShell: boolean) => void;
 };
 
-/** What acts in the chat shows it first: a maximized panel covers it. */
-function uncoverChat(store: Store): void {
-  if (store.panelOpen && rightPanel.maximized) rightPanel.maximized = false;
+/** What acts in the chat shows it first: a maximized panel covers it. True when one did. */
+function uncoverChat(store: Store): boolean {
+  const covered = store.panelOpen && rightPanel.maximized;
+  if (covered) rightPanel.maximized = false;
+  return covered;
 }
 
 export function drawerCommandAvailable(store: Store): boolean {
@@ -178,8 +180,12 @@ const commandTable: readonly CommandDefinition[] = [
     if (!store.openThread) store.deviceNotice(() => strings.terminal.needsThread, 'minor');
     if (!drawerCommandAvailable(store)) return;
     if (store.page !== 'chat') store.showChat();
-    uncoverChat(store);
-    store.toggleTerminal();
+    const open = store.openThread!.id;
+    // Open behind a maximized panel, the terminal was out of sight: the key shows it, and the next one closes it.
+    if (uncoverChat(store) && store.terminalShown(open)) {
+      const shell = store.terminalLayout(open)?.active;
+      if (shell) void tick().then(() => store.focusShell(shell));
+    } else store.toggleTerminal();
   } },
   { id: 'terminal-new', label: () => strings.keyboard.commands.terminalNew, ownerOnly: true },
   { id: 'terminal-split', label: () => strings.keyboard.commands.terminalSplit, ownerOnly: true },

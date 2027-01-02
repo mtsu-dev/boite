@@ -423,7 +423,7 @@
       <EmptyState compact testid="changes-empty" line={own ? strings.changes.agentClean : strings.changes.clean} />
     {/if}
     <!-- A long list draws the files in view, and the ones opened, whose diffs keep what was unfolded in them. -->
-    <WindowList items={entries} keyOf={(entry) => entry.path} scrollRoot={body} retainKey={kept} estimate={narrow ? 45 : 35} whole row={file} />
+    <WindowList items={entries} keyOf={(entry) => entry.path} scrollRoot={body} retainKey={kept} estimate={narrow ? 45 : 35} whole steady row={file} />
   </div>
 </div>
 

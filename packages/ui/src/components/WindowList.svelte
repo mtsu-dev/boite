@@ -7,8 +7,9 @@
   import { tick, untrack, type Snippet } from 'svelte';
   import { isTab } from '../lib/focus';
   import { atOrBefore, reaches } from '../lib/message-window';
+  import { anchoring } from '../lib/steady-after';
   import { subscribeScroll, type ScrollGeometry, type ScrollSubscription } from '../lib/scroll-coordinator';
-  let { items, keyOf, row, scrollRoot, retainKey = null, estimate = 40, active = true, whole = false, measurements = new Map<string, number>() }: {
+  let { items, keyOf, row, scrollRoot, retainKey = null, estimate = 40, active = true, whole = false, steady = false, measurements = new Map<string, number>() }: {
     items: T[];
     keyOf: (item: T) => string;
     row: Snippet<[T]>;
@@ -20,6 +21,8 @@
     active?: boolean;
     /** Under WINDOW_FROM, every row stays mounted wherever the list sits, off screen or not yet placed. */
     whole?: boolean;
+    /** Rows read as one text, which changes above the line being read: an engine that anchors a scrolled list keeps that line, to the pixel, where the heights of whole rows cannot. */
+    steady?: boolean;
     measurements?: Map<string, number>;
   } = $props();
   const overscan = 6;
@@ -144,7 +147,7 @@
       heights.set(key, value);
       changed = true;
     }
-    if (scrollRoot && scrollDelta !== 0) scrollRoot.scrollTop += scrollDelta;
+    if (scrollRoot && scrollDelta !== 0 && !(steady && anchoring)) scrollRoot.scrollTop += scrollDelta;
     if (changed) revision++;
   }
   const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
@@ -210,7 +213,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="window-list" bind:this={container} onkeydown={keydown}
+<div class="window-list" class:steady bind:this={container} onkeydown={keydown}
   onfocusout={event => { if (event.relatedTarget && !container?.contains(event.relatedTarget as Node)) focusedNode = undefined; }}
   onfocusin={event => { const slot = (event.target as HTMLElement).closest<HTMLElement>('[data-window-key]'); if (slot) { focusedKey = slot.dataset.windowKey ?? null; focusedNode = event.target as HTMLElement; } }}>
   {#each rendered as entry (entry.key)}
@@ -221,6 +224,6 @@
 </div>
 
 <style>
-  .window-list { overflow-anchor: none; }
+  .window-list:not(.steady) { overflow-anchor: none; }
   .spacer { pointer-events: none; }
 </style>

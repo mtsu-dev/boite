@@ -73,6 +73,21 @@ test("a real shell draws ANSI colours and a full-screen program edge to edge, an
     await page.waitFor("document.querySelector('.body > main').inert");
     await chord(page, "l", "KeyL", 76);
     await page.waitFor(`document.activeElement?.matches('[data-testid=composer-input]') && document.querySelector('[data-testid=panel-maximize]').ariaPressed === 'false'`);
+    // The terminal's own key shows the one the panel hid, and does not close it.
+    await page.click("[data-testid=panel-maximize]");
+    await page.waitFor("document.querySelector('.body > main').inert");
+    await chord(page, "j", "KeyJ", 74);
+    await page.waitFor(`document.activeElement?.classList.contains('xterm-helper-textarea') && !document.querySelector('.body > main').inert`);
+    // Opened again still maximized, the panel takes the keyboard from the message box it covers.
+    await page.click("[data-testid=panel-maximize]");
+    await page.waitFor("document.querySelector('.body > main').inert");
+    await chord(page, "b", "KeyB", 66, 3);
+    await page.waitFor('!document.querySelector("[data-testid=right-panel]")');
+    await page.evaluate("document.querySelector('[data-testid=composer-input]').focus()");
+    await chord(page, "b", "KeyB", 66, 3);
+    await page.waitFor("document.activeElement?.closest('[data-testid=right-panel]') && document.querySelector('.body > main').inert");
+    await chord(page, "l", "KeyL", 76);
+    await page.waitFor("document.activeElement?.matches('[data-testid=composer-input]')");
     await page.evaluate("document.querySelector('[data-testid=terminal-drawer] .xterm-helper-textarea').focus()");
     await settled(page);
     await chord(page, "b", "KeyB", 66, 3);

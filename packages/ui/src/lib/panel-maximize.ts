@@ -13,6 +13,10 @@ const WHOLE = clip(`-${ROOM}px`, `-${ROOM}px`);
 export function coverChat(panel: HTMLElement, moves: boolean): () => void {
   const chat = panel.parentElement?.querySelector<HTMLElement>('main');
   if (!chat) return () => {};
+  // Opened by its key, the panel leaves the keyboard in the message box: covered, that box takes no key, and an Escape
+  // pressed on nothing would stop the running turn.
+  const held = document.activeElement;
+  if (held === document.body || chat.contains(held)) (panel.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ?? panel.querySelector<HTMLElement>('[data-testid=panel-maximize]'))?.focus({ preventScroll: true });
   const follow = () => panel.style.setProperty('--chat-room', `${chat.offsetWidth}px`);
   follow();
   const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(follow);
