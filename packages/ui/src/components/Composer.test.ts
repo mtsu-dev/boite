@@ -508,6 +508,17 @@ test('a click on Send is not lost when another conversation opens before the typ
   }
 });
 
+test('New conversation on an empty draft gives the keyboard back to the box, so Enter never opens another one', async ({ app: _app }) => {
+  const button = query<HTMLButtonElement>('[data-testid=new-thread]');
+  button.click();
+  await waitFor(() => store.draft !== null && document.activeElement === input());
+  const draft = store.draft!.id;
+  button.focus();
+  button.click();
+  await waitFor(() => document.activeElement === input());
+  expect(store.draft!.id).toBe(draft);
+});
+
 test('on a touch keyboard Enter writes a new line and only the button sends', async ({ app: _app }) => {
   touchKeyboard();
   await openIdle('t-trace');
