@@ -235,7 +235,7 @@
   .loop-tip.failed { fill: color-mix(in srgb, var(--color-danger) 65%, transparent); }
   .loop-tip.over { fill: color-mix(in srgb, var(--color-success) 55%, transparent); }
   .loop-mark { position: absolute; z-index: 1; width: 16px; height: 16px; display: grid; place-items: center; transform: translate(-50%, -50%); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface-2); color: var(--color-muted-foreground); pointer-events: none; transition-property: none; }
-  .loop-mark.live { border-color: color-mix(in srgb, var(--color-live) 55%, var(--color-border)); color: var(--color-live-text); }
+  .loop-mark.live { border-color: color-mix(in srgb, var(--color-live) 55%, var(--color-border)); color: var(--color-live); }
   .loop-mark.failed { border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border)); color: var(--color-danger); }
   .loop-mark.over { color: var(--color-success); }
   .round { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }

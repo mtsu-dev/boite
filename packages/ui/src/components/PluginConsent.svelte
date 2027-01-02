@@ -187,7 +187,7 @@
   header { display: flex; align-items: flex-start; gap: 12px; }
   .badge {
     flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-lg);
-    background: var(--color-accent-soft); color: var(--color-accent-text);
+    background: var(--color-accent-soft); color: var(--color-accent);
   }
   h2 { margin: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
   .source { margin: 2px 0 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow-wrap: anywhere; }

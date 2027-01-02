@@ -325,6 +325,14 @@ test('the keyboard stays on the row: in the recorder while it listens, back on t
   saved(null);
   await settle();
   expect(document.activeElement).toBe(chord());
+  // A press on the row's own words focuses the page around them: it still listens, and Escape gives the row its keyboard back.
+  await record();
+  document.querySelector<HTMLElement>('[data-testid=keyboard-page]')!.focus();
+  await settle();
+  expect(row('new-thread').querySelector('[data-testid=keybinding-capture]')).not.toBeNull();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.activeElement).toBe(chord());
   // A press elsewhere ends the recording and takes the keyboard there.
   await record();
   document.querySelector<HTMLInputElement>('[data-testid=keybindings-filter]')!.focus();

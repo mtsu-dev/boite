@@ -206,7 +206,7 @@
   .hero { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 14px; align-items: center; padding-top: 12px; }
   .mark {
     grid-row: 1 / 3; display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--radius-lg);
-    background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent-text) 70%, var(--color-foreground));
+    background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground));
   }
   .hero strong { font-size: calc(var(--text-lg) * 1.9); line-height: 1.05; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
   .caption { color: var(--color-muted-foreground); font-size: var(--text-sm); }

@@ -171,7 +171,7 @@
     animation: pop var(--motion-duration) var(--motion-curve) var(--motion-lead);
   }
   .dialog.closing { animation-name: pop-out; }
-  header { display: flex; align-items: center; gap: var(--space-2); color: var(--color-live-text); }
+  header { display: flex; align-items: center; gap: var(--space-2); color: var(--color-live); }
   h2 { flex: 1; font-size: var(--text-md); font-weight: 600; color: var(--color-foreground); }
   p { line-height: 1.55; }
   strong { color: var(--color-foreground); }

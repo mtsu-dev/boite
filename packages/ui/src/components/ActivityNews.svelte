@@ -299,7 +299,7 @@
   /* A version's note (.boite/views/versions.html): an Activity card's paper, a larger title over its exact number, its
      changes in bracketed headings under a rule, one dash per change. Its X never hides behind a hover. */
   .version { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 20px 24px 8px; border-radius: var(--radius-lg); background: var(--color-surface); }
-  .version-title { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 24px; color: var(--color-accent-text); }
+  .version-title { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 24px; color: var(--color-accent); }
   .version-title :global(svg) { flex: none; }
   .version-title h3 { margin: 0; min-width: 0; font-size: 21px; line-height: 1.25; font-weight: var(--weight-title); letter-spacing: -0.03em; color: var(--color-foreground); overflow-wrap: anywhere; }
   .version-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 5px; }

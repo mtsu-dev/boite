@@ -123,6 +123,12 @@
     });
   }
 
+  /** A press on plain words gives the keyboard to the page itself, which does nothing with it. */
+  function nobodyHasKeyboard(): boolean {
+    const held = document.activeElement;
+    return held === null || held === document.body || held === page;
+  }
+
   /**
    * What had the keyboard on a row is gone (the recorder, a removed key) or
    * was held during a save: its shortcut takes the keyboard back. One that is
@@ -130,7 +136,7 @@
    */
   async function keepKeyboard(id: KeybindingCommand, index = 0) {
     await tick();
-    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    if (!nobodyHasKeyboard()) return;
     const chords = page?.querySelectorAll<HTMLButtonElement>(`[data-testid=keybinding-row][data-command="${id}"] [data-testid=keybinding-edit]`) ?? [];
     (chords[index] ?? chords[0])?.focus({ preventScroll: true });
   }
@@ -176,7 +182,7 @@
   /** "Reset all" and its question take each other's place, and the keyboard with them: to this button, else to the page. */
   async function keepBar(testid: string) {
     await tick();
-    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    if (!nobodyHasKeyboard()) return;
     (page?.querySelector<HTMLElement>(`[data-testid=${testid}]`) ?? page)?.focus({ preventScroll: true });
   }
 
@@ -381,6 +387,8 @@
   function onoutside(event: Event) {
     if (recording === null) return;
     if (event.target instanceof Element && event.target.closest('[data-recording]')) return;
+    // A press on the row's own words, which the browser follows with a focus of what is around them.
+    if (event.type === 'focusin' && event.target === page) return;
     stop();
   }
 

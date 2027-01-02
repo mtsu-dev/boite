@@ -28,6 +28,9 @@
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     label { height: var(--control-touch); }
     .compact { height: var(--touch-target); border: 0; box-shadow: inset 0 0 0 1px var(--color-border); }
+    .compact:focus-within { box-shadow: inset 0 0 0 1px var(--color-accent); }
+  }
+  @media (max-width: 720px) and (pointer: coarse), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .compact:focus-within { box-shadow: inset 0 0 0 1px var(--color-composer-focus); }
   }
 </style>
