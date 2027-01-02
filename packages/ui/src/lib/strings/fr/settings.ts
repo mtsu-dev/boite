@@ -33,6 +33,7 @@ export const fr: Translation = {
     back: 'Retour aux conversations',
     search: 'Rechercher un réglage',
     searchEmpty: 'Aucun réglage ne correspond',
+    searchWords: { theme: 'dark light mode nuit jour noir blanc foncé', voice: 'micro dictée vocal parole', privacy: 'télémétrie telemetry pistage' },
     connectProvider: 'Connecter un fournisseur',
     /** The state line under a tile of the desktop's Settings home. */
     providersReady: '{count} connectés',

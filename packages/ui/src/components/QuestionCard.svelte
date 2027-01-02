@@ -87,6 +87,7 @@
     page?: string;
     onopen?: () => unknown;
   } = $props();
+  const uid = $props.id();
 
   const told = $derived(questionText(text));
   let sending = $state<'answer' | 'skip' | null>(null);
@@ -290,7 +291,7 @@
       </DecisionHead>
     {:else}
     <DecisionHead end={head}>
-      <span class="prompt" class:folded data-testid="question-text"><CodeText text={told.head} /></span>
+      <span class="prompt" class:folded id="{uid}-question" data-testid="question-text"><CodeText text={told.head} /></span>
     </DecisionHead>
     {/if}
   {:else}
@@ -298,7 +299,7 @@
       <span class="glyph"><MessageCircleQuestionMark size={15} strokeWidth={1.75} /></span>
       <span class="muted ui-label">{async ? strings.chat.questionAsyncHeading : strings.chat.questionHeading}</span>
     </div>
-    <p class="prompt" data-testid="question-text"><CodeText text={told.head} /></p>
+    <p class="prompt" id="{uid}-question" data-testid="question-text"><CodeText text={told.head} /></p>
   {/if}
   {#if !folded}
   {#if told.body}<div class="body" class:scroll-edges={docked} data-testid="question-body" bind:this={body}>{@render explains?.(told.body)}</div>{/if}
@@ -307,7 +308,7 @@
   {/if}
 
     {#if options.length > 0}
-      <div class="options" class:scroll-edges={docked} class:clipped={below > 0} role={multiple ? 'group' : 'radiogroup'} bind:this={list} onscroll={measure} onkeydown={numbered}>
+      <div class="options" class:scroll-edges={docked} class:clipped={below > 0} role={multiple ? 'group' : 'radiogroup'} aria-labelledby="{uid}-question" bind:this={list} onscroll={measure} onkeydown={numbered}>
         {#each options as option, index (option.id)}
           <button
             type="button"
@@ -446,7 +447,7 @@
   .docked .option { align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; box-shadow: none; }
   @media (hover: hover) {
     .docked .option:hover:not(:disabled) { transform: none; background: var(--color-hover); border-color: transparent; }
-    .docked .option:hover:not(:disabled) .key { border-color: var(--color-accent); color: var(--color-accent); }
+    .docked .option:hover:not(:disabled) .key { border-color: var(--color-accent); color: var(--color-accent-text); }
   }
   .docked .option:focus-visible { background: var(--color-hover); outline: 2px solid var(--color-accent); outline-offset: -1px; }
   /* The keycap: the number in the subtle ink on a raised square; picked, the accent fills it and its number

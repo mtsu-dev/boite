@@ -22,7 +22,9 @@ use api::{
 
 pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
     let turns = active(tx, thread_id)?;
-    let turn = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id));
+    // One that is held for a person does not go on, so it stays unless it is the one to stop.
+    let turn =
+        turns.iter().find(|turn| expected_turn_id.map_or(turn.queue_hold.is_none(), |expected| expected == turn.id));
     if turn.is_none() && expected_turn_id.is_some() {
         // It is over, and nobody asked to stop what came after it.
         return Ok(Stopped { stopped: false, pending: None });

@@ -16,6 +16,7 @@ import { projectView } from './project-view.svelte';
 import { openTour } from './onboarding.svelte';
 import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
+import { stopEveryAgent } from './stop-agents';
 import { setTheme } from './theme';
 import { openThreadExport } from './thread-export-request.svelte';
 import { openComposerControl } from './composer-control';
@@ -216,6 +217,7 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'project-previous', label: () => strings.keyboard.commands.projectPrevious, run: (store) => { stepProject(store, -1); } },
   { id: 'project-next', label: () => strings.keyboard.commands.projectNext, run: (store) => { stepProject(store, 1); } },
   { id: 'subagents', run: (store) => { store.showChat(); store.panel.toggleKind('agents'); } },
+  { id: 'stop-agents', run: (store) => { void stopEveryAgent(store); } },
   { id: 'task-manager', run: (store) => { store.showSettings('task-manager'); } },
   { id: 'keyboard', ownerOnly: true, run: (store) => { store.showSettings('keyboard'); } },
   { id: 'archived', run: (store) => openArchived(store) },

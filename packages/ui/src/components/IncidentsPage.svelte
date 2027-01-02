@@ -472,7 +472,7 @@
   h4 { margin: 0 0 var(--space-1); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 500; }
   .tags { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .people { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; }
-  .thread-link { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-1); height: var(--control-sm); padding-inline: 6px; color: var(--color-accent); font-size: var(--text-sm); }
+  .thread-link { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-1); height: var(--control-sm); padding-inline: 6px; color: var(--color-accent-text); font-size: var(--text-sm); }
   .body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.5; }
   .empty-body { color: var(--color-muted-foreground); }
   .resolution { padding: var(--space-3); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--color-success) 12%, transparent); }

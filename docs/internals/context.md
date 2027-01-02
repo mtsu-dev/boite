@@ -1171,11 +1171,11 @@ that turn's fold row when the turn folded. Manual, running and failed
 compaction turns keep their row.
 
 The context popup counts what the loaded pages cannot: `threads.stats` returns
-the thread's compactions and the prompts the user sent. The core counts the
-part's opening, `{"type":"compaction","trigger":"`, in the stored JSON
-(`journal/thread-stats.ts`): about 130 ms on a 42 MB thread of 2,751 messages,
-where parsing each part took 1.1 s. A quote inside a JSON string is escaped, so
-tool output cannot match; a tool input object nesting that exact opening would.
+the thread's compactions and the prompts the user sent. Both are counted along
+indexes that hold the user's messages, and the few parts that are compactions or
+repeat a goal or a loop (`store/counted.sql`), so nothing that was said is
+read: on a thread of 62,000 messages and 180 MB out of the file cache, 0.3 s
+where reading each part took 3 to 5 s.
 The popup reads it again after each turn while open. A paired phone may call
 it; an agent may not. A core without the method leaves the two lines out.
 

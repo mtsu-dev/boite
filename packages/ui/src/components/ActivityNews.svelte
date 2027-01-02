@@ -291,7 +291,7 @@
   /* Open, the text sits over the title's hit area: it can be selected, and a press on it keeps the card open. */
   .open .content { position: relative; z-index: 1; }
   .open .body { white-space: pre-line; overflow-wrap: anywhere; overflow: visible; color: var(--color-foreground); }
-  a { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-accent); text-decoration: none; }
+  a { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-accent-text); text-decoration: none; }
   a:hover { text-decoration: underline; }
   .head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin-left: auto; }
   .step { gap: 6px; padding: 0 8px; font-size: var(--text-xs); }
@@ -317,7 +317,7 @@
   li + li { margin-top: 4px; }
   .dash { flex: none; color: var(--color-muted-foreground); }
   .foot { margin-top: 8px; }
-  .more { gap: 8px; height: auto; min-height: 40px; margin-left: -8px; padding: 4px 8px; font-size: var(--text-xs); font-weight: 500; white-space: normal; color: color-mix(in oklch, var(--color-accent) 45%, var(--color-foreground)); }
+  .more { gap: 8px; height: auto; min-height: 40px; margin-left: -8px; padding: 4px 8px; font-size: var(--text-xs); font-weight: 500; white-space: normal; color: color-mix(in oklch, var(--color-accent-text) 45%, var(--color-foreground)); }
   .more:hover:not(:disabled) { color: var(--color-foreground); }
   .more :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
   .more[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }

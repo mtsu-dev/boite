@@ -597,13 +597,14 @@
     min-width: 0;
   }
 
-  /* The strip's controls are as tall as its tabs: a target of 28 px at least. */
+  /* The strip's controls are as tall as its tabs, their glyph the 16 px of the bar beside them. */
+  .strip button.small.icon, .surface-head :global(button.small.icon) { --button-icon: 16px; }
   .strip button.small.icon {
     height: var(--control);
     width: var(--control);
   }
   /* The close and the head's refresh are app.css's icon button, their box as large as their 32 px target. */
-  .panel-close, .surface-head :global(button.icon-button) { flex: none; margin: calc((var(--icon-button-target) - var(--icon-button)) / 2); }
+  .panel-close, .surface-head :global(button.icon-button) { --icon-button: var(--icon-button-target); flex: none; }
   /* The tabs scroll, so they clip: a keyboard ring drawn outside a tab or its close would be cut, it goes inside. */
   .tabs :global(:focus-visible) { outline-offset: -2px; }
 
@@ -715,9 +716,6 @@
     flex: 1;
     min-width: 4px;
   }
-
-  /* The bot's info alone: the strip leaves the flow without its tabs; add,
-     expand and close show under the pointer, or always without one. */
 
   .body {
     flex: 1;

@@ -771,7 +771,9 @@ what they used (`Agent::last_count`), which most say only as a turn ends. For wh
 the row is written every two seconds while an answer grows.
 
 - One turn works in a conversation at a time, the others wait their turn. There
-  is no limit across conversations.
+  is no limit across conversations. An agent that the system had no process or
+  thread left for, before it said a word, is started again after 1, 2, 5, 15, 30
+  and 60 seconds (`resume::is_full`), in the same turn: others end meanwhile.
 - An agent stays warm after its turn. A setting that changed goes to it through
   `Codec::adapt`, or a new process resumes its session. An idle agent whose
   machine changed outbound source address (`host::outbound`) is also reopened on

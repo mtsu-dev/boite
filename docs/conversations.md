@@ -312,7 +312,9 @@ With a conversation or a draft open, it also holds Send the message and Stash
 the composer text, which act on the message box as their shortcuts do, and
 the model, effort, permissions and Attach files of the box the chat shows.
 Stashing empties the box and a note says so, with Take it back. A second text
-stashed goes under the first, and both come back together.
+stashed goes under the first, and both come back together. Stop every agent
+[ends all that goes on](task-manager.md#open-the-task-manager), on every
+connected machine, after it says in how many conversations.
 
 - With a conversation open, Files lists the files of its project whose name
   matches what you typed, such as `readme`. Choose one to open it in the side
@@ -551,7 +553,8 @@ prevents the next iteration. On a phone, press and hold the row for its menu.
   conversation will be deleted (Settings, General, Keep conversations).
   Archive keeps it in the Archived list to pick up later; the toast offers Undo,
   or press Ctrl+Z. If you archive several conversations in a row, Undo
-  restores them together, even across machines.
+  restores them together, even across machines. What it stopped stays stopped:
+  a message that was waiting to leave is there again, held until you send it.
   An archived conversation says so over the message box. The
   header menu explains where each action sends the conversation. Delete asks
   for confirmation.

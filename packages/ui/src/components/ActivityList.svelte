@@ -161,7 +161,7 @@
   .feed-head > :is(h2, .all-done) { margin-bottom: 0; }
   .feed-head.calm { margin-bottom: var(--space-4); }
   /* The section's count, the rail badge's number: amber marks it, the word stays grey. */
-  h2 .count { margin-left: 6px; color: var(--color-live); font-variant-numeric: tabular-nums; }
+  h2 .count { margin-left: 6px; color: var(--color-live-text); font-variant-numeric: tabular-nums; }
   h2 { display: flex; align-items: center; }
   .dot { width: 8px; height: 8px; margin-right: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
   /* Only updates left: one quiet line says nothing waits. */

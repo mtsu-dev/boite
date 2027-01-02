@@ -58,6 +58,7 @@ export const strings = {
       waiting: 'permission question request answer pending',
       projectStep: 'next previous project folder move',
       taskManager: 'cpu gpu ram memory disk storage network processes usage',
+      stopAgents: 'halt kill cancel interrupt turns all',
       archived: 'archive restore unarchive old hidden',
       reopen: 'undo closed restore unarchive last',
       providers: 'accounts login install',
@@ -97,6 +98,16 @@ export const strings = {
     tasks: 'Show the tasks',
     subagents: 'Show the subagents',
     agents: 'Open the mochis',
+    stopAgents: 'Stop every agent',
+    /** Asked before it, and said when nothing runs. */
+    stopEvery: {
+      title: 'Stop every agent?',
+      one: '1 conversation is at work or goes on by itself later.',
+      many: '{count} conversations are at work or go on by themselves later.',
+      stays: 'Each one stops where it is, subagents included, on every connected machine. The conversations stay, and you can go on in them.',
+      confirm: 'Stop',
+      none: 'No agent is working.'
+    },
     pin: 'Pin this conversation',
     unpin: 'Unpin this conversation',
     rename: 'Rename this conversation',

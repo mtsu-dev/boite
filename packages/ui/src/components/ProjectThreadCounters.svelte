@@ -114,7 +114,7 @@
   @container sidebar (width > 320px) {
     .counters:has(> :nth-child(2)) .counter { padding-inline: 4px; }
   }
-  .waiting .number { margin-left: 4px; color: var(--color-live); font-weight: var(--weight-title); }
+  .waiting .number { margin-left: 4px; color: var(--color-live-text); font-weight: var(--weight-title); }
   .waiting.failed .number { color: var(--color-danger); }
   /* The word beside the mark the rows wear, so the dot is learned where it is first named. */
   .dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }

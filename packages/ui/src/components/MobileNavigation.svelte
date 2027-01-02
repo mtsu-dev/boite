@@ -850,7 +850,7 @@
     .feed-head { display: flex; align-items: center; min-width: 0; min-height: var(--control-sm); margin: 8px 6px 4px 0; }
     .feed-head > :is(.feed-section, .all-done) { margin-block: 0; min-width: 0; }
     /* The section's count, the tab badge's number: amber marks it, the word stays grey. */
-    .feed-count { margin-left: 6px; color: var(--color-live); font-variant-numeric: tabular-nums; }
+    .feed-count { margin-left: 6px; color: var(--color-live-text); font-variant-numeric: tabular-nums; }
     .feed-section[data-testid=activity-needs] { display: flex; align-items: center; }
     .feed-dot { width: 8px; height: 8px; margin-right: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
     /* Every Activity entry, in Needs you and in Updates, is one card: a tile 4 px from the next, the ground a step up

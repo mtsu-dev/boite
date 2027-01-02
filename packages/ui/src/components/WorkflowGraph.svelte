@@ -239,7 +239,7 @@
   .loop-mark.failed { border-color: color-mix(in srgb, var(--color-danger) 55%, var(--color-border)); color: var(--color-danger); }
   .loop-mark.over { color: var(--color-success); }
   .round { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  .round.live { background: color-mix(in srgb, var(--color-live) 16%, transparent); color: var(--color-live); }
+  .round.live { background: color-mix(in srgb, var(--color-live) 16%, transparent); color: var(--color-live-text); }
   .round.failed { background: color-mix(in srgb, var(--color-danger) 14%, transparent); color: var(--color-danger); }
   .round.over { background: color-mix(in srgb, var(--color-success) 14%, transparent); color: var(--color-success); }
   @media (prefers-reduced-motion: reduce) { .loop.live { animation: none; } }

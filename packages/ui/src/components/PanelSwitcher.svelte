@@ -112,7 +112,7 @@
 
 <div class="menu door-menu" bind:this={root}>
   {#if add}
-  <button type="button" class="trigger ghost small icon" aria-haspopup="dialog" aria-expanded={popover.open} data-testid="panel-add" bind:this={trigger}
+  <button type="button" class="trigger ghost icon" aria-haspopup="dialog" aria-expanded={popover.open} data-testid="panel-add" bind:this={trigger}
     aria-label={strings.rightPanel.launcher} title={strings.rightPanel.launcher} onclick={toggle} onkeydown={onTriggerKey}>
     <Plus size={14} strokeWidth={1.75} />
   </button>

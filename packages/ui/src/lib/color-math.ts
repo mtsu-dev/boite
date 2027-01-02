@@ -105,6 +105,18 @@ export function colorTools() {
     const grounds = [p.background, p.frame, surface, p.surface, surface3];
     const muted = readable(d.muted ?? mixColor(p.foreground, p.background, .3), grounds);
     const subtle = readable(d.subtle ?? mixColor(p.foreground, p.background, .45), grounds);
+    const hover = d.hover ?? mixColor(p.frame, p.foreground, .06), active = d.active ?? mixColor(p.frame, p.foreground, .11);
+    /** A colour moved just enough to be read as words on every ground, on a wash of itself there, and on `also`. */
+    const readableInk = (original: string, also: string[] = []) => {
+      const score = (candidate: string) => Math.min(...grounds.map(ground => contrast(candidate, ground)));
+      const target = score('#000000') > score('#ffffff') ? '#000000' : '#ffffff';
+      let candidate = original;
+      for (let step = 0; step <= 100; step++) {
+        candidate = mixColor(original, target, step / 100);
+        if (grounds.every(ground => contrast(candidate, ground) >= 4.5 && contrast(candidate, mixColor(ground, candidate, .14)) >= 4.5) && also.every(ground => contrast(candidate, ground) >= 4.5)) break;
+      }
+      return candidate;
+    };
     const tokens: Record<string, string> = {
       '--color-background': p.background, '--color-frame': p.frame,
       '--color-surface': surface, '--color-surface-2': p.surface,
@@ -114,31 +126,28 @@ export function colorTools() {
       '--color-border': d.border ?? mixColor(p.background, p.foreground, .12),
       '--color-edge': d.edge ?? mixColor(p.background, p.foreground, .24),
       '--color-frame-edge': d.frameEdge ?? mixColor(p.background, p.foreground, .18),
-      '--color-hover': d.hover ?? mixColor(p.frame, p.foreground, .06),
-      '--color-active': d.active ?? mixColor(p.frame, p.foreground, .11),
+      '--color-hover': hover,
+      '--color-active': active,
       '--color-selection': d.selection ?? mixColor(p.background, p.foreground, .22),
       '--color-code-background': d.codeBackground ?? p.surface,
       '--color-code-foreground': readable(d.codeForeground ?? p.foreground, [d.codeBackground ?? p.surface])
     };
     if (d.accentSoft) tokens['--color-accent-soft'] = d.accentSoft;
     for (const key of ['success', 'danger', 'live'] as const) {
-      if (!d[key]) continue;
-      const original = d[key]!;
-      const score = (candidate: string) => Math.min(...grounds.map(ground => contrast(candidate, ground)));
-      const target = score('#000000') > score('#ffffff') ? '#000000' : '#ffffff';
-      for (let step = 0; step <= 100; step++) {
-        const candidate = mixColor(original, target, step / 100);
-        tokens[detailTokens[key]] = candidate;
-        if (grounds.every(ground => contrast(candidate, ground) >= 4.5 && contrast(candidate, mixColor(ground, candidate, .14)) >= 4.5)) break;
-      }
+      if (d[key]) tokens[detailTokens[key]] = readableInk(d[key]!);
     }
     const live = tokens['--color-live'];
     if (live) tokens['--color-on-live'] = readable(p.background, [live]);
+    // Words take the deep inks of the light theme (themes.css) on light paper and keep the lively tone over dark grounds, in whichever theme the palette is worn.
+    const darkGround = contrast('#ffffff', p.background) > contrast('#000000', p.background);
+    tokens['--color-live-text'] = live || darkGround ? 'var(--color-live)' : '#784e04';
+    if (p.accent) tokens['--color-accent-text'] = readableInk(p.accent, [hover, active, ...(d.accentSoft ? [d.accentSoft] : [])]);
+    else tokens['--color-accent-text'] = darkGround ? 'var(--color-accent)' : 'oklch(41% 0.141 var(--accent-hue))';
     if (tokens['--color-danger']) {
       const danger = tokens['--color-danger']!;
-      const hover = mixColor(danger, p.foreground, .1);
-      tokens['--color-danger-hover'] = hover;
-      tokens['--color-on-danger'] = readable(p.background, [danger, hover]);
+      const dangerHover = mixColor(danger, p.foreground, .1);
+      tokens['--color-danger-hover'] = dangerHover;
+      tokens['--color-on-danger'] = readable(p.background, [danger, dangerHover]);
     }
     if (p.accent) {
       tokens['--color-accent'] = p.accent;
