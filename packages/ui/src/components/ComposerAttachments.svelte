@@ -290,7 +290,7 @@
      picture away: the cross stands beside it, the whole height of the tile its target. */
   @media (max-width: 720px), (pointer: coarse) {
     .attachment:not(.document) { padding-right: 44px; }
-    .attachment:not(.document) .remove { top: 0; right: 0; width: 44px; height: 100%; border-radius: 0; background: transparent; }
+    .attachment:not(.document) .remove { top: 0; right: 0; width: 44px; height: 100%; border-radius: 0; background: transparent; opacity: 1; transform: none; }
     .attachment:not(.document) .remove::before { inset: 0; }
   }
 </style>

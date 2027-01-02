@@ -776,7 +776,7 @@ export class Threads {
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
     if (!client) return false;
-    const undoable = !(this.rowOf(threadId) ?? this.openThread)?.incognito;
+    const undoable = !(this.rowOf(threadId) ?? (this.openThread?.id === threadId ? this.openThread : null))?.incognito;
     try {
       await client.call('threads.remove', { threadId });
       if (!this.ctx.currentClient(client, clientGeneration)) return false;

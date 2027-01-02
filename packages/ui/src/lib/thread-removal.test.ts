@@ -192,6 +192,16 @@ test('deletion keeps the unsent text for a restore, clears it once permanent, an
   expect(second.composerStates['t-trace']?.text).toBe('Second machine');
 });
 
+test('an archived conversation deleted while an incognito one is open keeps its unsent text for a restore', async () => {
+  const store = await ready();
+  store.editComposerText('t-trace', 'Kept for the restore');
+  await store.archive('t-trace');
+  await store.open('t-descriptors');
+  store.openThread = { ...store.openThread!, incognito: true };
+  expect(await store.removeThread('t-trace')).toBe(true);
+  expect(store.composerStates['t-trace']?.text).toBe('Kept for the restore');
+});
+
 test('deletion toast expires while Settings restoration, reconnect undo and session invalidation still work', async () => {
   const store = await ready();
   vi.spyOn(confirm, 'choose').mockResolvedValue('confirm');

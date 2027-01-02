@@ -21,7 +21,8 @@
  *
  * A person who clicks Send and goes to another conversation at once sent their
  * message: the click that leaves, or the app's own shortcut, ends the wait
- * (`hurry`) rather than drop the send.
+ * (`hurry`) rather than drop the send. A press that opens nothing (`pressLeaves`)
+ * leaves the wait as it is: it overtakes the held keys as the click did.
  */
 
 /** How long the box must stay without a new key before a click sends. */
@@ -30,6 +31,11 @@ export const KEYS_QUIET_MS = 250;
 export const KEYS_LONGEST_MS = 3000;
 /** The longest a click waits on a page that runs behind the keyboard. */
 export const KEYS_BEHIND_LONGEST_MS = 30_000;
+
+/** A press outside the box's card, on something that may open another conversation or page. */
+export const pressLeaves = (target: EventTarget | null, card: Element | undefined): boolean =>
+  target instanceof Element && !card?.contains(target)
+  && target.closest('a[href], button, [role="button"], [role="option"], [role="menuitem"], [role="tab"], [data-thread-id]') !== null;
 
 export function sendAfterKeys(now: () => number = () => performance.now()) {
   let last = Number.NEGATIVE_INFINITY;

@@ -49,10 +49,10 @@ export function travel(host: EditingHost, back: boolean): void {
 /**
  * Ctrl+Z and Ctrl+Y pressed in the box. An archive or a deletion leaves the
  * keyboard here, so its undo toast takes Ctrl+Z while it is newer than the
- * last edit, or once the box has no step left.
+ * last edit, or once the box has no step left. A key held down stays with the text.
  */
-export function undoKey(host: EditingHost, back: boolean): void {
-  if (back && undo.current && (undo.offeredAt >= editedAt(host.state) || !lastStep(host.state))) {
+export function undoKey(host: EditingHost, back: boolean, held: boolean): void {
+  if (back && !held && undo.current && (undo.offeredAt >= editedAt(host.state) || !lastStep(host.state))) {
     void undo.take(error => { host.store.error = errorText(error); });
   } else travel(host, back);
 }

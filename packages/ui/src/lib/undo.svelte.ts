@@ -31,6 +31,7 @@ class UndoStore {
   archive(message: string, run: UndoOffer['run']): number {
     const id = ++this.#next;
     this.#archives.push({ id, message, run, archive: true });
+    this.offeredAt = Date.now();
     this.#showArchives();
     return id;
   }
@@ -58,13 +59,13 @@ class UndoStore {
 
   offer(message: string, run: () => Promise<unknown>, options: { session?: UndoOffer['session']; label?: string } = {}): void {
     this.#archives = [];
+    this.offeredAt = Date.now();
     this.#show({ id: ++this.#next, message, run, ...options });
   }
 
   #show(offer: UndoOffer): void {
     clearTimeout(this.#timer);
     this.current = offer;
-    this.offeredAt = Date.now();
     this.#timer = setTimeout(() => this.dismiss(), UNDO_MS);
   }
 

@@ -12,7 +12,7 @@
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
   import { addedOnly, fitHeight, growHeight, selfSizing, stableGutter } from '../lib/composer-size';
-  import { sendAfterKeys } from '../lib/send-after-keys';
+  import { pressLeaves, sendAfterKeys } from '../lib/send-after-keys';
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
   import { editComposerInput, imageRefusalOf, imageReferencesOnly, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
@@ -298,7 +298,7 @@
   $effect(() => { void slashItems; slashAt = 0; });
 
   let grown = ''; // Last value measured.
-  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing, or goes at once when a press outside the card or an app shortcut may leave this box.
+  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing, or goes at once when a press or an app shortcut may leave this box.
   $effect(() => { void key; void store.draft?.id; return () => keys.cancel(); }); // Another box, or none: a click still waiting for this one's keys never sends that one.
   let pointedAt = Number.NEGATIVE_INFINITY; // When the latest press of a pointer was made: the click on Send's own time.
   /** `added`, a literal true and not a frame's time: the edit only put text in, so a key the box still fits lays nothing out. */
@@ -715,7 +715,7 @@
     const letter = event.key?.toLowerCase();
     if (meta && !event.altKey && (letter === 'z' || letter === 'y') && !store.isKey(event, 'send-and-draft') && !store.isKey(event, 'stash')) {
       event.preventDefault();
-      undoKey(editing(), letter === 'z' && !event.shiftKey);
+      undoKey(editing(), letter === 'z' && !event.shiftKey, event.repeat);
       return;
     }
     // The two composer chords come from the keyboard table, like the app's.
@@ -776,7 +776,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={(event) => { viaKeys = true; if (store.commandForKey(event)) keys.hurry(); }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; if (!shell?.contains(event.target as Node)) keys.hurry(); }} />
+<svelte:window onkeydowncapture={(event) => { viaKeys = true; if (store.commandForKey(event)) keys.hurry(); }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; if (pressLeaves(event.target, shell)) keys.hurry(); }} />
 <PasteKeyDialog bind:this={pasteDialog} {store} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
