@@ -197,7 +197,8 @@ While you use the desktop app with another conversation of the same machine in
 front of you, the Finished alert waits up to two minutes. It comes sooner once
 you leave the computer, and not at all if you read the conversation first.
 Boite in a computer's browser does not count, nor does a second phone: then
-the alert comes at once.
+the alert comes at once. One that still waits when Boite stops comes after its
+next start.
 
 Errors, Direct messages, questions and approvals never wait for that.
 Questions and approvals arrive at once

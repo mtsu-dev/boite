@@ -285,6 +285,7 @@ async fn what_is_done_waits_while_its_person_is_at_a_computer() {
     core.prompt(asks, "/ask Ready?").await;
     assert_eq!(next(&service, browser).await, ("Ready?".into(), Some(Kind::Questions)));
     let browser = listen(&phone).await;
+    laptop.call::<Focus>(&looks(shown)).await.unwrap();
     core.turn(shown, "/say Three").await;
     core.turn(other, "/fail no").await;
     assert_eq!(next(&service, browser).await.1, Some(Kind::Errors));
@@ -346,5 +347,33 @@ async fn what_is_done_waits_two_minutes_at_most_and_through_a_restart() {
     let browser = listen(&phone).await;
     core.turn(other, "/fail no").await;
     assert_eq!(next(&service, browser).await.1, Some(Kind::Errors));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_ends_right_after_a_restart_waits_for_the_computer_to_come_back() {
+    let folder = Folder::new();
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let web = || [("BOITE_WEB", service.local_addr().unwrap().to_string())];
+    let mut core = Core::start_with(&folder, web()).await;
+    let link = core.call::<Pair>(PairParams::default()).await;
+    let key = Phone::new();
+    let (phone, welcome, _events) = Client::open(&core.url, &key.offer(&link.grant)).await.unwrap();
+    let (thread, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let browser = listen(&phone).await;
+    let turn = core.prompt(thread, "/ask Ready?").await;
+    let asked = core.hear::<Asked>(|_| true).await.0;
+    assert_eq!(next(&service, browser).await.1, Some(Kind::Questions));
+    core.crash().await;
+
+    let mut core = Core::start_with(&folder, web()).await;
+    let hello = key.proof(&welcome.core.core_id, Time::now());
+    let (phone, _, _events) = Client::open(&core.url, &hello).await.unwrap();
+    let browser = listen(&phone).await;
+    core.reply(&asked, "yes").await;
+    core.finished_since(&turn).await;
+    core.turn(other, "/fail no").await;
+    assert_eq!(next(&service, browser).await.1, Some(Kind::Errors));
+    assert_eq!(waiting(&folder), 1);
     core.stop().await;
 }

@@ -750,9 +750,10 @@ a client that says `shell` in its hello and has the rights of the owner
 a guest and a browser on a computer cannot be told from one on a phone. It
 waits two minutes at most from the end of the turn (`AT_COMPUTER` in
 `crates/core/src/push.rs`), and `threads.markRead` drops it as a use of the
-thread does. Each alert that waits is a row of `news`, so it outlives the core;
-the next one gives the desktop app 25 seconds to come back before it takes
-nobody to be there. The machine where the turn ended decides, for the devices
+thread does. Each alert that waits is a row of `news`, and a core that ends
+hands none over, so it outlives the core. For a turn that began before its
+start, the next one gives the desktop app 25 seconds to come back before it
+takes nobody to be there. The machine where the turn ended decides, for the devices
 it reaches through another member too: a computer that shows a thread of one
 machine holds back nothing of the others.
 

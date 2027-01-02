@@ -138,6 +138,9 @@ struct News {
     /// None for what is about no conversation.
     thread_id: Option<ThreadId>,
     at: Time,
+    /// When the turn began that it is the end of.
+    #[serde(default)]
+    since: Option<Time>,
     /// Without its title and its count, which can change until it leaves.
     note: Notification,
     /// Somebody has to answer.
@@ -182,7 +185,7 @@ fn request(tx: &mut Tx, thread: ThreadId, tag: String, what: &str, kind: Kind) -
         body => (body, None),
     };
     let note = note(Some(thread), tag, body, label, Some(kind));
-    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: true, covered: vec![] })
+    tell(tx, News { thread_id: Some(thread), at: tx.now, since: None, note, urgent: true, covered: vec![] })
 }
 
 /// A plan is nearly used up.
@@ -199,7 +202,7 @@ pub fn limit(tx: &mut Tx, alert: &QuotaAlert) -> Result<()> {
         values: Some(Values { percent: percent.to_string() }),
         ..note(None, tag, body, Some(label), Some(Kind::Limits))
     };
-    tell(tx, News { thread_id: None, at: tx.now, note, urgent: true, covered: vec![] })
+    tell(tx, News { thread_id: None, at: tx.now, since: None, note, urgent: true, covered: vec![] })
 }
 
 /// A turn is over. A stop is the person's own doing, and the result of a helper is for the agent that asked.
@@ -232,7 +235,7 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
         (last.unwrap_or_else(|| "Done".into()), label, kind, covered)
     };
     let note = note(Some(thread), format!("turn-{id}"), body, label, Some(kind));
-    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: false, covered })
+    tell(tx, News { thread_id: Some(thread), at: tx.now, since: turn.started_at, note, urgent: false, covered })
 }
 
 fn is_heard(tx: &Tx) -> Result<bool> {
@@ -313,7 +316,7 @@ fn hand_over(app: &'static App, began: Time) -> Result<Option<Time>> {
             let looks: Vec<_> =
                 shown.flat_map(|thread| tx.app.hub.lock().looking(thread).collect::<Vec<_>>()).collect();
             // Whoever was at a computer when the last core ended has yet to come back to this one.
-            let returning = (news.at < began).then(|| began + LOOK);
+            let returning = (news.since.unwrap_or(news.at) < began).then(|| began + LOOK);
             let at_computer = tx.app.hub.lock().at_computer().max(returning);
             let watched = looks.iter().map(|(_, until)| *until).max();
             if let Some(until) = news.waits(tx.now, watched, at_computer) {
@@ -437,7 +440,7 @@ mod tests {
     fn only_what_is_done_waits_for_a_person_at_a_computer_and_not_for_long() {
         let news = |kind, urgent| {
             let note = note(None, String::new(), String::new(), None, Some(kind));
-            News { thread_id: None, at: Time(0), note, urgent, covered: vec![] }
+            News { thread_id: None, at: Time(0), since: None, note, urgent, covered: vec![] }
         };
         let after = |seconds: i64| Time(seconds * 1000);
         let done = news(Kind::Finished, false);
