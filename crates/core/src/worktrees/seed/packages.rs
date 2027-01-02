@@ -22,8 +22,15 @@ const LOCKS: [&str; 3] = ["bun.lock", "package-lock.json", "pnpm-lock.yaml"];
 const FOLDER: &str = "node_modules";
 /// What package managers have there under a hidden name. Tools put what they build under others, and that stays out:
 /// packages with one that is not known are not taken at all.
-const HIDDEN: [&str; 6] =
-    [".bin", ".bun", ".pnpm", ".modules.yaml", ".package-lock.json", ".pnpm-workspace-state-v1.json"];
+const HIDDEN: [&str; 7] = [
+    ".bin",
+    ".bun",
+    ".pnpm",
+    ".modules.yaml",
+    ".package-lock.json",
+    ".package-map.json",
+    ".pnpm-workspace-state-v1.json",
+];
 const BUILT: [&str; 2] = [".cache", ".vite"];
 /// Packages that changed since are still being installed, for all one knows.
 const SETTLED: Duration = Duration::from_secs(60);

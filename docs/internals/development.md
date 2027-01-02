@@ -283,12 +283,16 @@ after any failure on the way, `git worktree add` makes it as above.
 - A worktree takes a snapshot, `git read-tree -m -u` writes what its commit has
   otherwise, and every tracked file is dated one second ago: Cargo and other
   tools that compare times would take the older ones for built. The times in
-  the index follow, so the first `git status` reads no file. `git worktree add
-  --no-checkout --lock --reason initializing` then registers it, and
-  `renameat2` puts the snapshot in the place of the empty folder. A core that
-  ends before the lock goes leaves what Git would: a part of a worktree, which
-  the next one takes away.
-- Git makes the worktree itself when a `post-checkout` hook exists, with sparse
+  the index follow, so the first `git status` reads no file. Until then other
+  worktrees of the project can be made or removed. Under the project's gate,
+  `git worktree add --no-checkout --lock --reason initializing` then registers
+  it, and `renameat2` puts the snapshot in the place of the empty folder. A core
+  that ends before the lock goes leaves what Git would: a part of a worktree,
+  which the next one takes away. A snapshot that got no place goes an hour
+  later, when the seed is next looked at.
+- Git makes the worktree itself when the project has a `post-checkout` hook
+  (the wrapper that Husky writes for each hook counts only when
+  `.husky/post-checkout` exists), with sparse
   checkouts, `core.worktree`, `extensions.worktreeConfig`, a partial clone or
   SHA-256 objects, when a tracked file has a `filter` (LFS included), when the
   settings changed since the seed was made, or when the commit has another
@@ -297,7 +301,8 @@ after any failure on the way, `git worktree add` makes it as above.
   whose `bun.lock`, `package-lock.json` or `pnpm-lock.yaml` has the content
   that the seed's commit has. Every package that a `package.json` asks for, and
   all they ask for in turn, has to be there in a version the lockfile names,
-  before the copy and after it. The copy shares its data with the original
+  before the copy and after it. A folder that lacks some is passed over for the
+  next. The copy shares its data with the original
   (`cp --reflink=always`). `.cache` and `.vite*` stay out; packages with any other
   hidden name in `node_modules` that no package manager makes are not taken, nor
   are those that changed in the last minute. Nothing else that Git ignores is
@@ -352,11 +357,13 @@ directory drops its registration and then, like any manual removal, its
 branch: `git branch -d` when git sees it merged, `-D` with `force`. The
 automatic one refuses a missing directory.
 
-A worktree that is a snapshot goes in one call, after the same checks: Boite
-makes it read-only, has a last look at what was written since, and removes the
-subvolume if its id is the one noted in `boite-snapshot`, in the folder that Git
-has for that worktree. Without the mount option `user_subvol_rm_allowed`, or
-when that look finds anything, it can be written in again and goes file by file.
+A worktree that is a snapshot goes in one call, after the same checks and if
+the subvolume's id is the one noted in `boite-snapshot`, in the folder that Git
+has for that worktree. The automatic removal first makes it read-only and has a
+last look at what was written since: if that finds anything, it can be written in
+again. A manual one is never read-only, so a core that ends meanwhile leaves no
+worktree that refuses to be written in. Without the mount option
+`user_subvol_rm_allowed` it goes file by file.
 `branchDeleted: false` records when Git keeps the branch.
 Both RPCs trace Git under `worktrees:<projectId>`. The list describes four
 worktrees at once and keeps git's order. Its reads go through the Changes
