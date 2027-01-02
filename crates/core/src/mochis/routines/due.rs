@@ -202,11 +202,17 @@ pub fn start(app: &'static App) -> Result<()> {
 }
 
 /// The check of a routine is over: it printed nothing new, or something to wake for. `None` if it has none any more.
-/// What a command printed says nothing of another that took its place meanwhile, which runs in its turn.
+/// What a command printed says nothing of another that took its place meanwhile, which runs in its turn if the routine
+/// still may.
 pub fn looked(tx: &mut Tx, id: RoutineId, found: Option<(&str, &checks::Found)>) -> Result<()> {
     let routine = tx.find::<Routine>(id)?;
     let now = routine.as_ref().and_then(|routine| routine.check.as_deref());
-    if now.zip(found).is_some_and(|(now, (ran, _))| now != ran) {
+    if let Some(routine) = routine.as_ref().filter(|_| now.zip(found).is_some_and(|(now, (ran, _))| now != ran)) {
+        let mochi = tx.get::<Mochi>(routine.agent_id)?;
+        if !routine.enabled || is_held(tx, &mochi, routine)? {
+            Looks::forget(tx, id)?;
+            return came_to(tx, id, Outcome::Skipped);
+        }
         tx.then(move |app| drop(host::task::spawn(checks::look(app, id))));
         return Ok(());
     }

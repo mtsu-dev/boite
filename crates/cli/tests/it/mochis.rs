@@ -255,6 +255,28 @@ async fn a_check_that_changes_while_it_runs_is_looked_at_anew() {
     core.stop().await;
 }
 
+/// One that its person turned off while it ran runs no other command.
+#[tokio::test]
+async fn a_check_that_changes_while_its_routine_goes_off_is_not_run() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, _) = born(&mut core, &folder, "Pixel").await;
+    let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
+    let ink = routine(&core, id, hourly, "/say The ink is low.").await;
+    let [began, go, other] = ["began", "go", "other"].map(|name| folder.path().join(name));
+    let slow = format!("touch '{}'; until [ -e '{}' ]; do sleep 0.05; done; echo alpha", began.display(), go.display());
+    core.ask::<routines::Save>(json!({ "id": ink.id, "value": { "check": slow } })).await;
+    let mut core = back_later(core, &folder, &missed(&ink)).await;
+    crate::core::soon("its check runs", async || began.exists()).await;
+    let off = json!({ "check": format!("touch '{}'", other.display()), "enabled": false });
+    core.ask::<routines::Save>(json!({ "id": ink.id, "value": off })).await;
+    std::fs::write(&go, "").unwrap();
+    let is_skipped = |one: &Routine| one.id == ink.id && one.last_outcome == Some(Outcome::Skipped);
+    until(&mut core, |snapshot| snapshot.routines.iter().any(is_skipped)).await;
+    assert!(!other.exists());
+    core.stop().await;
+}
+
 /// Two of one name cannot be told apart, and an agent that names one reaches neither.
 #[tokio::test]
 async fn two_mochis_never_have_one_name() {
