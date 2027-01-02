@@ -389,7 +389,10 @@ a branch or worktree. Restoring a thread whose worktree was removed retains its
 one the core starts itself (a subagent's result, a resume, a pull-request wake),
 first checks the thread's branch out there again when the branch still exists
 (`restoreThreadCwd` in `threads/cwd.ts`, `Worktrees.recover`), unless the
-core's own cleanup removed it (`worktreeRemoved`, below). A deleted branch is
+core's own cleanup removed it (`worktreeRemoved`, below). When another existing
+folder has the branch checked out, the turn and `threads.recoverFolder` are refused
+with `says: 'branch-elsewhere'`: `git worktree add --force`, needed for a
+registration whose folder is gone, would open it twice. A deleted branch is
 never made again from HEAD: `turns.start` then refuses the missing folder, and
 an automatic turn fails with that sentence instead of the agent's own error
 (Claude Code blames its native binary) and plans no resume.

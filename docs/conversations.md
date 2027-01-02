@@ -424,6 +424,10 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
     conversation's branch when it still exists on this computer or on the
     remote, else from the project's default branch as it is now.
 
+  When another folder has that branch open, Boite does not open it twice: the
+  message is refused and names that folder. Switch it to another branch, then
+  send again.
+
   The card is the same on the phone. An agent or a mochi gets the same choices
   with `boite thread recover`.
 - Remove settled worktrees, in Manage project, deletes a worktree an hour

@@ -284,6 +284,7 @@ export const strings = {
     worktreeNoGit: '{folder} is not a git repository: it has no worktrees',
     worktreeNames: '{tries} worktrees already carry the generated name {name}: try creating the thread again',
     worktreeBranches: 'cannot name {name}: {tries} branches already carry the name {slug}',
+    branchElsewhere: 'the branch {branch} of this conversation is checked out in {folder}: switch that folder to another branch first',
     worktreeUncommitted: '{path} has files that are not committed',
     moveNoMochi: 'This conversation is not that of a mochi',
     installNoneRuns: 'no install of {id} is running',

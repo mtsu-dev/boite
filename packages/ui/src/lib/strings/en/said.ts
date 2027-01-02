@@ -330,6 +330,8 @@ export const strings = {
     'worktree-add': 'Git could not make the worktree in {project}: {why}',
     'branch-taken': 'The branch {branch} already exists. Choose another name.',
     'branch-folder': '{folder} already exists. Choose another branch name.',
+    'branch-elsewhere':
+      'The branch {branch} of this conversation is open in {folder}. Switch that folder to another branch, then try again.',
     'branch-spaces': '"{branch}" is not a branch name: no spaces, not empty.',
     'branch-odd': 'Git does not take "{branch}" as a branch name.',
     'run-not-running': 'This workflow is not running.',

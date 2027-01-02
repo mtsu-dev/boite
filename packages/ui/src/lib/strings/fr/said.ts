@@ -337,6 +337,8 @@ export const fr: Translation = {
     'worktree-add': "Git n'a pas pu créer le worktree dans {project} : {why}",
     'branch-taken': 'La branche {branch} existe déjà. Choisissez un autre nom.',
     'branch-folder': '{folder} existe déjà. Choisissez un autre nom de branche.',
+    'branch-elsewhere':
+      'La branche {branch} de cette conversation est ouverte dans {folder}. Passez ce dossier sur une autre branche, puis réessayez.',
     'branch-spaces': "« {branch} » n'est pas un nom de branche : ni vide, ni avec des espaces.",
     'branch-odd': 'Git ne prend pas « {branch} » comme nom de branche.',
     'run-not-running': "Ce workflow n'est pas en cours.",

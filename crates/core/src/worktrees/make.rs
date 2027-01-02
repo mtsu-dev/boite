@@ -21,6 +21,7 @@ use super::{
     base::commit,
     gate, listed,
     remote::{self, Hurry},
+    removal::is_aside,
     seed::{self, Wanted},
     undo::{self, take_back, undo},
 };
@@ -382,6 +383,25 @@ fn will_start(app: &'static App, thread: &Thread, commit: &str) -> Result<()> {
     app.write(|tx| tx.edit(thread.id, |thread: &mut Thread| thread.worktree_start = Some(start))).map(drop)
 }
 
+/// Refuses a branch that another folder has checked out: a commit in one would be undone by the next one in the other.
+/// The `--force` that a folder needs which git still lists, and that is gone, has git pass over this.
+async fn refuse_elsewhere(project: &Project, thread: &Thread, branch: &str) -> Result<()> {
+    let own = listed::key(&thread.cwd);
+    let all = listed::read(&project.path).await?;
+    let has_it = |one: &&listed::Listed| {
+        one.branch.as_deref() == Some(branch) && one.key != own && !is_aside(&one.path) && Path::new(&one.path).exists()
+    };
+    let Some(other) = all.iter().find(has_it) else { return Ok(()) };
+    refuse!(
+        {
+            "says": "branch-elsewhere", "branch": branch, "folder": other.path, "path": thread.cwd,
+            "threadId": thread.id, "field": "branch", "expected": "a branch that no other folder has checked out"
+        },
+        "the branch {branch} of this conversation is checked out in {}: switch that folder to another branch first",
+        other.path
+    );
+}
+
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
 /// branch is new, and `None` when it cannot.
 pub(super) async fn back(
@@ -409,6 +429,7 @@ pub(super) async fn back(
     let (path, mut options) = (&*thread.cwd, vec!["--force"]);
     if known.is_some() {
         // It is asked for by its name.
+        refuse_elsewhere(project, thread, branch).await?;
     } else if let Some(from) = app.read(|view| base(view, project, thread))? {
         let from = match (app.read(|view| contacts::base(view, thread.id))?, from) {
             (Some(commit), _) | (None, From::Commit(commit)) => Some(commit),
