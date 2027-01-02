@@ -49,7 +49,7 @@ export const strings = {
     removeBody: 'The other machines stop trusting it as each one hears of it. A machine that is off learns it when it comes back. The phones added on it stay in the group.',
     leave: 'Leave the group', leaveTitle: 'Leave {group}?',
     leaveBody: 'This machine forgets the group. Phones added on this machine leave the group with it.',
-    lanHint: 'A phone reaches this machine once the local network is on. Turn it on, then make a new link.',
+    lanHint: 'A phone reaches this machine once the local network is on. It is also in Settings, System, under Reachable on the local network.',
     tailscale: {
       hint: 'With HTTPS through Tailscale, the link names this machine: {url}. The Boite app on a phone opens it.',
       enable: 'HTTPS via Tailscale',

@@ -123,8 +123,10 @@ restart](architecture.md#closing-and-restart)), and the shell starts that core a
 A link to add a device that names a loopback address gets no QR
 code: on a phone it would name the phone. The Add a device panel says
 so instead and offers Make it reachable on the local network, which saves the
-setting, asks for the firewall rule on Windows, restarts and shows the new link. A core the
-desktop app did not start keeps a sentence asking for a restart of Boite there
+setting, asks for the firewall rule on Windows, restarts and shows the new link. For a core the
+desktop app did not start, a browser or another machine, the same button only saves
+the setting: the core opens its listeners while it runs, and the panel draws the link
+again once the setting is on and when the core says its new addresses
 (`LanReach.svelte`; `?fake=1&lan=off` mints loopback links).
 
 Without `--port`, the core reuses the port in `core.json`. A first run, or one

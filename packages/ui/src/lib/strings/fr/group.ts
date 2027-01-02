@@ -48,7 +48,7 @@ export const fr: Translation = {
     removeBody: "Les autres machines cessent de lui faire confiance dès qu'elles l'apprennent. Une machine éteinte l'apprend à son retour. Les téléphones ajoutés sur elle restent dans le groupe.",
     leave: 'Quitter le groupe', leaveTitle: 'Quitter {group} ?',
     leaveBody: "Cette machine oublie le groupe. Les téléphones ajoutés sur cette machine quittent le groupe avec elle.",
-    lanHint: 'Un téléphone atteint cette machine une fois le réseau local activé. Activez-le, puis créez un nouveau lien.',
+    lanHint: 'Un téléphone atteint cette machine une fois le réseau local activé. Ce réglage est aussi dans Réglages, Système, sous « Accessible sur le réseau local ».',
     tailscale: {
       hint: "Avec le HTTPS de Tailscale, le lien nomme cette machine : {url}. L'appli Boite d'un téléphone l'ouvre.",
       enable: 'HTTPS via Tailscale',
