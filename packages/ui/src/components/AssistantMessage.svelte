@@ -63,7 +63,7 @@
   import { MessageRuns } from '../lib/memory-timeline';
   import { fallbackModel, lastStep, lastText, runningCall } from '../lib/part-fold.svelte';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
-  import { shownText as shownTextOf, type TextSlice } from '../lib/timeline-rows';
+  import { shownText as shownTextOf, sliceText, type TextSlice } from '../lib/timeline-rows';
   import { viewAt } from '../lib/inline-view';
   import { wholePart } from '../lib/drawn-parts';
   import { headingAt } from '../lib/markdown';
@@ -279,7 +279,7 @@
     {@const part = message.parts[run.index]!}
     {@const sliced = slice && index === from ? slice : undefined}
     {@const whole = part.type === 'text' ? shownTextOf(message, part) : ''}
-    {@const shownText = sliced ? whole.slice(sliced.start, sliced.end) : whole}
+    {@const shownText = sliced ? sliceText(whole, sliced) : whole}
     {@const open = !sliced || sliced.end === undefined}
     {@const answers = part.type === 'text' && part.text === late && index !== caretAt}
     {@const narrated = part.type === 'text' && index < lastStepAt && !answers}
@@ -301,7 +301,7 @@
           {@render plan(shownText)}
         {:else}
         <Prose text={shownText} revision={textRevision(part)} live={open && index === caretAt && part.complete !== true} bubble={plain ? 'plain' : message.role === 'assistant'}
-          joined={sliced ? joins(sliced) : undefined} anchor={sliced && reveal ? toHeading(index, whole) : undefined}
+          joined={sliced ? joins(sliced) : undefined} headed={!!sliced?.head} anchor={sliced && reveal ? toHeading(index, whole) : undefined}
           typing={open && !compacting && latestInTurn && !toolRunning && message.role === 'assistant' && store.connectionShown === 'ready' && store.openThread?.status === 'running' && index === message.parts.length - 1 && index === caretAt && part.complete !== true} {store} {threadId}
           views={message.role === 'assistant' ? views : undefined} />
         {/if}

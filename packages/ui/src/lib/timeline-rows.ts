@@ -1,4 +1,4 @@
-import type { MemoryEvent, Message, MessagePart } from '@boite/contracts';
+import { HEADING, QUOTE, tableDelimiter, type MemoryEvent, type Message, type MessagePart } from '@boite/contracts';
 import { ITEM, placedPath, promptText, visibleAnswer } from './answer-text';
 import { drawnPart } from './drawn-parts';
 import { FenceScan } from './fences';
@@ -63,11 +63,19 @@ export interface TimelineRow {
  * cut (`above`) and its bottom cut (`below`) place (`placedPath`): where one
  * names a page of the turn, the page stands at the cut and the bubbles on its
  * two sides do not join. Unset when none does.
+ * `head` is set on a slice that starts inside a table: the table's header and
+ * delimiter lines, drawn again over the rows the slice holds (`sliceText`).
  */
 export interface TextSlice {
   start: number;
   end?: number;
   pages?: { above?: string[]; below?: string[] };
+  head?: string;
+}
+
+/** The Markdown a slice of the shown text `text` draws. */
+export function sliceText(text: string, slice: TextSlice): string {
+  return (slice.head ?? '') + text.slice(slice.start, slice.end);
 }
 
 /**
@@ -80,6 +88,8 @@ export interface TextSlice {
 export const SPLIT_FROM = 8192;
 /** The characters a row of a cut text holds at least before the next top-level block may start another. */
 export const ROW_CHARS = 4096;
+/** The body rows of a table a slice holds: one of 5,000 rows drawn whole was 40,000 nodes laid out in one task. */
+export const TABLE_ROWS = 100;
 
 /** A line that continues a list, an indented block or a table: never the first line of a row. */
 const CONTINUES = /^(?:[ \t]{2,}|\t|\|)/;
@@ -87,8 +97,10 @@ const CONTINUES = /^(?:[ \t]{2,}|\t|\|)/;
 /**
  * Where a long text is cut into rows: the offsets of the lines that start a
  * new row, each the first line of a top-level block after a blank line, at
- * least `ROW_CHARS` after the row before it. Never inside a fence, a list, an
- * indented block or a table, and never on the line after a list. The renderer
+ * least `ROW_CHARS` after the row before it. Never inside a fence, a list or an
+ * indented block, and never on the line after a list. A table is left whole up
+ * to `TABLE_ROWS` rows, then cut every `TABLE_ROWS`, each slice under the
+ * table's header. The renderer
  * has no reference links or footnotes, so a `[label]: …` line binds nothing
  * across a cut. Only whole lines decide, so the cuts of a streamed text are the cuts of
  * its prefix, and a row's id stays the same as more text arrives and once it
@@ -106,6 +118,7 @@ class TextCutScan {
   #previousLine = '';
   /** The renderer's own fences: a cut inside one breaks its code and swallows the text after it. */
   #fences = new FenceScan();
+  #table: { head: string; rows: number } | null = null;
   #rowStart = 0;
   #blank = false;
   #afterList = false;
@@ -116,6 +129,7 @@ class TextCutScan {
       this.#length = this.#lineStart = this.#rowStart = 0;
       this.#previousLine = '';
       this.#fences.reset();
+      this.#table = null;
       this.#blank = this.#afterList = false;
       this.#slices = [];
     }
@@ -127,7 +141,17 @@ class TextCutScan {
       const line = text.slice(start, end);
       const trimmed = line.trim();
       this.#lineStart = end + 1;
-      if (this.#fences.inside) {
+      if (this.#table && !line.includes('|')) this.#table = null;
+      if (this.#table) {
+        // A row of the table, as `readTable` (lib/markdown.ts) takes them: every line with a pipe.
+        if (this.#table.rows > 0 && this.#table.rows % TABLE_ROWS === 0) {
+          if (slices === this.#slices) slices = slices.slice();
+          const tail = slices.pop() ?? { start: 0 };
+          slices.push({ ...tail, end: start }, { start, head: this.#table.head });
+          this.#rowStart = start;
+        }
+        this.#table.rows += 1;
+      } else if (this.#fences.inside) {
         this.#fences.line(line);
         this.#blank = false;
       } else {
@@ -141,6 +165,7 @@ class TextCutScan {
           this.#rowStart = start;
         }
         this.#fences.line(line);
+        if (!this.#blank && tableDelimiter(line) && opensTable(this.#previousLine)) this.#table = { head: `${this.#previousLine}\n${line}\n`, rows: 0 };
         if (trimmed) this.#afterList = continues;
         this.#blank = trimmed === '';
       }
@@ -149,6 +174,11 @@ class TextCutScan {
     this.#length = text.length;
     return this.#slices = slices;
   }
+}
+
+/** Whether a line over a delimiter row is a table's header, as `walkMarkdown` (lib/markdown.ts) reads it. */
+function opensTable(line: string): boolean {
+  return line.includes('|') && !ITEM.test(line) && !HEADING.test(line) && !QUOTE.test(line);
 }
 
 function samePaths(a?: readonly string[], b?: readonly string[]): boolean {
@@ -353,7 +383,7 @@ export class TimelineRows {
       const before = this.#known.get(id);
       const sameFailures = before?.failures === failures || !!failures && before?.failures?.length === failures.length && failures.every((item, i) => before.failures?.[i] === item);
       // The pages at a cut decide its joins: a replaced text that keeps its cuts can name other pages there.
-      const sameText = before?.text?.start === text?.start && before?.text?.end === text?.end && samePages(before?.text?.pages, text?.pages);
+      const sameText = before?.text?.start === text?.start && before?.text?.end === text?.end && before?.text?.head === text?.head && samePages(before?.text?.pages, text?.pages);
       const row = before && before.message === message && before.from === from && before.to === to && before.first === first && before.last === last && sameFailures && sameText
         ? before : { id, message, from, to, first, last, ...(failures ? { failures } : {}), ...(text ? { text } : {}) };
       if (rows === this.#rows && rows[length] !== row) {

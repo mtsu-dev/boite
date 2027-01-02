@@ -3,9 +3,10 @@ import type { MemoryEvent, Message, MessagePart } from '@boite/contracts';
 import { heavyThread } from './fake-client/heavy-thread';
 import { memoryPartRuns } from './memory-timeline';
 import { partRuns } from './tool-groups';
-import { CUT_FROM, ROW_CHARS, ROW_PARTS, SPLIT_FROM, TimelineRows, rowCuts, rowEstimate, rowIndexOf, seam, textCuts, type TimelineRow } from './timeline-rows';
+import { CUT_FROM, ROW_CHARS, ROW_PARTS, SPLIT_FROM, TABLE_ROWS, TimelineRows, rowCuts, rowEstimate, rowIndexOf, seam, sliceText, textCuts, type TimelineRow } from './timeline-rows';
 import { markdownAnswer } from './fake-client/markdown-thread';
 import { findHits } from './find';
+import { renderMarkdown } from './markdown';
 import { appendText } from './text-revisions';
 
 const tool = (id: string): MessagePart => ({ type: 'tool', toolId: id, name: 'Bash', input: { command: `echo ${id}` }, output: 'ok', status: 'done' });
@@ -262,6 +263,22 @@ test('a code block under a list bullet, or holding an indented run of backticks,
     expect(cuts.length).toBeGreaterThan(0);
     expect(cuts.filter(at => at > from && at < to)).toEqual([]);
   }
+});
+
+test('a table of thousands of rows is cut every TABLE_ROWS, each slice under its header', () => {
+  const head = '| A | B |\n|---|---|\n';
+  const body = Array.from({ length: 5000 }, (_, i) => `| r${i} | **b${i}** |`);
+  const table = `Before.\n\n${head}${body.join('\n')}\n\nAfter.`;
+  const rows = new TimelineRows().build([message('m-table', [text(table)])]);
+  expect(rows).toHaveLength(5000 / TABLE_ROWS);
+  expect(rows.map(row => table.slice(row.text!.start, row.text!.end)).join('')).toBe(table);
+  const drawn = rows.map(row => renderMarkdown(sliceText(table, row.text!)));
+  for (const html of drawn) expect([html.match(/<table>/g)?.length, html.match(/<tr>/g)?.length]).toEqual([1, TABLE_ROWS + 1]);
+  expect(drawn.join('').match(/<strong>b\d+<\/strong>/g)).toEqual(body.map((_, i) => `<strong>b${i}</strong>`));
+  expect(drawn.at(-1)).toContain('<p>After.</p>');
+  // A streamed table keeps the cuts it has, and one a screen or a few long stays whole.
+  expect(textCuts(table.slice(0, 60_000))).toEqual(textCuts(table).slice(0, textCuts(table.slice(0, 60_000)).length));
+  expect(textCuts(`${head}${body.slice(0, TABLE_ROWS).map(row => `${row} ${'long cell '.repeat(10)}|`).join('\n')}\n`)).toEqual([]);
 });
 
 test('a long numbered list with one leading space stays in one row', () => {

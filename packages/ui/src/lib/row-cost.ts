@@ -3,7 +3,7 @@ import { prepareBlocks } from './markdown';
 import { strings } from './strings';
 import { ESTIMATE, estimateSlot, slotClasses } from './message-window';
 import { answerText, paragraphBlocks } from './message-display';
-import { rowEstimate, shownText, type TimelineRow } from './timeline-rows';
+import { rowEstimate, shownText, sliceText, type TimelineRow } from './timeline-rows';
 import { whenIdle as afterPaint } from './idle';
 
 /** What a row of the timeline costs before it is drawn: its estimate, and its Markdown rendered off the main thread. */
@@ -58,7 +58,7 @@ export class HistoryPrepare {
         const part = message.parts[at];
         if (part?.type !== 'text' || part.proof) continue;
         const shown = shownText(message, part);
-        const text = row.text && at === row.from ? shown.slice(row.text.start, row.text.end) : shown;
+        const text = row.text && at === row.from ? sliceText(shown, row.text) : shown;
         chars += text.length;
         blocks.push(...paragraphBlocks(answerText(text, false), false));
       }

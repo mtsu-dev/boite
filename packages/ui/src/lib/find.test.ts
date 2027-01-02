@@ -85,3 +85,9 @@ test('a settled answer is searched as drawn: its choices fence leaves the text a
   const [hit] = findHits([proved], 'drop csv');
   expect(findExcerpt(proved, hit!, 'drop csv').match).toBe('Drop CSV');
 });
+
+test('the header a cut table draws again is not a match of its own', () => {
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="headed"><div class="paragraph"><table><thead><tr><th>total</th></tr></thead><tbody><tr><td>total 1</td></tr></tbody></table></div><div class="paragraph"><table><thead><tr><th>total</th></tr></thead></table></div></div>';
+  expect(findRanges(root, 'total').map(range => range.startContainer.parentElement!.tagName)).toEqual(['TD', 'TH']);
+});
