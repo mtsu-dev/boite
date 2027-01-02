@@ -63,11 +63,6 @@
   let at = $derived(shown ? asked.indexOf(shown) : 0);
   const phone = phoneMedia();
   let questionOpen = $state(true);
-  $effect.pre(() => {
-    const replies = repliesOf(store);
-    replies.compact = phone.current;
-    return () => { replies.compact = false; };
-  });
   // The first one in order. New arrivals keep the one on screen, its picks and its fold; the pager still wins.
   $effect(() => {
     if (!asked.some((question) => question.id === shownId)) { shownId = asked[0]?.id ?? null; questionOpen = !phone.current || !asked[0] || !plain(asked[0]); }
