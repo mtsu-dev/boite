@@ -87,7 +87,9 @@ itself: routines, triggers, goals, plugins, MCP servers and all that opens the
 machine to others are off ([what is held back](rust.md#a-trial-beside-it)).
 Importing again brings what never came or went on there since. The accounts stay
 where they are, so a turn there spends the real quota: keep it few and short, or
-add `BOITE_ECHO=1` and use the [echo provider](#the-echo-provider).
+add `BOITE_ECHO=1` and use the [echo provider](#the-echo-provider). On a BoiteOS
+that has a sandbox for DeepSeek Harness, its turns fail in such a trial: its
+account stays in the other folder, and the sandbox wants both in the same one.
 
 `--import` reads the `journal.db` of the TypeScript core, and only that. What a
 Rust core has written in `boite.db` is for the core that runs in that folder.

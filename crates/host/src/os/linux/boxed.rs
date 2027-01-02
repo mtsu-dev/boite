@@ -31,7 +31,9 @@ pub fn handed(leader: Pid, born: u64, all: &[Process]) -> Option<Process> {
         return Some(*agent);
     }
     let said = words(leader);
-    let (program, command) = said.split_once("\0agent\0exec\0--\0")?;
+    let (program, rest) = said.split_once("\0agent\0exec\0")?;
+    // One with an account of its own has that named first.
+    let command = rest.strip_prefix("--\0").or_else(|| Some(rest.split_once("\0--\0")?.1))?;
     if program.rsplit('/').next() != Some("os") {
         return None;
     }
@@ -90,7 +92,10 @@ mod tests {
             let words = ["thread-enter", "box", "--agent", "--cwd", cwd, "--", "claude", "--model", "opus"];
             shell(&folder, &words).spawn().unwrap()
         };
-        let hands = || Group::spawn(&mut shell(&folder, &["agent", "exec", "--", "claude", "--model", "opus"]), None);
+        let hands = |own: &[&str]| {
+            let words = [&["agent", "exec"], own, &["--", "claude", "--model", "opus"]].concat();
+            Group::spawn(&mut shell(&folder, &words), None)
+        };
         let count = |group: &Group| {
             let table = Table::read();
             let Usage { processes, memory, .. } = group.usage(&table).unwrap();
@@ -100,11 +105,11 @@ mod tests {
         let _older = boxed(&folder);
         // The system counts starts in hundredths of a second.
         sleep(Duration::from_millis(50)).await;
-        let (_one, first) = hands().unwrap();
+        let (_one, first) = hands(&[]).unwrap();
         let _elsewhere = boxed(Path::new("/"));
         let (processes, alone, _) = count(&first);
         assert_eq!(processes, 1, "neither the one before it nor the one of another folder is its own");
-        let (_two, second) = hands().unwrap();
+        let (_two, second) = hands(&["--home", "/a", "--scratch", "/b"]).unwrap();
         let _agents = [boxed(&folder), boxed(&folder)];
         let all = async {
             while [&first, &second].iter().any(|group| count(group).0 != 3) {

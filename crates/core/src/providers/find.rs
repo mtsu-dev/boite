@@ -20,7 +20,7 @@ use std::{
 
 /// What BoiteOS puts on `PATH` under the name of every agent, installed or not. It starts the one of that name which
 /// comes after it.
-const SHIM: &str = "/usr/lib/boiteos/agents/shim";
+pub const SHIM: &str = "/usr/lib/boiteos/agents/shim";
 
 /// What the `{places}` of one provider's file stand for.
 pub struct Places(Vec<(&'static str, String)>);
@@ -233,9 +233,14 @@ fn written(path: &Path) -> String {
     path.components().collect::<PathBuf>().to_string_lossy().into_owned()
 }
 
+/// Whether a program is the one that this shim is, by whatever name.
+pub fn leads_to(program: &Path, shim: &Path) -> bool {
+    host::real(shim).is_ok_and(|shim| host::real(program).is_ok_and(|program| program == shim))
+}
+
 /// Whether a program is [the shim](SHIM) of an agent that this machine does not have.
 fn stands_for_none(program: &Path, shim: &Path, folders: &[PathBuf]) -> bool {
-    let is_shim = |path: &Path| host::real(shim).is_ok_and(|shim| host::real(path).is_ok_and(|path| path == shim));
+    let is_shim = |path: &Path| leads_to(path, shim);
     let (true, Some(own), Some(name)) = (is_shim(program), program.parent(), program.file_name()) else { return false };
     let is_own = |folder: &PathBuf| host::real(folder).ok() == host::real(own).ok();
     let after = folders.iter().rposition(is_own).map_or(0, |at| at + 1);

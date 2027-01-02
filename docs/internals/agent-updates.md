@@ -122,7 +122,8 @@ Windows, without asking the agent to guess its installation method.
 
 A wrapper may sit first on the core's PATH under the agent's name: a launcher
 that caps or traces agents and runs the next program of that name after its
-own directory, as BoiteOS links `claude`, `codex` and `opencode` to one shim.
+own directory, as BoiteOS links `claude`, `codex`, `opencode` and, on newer
+images, `dsh` to one shim.
 On Linux and macOS, when the program PATH resolves is a script (`#!`) that is
 neither a package's own bin script under `node_modules` nor a Termux package,
 the core reads the next program of that name on PATH whose real path differs

@@ -35,6 +35,9 @@ const MOST: &str = "max";
 const WINDOW: u64 = 1_000_000;
 /// How long it has to answer each thing that comes before a turn.
 const ANSWERS: Duration = Duration::from_secs(30);
+/// How long it has for the first of them. On BoiteOS its box comes before it does, and a launcher that gets none tries
+/// for 30 seconds before it says why.
+const BEGINS: Duration = Duration::from_secs(90);
 /// How the server that Boite speaks to calls itself.
 const SERVER: &str = "deepseek-harness-sdk-runtime";
 
@@ -374,7 +377,8 @@ impl Codec for Dsh {
     fn unanswered(&self) -> Option<(String, Duration)> {
         let waits = matches!(self.state, State::Opening | State::Starting);
         let asked = self.rpc.unanswered().next().filter(|_| waits)?;
-        Some((format!("dsh did not answer {}", asked.method()), ANSWERS))
+        let limit = if matches!(asked, Asked::Hello) { BEGINS } else { ANSWERS };
+        Some((format!("dsh did not answer {}", asked.method()), limit))
     }
 
     /// Nothing stops a summary.

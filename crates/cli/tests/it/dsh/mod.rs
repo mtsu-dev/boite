@@ -1,6 +1,7 @@
 //! DeepSeek Harness: a small one of ours that does what its prompts say, and the real one. The core asks the model for
 //! both, and both are behind their fence, which only some machines can put up.
 
+mod boxed;
 mod real;
 mod sources;
 

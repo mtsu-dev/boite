@@ -13,9 +13,25 @@ const READ: &str = "read-file";
 const WRITE: &str = "read-file,write-file,remove-file,remove-dir,make-reg,make-dir,make-sym,make-fifo,make-sock,refer,\
                      truncate";
 const WRITE_FILE: &str = "read-file,write-file";
+/// Takes the rules out whose path is not there, then becomes what is left. A box shows less than the machine does, only
+/// what runs in there can tell what, and `setpriv` stops at the first path that it does not find.
+const SIFT: &str = r#"rules=yes
+for word do
+    shift
+    case $rules:$word in
+        yes:--) rules= ;;
+        yes:--landlock-rule=*) [ -e "${word#*:*:}" ] || continue ;;
+    esac
+    set -- "$@" "$word"
+done
+exec "$@""#;
 
 pub fn fence(fence: &Fence) -> Result<Fenced, String> {
-    let Grants { read, write, .. } = Grants::of(fence)?;
+    let Grants { read, mut write } = Grants::of(fence)?;
+    if fence.launcher.is_some() {
+        // A box has these two under the names it is given, wherever they lead out here.
+        write.extend([&fence.home, &fence.scratch].map(Clone::clone));
+    }
     if !Path::new(SETPRIV).exists() {
         return Err("dsh requires setpriv with Landlock support".into());
     }
@@ -26,13 +42,18 @@ pub fn fence(fence: &Fence) -> Result<Fenced, String> {
         ["--no-new-privs", "--seccomp-filter", &filter.to_string_lossy(), "--landlock-access"].map(Into::into).into();
     args.push(format!("fs:{WRITE}"));
     let mut rule = |rights: &str, path: &Path| {
-        args.extend(["--landlock-rule".into(), format!("path-beneath:{rights}:{}", path.display())]);
+        args.push(format!("--landlock-rule=path-beneath:{rights}:{}", path.display()));
     };
     read.iter().for_each(|path| rule(READ, path));
     write.iter().for_each(|path| rule(if path.is_dir() { WRITE } else { WRITE_FILE }, path));
     args.extend(["--".into(), fence.program.clone()]);
     args.extend(fence.args.iter().cloned());
-    Ok(Fenced { program: SETPRIV.into(), args, env: openssl() })
+    let Some(launcher) = &fence.launcher else { return Ok(Fenced { program: SETPRIV.into(), args, env: openssl() }) };
+    let (home, scratch) = (fence.home.to_string_lossy(), fence.scratch.to_string_lossy());
+    let inside =
+        ["agent", "exec", "--home", &home, "--scratch", &scratch, "--", "/bin/sh", "-c", SIFT, "sift", SETPRIV];
+    let args = inside.into_iter().map(String::from).chain(args).collect();
+    Ok(Fenced { program: launcher.clone(), args, env: openssl() })
 }
 
 /// A program the kernel asks of each system call. It takes away the ways around the fence: another set of namespaces,
@@ -124,5 +145,77 @@ mod filter {
             step
         };
         Some(steps.into_iter().flat_map(bytes).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf, process::Command};
+
+    /// A fence around a program of a folder of its own, which the test takes away again.
+    fn around(name: &str, launcher: Option<&str>) -> (PathBuf, Fence) {
+        let root = std::env::temp_dir().join(format!("boite-box-{name}-{}", std::process::id()));
+        let folder = |inside: &str| {
+            fs::create_dir_all(root.join(inside)).unwrap();
+            root.join(inside)
+        };
+        let program = folder("bin").join("dsh");
+        fs::write(&program, "").unwrap();
+        let fence = Fence {
+            program: program.to_string_lossy().into_owned(),
+            args: vec!["--profile".into(), "sdk".into()],
+            cwd: folder("tree"),
+            project: None,
+            is_ours: false,
+            home: folder("data/accounts/one"),
+            scratch: folder("data/dsh/thr"),
+            data: folder("data"),
+            boite: program,
+            launcher: launcher.map(Into::into),
+        };
+        (root, fence)
+    }
+
+    #[test]
+    fn a_fence_goes_up_in_the_box_of_a_conversation_and_around_the_program_where_there_is_none() {
+        let (root, plain) = around("where", None);
+        let here = fence(&plain).unwrap();
+        assert_eq!((&*here.program, &*here.args[0]), (SETPRIV, "--no-new-privs"));
+        let dsh = ["--", &plain.program, "--profile", "sdk"];
+        assert_eq!(here.args[here.args.len() - 4..], dsh);
+
+        let there = fence(&Fence { launcher: Some("/usr/bin/os".into()), ..plain.clone() }).unwrap();
+        let (home, scratch) = (plain.home.to_string_lossy(), plain.scratch.to_string_lossy());
+        let launched = ["agent", "exec", "--home", &home, "--scratch", &scratch, "--", "/bin/sh", "-c", SIFT, "sift"];
+        assert_eq!((&*there.program, &there.args[..11]), ("/usr/bin/os", &launched.map(String::from)[..]));
+        assert_eq!((&*there.args[11], &*there.args[12]), (SETPRIV, "--no-new-privs"));
+        assert_eq!(there.args[there.args.len() - 4..], dsh);
+        // Not one rule less than out here.
+        assert!(here.args.iter().all(|word| there.args.contains(word)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_box_keeps_the_names_of_an_account_that_a_link_leads_to() {
+        let (root, mut fence) = around("link", Some("/usr/bin/os"));
+        std::os::unix::fs::symlink(root.join("data"), root.join("named")).unwrap();
+        fence.home = root.join("named/accounts/one");
+        let args = super::fence(&fence).unwrap().args;
+        for home in [&fence.home, &crate::real(&fence.home).unwrap()] {
+            assert!(args.contains(&format!("--landlock-rule=path-beneath:{WRITE}:{}", home.display())), "{args:?}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_path_that_a_box_lacks_has_no_rule_there() {
+        let (there, gone) =
+            ("--landlock-rule=path-beneath:read-file:/usr", "--landlock-rule=path-beneath:read-file:/no:ne");
+        // What comes after the rules is for the program, whatever it looks like.
+        let words = ["--landlock-access", "fs:a,b", gone, there, gone, "--", "/a b/dsh", gone, "--", ""];
+        let said = Command::new("/bin/sh").args(["-c", SIFT, "sift", "/usr/bin/printf", "<%s>"]).args(words).output();
+        let left = ["--landlock-access", "fs:a,b", there, "--", "/a b/dsh", gone, "--", ""];
+        assert_eq!(String::from_utf8(said.unwrap().stdout).unwrap(), left.map(|word| format!("<{word}>")).concat());
     }
 }

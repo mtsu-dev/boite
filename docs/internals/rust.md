@@ -1211,8 +1211,10 @@ merges.
   starts only behind a fence of the system (`core/src/providers/dsh.rs`,
   `host/src/os/*/fence.rs`): Landlock and a filter of system calls on Linux,
   `sandbox-exec` on macOS. Where there is none, it does not
-  start. Its shell loses every variable that is named like a key, so `boite` has its
-  token there as `BOITE_AGENT_PASS`.
+  start. On a BoiteOS whose shim has its name, the fence goes up
+  [inside the sandbox of the thread](providers.md#deepseek-harness). Its shell
+  loses every variable that is named like a key, so `boite` has its token there as
+  `BOITE_AGENT_PASS`.
 - What an agent has to answer before its first turn has a time to do so
   (`Codec::unanswered`), after which it goes on without it (`Codec::late`) or is
   ended.

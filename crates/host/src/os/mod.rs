@@ -166,6 +166,8 @@ pub struct Fence {
     /// Of Boite: its data, which has the logins of the other agents, and its own program.
     pub data: PathBuf,
     pub boite: PathBuf,
+    /// What starts it in the box of its conversation, on a system that has one for each: the fence then goes up inside.
+    pub launcher: Option<String>,
 }
 
 /// The same, to start behind its fence.

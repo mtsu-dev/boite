@@ -579,7 +579,8 @@ names counts only while its own stat line names a process already counted.
 Without those files, a scan of every stat line answers alone, reused for 500 ms.
 A stop by pid still scans the whole machine beside the children files before
 it signals anything.
-On BoiteOS the agent CLI the core spawns is `os agent exec -- <argv>`, a relay
+On BoiteOS the agent CLI the core spawns is `os agent exec -- <argv>` (with
+`--home` and `--scratch` before the `--` for DeepSeek Harness), a relay
 of a few hundred kB: osd starts the real agent with `thread-enter` in a
 `boiteos-agent-<thread>-<id>.scope` of `/sys/fs/cgroup/agents.slice`, outside
 the core's tree. A registered root named `os` with that command line is matched

@@ -104,6 +104,7 @@ mod tests {
             scratch: folder("data/dsh/thr"),
             data: folder("data"),
             boite: program.clone(),
+            launcher: None,
         };
         folder("project/.git");
         let grants = Grants::of(&fence).unwrap();
