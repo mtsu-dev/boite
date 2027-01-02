@@ -25,10 +25,18 @@ struct System(BufReader<UnixStream>);
 
 impl System {
     async fn meets(listener: &UnixListener) -> Self {
-        let mut system = Self(BufReader::new(listener.accept().await.unwrap().0));
-        assert_eq!(system.hears().await, json!({ "op": "root", "root": { "do": "watch" } }));
-        system.says(json!({ "watching": { "held": 0 } })).await;
-        system
+        loop {
+            let mut system = Self(BufReader::new(listener.accept().await.unwrap().0));
+            let asked = system.hears().await;
+            // The core asks for the screens as well, on a line of their own.
+            if asked["op"] == "screen" {
+                system.says(json!({ "error": "unknown op" })).await;
+                continue;
+            }
+            assert_eq!(asked, json!({ "op": "root", "root": { "do": "watch" } }));
+            system.says(json!({ "watching": { "held": 0 } })).await;
+            return system;
+        }
     }
 
     async fn hears(&mut self) -> Value {

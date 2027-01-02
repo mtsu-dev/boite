@@ -591,7 +591,8 @@ impl App {
     /// An event for the surface in front, or that brings one to the front of its conversation.
     fn told(&mut self, ctx: &Context, told: &Told) {
         let has = |one: &Brought| one.surface != Surface::Design || self.store.designs;
-        if let Some(brought) = panel::brings(told).filter(has) {
+        let begins = self.store.played.brings(told);
+        if let Some(brought) = begins.or_else(|| panel::brings(told)).filter(has) {
             let brought = self.brought(brought);
             let writes = ctx.text_edit_focused() || panel::is_in_page(ctx);
             let behind = writes && self.shown.thread() == Some(brought.thread) && self.is_in(ctx, Region::Panel);

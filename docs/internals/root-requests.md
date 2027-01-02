@@ -14,7 +14,9 @@ settings and how the allowed command runs.
 The core connects to `/run/boiteos/agents.sock` (`BOITEOS_AGENTS_SOCKET`
 overrides it) and sends one line, `{"op":"root","root":{"do":"watch"}}`.
 Only the account the core runs as reaches that socket, so an agent in a
-thread cannot answer its own request.
+thread cannot answer its own request. The Rust core keeps that connection, and
+the one of the [screens](screens.md) on the same socket, in
+`crates/core/src/boiteos.rs`.
 
 - osd answers `{"watching":{"held":n}}`, then one `ask` line per request it
   holds, those already waiting first:

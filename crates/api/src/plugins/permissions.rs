@@ -82,11 +82,12 @@ permissions! {
     /// What the browser of an agent, a phone or a window shows.
     ScreensRead = "screens.read",
         "browser.remoteFrame browser.remoteStream browser.remoteSelection browser.remoteStatus devices.list
-         devices.sessions devices.frame devices.screenshot devices.stream windows.list windows.frame",
-        "browser.remoteChanged devices.changed windows.changed";
+         devices.sessions devices.frame devices.screenshot devices.stream windows.list windows.frame
+         screens.list screens.stream",
+        "browser.remoteChanged devices.changed windows.changed screens.changed";
     ScreensWrite = "screens.write",
         "browser.remoteInput browser.remotePasskeyCancel devices.input devices.open devices.close devices.clipboard
-         windows.close",
+         windows.close screens.take screens.input screens.release",
         "";
     /// How this machine is doing, and what is left of the plans.
     StatusRead = "status.read",

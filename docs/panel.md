@@ -58,6 +58,7 @@ settings. A paired device can have fewer choices than the owner.
 | Browser | The browser the agent drives ([the agent's browser](browser.md)). |
 | Preview | A local page the agent opened for you, in a tab named after the page. It opens by itself when the agent shares the page, and is not in the menu. |
 | Device | Simulators, emulators and connected Android devices ([devices](devices.md)). |
+| Screen | The game or program the agent runs now, live, with its mouse and keyboard when you take control ([devices](devices.md#the-screen-of-an-agent-on-boiteos)). In the menu once the agent ran one, on BoiteOS. |
 | Design | Artboards and feedback pins when [Design canvas](design.md) is on. |
 | Window | A desktop window an agent watches ([devices](devices.md)). It opens by itself when an agent starts watching, and is not in the menu. |
 | Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
@@ -273,8 +274,8 @@ screen.
 - In a window under 981 px wide, the panel lies over the chat, and Escape
   hides it when the keyboard is not in a field.
 - A reload keeps the tabs and starts with the panel closed.
-- A paired phone offers Changes, Files, Subagents, Messages, Browser, Device
-  and Window. Files are read only, with no Save. Goal and todos and Processes
+- A paired phone offers Changes, Files, Subagents, Messages, Browser, Device,
+  Screen and Window. Files are read only, with no Save. Goal and todos and Processes
   stay in the owner's app.
 
 ## Limits

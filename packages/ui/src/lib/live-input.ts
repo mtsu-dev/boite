@@ -9,6 +9,8 @@ import { errorText } from './errors';
 export interface LiveInputHandlers {
   /** Returns true when the key went to the view: the app then never sees it. */
   key(event: KeyboardEvent): boolean;
+  /** A key came up, for a view that holds them: the same answer. */
+  up?(event: KeyboardEvent): boolean;
   paste(text: string): void;
   /** The view's selected text, after a cut when `cut`, and whether it is only its start; absent or an empty answer leaves the clipboard as it was. */
   copy?(cut: boolean): Promise<{ text: string; truncated?: boolean }>;
@@ -18,6 +20,8 @@ export interface LiveInputHandlers {
   failed?(reason: string): void;
   /** The keyboard went to the view, or came back to the app. */
   armed?(on: boolean): void;
+  /** Two Escapes gave the keyboard back. */
+  left?(): void;
 }
 
 /** Two Escapes this close together give the keyboard back to the app; one alone goes to the view. */
@@ -59,7 +63,7 @@ export async function writeClipboardLater(text: Promise<string>): Promise<boolea
   return true;
 }
 
-export interface LiveInput { arm(): void; readonly armed: boolean; destroy(): void }
+export interface LiveInput { arm(on?: boolean): void; readonly armed: boolean; destroy(): void }
 
 export function liveInput(screen: () => Element | null | undefined, handlers: LiveInputHandlers): LiveInput {
   let armed = false, escapeAt = -Infinity;
@@ -69,17 +73,21 @@ export function liveInput(screen: () => Element | null | undefined, handlers: Li
   const focus = (event: Event) => { if (editable(event.target)) arm(false); };
   const key = (event: KeyboardEvent) => {
     if (!mine(event) || event.isComposing) return;
-    const escape = event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const escape = event.key === 'Escape' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     if (escape && performance.now() - escapeAt < ESCAPE_TWICE_MS) {
       // The way out for a keyboard: Tab then moves on from the view's own control.
       event.preventDefault(); event.stopPropagation();
       arm(false);
       const view = screen();
       if (view && !view.contains(document.activeElement)) view.querySelector<HTMLElement>('button:not(:disabled), [tabindex]')?.focus();
+      handlers.left?.();
       return;
     }
     escapeAt = escape ? performance.now() : -Infinity;
     if (handlers.key(event)) { event.preventDefault(); event.stopPropagation(); }
+  };
+  const up = (event: KeyboardEvent) => {
+    if (mine(event) && handlers.up?.(event)) { event.preventDefault(); event.stopPropagation(); }
   };
   const paste = (event: ClipboardEvent) => {
     if (!mine(event)) return;
@@ -98,17 +106,19 @@ export function liveInput(screen: () => Element | null | undefined, handlers: Li
   document.addEventListener('pointerdown', pointer, true);
   document.addEventListener('focusin', focus, true);
   document.addEventListener('keydown', key, true);
+  document.addEventListener('keyup', up, true);
   document.addEventListener('paste', paste);
   document.addEventListener('copy', copy);
   document.addEventListener('cut', copy);
   return {
-    arm() { arm(true); },
+    arm(on = true) { arm(on); },
     get armed() { return armed; },
     destroy() {
       armed = false;
       document.removeEventListener('pointerdown', pointer, true);
       document.removeEventListener('focusin', focus, true);
       document.removeEventListener('keydown', key, true);
+      document.removeEventListener('keyup', up, true);
       document.removeEventListener('paste', paste);
       document.removeEventListener('copy', copy);
       document.removeEventListener('cut', copy);

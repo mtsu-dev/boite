@@ -1,11 +1,13 @@
 /**
- * Plays a device's live stream (`devices.stream`, docs/internals/devices.md "Live
- * stream") onto a canvas with WebCodecs. The core long-polls H.264 access
- * units; each key frame carries its SPS and PPS, so a decoder configured with
- * the codec string alone starts from any key frame. Whenever the stream cannot
- * play, `fallback` says why and the Device panel polls screenshots instead.
+ * Plays a live stream onto a canvas with WebCodecs: a device's (`devices.stream`,
+ * docs/internals/devices.md "Live stream") or an agent's screen
+ * (`screens.stream`, docs/internals/screens.md). The core long-polls H.264
+ * access units; each key frame carries its SPS and PPS, so a decoder configured
+ * with the codec string alone starts from any key frame. Chunks that are JPEGs
+ * need no decoder. Whenever the stream cannot play, `fallback` says why: the
+ * Device panel polls screenshots instead.
  */
-import { MOBILE_STREAM_SIZE, RpcErrorCode, type MobileDeviceStream, type MobileDeviceStreamChunk } from '@boite/contracts';
+import { MOBILE_STREAM_SIZE, RpcErrorCode, type AgentScreenStream, type MobileDeviceStream, type MobileDeviceStreamChunk } from '@boite/contracts';
 import { errorText } from './errors';
 import { RpcFailure } from './rpc-error';
 
@@ -17,12 +19,15 @@ export interface StreamPicture {
   screen: { width: number; height: number };
 }
 
-/** Why the panel shows screenshots. `unavailable`: this device or core has no stream, which needs no word. */
-export type StreamFallback = { why: 'off' } | { why: 'decoder' } | { why: 'failed'; reason: string } | { why: 'unavailable' };
+/** Why nothing plays. `unavailable`: this device or core has no stream, which needs no word. `ended`: the program it showed is over. */
+export type StreamFallback = { why: 'off' } | { why: 'decoder' } | { why: 'failed'; reason: string } | { why: 'unavailable' } | { why: 'ended' };
+
+/** What one call answers, for a device or a screen. */
+type LiveStream = Omit<MobileDeviceStream, 'deviceId' | 'state'> & { state: MobileDeviceStream['state'] | AgentScreenStream['state'] };
 
 export interface StreamHandlers {
-  /** One `devices.stream` call: `after` is the last chunk decoded, absent to start from a key frame. */
-  ask(after: { id: string; seq: number } | undefined): Promise<MobileDeviceStream>;
+  /** One call for the stream: `after` is the last chunk decoded, absent to start from a key frame. */
+  ask(after: { id: string; seq: number } | undefined): Promise<LiveStream>;
   canvas(): HTMLCanvasElement | null | undefined;
   /** The picture once a run's first frame is drawn, and again when its size changes. */
   live(picture: StreamPicture): void;
@@ -30,7 +35,7 @@ export interface StreamHandlers {
   fallback(reason: StreamFallback): void;
   /** A call that failed; the player tries again. */
   error(message: string): void;
-  /** A call answered after one failed: the error it reported is over. */
+  /** A call answered after one failed, or nobody asks any more: the error it reported is over. */
   ok(): void;
 }
 
@@ -55,7 +60,7 @@ export function streamSize(drawn: { width: number; height: number }, pixelRatio:
   return Math.round(Math.max(MOBILE_STREAM_SIZE.min, Math.min(touch ? 1024 : 1920, longest || MOBILE_STREAM_SIZE.min)));
 }
 
-function bytes(base64: string): Uint8Array {
+function bytes(base64: string): Uint8Array<ArrayBuffer> {
   const text = atob(base64), out = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
   return out;
@@ -65,7 +70,7 @@ const same = (a: StreamPicture | null, b: StreamPicture) => !!a && a.id === b.id
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
-  let stopped = false, decoder: VideoDecoder | null = null, codec = '';
+  let stopped = false, failing = false, decoder: VideoDecoder | null = null, codec = '';
   /** The run and last chunk decoded; null asks the core for its latest key frame. */
   let at: { id: string; seq: number } | null = null;
   let picture: StreamPicture | null = null, shown: StreamPicture | null = null, failures = 0;
@@ -74,16 +79,23 @@ export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
     if (decoder && decoder.state !== 'closed') decoder.close();
     decoder = null; at = null; picture = null; shown = null;
   };
-  const draw = (frame: VideoFrame) => {
+  const draw = (frame: VideoFrame | ImageBitmap) => {
     try {
       const canvas = handlers.canvas(), current = picture;
       if (stopped || !canvas || !current) return;
-      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) { canvas.width = frame.displayWidth; canvas.height = frame.displayHeight; }
+      const [width, height] = 'displayWidth' in frame ? [frame.displayWidth, frame.displayHeight] : [frame.width, frame.height];
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       canvas.getContext('2d')?.drawImage(frame, 0, 0);
       if (shown !== current) { shown = current; handlers.live(current); }
     } finally { frame.close(); }
   };
-  async function configure(answer: MobileDeviceStream): Promise<boolean> {
+  /** A chunk that is a whole JPEG: only the last one matters. */
+  async function paint(chunk: MobileDeviceStreamChunk, next: StreamPicture) {
+    if (!same(picture, next)) picture = next;
+    at = { id: next.id, seq: chunk.seq };
+    draw(await createImageBitmap(new Blob([bytes(chunk.base64)], { type: 'image/jpeg' })));
+  }
+  async function configure(answer: LiveStream): Promise<boolean> {
     if (decoder && decoder.state === 'configured' && codec === answer.codec) { decoder.reset(); decoder.configure({ codec, optimizeForLatency: true }); return true; }
     if (decoder && decoder.state !== 'closed') decoder.close();
     codec = answer.codec ?? '';
@@ -120,9 +132,8 @@ export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
   }
 
   async function loop() {
-    let failing = false;
     while (!stopped) {
-      let answer: MobileDeviceStream;
+      let answer: LiveStream;
       try {
         answer = await handlers.ask(at ?? undefined);
         failures = 0;
@@ -137,7 +148,7 @@ export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
         continue;
       }
       if (stopped) return;
-      if (answer.state === 'unavailable') { drop(); handlers.fallback({ why: 'unavailable' }); return; }
+      if (answer.state === 'unavailable' || answer.state === 'ended') { drop(); handlers.fallback({ why: answer.state }); return; }
       if (answer.state === 'off' || answer.state === 'failed') {
         drop();
         handlers.fallback(answer.state === 'off' ? { why: 'off' } : { why: 'failed', reason: answer.reason ?? '' });
@@ -146,6 +157,11 @@ export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
       }
       if (answer.state !== 'live' || !answer.id || !answer.codec || !answer.width || !answer.height || !answer.screen) continue;
       const next: StreamPicture = { id: answer.id, width: answer.width, height: answer.height, screen: answer.screen };
+      if (answer.codec === 'jpeg') {
+        const last = answer.chunks.at(-1);
+        if (last) await paint(last, next);
+        continue;
+      }
       if (!picture || picture.id !== next.id || !decoder || at?.id !== next.id) {
         // A new run, or a decoder starting again: from this answer's key frame.
         const first = answer.chunks[0];
@@ -181,6 +197,7 @@ export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
     stop() {
       stopped = true;
       drop();
+      if (failing) handlers.ok();
     },
   };
 }

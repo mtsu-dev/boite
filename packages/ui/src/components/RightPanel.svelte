@@ -37,6 +37,7 @@
   import ChangesSurface from './ChangesSurface.svelte';
   import Deferred from './Deferred.svelte';
   import DeviceSurface from './DeviceSurface.svelte';
+  import ScreenSurface from './ScreenSurface.svelte';
   import WindowSurface from './WindowSurface.svelte';
   import FileSurface from './FileSurface.svelte';
   import FilesSurface from './FilesSurface.svelte';
@@ -209,7 +210,7 @@
       return;
     }
     const key = event.key.toLowerCase();
-    const card = offeredCards().find((one) => one.key.toLowerCase() === key);
+    const card = offeredCards(panel.threadId ?? undefined).find((one) => one.key.toLowerCase() === key);
     if (!card) return;
     event.preventDefault();
     launch(card.kind);
@@ -498,13 +499,10 @@
       {#key `${panel.threadId}\n${active.id}`}
         <FileSurface {store} surface={active} {panel} />
       {/key}
-    {:else if active?.kind === 'device'}
+    {:else if active?.kind === 'device' || active?.kind === 'screen' || active?.kind === 'window'}
+      {@const Live = { device: DeviceSurface, screen: ScreenSurface, window: WindowSurface }[active.kind]}
       {#if store.openThread}
-        {#key store.threadKey(store.openThread.id)}<DeviceSurface {store} threadId={store.openThread.id} />{/key}
-      {/if}
-    {:else if active?.kind === 'window'}
-      {#if store.openThread}
-        {#key store.threadKey(store.openThread.id)}<WindowSurface {store} threadId={store.openThread.id} />{/key}
+        {#key store.threadKey(store.openThread.id)}<Live {store} threadId={store.openThread.id} />{/key}
       {/if}
     {:else if active?.kind === 'tasks'}
       <TasksSurface {store} />
@@ -530,7 +528,8 @@
         apps={apps?.items ?? []}
         onapp={apps?.open}
         onlaunch={launch}
-        onmenu={(event, kind) => controlMenu(event, store, `panel.${kind}` as ControlId)}
+        threadKey={panel.threadId ?? undefined}
+        onmenu={(event, kind) => { if (kind !== 'screen') controlMenu(event, store, `panel.${kind}` as ControlId); }}
         oncustomize={customizePanels}
       />
     {/if}

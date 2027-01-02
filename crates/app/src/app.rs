@@ -64,7 +64,7 @@ use crate::{
     mochis::{Here, Sheet, afresh::Afresh, merge::Merging},
     notices::{self, Looks, Notices},
     pages::{Page, Pages},
-    panel::{Asides, Panel, Surface, Typed},
+    panel::{self, Asides, Panel, Surface, Typed},
     pictures::Viewer,
     search::Search,
     shown::{Player, Which, sound},
@@ -256,6 +256,8 @@ impl App {
 
     /// The same with what this window has of its computer.
     pub fn on(ctx: &Context, desk: Desk, words: &'static Words) -> anyhow::Result<Self> {
+        // First of all: what a person types on the screen of an agent is for no shortcut of the window.
+        panel::Keys::install(ctx);
         // Before the wheel, which would turn the page with what changes the size.
         Zoom::install(ctx);
         Theme::install(ctx);

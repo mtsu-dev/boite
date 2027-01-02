@@ -22,6 +22,8 @@ test('a button with words of its own, one with no name and a panel tab show no n
   const tab = markup('<div role="tab"><button aria-label="Close the tab"><svg></svg></button></div>');
   expect(focusName(tab.querySelector('button'))).toBeNull();
   expect(focusName(markup('<div title="Not a control"></div>'))).toBeNull();
+  // A live screen that takes the keys: its picture says what it is, and a bubble would cover it.
+  expect(focusName(markup('<button aria-label="Live screen"><canvas></canvas></button>'))).toBeNull();
 });
 
 test('keyboard focus shows the name, and focus leaving takes it away', () => {

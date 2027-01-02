@@ -43,6 +43,7 @@ heading for each: [turns](rust.md#a-turn), [processes](rust.md#what-agents-may-n
 - [The right panel](panel.md): browser, changes, files, tasks and trace beside the chat.
 - [The agent's browser](browser.md): headless browser commands and watching a page from any device.
 - [Devices](devices.md): simulators, emulators and connected Android devices; live video is an owner setting, off by default.
+- [Screens](screens.md): the game or program an agent runs on BoiteOS, live, and the person who takes its mouse and keyboard.
 - [Windows](windows.md): desktop-window captures and the Window panel, with the owner's consent.
 - [Discord rich presence](presence.md): "Playing Boite" in Discord and the clients that read its socket, off by default with its switch in General.
 - [Virtual desktop](desktop.md): a private Linux desktop in memory where an agent runs GUI apps and drives them through their accessibility tree.

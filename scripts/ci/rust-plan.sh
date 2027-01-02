@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # What the core and its tests are built from, and what they read elsewhere: rust-jobs.test.ts finds what the sources name.
-readonly READS='^\.gitattributes$|^(crates|vendor|\.cargo|packages/contracts|scripts/port|scripts/dev|\.github/actions/setup)/|^Cargo\.|^(packages/core/)?package\.json$|^\.github/workflows/rust\.yml$|^scripts/ci/(rust-[a-z]+|ubuntu-apt)\.sh$|^scripts/ci/core-kind\.ts$|^packages/core/(bin|shims|vendor/scrcpy|src/server-update|src/providers/shipped)/|^packages/core/src/(core\.ts|builtin-skills\.ts|plugins/recommended\.json|announcements/version-note\.json)$|^packages/ui/src/lib/(keybindings\.ts|preview-picker\.js|question-text\.cases\.json)$|^apps/shell/src-tauri/(icons[a-z-]*/|tauri\.conf\.json$)|^apps/android-server/termux/|^examples/view-kit/'
+readonly READS='^\.gitattributes$|^(crates|vendor|\.cargo|packages/contracts|scripts/port|scripts/dev|\.github/actions/setup)/|^Cargo\.|^(packages/core/)?package\.json$|^\.github/workflows/rust\.yml$|^scripts/ci/(rust-[a-z]+|ubuntu-apt)\.sh$|^scripts/ci/core-kind\.ts$|^packages/core/(bin|shims|vendor/scrcpy|src/server-update|src/providers/shipped)/|^packages/core/src/(core\.ts|builtin-skills\.ts|plugins/recommended\.json|announcements/version-note\.json)$|^packages/ui/src/lib/(keybindings\.ts|preview-picker\.js|question-text\.cases\.json|fake-client/device-stream\.ts)$|^apps/shell/src-tauri/(icons[a-z-]*/|tauri\.conf\.json$)|^apps/android-server/termux/|^examples/view-kit/'
 # What `build:core:exe`, `scripts/port/update.ts` and the tests of `scripts/dev` are made of besides.
 readonly SERVES='^(packages/core|tests/e2e/lib)/|^tests/preload\.ts$|^(bun\.lock|bunfig\.toml)$'
 

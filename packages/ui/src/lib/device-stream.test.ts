@@ -62,3 +62,23 @@ test('a failed call clears once one answers, a chunk the browser cannot read res
   expect(decoded).toEqual(['key', 'key']);
   expect(fallbacks[0]!.why).toBe('failed');
 });
+
+test('pictures that come as JPEGs need no decoder, only the last one is drawn, and a program that is over ends the play', async () => {
+  const drawn: number[] = [];
+  vi.stubGlobal('createImageBitmap', async (blob: Blob) => ({ width: 640, height: blob.size, close() {} }));
+  const canvas = { width: 0, height: 0, getContext: () => ({ drawImage: (picture: { height: number }) => drawn.push(picture.height) }) } as unknown as HTMLCanvasElement;
+  const jpeg = (seq: number, size: number) => ({ seq, key: true, pts: seq, base64: btoa('x'.repeat(size)) });
+  const film = { state: 'live' as const, id: 'run', codec: 'jpeg', width: 640, height: 360, screen: { width: 1280, height: 720 } };
+  const answers = [{ ...film, chunks: [jpeg(1, 10), jpeg(2, 20)] }, { ...film, chunks: [] }, { ...film, chunks: [jpeg(3, 30)] }, { state: 'ended' as const, chunks: [] }];
+  const asked: unknown[] = [], fallbacks: StreamFallback[] = [], live: number[] = [];
+  const player = playDeviceStream({
+    ask: async after => { asked.push(after); return answers.shift()!; },
+    canvas: () => canvas, live: picture => live.push(picture.screen.width), fallback: reason => fallbacks.push(reason), error() {}, ok() {},
+  });
+  await vi.waitFor(() => expect(fallbacks).toEqual([{ why: 'ended' }]));
+  expect(drawn).toEqual([20, 30]);
+  expect([canvas.width, canvas.height]).toEqual([640, 30]);
+  expect(live).toEqual([1280]);
+  expect(asked).toEqual([undefined, { id: 'run', seq: 2 }, { id: 'run', seq: 2 }, { id: 'run', seq: 3 }]);
+  player.stop();
+});

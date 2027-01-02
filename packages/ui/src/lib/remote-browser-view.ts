@@ -9,12 +9,20 @@ export interface Box { left: number; top: number; width: number; height: number 
  * pixels of this page, so the phone's pixel ratio and pinch zoom cancel out,
  * and the preview zoom only changes the box.
  */
-export function framePoint(box: Box, frame: { width: number; height: number }, clientX: number, clientY: number): { x: number; y: number } | null {
+export function framePoint(box: Box, frame: { width: number; height: number }, clientX: number, clientY: number, clamp = false): { x: number; y: number } | null {
   if (!(box.width > 0 && box.height > 0 && frame.width > 0 && frame.height > 0)) return null;
   const scale = Math.min(box.width / frame.width, box.height / frame.height);
   const width = frame.width * scale, height = frame.height * scale;
   const x = (clientX - box.left - (box.width - width) / 2) / width, y = (clientY - box.top - (box.height - height) / 2) / height;
+  const fit = (n: number) => Math.max(0, Math.min(1, n));
+  if (clamp) return { x: fit(x), y: fit(y) };
   return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+}
+
+/** The same in the pixels of the screen a film shows, which can have fewer. `clamp` keeps a drag that left the picture at its edge. */
+export function screenPoint(box: Box, film: { width: number; height: number; screen: { width: number; height: number } }, at: { clientX: number; clientY: number }, clamp: boolean): { x: number; y: number } | null {
+  const point = framePoint(box, film, at.clientX, at.clientY, clamp);
+  return point && { x: Math.round(point.x * (film.screen.width - 1)), y: Math.round(point.y * (film.screen.height - 1)) };
 }
 
 /** A finger drag turned into page pixels, opposite to the finger like a touch screen, within the contract's bound. */

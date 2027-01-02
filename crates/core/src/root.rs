@@ -8,33 +8,14 @@
 use crate::{
     App,
     asks::root,
+    boiteos::{self, News},
     error::{Result, log},
     store::Tx,
 };
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    env, io,
-    path::{Path, PathBuf},
-    time::Duration,
-};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, split},
-    sync::mpsc::{UnboundedSender, unbounded_channel},
-    time::sleep,
-};
-
-const SOCKET: &str = "/run/boiteos/agents.sock";
-/// It comes with BoiteOS, whose socket is away for a moment when the system starts again.
-const SHIM: &str = "/usr/lib/boiteos/agents/shim";
-/// The longest line the system says.
-const LONGEST: u64 = 64 << 10;
-/// How long to wait after a lost connection, twice as long each time until `RARELY`.
-const SOON: Duration = Duration::from_secs(1);
-const RARELY: Duration = Duration::from_secs(30);
-/// The same for a system from before all this, which an update may change.
-const LATER: Duration = Duration::from_secs(10 * 60);
+use tokio::sync::mpsc::UnboundedSender;
 
 /// A command that the system holds.
 #[derive(Deserialize)]
@@ -68,59 +49,24 @@ pub fn answer(tx: &mut Tx, id: &str, allow: bool) {
 pub fn start(app: &'static App) -> Result<()> {
     // Those of the last core.
     app.write(|tx| root::close(tx, None))?;
-    let socket = env::var_os("BOITEOS_AGENTS_SOCKET").filter(|path| !path.is_empty());
-    let socket = socket.map_or_else(|| SOCKET.into(), PathBuf::from);
-    let is_off = env::var_os("BOITE_ROOT_REQUESTS").is_some_and(|told| told == "0");
-    if !cfg!(target_os = "linux") || is_off || !(socket.exists() || Path::new(SHIM).exists()) {
-        return Ok(());
-    }
-    host::task::spawn(async move {
-        let mut wait = SOON;
-        loop {
-            // It is away while the system starts again.
-            watch(app, &socket, &mut wait).await.ok();
-            *app.root.0.lock() = None;
-            if let Err(error) = app.write(|tx| root::close(tx, None)) {
-                log!("the root commands that waited could not be closed: {error:?}");
+    let Some(socket) = boiteos::socket() else { return Ok(()) };
+    boiteos::watch(socket, "root", move |news| {
+        let heard = match news {
+            News::Open(answers) => {
+                *app.root.0.lock() = Some(answers);
+                Ok(())
             }
-            sleep(wait).await;
-            wait = (wait * 2).min(wait.max(RARELY));
+            News::Said(said) => hear(app, said),
+            News::Lost => {
+                *app.root.0.lock() = None;
+                app.write(|tx| root::close(tx, None))
+            }
+        };
+        if let Err(error) = heard {
+            log!("a root command: {error:?}");
         }
     });
     Ok(())
-}
-
-async fn watch(app: &'static App, socket: &Path, wait: &mut Duration) -> io::Result<()> {
-    let (reads, mut writes) = split(host::dial(socket).await?);
-    let (answers, mut waiting) = unbounded_channel::<String>();
-    answers.send(json!({ "op": "root", "root": { "do": "watch" } }).to_string()).ok();
-    *app.root.0.lock() = Some(answers);
-    host::task::spawn(async move {
-        while let Some(line) = waiting.recv().await {
-            if writes.write_all(format!("{line}\n").as_bytes()).await.is_err() {
-                break;
-            }
-        }
-    });
-    let (mut reads, mut is_watching) = (BufReader::new(reads), false);
-    loop {
-        let mut line = vec![];
-        (&mut reads).take(LONGEST).read_until(b'\n', &mut line).await?;
-        // The end of it, or a line that has none.
-        if !line.ends_with(b"\n") {
-            return Ok(());
-        }
-        let said = serde_json::from_slice::<Value>(&line)?;
-        if !is_watching && said.get("watching").is_none() {
-            log!("this BoiteOS holds no root commands: {}", String::from_utf8_lossy(&line).trim());
-            *wait = LATER;
-            return Ok(());
-        }
-        (is_watching, *wait) = (true, SOON);
-        if let Err(error) = hear(app, said) {
-            log!("a root command: {error:?}");
-        }
-    }
 }
 
 fn hear(app: &'static App, mut said: Value) -> Result<()> {

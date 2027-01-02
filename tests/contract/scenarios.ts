@@ -33,6 +33,7 @@ import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
 import { DEFAULT_SUBAGENT_ROUTE_SCENARIOS } from './default-subagent-route.ts';
 import { PROJECT_CATEGORY_SCENARIOS } from './project-categories.ts';
 import { INCIDENT_SCENARIOS } from './incidents.ts';
+import { SCREEN_SCENARIOS } from './screens.ts';
 import { BUILDS_SCENARIOS } from './builds.ts';
 import { PANEL_APP_SCENARIOS } from './panel-apps.ts';
 import { STORAGE_CLEANUP_SCENARIOS } from './storage-cleanup.ts';
@@ -392,6 +393,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...DEFAULT_SUBAGENT_ROUTE_SCENARIOS,
   ...PROJECT_CATEGORY_SCENARIOS,
   ...INCIDENT_SCENARIOS,
+  ...SCREEN_SCENARIOS,
   ...BUILDS_SCENARIOS,
   ...PANEL_APP_SCENARIOS,
   ...STORAGE_CLEANUP_SCENARIOS,
@@ -1474,4 +1476,5 @@ export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: 
   'questions.withdraw closes a card of its own conversation, which says so': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'subscriptionProxy.logo refuses by field a logo that no quota names': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'an incident waits for the pull request that fixes it, and an answer of incidents.fix says nothing else': { side: 'core', reason: 'the TypeScript core gets no new method' },
+  'screens are those of a conversation: one that is not there has ended, nobody controls it, and an agent sees none': { side: 'core', reason: 'the TypeScript core gets no new method' },
 };

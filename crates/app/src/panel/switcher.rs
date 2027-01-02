@@ -33,7 +33,7 @@ const USED: Text = Text("Used in this conversation", "Utilisés dans cette conve
 const GROUPS: [(Text, &[Surface]); 3] = [
     (
         Text("Work", "Travail"),
-        &[Surface::Changes, Surface::Files, Surface::Design, Surface::Browser, OWN, Surface::Devices],
+        &[Surface::Changes, Surface::Files, Surface::Design, Surface::Browser, OWN, Surface::Devices, Surface::Screen],
     ),
     (Text("Agents", "Agents"), &[Surface::Agents, Surface::Messages, Surface::Council]),
     (Text("Tools", "Outils"), &[Surface::Tasks, Surface::Incidents, Surface::Trace]),
@@ -110,6 +110,9 @@ fn role(surface: &Surface) -> Text {
             "The screens of phones and emulators, to touch and write in",
             "Les écrans des téléphones et des émulateurs, pour y toucher et y écrire",
         ),
+        Surface::Screen => {
+            Text("The game or program the agent runs now, live", "Le jeu ou le programme que l'agent lance, en direct")
+        }
         Surface::Tasks => Text(
             "This conversation's goal, loop, todos and watches",
             "Objectif, boucle, tâches et suivis de cette conversation",

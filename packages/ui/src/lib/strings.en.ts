@@ -52,6 +52,7 @@ import { strings as imports } from './strings/en/imports';
 import { strings as agentShape } from './strings/en/agentShape';
 import { strings as media } from './strings/en/media';
 import { strings as btw } from './strings/en/btw';
+import { strings as screenPanel } from './strings/en/screenPanel';
 import { strings as secrets } from './strings/en/secrets';
 import { strings as slash } from './strings/en/slash';
 import { strings as activity } from './strings/en/activity';
@@ -163,6 +164,7 @@ export const strings = {
   ...agentShape,
   ...media,
   ...btw,
+  ...screenPanel,
   ...secrets,
   ...slash,
   ...activity,

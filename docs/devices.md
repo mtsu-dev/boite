@@ -2,12 +2,14 @@
 
 For a mobile app, open Device to use a simulator, emulator or connected
 Android phone. For a desktop app, decide whether the agent needs to see a
-window or interact with the app.
+window or interact with the app. On BoiteOS, Screen shows the game or program the
+agent runs, live.
 
 | Need | What the agent uses |
 | --- | --- |
 | Test a mobile app | An emulator, a simulator or a plugged-in Android phone, shown in the Device panel |
 | Look at a desktop app you run, such as a game editor | A read-only capture of its window, shown in the Window panel |
+| Play a game or run a program on [BoiteOS](#the-screen-of-an-agent-on-boiteos) | A screen of its own, live in the Screen panel, where you can take control |
 | Run and interact with a desktop app | A virtual desktop, or [Codex Computer Use](#codex-computer-use) on a supported machine |
 
 ## Simulators, emulators and Android devices
@@ -94,6 +96,48 @@ have not allowed stay hidden from the agent.
 | Linux | On an X11 session only. Refused under Wayland and with no display |
 | macOS | Yes, even a window covered by others, once you allow Boite in System Settings, Privacy & Security, Screen & System Audio Recording |
 
+## The screen of an agent on BoiteOS
+
+On a machine that runs BoiteOS, an agent plays a game or runs a program on a
+screen of its own. The Screen panel shows it live, and you can take its mouse
+and keyboard.
+
+1. The first time an agent of the conversation starts a program there, the panel
+   opens on Screen. If you are typing in the panel, its tab waits with a dot.
+   Later on it leaves the panel as you left it, and Screen stays in the panel's
+   menu.
+2. You watch. Nothing you click or type goes to the program.
+3. Press Take control. The bar says You have control, a line frames the picture,
+   and your mouse, wheel and keys go to the program, held for as long as you hold
+   them.
+4. Press Give back, or press Escape twice. Escape once goes to the game.
+
+When the program ends, its last picture fades and the next one shows by itself.
+If several run at once, each has a tab and the newest comes to the front, unless
+you have control of another.
+
+While you have control, every key goes to the program, those that Boite uses
+too. Click outside the picture to type elsewhere in Boite, and click the picture
+to go back to it. Every key you hold comes up as soon as you give control back,
+close or cover the panel, leave the window or lose the connection. The keys
+follow their place on the keyboard: W, A, S and D stay under the same fingers on
+a French one.
+
+On a phone, touch the picture to click and slide to drag. Under it are the keys a
+phone lacks, which stay down while you press them, and a field for text.
+
+Whoever takes control last has it: another device that takes it gives you back
+the view, which then says Controlled from another device. What you type is
+neither logged nor kept.
+
+- A browser tab keeps a few shortcuts for itself, such as the one that closes it.
+- A game that captures the mouse, as a first-person game does, gets the place of
+  the pointer and not its movement: looking around may not follow.
+- There is no sound.
+- The desktop app, and a browser that cannot decode H.264 video, show pictures
+  that the machine of the conversation makes with `ffmpeg`. Without `ffmpeg` on
+  that machine, the panel says so.
+
 ## A virtual desktop for the agent
 
 For an app the agent should run and click through itself, it starts a desktop
@@ -141,6 +185,7 @@ the virtual desktop.
 
 - Devices are those of the conversation's own machine. A phone plugged into
   another machine is not listed. A conversation shows at most four devices.
+- Screen needs a machine that runs BoiteOS. Elsewhere the panel does not offer it.
 - Apps open on the virtual desktop with a fresh profile: your sign-ins are not
   there.
 - An app that draws everything itself, such as a game, exposes no controls to
@@ -149,7 +194,7 @@ the virtual desktop.
 
 ## Going further
 
-- [The right panel](panel.md): the Device and Window surfaces.
+- [The right panel](panel.md): the Device, Screen and Window surfaces.
 - [The agent's browser](browser.md): web pages the agent drives.
 - [Phone](phone.md): watching a device from a paired phone.
 - See the technical reference on [devices](internals/devices.md),
