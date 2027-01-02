@@ -1,6 +1,6 @@
 //! What is in a worktree besides its commit, and how it is emptied.
 
-use super::{CHECKOUT, removal::SAVED};
+use super::{CHECKOUT, removal::SAVED, seed};
 use crate::{
     error::{Result, refuse},
     files,
@@ -39,6 +39,7 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
     let tracked = git.run(["ls-files", "-z"]).await?;
     let fuller = fuller(git, &folder, &tracked).await?;
     let tracked: Vec<_> = records(&tracked).map(|name| String::from_utf8_lossy(name).into_owned()).collect();
+    has_no_seed(aside).await?;
     spawn_blocking(move || {
         if let Some(found) = repository_among(&folder, &left.ignored, &staged)? {
             let found = found.strip_prefix(&folder).unwrap_or(&found).display();
@@ -204,6 +205,12 @@ pub(super) fn repository_among<'a>(
         }
     }
     Ok(None)
+}
+
+/// Takes the seed away of a worktree that was a project as well: git takes it for a repository, and nobody made it.
+pub(super) async fn has_no_seed(folder: &str) -> Result<()> {
+    let root = Path::new(folder).join(".boite/worktrees");
+    Ok(spawn_blocking(move || seed::fell(&root)).await?)
 }
 
 /// It looks at all there is, as the removal that follows does.

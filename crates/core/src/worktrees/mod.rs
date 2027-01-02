@@ -180,6 +180,7 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
     let left = if missing { Leftovers::default() } else { Leftovers::of(&Git::at(&one.path)).await? };
     if !missing {
         let staged = emptied::staged(&Git::at(&one.path)).await?;
+        emptied::has_no_seed(&one.path).await?;
         if let Some(found) = nested_repository(&one.path, &left, staged).await? {
             refuse_nested(&project, one, &found.to_string_lossy())?;
         }

@@ -7,7 +7,7 @@
 mod grow;
 mod index;
 
-pub(super) use grow::{forget, grow, tidy};
+pub(super) use grow::{fell, forget, grow, tidy};
 
 use super::{CHECKOUT, make::random, undo};
 use crate::{
@@ -23,6 +23,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 /// The folder of the seed, beside the worktrees, and what the seed is called there.
@@ -54,6 +55,8 @@ pub(super) struct State {
     /// Those that get a seed in a moment.
     waiting: Mutex<HashSet<PathBuf>>,
     growing: tokio::sync::Mutex<()>,
+    /// When the unused ones were last looked for.
+    tidied: Mutex<Option<Instant>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

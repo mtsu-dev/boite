@@ -20,7 +20,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     sync::LazyLock,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::time::sleep;
 
@@ -30,7 +30,8 @@ static PACE: LazyLock<Duration> = LazyLock::new(|| {
     set.map_or(Duration::from_secs(20), Duration::from_millis)
 });
 /// A seed that no worktree was made of for this long goes.
-const UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+const UNUSED: Duration = DAY.saturating_mul(14);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// What is on its way for longer than this was left there by a core that ended.
 const LEFT: u64 = 60 * 60 * 1000;
 
@@ -62,7 +63,14 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
     let setup = setup(&git.clone().of_person(), project).await?;
     let seeds = root.join(FOLDER);
     sweep(&seeds);
-    let old = Facts::of(&seeds.join(READY)).ok().filter(|old| (old.version, &old.setup) == (VERSION, &setup));
+    let ready = seeds.join(READY);
+    let old_id = subvolume::id(&ready);
+    // A project that was copied here has a plain folder there, which nothing can be made of.
+    if old_id.is_err() && ready.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+        let ready = ready.clone();
+        spawn_blocking(move || erase(&ready)).await?;
+    }
+    let old = Facts::of(&ready).ok().filter(|old| (old.version, &old.setup) == (VERSION, &setup));
     if old.as_ref().is_some_and(|old| old.commit == commit) {
         return Ok(());
     }
@@ -74,10 +82,9 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
         let _ = fs::remove_dir(&seeds);
         return Ok(());
     }
-    let old_id = subvolume::id(&seeds.join(READY));
     let prepared = prepare(&git, &seeds, &next, old, Facts { version: VERSION, commit, setup }).await;
     spawn_blocking(move || {
-        let grown = prepared.and_then(|()| take_place(&next, &seeds.join(READY)));
+        let grown = prepared.and_then(|()| take_place(&next, &ready));
         // Nothing comes of the old one either, now or later.
         if let (Err(_), Ok(id)) = (&grown, old_id) {
             discard(&seeds, &id);
@@ -154,7 +161,7 @@ fn sweep(seeds: &Path) {
 }
 
 /// Removes the seed of a folder of worktrees.
-fn fell(root: &Path) {
+pub(in crate::worktrees) fn fell(root: &Path) {
     let seeds = root.join(FOLDER);
     // A link is not ours.
     if seeds.symlink_metadata().is_ok_and(|found| found.is_dir()) {
@@ -172,18 +179,19 @@ pub(in crate::worktrees) fn forget(app: &'static App, roots: [PathBuf; 2]) {
     });
 }
 
-/// Removes the seeds that nobody used for long, and those where no worktree is made any more.
+/// Removes the seeds that nobody used for long. Once a day is enough for that, and git is asked about every project.
 pub(in crate::worktrees) async fn tidy(app: &'static App) -> Result<()> {
-    if !cfg!(target_os = "linux") {
+    let seeds = &app.worktrees.seeds;
+    if !cfg!(target_os = "linux") || seeds.tidied.lock().is_some_and(|last| last.elapsed() < DAY) {
         return Ok(());
     }
-    let _alone = app.worktrees.seeds.growing.lock().await;
-    let (projects, used) = app.read(|view| {
+    *seeds.tidied.lock() = Some(Instant::now());
+    let _alone = seeds.growing.lock().await;
+    let (projects, mut roots) = app.read(|view| {
         let projects = view.rows::<Project>("", [])?;
-        let used = projects.iter().map(|project| make::root(view, project)).collect::<Result<HashSet<_>>>()?;
-        Ok((projects, used))
+        let roots = projects.iter().map(|project| make::root(view, project)).collect::<Result<HashSet<_>>>()?;
+        Ok((projects, roots))
     })?;
-    let mut roots = used.clone();
     for project in &projects {
         roots.insert(make::own_root(project));
         if listed::has_git(project).await {
@@ -196,7 +204,7 @@ pub(in crate::worktrees) async fn tidy(app: &'static App) -> Result<()> {
         for root in roots {
             // Each worktree that is made of it leaves its mark there.
             let last = fs::metadata(root.join(FOLDER)).and_then(|seeds| seeds.modified());
-            if last.is_ok_and(|last| last < over || !used.contains(&root)) {
+            if last.is_ok_and(|last| last < over) {
                 fell(&root);
             }
         }

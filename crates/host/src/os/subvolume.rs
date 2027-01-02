@@ -38,6 +38,10 @@ pub fn exchange(_one: &Path, _other: &Path) -> Result<()> {
     none()
 }
 
-pub fn date(_file: &Path, _at: SystemTime) -> Result<([u32; 4], u64)> {
+pub fn known(_file: &Path) -> Result<[u32; 5]> {
+    none()
+}
+
+pub fn date(_file: &Path, _at: SystemTime) -> Result<()> {
     none()
 }

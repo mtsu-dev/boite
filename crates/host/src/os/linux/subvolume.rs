@@ -117,16 +117,20 @@ pub fn exchange(one: &Path, other: &Path) -> io::Result<()> {
     Ok(renameat_with(CWD, one, CWD, other, RenameFlags::EXCHANGE)?)
 }
 
-/// Gives a file the time `at`, and says what its folder knows of it by now: when it was changed and when it was written,
-/// each in seconds and nanoseconds, and how long it is.
-pub fn date(file: &Path, at: SystemTime) -> io::Result<([u32; 4], u64)> {
-    let at = at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or(Duration::ZERO);
-    let at = Timespec { tv_sec: at.as_secs() as i64, tv_nsec: at.subsec_nanos().into() };
-    utimensat(CWD, file, &Timestamps { last_access: at, last_modification: at }, AtFlags::SYMLINK_NOFOLLOW)?;
+/// What its folder knows of a file, as git has it in its index: when it was changed and when it was written, each in
+/// seconds and nanoseconds, and how long it is.
+pub fn known(file: &Path) -> io::Result<[u32; 5]> {
     let asked = StatxFlags::CTIME | StatxFlags::MTIME | StatxFlags::SIZE;
     let now = statx(CWD, file, AtFlags::SYMLINK_NOFOLLOW, asked)?;
     let (changed, written) = (now.stx_ctime, now.stx_mtime);
-    Ok(([changed.tv_sec as u32, changed.tv_nsec, written.tv_sec as u32, written.tv_nsec], now.stx_size))
+    Ok([changed.tv_sec as u32, changed.tv_nsec, written.tv_sec as u32, written.tv_nsec, now.stx_size as u32])
+}
+
+/// Gives a file the time `at`.
+pub fn date(file: &Path, at: SystemTime) -> io::Result<()> {
+    let at = at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or(Duration::ZERO);
+    let at = Timespec { tv_sec: at.as_secs() as i64, tv_nsec: at.subsec_nanos().into() };
+    Ok(utimensat(CWD, file, &Timestamps { last_access: at, last_modification: at }, AtFlags::SYMLINK_NOFOLLOW)?)
 }
 
 #[cfg(test)]

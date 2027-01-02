@@ -286,9 +286,11 @@ after any failure on the way, `git worktree add` makes it as above.
   before it takes its place. The first subvolume that cannot be made in a folder
   ends the matter there until the core starts again.
 - A seed that nothing can be made of goes, and the next worktree has another
-  made: when a file of it is missing or not as long as its index says, when Git
-  no longer has its commit, and when a new one cannot be made. It gets another
-  name first, so whoever copies it at that moment has all of it or none.
+  made: when a file of it is missing or not as Git wrote it (the times and the
+  length in its index say so), when it is a plain folder since the project was
+  copied from elsewhere, when Git no longer has its commit, and when a new one
+  cannot be made. It gets another name first, so whoever copies it at that
+  moment has all of it or none.
 - A worktree takes a snapshot, `git read-tree -m -u` writes what its commit has
   otherwise, and every tracked file is dated one second ago: Cargo and other
   tools that compare times would take the older ones for built. The times in
@@ -309,9 +311,10 @@ after any failure on the way, `git worktree add` makes it as above.
   another `.gitattributes` than the seed.
 - Nothing that Git ignores is copied, packages (`node_modules`) included: whoever
   works there installs them, as in any new worktree.
-- It goes with its project, when no worktree was made of it for 14 days, and
-  when the storage setting names another folder. The pass of the
-  [cleanup](#settled-worktree-cleanup) sees to the last two.
+- It goes with its project, and when no worktree was made of it for 14 days, as
+  after the storage setting names another folder. The pass of the
+  [cleanup](#settled-worktree-cleanup) sees to that once a day. It also goes with
+  a worktree that is a project of its own, where it would count as a repository.
 
 A subvolume has a device number of its own: a hard link into a worktree from
 outside fails, and so does a `rename` of a file across its border.

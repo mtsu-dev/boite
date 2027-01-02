@@ -17,26 +17,31 @@ const HANDS: usize = 4;
 const HEAD: usize = 62;
 const SUM: usize = 20;
 const LINK: u32 = 0o160000;
+/// Where an entry has what the folder knows of its file: two times of two numbers each, and how long it is.
+const KNOWN: [usize; 5] = [0, 4, 8, 12, 36];
 
 /// Dates every file of an index as written now, for tools that build what is newer than what they built, and gives the
-/// index that knows it: git reads none of them again. So each has to be there, and as long as the index has it: a power
-/// cut can leave one empty.
+/// index that knows it: git reads none of them again. So each has to be as git wrote it: a power cut can leave one empty,
+/// and any program can write in them.
 pub(super) fn date(folder: &Path, index: &Path) -> Result<Vec<u8>> {
     let mut bytes = fs::read(index)?;
     let entries = entries(&bytes)?;
     // Git reads a file again that is as new as its index.
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(now.saturating_sub(1));
-    let dated = |part: &[(usize, Range<usize>)]| -> io::Result<Vec<(usize, [u32; 4])>> {
+    let dated = |part: &[(usize, Range<usize>)]| -> io::Result<Vec<(usize, [u32; 5])>> {
         part.iter()
             .map(|(entry, name)| {
-                let (times, long) = subvolume::date(&folder.join(path(&bytes[name.clone()])), at)?;
-                let is_whole = number(&bytes, entry + 36) == Some(long as u32);
-                is_whole.then_some((*entry, times)).ok_or_else(|| io::Error::other("a file is cut short"))
+                let file = folder.join(path(&bytes[name.clone()]));
+                if KNOWN.map(|place| number(&bytes, entry + place)) != subvolume::known(&file)?.map(Some) {
+                    return Err(io::Error::other("a file is not as git wrote it"));
+                }
+                subvolume::date(&file, at)?;
+                Ok((*entry, subvolume::known(&file)?))
             })
             .collect()
     };
-    let times = thread::scope(|scope| {
+    let known = thread::scope(|scope| {
         let hands: Vec<_> =
             entries.chunks(entries.len().div_ceil(HANDS).max(1)).map(|part| scope.spawn(move || dated(part))).collect();
         hands
@@ -44,9 +49,9 @@ pub(super) fn date(folder: &Path, index: &Path) -> Result<Vec<u8>> {
             .map(|hand| hand.join().unwrap_or_else(|_| Err(io::Error::other("a file has no date"))))
             .collect::<io::Result<Vec<_>>>()
     })?;
-    for (entry, times) in times.into_iter().flatten() {
-        for (place, time) in times.into_iter().enumerate() {
-            bytes[entry + place * 4..][..4].copy_from_slice(&time.to_be_bytes());
+    for (entry, known) in known.into_iter().flatten() {
+        for (place, number) in KNOWN.into_iter().zip(known) {
+            bytes[entry + place..][..4].copy_from_slice(&number.to_be_bytes());
         }
     }
     let end = bytes.len() - SUM;

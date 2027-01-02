@@ -9,8 +9,9 @@ use super::{
 };
 use crate::core::{Core, Folder, git, repository, script, sh, soon, write};
 use api::{
+    Time,
     projects::{self, Project},
-    threads::Thread,
+    threads::{Snooze, SnoozeParams, Thread},
     turns::TurnStatus,
     worktrees::{self, Action},
 };
@@ -19,7 +20,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use tokio::{join, select};
 
@@ -52,7 +53,7 @@ fn seeds(project: &Path) -> PathBuf {
 async fn is_settled(project: &Path) {
     let seeds = seeds(project);
     let is_alone = || fs::read_dir(&seeds).is_ok_and(|all| all.flatten().map(|one| one.file_name()).eq(["ready"]));
-    soon("the seed is ready", async || is_alone()).await;
+    soon("the seed is ready", async || is_alone() && host::subvolume::id(&seeds.join("ready")).is_ok()).await;
 }
 
 async fn on(core: &Core, project: &Project, branch: &str) -> Thread {
@@ -383,11 +384,22 @@ esac"#;
 
     assert_eq!(git(&path, &["worktree", "list"]).lines().count(), 3);
 
-    // A seed whose files are not all whole is none, as after a power cut, and makes room for one that is.
-    let file = seeds(&path).join("ready/src/main.rs");
-    for (branch, is_there) in [("lacks", false), ("emptied", true)] {
-        host::subvolume::freeze(&seeds(&path).join("ready"), false).unwrap();
-        if is_there { fs::write(&file, "") } else { fs::remove_file(&file) }.unwrap();
+    // A seed whose files are not all as git wrote them is none, as after a power cut, and makes room for one that is.
+    // So does one that came here with a copy of its project.
+    let ready = seeds(&path).join("ready");
+    let file = ready.join("src/main.rs");
+    for branch in ["lacks", "emptied", "rewritten", "plain"] {
+        host::subvolume::freeze(&ready, false).unwrap();
+        match branch {
+            "lacks" => fs::remove_file(&file).unwrap(),
+            "emptied" => fs::write(&file, "").unwrap(),
+            "rewritten" => fs::write(&file, "two\none\n").unwrap(),
+            _ => {
+                let old = folder.path().join("old");
+                fs::rename(&ready, &old).unwrap();
+                assert!(Command::new("cp").arg("-a").args([&old, &ready]).status().unwrap().success());
+            }
+        }
         is_whole(&on(&core, &project, branch).await);
         is_settled(&path).await;
         let next = on(&core, &project, &format!("after-{branch}")).await;
@@ -615,5 +627,95 @@ async fn what_others_have_in_a_copy_is_judged_as_in_any_worktree() {
     let file = format!("{}:theirs/file", kept[0].recovery_path);
     assert_eq!(git(&path, &["show", &file]), "in a subvolume of its own");
     assert_eq!(fs::read_to_string(outside.join("keep.txt")).unwrap(), "not ours");
+    core.stop().await;
+}
+
+/// A project can be known by a link, and git names its worktrees by the folder that this leads to.
+#[tokio::test]
+async fn a_seed_stays_until_no_worktree_was_made_of_it_for_long() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    if !is_instant(&folder) {
+        return;
+    }
+    let (link, unused) = (folder.path().join("link"), folder.path().join("unused"));
+    host::link_folder(&path, &link).unwrap();
+    git(folder.path(), &["clone", "-q", "project", "unused"]);
+    let core = start(&folder, "").await;
+    let (used, project) = (add_project(&core, &link).await, add_project(&core, &unused).await);
+    assert_eq!(Path::new(&used.path), link);
+    let thread = seeded(&core, &used).await;
+    seeded(&core, &project).await;
+    core.stop().await;
+    let id = || host::subvolume::id(&seeds(&link).join("ready")).unwrap();
+    let before = id();
+    fs::File::open(seeds(&unused)).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+
+    let core = start(&folder, "").await;
+    // The core looks when its timer says so, and reads the timers again when one is set.
+    folder.journal().execute("UPDATE timers SET at = 0 WHERE what LIKE '%Cleanup%'", []).unwrap();
+    let until = Some(Time::now() + Duration::from_secs(3600));
+    core.call::<Snooze>(SnoozeParams { thread_id: thread.id, until }).await;
+    soon("the one that nobody used goes", async || !seeds(&unused).exists()).await;
+    // Another one is made once the core has looked at them all.
+    on(&core, &project, "second").await;
+    is_settled(&unused).await;
+    assert_eq!(id(), before);
+    core.stop().await;
+}
+
+/// The seed of a worktree that is a project as well is no repository that somebody has in there.
+#[tokio::test]
+async fn a_worktree_that_is_a_project_goes_with_its_seed() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    if !is_instant(&folder) {
+        return;
+    }
+    let core = start(&folder, "").await;
+    let project = add_project(&core, &path).await;
+    let removal =
+        |project: &Project, thread: &Thread| json!({ "projectId": project.id, "path": thread.cwd, "force": false });
+    let made = async |branch: &str| {
+        let thread = on(&core, &project, branch).await;
+        let own = add_project(&core, Path::new(&thread.cwd)).await;
+        let inner = seeded(&core, &own).await;
+        for thread in [&thread, &inner] {
+            archive(&core, thread.id).await;
+        }
+        core.ask::<worktrees::Remove>(removal(&own, &inner)).await;
+        assert!(seeds(Path::new(&thread.cwd)).join("ready").exists());
+        thread
+    };
+    let (by_hand, cleaned) = (made("by-hand").await, made("cleaned").await);
+    core.ask::<worktrees::Remove>(removal(&project, &by_hand)).await;
+    assert!(!Path::new(&by_hand.cwd).exists());
+    long_ago(&folder);
+    core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await;
+    assert!(!Path::new(&cleaned.cwd).exists());
+    core.stop().await;
+}
+
+/// A core ended as it emptied a worktree, and a program that was still there wrote in it.
+#[tokio::test]
+async fn a_worktree_that_was_half_empty_comes_back_whole() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = start(&folder, "").await;
+    let project = add_project(&core, &path).await;
+    let thread = on(&core, &project, "cut").await;
+    core.stop().await;
+    let cwd = Path::new(&thread.cwd);
+    let aside = cwd.with_file_name(".boite-removing-cut");
+    fs::create_dir(&aside).unwrap();
+    let aside = aside.join("checkout");
+    git(&path, &["worktree", "move", cwd.to_str().unwrap(), aside.to_str().unwrap()]);
+    fs::remove_file(aside.join("src/main.rs")).unwrap();
+    write(&aside, "notes/file", "late");
+
+    let core = start(&folder, "").await;
+    core.ask::<worktrees::Cleanup>(json!({ "apply": true })).await;
+    assert_eq!(git(cwd, &["status", "--porcelain"]), "?? notes/");
+    assert_eq!(fs::read_to_string(cwd.join("src/main.rs")).unwrap(), "one\ntwo\n");
     core.stop().await;
 }
