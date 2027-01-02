@@ -174,6 +174,18 @@ test('control is lost to somebody else, to a long rest and to the end of the pla
   expect(calls).not.toHaveBeenCalled();
 });
 
+test('an input that fails for another reason gives control back and says why, for a key may still be down', async () => {
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  await click('take');
+  key('keydown', 'KeyW'); await settle(50);
+  const call = client.call.bind(client);
+  const calls = vi.spyOn(client, 'call').mockImplementation((method, params, options) => method === 'screens.input' ? Promise.reject(new Error('the core took too long')) : call(method, params, options));
+  key('keyup', 'KeyW'); await settle(50);
+  expect([text('state'), text('error')]).toEqual(['You are watching', 'the core took too long']);
+  expect(calls).toHaveBeenCalledWith('screens.release', { threadId: thread, screenId: play.id, hand: expect.any(String) });
+});
+
 test('a connection that comes back shows what runs now, and the hand of before is nobody else\'s', async () => {
   await show();
   const first = client.play(thread, game); await settle(200);
@@ -329,5 +341,20 @@ test('the first play of a conversation brings the Screen tab forward, and the ne
   panel.hide();
   client.play(thread, game); await settle();
   expect([panel.isOpen, here()]).toEqual([false, 1]);
+  stop();
+});
+
+test('a play that is told of before the list of them came does not count as a new one', async () => {
+  const panel = rightPanel.for(store.threadKey(thread));
+  let answer = () => {};
+  const call = client.call.bind(client), held = new Promise<void>((resolve) => { answer = resolve; });
+  vi.spyOn(client, 'call').mockImplementation(async (method, params, options) => { if (method === 'screens.list') await held; return call(method, params, options); });
+  const early = client.play(thread, game);
+  const stop = watchScreens(store, thread);
+  await client.call('screens.take', { threadId: thread, screenId: early.id }); await settle();
+  expect(panel.isOpen).toBe(false);
+  answer(); await settle();
+  client.play(thread, './other'); await settle();
+  expect([panel.isOpen, panel.active?.kind]).toEqual([true, 'screen']);
   stop();
 });

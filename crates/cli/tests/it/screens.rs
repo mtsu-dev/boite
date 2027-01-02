@@ -305,11 +305,12 @@ async fn a_program_that_ends_leaves_its_place_to_the_next() {
     core.hear::<Changed>(|it| !it.screens.is_empty()).await;
     let (_, mut view) = tokio::join!(core.ask::<Stream>(first.clone()), system.films("a:1"));
     until(&core, first.clone(), Playing::Live).await;
-    // The view may say so before the list does.
+    // The view may say so before the list does, and nobody is told that a program is over while it is listed.
     view.says(json!({ "ended": { "why": "stopped", "detail": "" } })).await;
-    until(&core, first.clone(), Playing::Ended).await;
+    assert_eq!(until(&core, first.clone(), Playing::Failed).await.reason, None);
     watch.lists(&[]).await;
     assert!(core.hear::<Changed>(|_| true).await.screens.is_empty());
+    assert_eq!(core.ask::<Stream>(first.clone()).await.state, Playing::Ended);
 
     watch.lists(&[("a:2", json!(thread), false)]).await;
     assert_eq!(core.hear::<Changed>(|_| true).await.screens[0].id.as_str(), "a:2");

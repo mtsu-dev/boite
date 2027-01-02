@@ -122,8 +122,10 @@
       hand = screenHand((inputs) => client.call('screens.input', { ...on, inputs }), (cause) => {
         if (mine?.hand !== id) return;
         // Somebody else took it, or the play ended under a key.
-        if (cause instanceof RpcFailure && cause.code === RpcErrorCode.Refused) drop();
-        else error = errorText(cause);
+        if (cause instanceof RpcFailure && cause.code === RpcErrorCode.Refused) { drop(); return; }
+        // A key that came up may still be down over there: it goes up with the hand.
+        give();
+        error = errorText(cause);
       });
       await tick();
       surface?.focus({ preventScroll: true });

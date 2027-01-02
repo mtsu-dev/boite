@@ -79,7 +79,8 @@ export function screenHand(send: (inputs: AgentScreenInput[]) => Promise<unknown
       }, WHEEL_MS);
     },
     text(value) {
-      const letters = [...value];
+      // A tab in what was pasted would have the core refuse all of it.
+      const letters = [...value.replace(/\p{Cc}/gu, '')];
       for (let from = 0; from < letters.length; from += SCREEN_TEXT_MAX / 2) does({ kind: 'text', text: letters.slice(from, from + SCREEN_TEXT_MAX / 2).join('') });
     },
     get pressed() { return buttons !== 0; },

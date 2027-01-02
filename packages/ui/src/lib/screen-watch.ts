@@ -25,7 +25,8 @@ export function watchScreens(store: Store, threadId: string): () => void {
     const before = known;
     known = new Set(event.screens.map((screen) => screen.id));
     if (event.screens.length) seen.add(key);
-    if (offered.has(key) || !event.screens.some((screen) => !before?.has(screen.id))) return;
+    // Until the list is there, nobody knows which of them are new.
+    if (!before || offered.has(key) || !event.screens.some((screen) => !before.has(screen.id))) return;
     offered.add(key);
     const tab = panel.surfaces.find((surface) => surface.kind === 'screen');
     offerSurface(panel, () => { if (tab) panel.activate(tab.id); else panel.open('screen'); });

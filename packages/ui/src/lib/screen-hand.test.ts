@@ -36,6 +36,13 @@ test('keys and buttons leave at once and in order, moves one per frame, and what
   expect(sent).toEqual([]);
 });
 
+test('a text leaves in parts, without what no keyboard writes in one', () => {
+  const sent: AgentScreenInput[] = [];
+  const hand = screenHand(async (inputs) => { sent.push(...inputs); }, () => {});
+  hand.text('\t'); hand.text(`a\tb\n${'é'.repeat(300)}`);
+  expect(sent).toEqual([{ kind: 'text', text: `ab${'é'.repeat(248)}` }, { kind: 'text', text: 'é'.repeat(52) }]);
+});
+
 test('a slow link keeps every key and only the latest move, and the wheel adds up to whole notches', async () => {
   const calls: AgentScreenInput[][] = [], answers: (() => void)[] = [];
   const hand = screenHand((inputs) => { calls.push(inputs); return new Promise<void>((resolve) => answers.push(resolve)); }, () => {});

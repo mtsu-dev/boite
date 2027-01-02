@@ -41,7 +41,8 @@ ten minutes later.
 - One view is open per screen (`view.rs`) while somebody asks, and closes about
   three seconds after the last question. Nothing is filmed before.
 - A view that fails says why for fifteen seconds. The next question after that opens
-  another.
+  another. So it goes for one that only ended while its program is still in the list:
+  it is `failed` without a reason, for `ended` means that the program is over.
 - A client reads `screens.list` again each time its connection comes back: a program
   may have ended or begun meanwhile. Until the next picture, the last one is not
   live.
@@ -73,7 +74,8 @@ ten minutes later.
 - Where there is no keyboard, both panels draw keys. One finger on the picture is the
   mouse, the first that lands there, while others hold these keys: each comes up with
   its own finger, and not when the picture loses the keyboard.
-- A client gives its hand up at the first input that is refused.
+- A client gives its hand up at the first input that fails, whatever the reason: a
+  key that came up there may still be down here.
 - Why the system refused an input is not logged, for it may quote what was typed.
 
 These calls need the scope that Device needs. An agent has none of them, and a

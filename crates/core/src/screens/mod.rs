@@ -20,6 +20,7 @@ use crate::{
 use api::{
     Audience::Watchers,
     DONE, Done, ThreadId, Time,
+    mobiles::Picture,
     screens::{
         Changed, Film, HandParams, Input, InputParams, List, MOST, Playing, Release, Screen, ScreenId, ScreenParams,
         Shows, Stream, StreamParams, Take, Taken,
@@ -216,7 +217,7 @@ fn watched(app: &'static App, thread: ThreadId, id: &ScreenId) -> Option<Arc<Vie
         return None;
     }
     if let Some(view) = all.views.get(id) {
-        let has_sulked = |end: &crate::reel::End| end.why.is_some() && end.at.elapsed() >= SULKS;
+        let has_sulked = |end: &crate::reel::End| end.at.elapsed() >= SULKS;
         if !view.film.reel.borrow().end.as_ref().is_some_and(has_sulked) {
             view.film.asked.now(Duration::ZERO);
             return Some(view.clone());
@@ -240,15 +241,18 @@ async fn stream(ctx: Ctx, asked: StreamParams) -> Result<Film> {
 }
 
 /// What the roll has for this client.
-fn film(screens: &Screens, roll: &Roll, StreamParams { thread_id, screen_id, after, .. }: StreamParams) -> Film {
+fn film(screens: &Screens, roll: &Roll, asked: StreamParams) -> Film {
+    let StreamParams { thread_id, screen_id, pictures, after } = asked;
     let told = |state, reason| Film { screen_id: screen_id.clone(), state, reason, picture: None, chunks: vec![] };
     if let Some(end) = roll.ended() {
+        // The film of a program can be over before the program is, and then there is another one later.
         let is_there = screens.0.lock().has(thread_id, &screen_id);
-        let why = end.why.filter(|_| is_there);
-        return told(if why.is_some() { Playing::Failed } else { Playing::Ended }, why);
+        return told(if is_there { Playing::Failed } else { Playing::Ended }, end.why.filter(|_| is_there));
     }
     let reel = roll.reel.borrow();
-    let Some(picture) = reel.picture() else { return told(Playing::Starting, None) };
+    // Who plays no film may have asked before there was one to make pictures of. The next question gets them.
+    let is_shown = |picture: &Picture| pictures != Some(true) || picture.codec == view::JPEG;
+    let Some(picture) = reel.picture().filter(is_shown) else { return told(Playing::Starting, None) };
     let chunks = reel.news(after.as_ref()).cloned().collect();
     Film { picture: Some(picture), chunks, ..told(Playing::Live, None) }
 }
@@ -332,5 +336,22 @@ mod tests {
         drop(heard);
         assert!(ended.is_ok(), "both wait for ever");
         assert_eq!(told.join().unwrap(), Playing::Ended);
+    }
+
+    /// A film that is slow to start comes after nobody waits for it any more.
+    #[test]
+    fn a_client_that_plays_no_film_is_never_given_one() {
+        let (screens, roll) = (Screens::default(), Roll::default());
+        let size = api::mobiles::Size { width: 320, height: 180 };
+        roll.reel.send_modify(|reel| {
+            reel.screen = Some(size);
+            reel.begin(size, None);
+            reel.add(true, 7, &[0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0, 0, 0, 1, 0x65, 9]);
+        });
+        let told = |pictures| {
+            let screen_id = "a:1".parse().unwrap();
+            film(&screens, &roll, StreamParams { thread_id: ThreadId::new(), screen_id, pictures, after: None }).state
+        };
+        assert_eq!([None, Some(true)].map(told), [Playing::Live, Playing::Starting]);
     }
 }
