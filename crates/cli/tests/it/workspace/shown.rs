@@ -53,6 +53,28 @@ async fn a_repository_that_lost_its_objects_is_said_to_be_damaged() {
 }
 
 #[tokio::test]
+async fn a_text_in_utf_16_is_read_compared_and_saved_as_it_is() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let written = |text: &str, mark: &str, is_big: bool| -> Vec<u8> {
+        let units = format!("{mark}{text}").encode_utf16().collect::<Vec<_>>();
+        units.into_iter().flat_map(|unit| if is_big { unit.to_be_bytes() } else { unit.to_le_bytes() }).collect()
+    };
+    for (mark, is_big) in [("\u{feff}", false), ("\u{feff}", true), ("", false), ("", true)] {
+        write(&path, "notes.txt", written("caf\u{e9}\r\n", mark, is_big));
+        let read = core.ask::<files::Read>(json!({ "threadId": id, "path": "notes.txt" })).await;
+        let Content::Text { text, lossy: false, .. } = read.content else { panic!("{read:?}") };
+        assert_eq!(text, "caf\u{e9}\r\n");
+        assert_eq!(sides(&diff(&core, id, "notes.txt").await.unwrap()), (None, Some("caf\u{e9}\r\n")));
+        core.ask::<files::Write>(json!({ "threadId": id, "path": "notes.txt", "text": "th\u{e9}\r\n" })).await;
+        assert_eq!(fs::read(path.join("notes.txt")).unwrap(), written("th\u{e9}\r\n", mark, is_big));
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_file_that_cannot_be_shown_says_why() {
     let folder = Folder::new();
     repository(&folder);

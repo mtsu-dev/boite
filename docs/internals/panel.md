@@ -453,6 +453,9 @@ one is refused there like any path outside the directory: the list shows that
 change, but its diff is not read. `files.write` also refuses a link to nothing,
 since the write would create its target.
 
+A text in UTF-16, with its mark or without, is read and compared as text, and
+`files.write` keeps its encoding (`Letters` in `files/sides.rs`).
+
 Outside a repository `git.status` is refused with `reason: 'not-a-repository'`,
 and the Changes tab asks `files.changes` instead (`packages/core/src/agent-changes.ts`):
 the files the thread's own finished calls changed inside its directory, read

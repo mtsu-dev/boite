@@ -167,7 +167,7 @@ trigger](mochis.md#triggers) can watch the project for you.
   save shortcut. When the head is narrow, the file's name keeps its room: the
   file type hides and Save shows its icon only. Saving a file your account may
   not change, such as a system file, says so. A file cut short at its size
-  limit opens read only, as does one that is not in UTF-8, whose accents a
+  limit opens read only, as does one in neither UTF-8 nor UTF-16, whose accents a
   save would lose; Download still gives the whole file as it is. When an agent
   or another program changed the file since you opened it, Save writes nothing
   and asks: Save mine, or Take the new one. An
