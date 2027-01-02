@@ -28,6 +28,8 @@ pub const NEEDS: &str = "delegate needs models, spawn, council, list, send, stop
 pub const EXPECTS: &str = "delegate expects models, spawn, council, list, send, stop, resume, wait, result or profiles";
 const BRIEF: &str = "delegate spawn needs a brief: boite delegate spawn \"<brief>\" [--model <provider/model>] \
     [--effort <level>] [--speed <tier>]";
+/// The longest that the core waits for subagents, in seconds.
+const HOUR: f64 = 3600.0;
 const CONTEXT: [&str; 6] = ["--context", "--keep", "--drop", "--tools", "--rules", "--rules-file"];
 
 pub async fn models(boite: Boite) -> Result<Said> {
@@ -243,6 +245,9 @@ pub async fn resume(boite: Boite) -> Result<Said> {
 pub async fn wait(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     let seconds = boite.args.value::<f64>("--timeout")?;
+    if seconds.is_some_and(|seconds| seconds > HOUR) {
+        usage!("--timeout: expected 0 to {HOUR} seconds");
+    }
     let timeout_ms = seconds.map(|seconds| (seconds * 1000.0).round() as u64);
     let asked = WaitParams { thread_id: boite.thread()?, agent_id: member(&boite)?, timeout_ms };
     let answer = boite.call::<Wait>(asked).await?;

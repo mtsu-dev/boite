@@ -189,7 +189,7 @@ pub async fn read(boite: &Boite) -> Result<Said> {
         }
     }
     let (thread_id, own) = (boite.thread()?, own(boite).await?.own);
-    let limit = args.value("--last")?;
+    let limit = args.within("--last", 1, 100)?;
     let page = Page {
         limit,
         before: args.value("--before")?.map(Time),

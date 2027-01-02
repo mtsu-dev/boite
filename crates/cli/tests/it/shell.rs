@@ -299,6 +299,11 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
         (&["threads", "read", &named], "thread: expected <thread-id>"),
         (&["send", " ", "x"], to),
         (&["send", "@", "x"], to),
+        (&["threads", "read", &near, "--last", "0"], "--last needs an integer from 1 to 100\nusage: "),
+        (&["threads", "read", &near, "--last", "101"], "--last needs an integer from 1 to 100\nusage: "),
+        (&["delegate", "wait", "--timeout", "3600.1"], "--timeout: expected 0 to 3600 seconds\nusage: "),
+        (&["logs", "--limit", "501"], "--limit needs an integer from 1 to 500\nusage: boite logs"),
+        (&["secret", "ask", "A_KEY", "--why", "x", "--timeout", "61"], "--timeout takes 1 to 60 whole minutes\n"),
     ] {
         check(words, 2, told);
     }
