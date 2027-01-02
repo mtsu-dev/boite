@@ -52,6 +52,9 @@ export const fr: Translation = {
     'files-large': "Une version de {name} dépassait la limite de {max} Mio et n'a pas de copie.",
     'files-filtered': "{name} est converti par un filtre de git et n'a pas de copie.",
     'disk-full': 'Le disque de cette machine est plein. Faites de la place, puis réessayez.',
+    'git-broken':
+      'Ce dépôt Git est endommagé : une partie de son historique manque ou est illisible. Les fichiers du dossier sont toujours là. Lancez git fsck dans un terminal pour voir ce qui manque, ou reprenez le dépôt depuis une autre copie.',
+    'git-failed': 'git {subcommand} a échoué : {why}',
     'git-none': "Git n'a pas démarré ({why}) : installez-le, ou ajoutez-le au PATH.",
     'git-none-mac': "Ce Mac n'a pas Git. Lancez xcode-select --install dans un terminal, ou installez Git autrement.",
     'git-where': "Git n'a pas pu dire où en est ce dossier.",
@@ -298,6 +301,14 @@ export const fr: Translation = {
     'douane-only':
       '{name} ne passe que par Douane. Activez-le dans les réglages pour voir ses modèles.',
     'diff-large': "{path} dépasse {most} Mo d'un côté, trop pour en montrer les différences.",
+    'diff-outside':
+      "{path} est hors du dossier de cette conversation : ses différences ne s'affichent pas ici. Ajoutez le dossier qui le contient comme projet pour les voir.",
+    'diff-gone':
+      "{path} n'est plus là, ni dans le dossier ni dans le dernier commit. Actualisez la liste.",
+    'diff-folder':
+      '{path} est un dossier, trop grand pour lister ses fichiers ici. Ouvrez-le dans Fichiers pour les voir.',
+    'diff-repository':
+      '{path} est un dépôt Git à part. Ce qui change dedans se valide là-bas, pas ici : ouvrez ce dossier comme projet pour le voir.',
     'device-phone': "Boite n'éteint pas un téléphone branché. Fermez-le sans l'éteindre.",
     'device-off': "{name} n'a pas pu être éteint : {why}",
     'device-closed': "{id} n'est pas ouvert dans cette conversation.",

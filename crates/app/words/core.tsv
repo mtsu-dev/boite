@@ -379,6 +379,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #files-large	{name} had a version over the {max} MiB checkpoint limit, which has no copy.	Une version de {name} dépassait la limite de {max} Mio et n'a pas de copie.
 #files-filtered	{name} is converted by a filter of git, and has no copy.	{name} est converti par un filtre de git et n'a pas de copie.
 #disk-full	The disk of this machine is full. Make some room, then try again.	Le disque de cette machine est plein. Faites de la place, puis réessayez.
+#git-broken	This Git repository is damaged: part of what it recorded is missing or cannot be read. The files in the folder are still there. Run git fsck in a terminal to see what is missing, or take the repository back from another copy.	Ce dépôt Git est endommagé : une partie de son historique manque ou est illisible. Les fichiers du dossier sont toujours là. Lancez git fsck dans un terminal pour voir ce qui manque, ou reprenez le dépôt depuis une autre copie.
+#git-failed	git {subcommand} failed: {why}	git {subcommand} a échoué : {why}
 #git-none	Git did not start ({why}): install it, or put it on PATH.	Git n'a pas démarré ({why}) : installez-le, ou ajoutez-le au PATH.
 #git-none-mac	This Mac has no Git. Run xcode-select --install in a terminal, or install Git another way.	Ce Mac n'a pas Git. Lancez xcode-select --install dans un terminal, ou installez Git autrement.
 #git-where	Git could not say where this folder stands.	Git n'a pas pu dire où en est ce dossier.
@@ -613,6 +615,10 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #douane-none	Set up a Douane gateway first to move the sign-ins there.	Configurez d'abord une passerelle Douane pour y déplacer les connexions.
 #douane-only	{name} runs only through Douane. Turn it on in Settings to list its models.	{name} ne passe que par Douane. Activez-le dans les réglages pour voir ses modèles.
 #diff-large	{path} is over {most} MB on one side, too much to show its changes.	{path} dépasse {most} Mo d'un côté, trop pour en montrer les différences.
+#diff-outside	{path} is outside the folder of this conversation, so its changes are not shown here. Add the folder that holds it as a project to see them.	{path} est hors du dossier de cette conversation : ses différences ne s'affichent pas ici. Ajoutez le dossier qui le contient comme projet pour les voir.
+#diff-gone	{path} is no longer there, neither in the folder nor in the last commit. Refresh the list.	{path} n'est plus là, ni dans le dossier ni dans le dernier commit. Actualisez la liste.
+#diff-folder	{path} is a folder, too large for its files to be listed here. Open it in Files to see them.	{path} est un dossier, trop grand pour lister ses fichiers ici. Ouvrez-le dans Fichiers pour les voir.
+#diff-repository	{path} is a Git repository of its own. What changes in it is committed there, not here: open that folder as a project to see it.	{path} est un dépôt Git à part. Ce qui change dedans se valide là-bas, pas ici : ouvrez ce dossier comme projet pour le voir.
 #device-phone	Boite does not power off a connected phone. Close it without shutting it down.	Boite n'éteint pas un téléphone branché. Fermez-le sans l'éteindre.
 #device-off	{name} could not be powered off: {why}	{name} n'a pas pu être éteint : {why}
 #device-closed	{id} is not open in this conversation.	{id} n'est pas ouvert dans cette conversation.

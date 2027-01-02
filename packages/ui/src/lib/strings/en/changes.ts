@@ -20,6 +20,9 @@ export const strings = {
     agentClean: 'This conversation has not changed any file yet',
     /** The calls' edits could not be undone on the file as it is: the diff is those edits alone. */
     partial: 'This file changed after the agent edited it: below are its edits alone, not the whole file.',
+    /** Only the right to run the file changed, or it did with its text. */
+    executable: 'This file can now be run as a program.',
+    notExecutable: 'This file can no longer be run as a program.',
     renamedFrom: 'Renamed from {path}',
     /** The toolbar's chip: every changed file, a pick scrolls the diff to it. */
     fileList: 'Changed files',
