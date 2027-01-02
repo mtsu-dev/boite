@@ -137,7 +137,7 @@
   .remote { display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0; color: var(--color-subtle); font-family: var(--font-mono); font-size: var(--text-xs); }
   .remote span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .remote :global(svg) { flex: none; }
-  .plan { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--color-accent); font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
+  .plan { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--color-accent-text); font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
   .plan :global(svg) { flex: none; margin-top: 3px; }
   .brief { margin: 0; max-height: 12lh; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--color-surface-2); font-size: var(--text-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   /* Accept and its arrow read as one control: the arrow keeps the fill behind a hairline. */

@@ -446,7 +446,7 @@
   .docked .option { align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; box-shadow: none; }
   @media (hover: hover) {
     .docked .option:hover:not(:disabled) { transform: none; background: var(--color-hover); border-color: transparent; }
-    .docked .option:hover:not(:disabled) .key { border-color: var(--color-accent); color: var(--color-accent); }
+    .docked .option:hover:not(:disabled) .key { border-color: var(--color-accent); color: var(--color-accent-text); }
   }
   .docked .option:focus-visible { background: var(--color-hover); outline: 2px solid var(--color-accent); outline-offset: -1px; }
   /* The keycap: the number in the subtle ink on a raised square; picked, the accent fills it and its number

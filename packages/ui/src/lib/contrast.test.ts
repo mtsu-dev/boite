@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { appCss } from '../test/app-css';
+import { accentHex, contrast, mixColor } from './color-math';
 
 const css = appCss();
 
@@ -181,6 +182,48 @@ test.each([
 
 test('a phone sheet draws the sheet scrim behind it', () => {
   expect(css).toMatch(/\.mobile-sheet-backdrop \{[^}]*background: var\(--sheet-scrim\)/);
+});
+
+/** `oklch()` as a browser paints it on an sRGB screen: each channel clipped. */
+function oklch(l: number, c: number, hue: number): string {
+  const a = c * Math.cos(hue * Math.PI / 180), b = c * Math.sin(hue * Math.PI / 180);
+  const [x, y, z] = [(l + 0.3963377774 * a + 0.2158037573 * b) ** 3, (l - 0.1055613458 * a - 0.0638541728 * b) ** 3, (l - 0.0894841775 * a - 1.291485548 * b) ** 3] as const;
+  return '#' + [4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z, -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z, -0.0041960863 * x - 0.7034186147 * y + 1.707614701 * z]
+    .map((v) => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055))).toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The accent and the amber as words: a count, a clock, a marker. The two lively tones read at 1.5 to 2.3:1 and 2.3 to
+ * 3.7:1 on light paper, so words take an ink of their own: 4.5:1 on every ground, at rest, hovered, pressed and under
+ * a wash of their colour, whatever hue the accent wears.
+ */
+describe.each([
+  ['dark', ':root', '#ffffff'],
+  ['light', "[data-theme='light']", '#000000']
+] as const)('the accent and the amber as words, %s theme', (theme, selector, veil) => {
+  const scope = block(selector);
+  const value = (name: string) => new RegExp(`${name}:\\s*([^;]+);`).exec(scope)?.[1]?.trim();
+  const amber = token(scope, '--color-live');
+  const inks = [...Array(72).keys()].map((step): [string, string, string] => {
+    const hue = step * 5;
+    const own = /^oklch\(([\d.]+)% ([\d.]+) var\(--accent-hue\)\)$/.exec(value('--color-accent-text') ?? '');
+    return [`accent ${hue}`, accentHex(hue), own ? oklch(Number(own[1]) / 100, Number(own[2]), hue) : accentHex(hue)];
+  });
+  inks.push(['amber', amber, value('--color-live-text') === 'var(--color-live)' ? amber : token(scope, '--color-live-text')]);
+
+  test('read at 4.5:1 on every ground, hovered, pressed and washed', () => {
+    const under: string[] = [];
+    for (const [name, fill, ink] of inks) {
+      for (const ground of GROUNDS) {
+        const base = token(scope, ground);
+        const states = { rest: base, hover: mixColor(base, veil, alpha(scope, '--color-hover')), pressed: mixColor(base, veil, alpha(scope, '--color-active')), washed: mixColor(base, ink, 0.14), soft: mixColor(base, fill, 0.18) };
+        for (const [state, paper] of Object.entries(states)) {
+          if (contrast(ink, paper) < 4.5) under.push(`${theme} ${name} ${ink} on ${ground} ${state}: ${contrast(ink, paper).toFixed(2)}`);
+        }
+      }
+    }
+    expect(under).toEqual([]);
+  });
 });
 
 /** A switch that is on reads as on at a glance, without the accent: the filled foreground track, a primary's ink as the knob. */
@@ -370,7 +413,7 @@ describe('text in the components stays at or above the subtle tier', () => {
   /** The tokens text may wear: the three text tiers, the state inks and the inks of a filled chip. */
   const TEXT = new Set([
     '--color-foreground', '--color-muted-foreground', '--color-subtle', '--color-code-foreground',
-    '--color-danger', '--color-live', '--color-on-live', '--color-success', '--color-accent', '--color-resident',
+    '--color-danger', '--color-live-text', '--color-on-live', '--color-success', '--color-accent-text', '--color-resident',
     '--color-accent-ink', '--color-on-danger', '--color-on-foreground', '--primary-ink', '--color-background', '--color-surface',
     // Code's inks and the warning that asks nothing, each set in app.css at reading contrast.
     '--syntax-keyword', '--syntax-string', '--syntax-comment', '--color-caution',
@@ -389,6 +432,9 @@ describe('text in the components stays at or above the subtle tier', () => {
   /** Where a fade is no text: an idle overlay kept above the floor (0.9 of foreground), icons and bars drawn in a colour. */
   const FADES = new Set(['.pinned-quota', '.spectrum.still', '.omnibox.secure .site', "[data-ring='queued'] .track"]);
   const exempt = (selector: string) => /disabled|placeholder/.test(selector);
+  /** Rules that colour a drawing and no word: an icon, a check, a spinner. They keep the lively accent and amber. */
+  const GLYPH = /svg(?::first-child)?\)|\.(?:turning|spinner|check|glyph|ring|mark|task-mark|logo|sync-mark|received|bell|bolt-mark|spectrum|microphone|draft|pin-go|speed)(?![\w-])/;
+  const LIVELY = new Set(['--color-accent', '--color-live']);
 
   function sources(dir: string): string[] {
     return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -412,7 +458,7 @@ describe('text in the components stays at or above the subtle tier', () => {
     if (/transparent/.test(plain) && plain.startsWith('color-mix')) return false;
     const tokens = [...plain.matchAll(/var\((--[\w-]+)/g)].map((match) => match[1]!);
     if (tokens.length === 0 || /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(plain)) return false;
-    return tokens.every((name) => TEXT.has(name) || (name === '--color-faint' && exempt(selector)));
+    return tokens.every((name) => TEXT.has(name) || (LIVELY.has(name) && GLYPH.test(selector)) || (name === '--color-faint' && exempt(selector)));
   }
 
   const files = sources(resolve('src'));
@@ -447,6 +493,8 @@ describe('text in the components stays at or above the subtle tier', () => {
     expect(allowed('var(--color-faint)', '.bot-section-count')).toBe(false);
     expect(allowed('var(--color-faint)', 'input::placeholder')).toBe(true);
     expect(allowed('var(--color-subtle)', '.meta')).toBe(true);
+    expect(allowed('var(--color-accent)', '.state.working')).toBe(false);
+    expect(allowed('var(--color-accent)', '.tab.active :global(svg)')).toBe(true);
     expect(files.length).toBeGreaterThan(100);
   });
 });

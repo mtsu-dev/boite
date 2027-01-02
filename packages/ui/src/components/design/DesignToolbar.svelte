@@ -298,7 +298,7 @@
   .tb-btn.active {
     background: var(--color-accent-soft);
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   .tb-btn.active:hover:not(:disabled) {

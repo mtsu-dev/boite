@@ -111,7 +111,7 @@
   .hint.mono { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
   .policy { --tone: var(--color-subtle); display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 2px 10px; border-radius: var(--radius-full); background: color-mix(in oklch, var(--tone) 15%, transparent); color: var(--tone); font-size: var(--text-xs); font-weight: 600; }
   .policy[data-policy='restricted'] { --tone: var(--color-success); }
-  .policy[data-policy='open'] { --tone: var(--color-live); }
+  .policy[data-policy='open'] { --tone: var(--color-live-text); }
   .pip { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .configure { flex: none; gap: 4px; }
   .configure :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }

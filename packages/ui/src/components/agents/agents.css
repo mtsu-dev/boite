@@ -165,7 +165,7 @@ fieldset.card { border: 0; padding: var(--settings-padding); }
 .agent-state { color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 500; white-space: nowrap; }
 .agents-main [data-status=running].agent-state, .agents-main [data-status=review].agent-state { color: var(--color-foreground); }
 .agents-main [data-status=done].agent-state { color: var(--color-success); }
-.agents-main [data-status=waiting].agent-state { color: var(--color-live); }
+.agents-main [data-status=waiting].agent-state { color: var(--color-live-text); }
 .agents-main [data-status=error].agent-state, .agents-main [data-status=interrupted].agent-state { color: var(--color-danger); }
 .agent-error { margin: 12px clamp(20px, 4vw, 48px) 0; }
 .agent-prewrap { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -272,7 +272,7 @@ fieldset.card { border: 0; padding: var(--settings-padding); }
 .desk-now-line { font-size: var(--text-base); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; animation: rise var(--dur-3) var(--ease-out-quint) var(--motion-lead); }
 .desk-now[data-state='working'] .desk-label { color: var(--color-foreground); }
 .desk-now[data-state='working'] .desk-label-value { color: var(--color-muted-foreground); }
-.desk-now[data-state='waiting'] .desk-now-line { color: var(--color-live); }
+.desk-now[data-state='waiting'] .desk-now-line { color: var(--color-live-text); }
 .desk-now[data-state='error'] :is(.desk-now-line, .desk-label) { color: var(--color-danger); }
 .desk-now-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; font-size: var(--text-xs); color: var(--color-subtle); font-variant-numeric: tabular-nums; }
 /* A thin line that sweeps while a turn runs: no turn says how far it is, so it shows motion, not a share. */

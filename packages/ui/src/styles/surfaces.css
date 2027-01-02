@@ -26,7 +26,7 @@
 }
 
 .keyword-ultracode {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }

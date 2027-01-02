@@ -445,7 +445,7 @@
     font-size: var(--text-sm);
   }
 
-  .line.live { color: var(--color-accent); }
+  .line.live { color: var(--color-accent-text); }
   .error-preview { margin: 0 0 4px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 
   .gone { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }

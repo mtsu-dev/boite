@@ -546,7 +546,7 @@
   .status {
     flex: none;
     font-size: var(--text-xs);
-    color: var(--color-live);
+    color: var(--color-live-text);
   }
   .status.ready {
     color: var(--color-success);

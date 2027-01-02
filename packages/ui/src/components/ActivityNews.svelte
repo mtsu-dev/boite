@@ -291,7 +291,7 @@
   /* Open, the text sits over the title's hit area: it can be selected, and a press on it keeps the card open. */
   .open .content { position: relative; z-index: 1; }
   .open .body { white-space: pre-line; overflow-wrap: anywhere; overflow: visible; color: var(--color-foreground); }
-  a { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-accent); text-decoration: none; }
+  a { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-accent-text); text-decoration: none; }
   a:hover { text-decoration: underline; }
   .head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin-left: auto; }
   .step { gap: 6px; padding: 0 8px; font-size: var(--text-xs); }
@@ -299,7 +299,7 @@
   /* A version's note (.boite/views/versions.html): an Activity card's paper, a larger title over its exact number, its
      changes in bracketed headings under a rule, one dash per change. Its X never hides behind a hover. */
   .version { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 20px 24px 8px; border-radius: var(--radius-lg); background: var(--color-surface); }
-  .version-title { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 24px; color: var(--color-accent); }
+  .version-title { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 24px; color: var(--color-accent-text); }
   .version-title :global(svg) { flex: none; }
   .version-title h3 { margin: 0; min-width: 0; font-size: 21px; line-height: 1.25; font-weight: var(--weight-title); letter-spacing: -0.03em; color: var(--color-foreground); overflow-wrap: anywhere; }
   .version-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 5px; }
@@ -317,7 +317,7 @@
   li + li { margin-top: 4px; }
   .dash { flex: none; color: var(--color-muted-foreground); }
   .foot { margin-top: 8px; }
-  .more { gap: 8px; height: auto; min-height: 40px; margin-left: -8px; padding: 4px 8px; font-size: var(--text-xs); font-weight: 500; white-space: normal; color: color-mix(in oklch, var(--color-accent) 45%, var(--color-foreground)); }
+  .more { gap: 8px; height: auto; min-height: 40px; margin-left: -8px; padding: 4px 8px; font-size: var(--text-xs); font-weight: 500; white-space: normal; color: color-mix(in oklch, var(--color-accent-text) 45%, var(--color-foreground)); }
   .more:hover:not(:disabled) { color: var(--color-foreground); }
   .more :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
   .more[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }

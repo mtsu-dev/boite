@@ -123,7 +123,7 @@
   .kicker { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--color-muted-foreground); font-weight: 600; white-space: nowrap; }
   .kicker :global(svg) { flex: none; }
   /* The accent turned toward the ink, so the word reads on the tint under it (the accent alone measured 1.6:1 there). */
-  .in .kicker { color: color-mix(in oklch, var(--color-accent) 45%, var(--color-foreground)); }
+  .in .kicker { color: color-mix(in oklch, var(--color-accent-text) 45%, var(--color-foreground)); }
   .title { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-foreground); font-weight: 600; }
   .tag { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-active); color: var(--color-muted-foreground); font-weight: 500; }
   .resident .tag { background: var(--color-resident-soft); color: var(--color-resident); }
