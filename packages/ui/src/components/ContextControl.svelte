@@ -121,11 +121,12 @@
   /* A zero-length dash with round caps still paints a dot. */
   [data-empty] .ring .used { display: none; }
   .ring .used { stroke-linecap: round; }
-  .percent { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .percent { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   [data-level='full'] .trigger { color: var(--color-caution); }
-  .cache-chip { display: flex; align-items: center; gap: 3px; margin-left: 4px; font-size: var(--text-xs); }
-  /* Beside an open panel, French words left the agent's own name one letter: a cold cache keeps its clock, named by the tooltip. */
-  @container composer (min-width: 480px) and (max-width: 680px) { :global(html:lang(fr)) .cache-chip[data-state='cold'] .ui-label { display: none; } }
+  .cache-chip { display: flex; flex: none; align-items: center; gap: 3px; margin-left: 4px; font-size: var(--text-xs); }
+  /* Beside an open panel, French words left the agent's own name one letter, and a 320 px phone cannot hold them
+     beside the percentage: a cold cache keeps its clock, named by the tooltip. */
+  @container composer (max-width: 330px) or ((min-width: 480px) and (max-width: 680px)) { :global(html:lang(fr)) .cache-chip[data-state='cold'] .ui-label { display: none; } }
   .cache-chip[data-state='warm'] :global(svg) { color: var(--color-success); }
   .cache-chip[data-state='maybe'] :global(svg), .cache-chip.low :global(svg) { color: var(--color-caution); }
 </style>

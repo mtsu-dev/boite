@@ -9,6 +9,7 @@ import { RpcFailure } from './client';
 import { RpcErrorCode, type Settings, type ThreadSummary } from '@boite/contracts';
 import { strings } from './strings';
 import { closed } from './archive-history';
+import { fakeCore } from './fake-client/coordination';
 
 const stores: Store[] = [];
 afterEach(() => {
@@ -168,7 +169,7 @@ test('the active machine failing to list stays silent when another machine reope
   expect(active.error).toBeNull();
 });
 
-test('deletion clears the owning machine composer and leaves colliding IDs on another machine intact', async () => {
+test('deletion keeps the unsent text for a restore, clears it once permanent, and leaves colliding IDs on another machine intact', async () => {
   const first = await ready();
   const second = await ready();
   first.editComposerText('t-trace', 'First machine');
@@ -176,7 +177,7 @@ test('deletion clears the owning machine composer and leaves colliding IDs on an
   await second.open('t-trace');
   expect(await first.removeThread('t-trace')).toBe(true);
   expect(first.threads.some(t => t.id === 't-trace')).toBe(false);
-  expect(first.composerStates['t-trace']).toBeUndefined();
+  expect(first.composerStates['t-trace']?.text).toBe('First machine');
   expect(second.threads.some(t => t.id === 't-trace')).toBe(true);
   expect(second.openThread?.id).toBe('t-trace');
   expect(second.composerStates['t-trace']?.text).toBe('Second machine');
@@ -185,6 +186,20 @@ test('deletion clears the owning machine composer and leaves colliding IDs on an
   expect(first.threads.some(t => t.id === 't-trace')).toBe(true);
   expect((await first.client!.call('threads.get', { threadId: 't-trace' })).messages).toEqual(history.messages);
   expect(second.openThread?.id).toBe('t-trace');
+  // Erased for good, as the core says once its time is over: nothing can bring the text back.
+  fakeCore(first.core!.coreId!)!.emit('thread.removed', { threadId: 't-trace' });
+  expect(first.composerStates['t-trace']).toBeUndefined();
+  expect(second.composerStates['t-trace']?.text).toBe('Second machine');
+});
+
+test('an archived conversation deleted while an incognito one is open keeps its unsent text for a restore', async () => {
+  const store = await ready();
+  store.editComposerText('t-trace', 'Kept for the restore');
+  await store.archive('t-trace');
+  await store.open('t-descriptors');
+  store.openThread = { ...store.openThread!, incognito: true };
+  expect(await store.removeThread('t-trace')).toBe(true);
+  expect(store.composerStates['t-trace']?.text).toBe('Kept for the restore');
 });
 
 test('deletion toast expires while Settings restoration, reconnect undo and session invalidation still work', async () => {
