@@ -294,6 +294,7 @@
   <input
     class="rename"
     data-testid="thread-rename"
+    aria-label={strings.thread.renamePlaceholder}
     value={renaming.text}
     oninput={(event) => { if (renaming) renaming.text = event.currentTarget.value; }}
     use:focusOnMount
