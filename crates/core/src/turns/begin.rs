@@ -25,7 +25,7 @@ use crate::{
     telemetry::Fact,
     workflows, worktrees,
 };
-use agents::{Command, Prompt};
+use agents::{Command, Prompt, Protocol};
 use api::{
     ThreadId, TurnId,
     threads::{Phase, Thread, ThreadStatus},
@@ -245,7 +245,11 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
         // Not every agent says that its session is shorter now.
         mochis::forget(tx, turn.thread_id)?;
-        guide::compacted(tx, turn.thread_id)?;
+        // One that keeps what it began with does, and has all of it until then.
+        let agent = tx.app.providers.get(&turn.execution.provider_id)?;
+        if !agent.protocol.is_some_and(Protocol::keeps_instructions) {
+            guide::compacted(tx, turn.thread_id)?;
+        }
         return Ok(Command::Compact);
     }
     if is_ping(turn) {

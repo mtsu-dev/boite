@@ -12,7 +12,9 @@ use crate::{
 use api::{
     ThreadId,
     activity::SuggestionChanged,
+    branches::{Fork, Memory, Rewind},
     gateway::Configure,
+    messages::Role,
     providers::Probe,
     team::Get,
     threads::{Compact, CompactParams},
@@ -371,6 +373,56 @@ async fn what_changed_of_its_guide_comes_with_the_next_prompt() {
             assert_eq!(prompt.contains(known), words == Some(known), "{number}: {prompt}");
         }
         assert_eq!(prompt.contains("Boite coordination"), words.is_some(), "{number}: {prompt}");
+    }
+    core.stop().await;
+}
+
+/// What came with a turn is not before it, and its session goes on there.
+#[tokio::test]
+async fn a_guide_that_changed_is_told_again_where_its_turn_is_not() {
+    let answers = |id: &str| {
+        let mut says = says(None, json!({ "type": "text", "text": "Fine." }));
+        says["uuid"] = id.into();
+        [says, ends(None)]
+    };
+    let all = ["a1", "a2", "a3", "a4", "a5"].map(answers);
+    let (folder, mut core, thread) = played(&all.each_ref().map(|lines| &lines[..])).await;
+    let hears = async |core: &mut Core, thread: ThreadId| {
+        is_done(&core.turn(thread, "hello").await);
+        let prompts = fs::read_to_string(folder.path().join("here/prompts")).unwrap();
+        prompts.lines().last().unwrap().contains("Speak up.")
+    };
+    assert!(!hears(&mut core, thread).await);
+    core.set(json!({ "boiteInstructions": { "coordination.guide": "Speak up." } })).await;
+    assert!(hears(&mut core, thread).await, "it changed");
+    let first = core.said_by(Role::Assistant, thread).await[0];
+    let fork = core.ask::<Fork>(json!({ "threadId": thread, "messageId": first })).await.read().unwrap();
+    assert_eq!(fork.fork_origin.unwrap().mode, Memory::Native);
+    core.subscribe(fork.id).await;
+    assert!(hears(&mut core, fork.id).await, "a copy from before that");
+    let second = core.said_by(Role::User, thread).await[1];
+    let back = core.ask::<Rewind>(json!({ "threadId": thread, "messageId": second })).await;
+    assert_eq!(back.session, Memory::Native);
+    assert!(hears(&mut core, thread).await, "it went back to before that");
+    assert!(!hears(&mut core, thread).await, "once");
+    core.stop().await;
+}
+
+/// Nobody knows what a turn read whose count is refused.
+#[tokio::test]
+async fn a_turn_without_a_count_read_no_zero() {
+    let cached = |read: u64| {
+        let wrote = json!({ "ephemeral_5m_input_tokens": 900 });
+        asks(None, json!({ "input_tokens": 5, "cache_read_input_tokens": read, "cache_creation": wrote }))
+    };
+    let mut end = ends(None);
+    end["model_usage_since_last_result"] = json!({ "one": { "inputTokens": 5, "cacheReadInputTokens": 700 } });
+    let off = json!({ "type": "message_delta", "delta": {}, "usage": { "output_tokens": 999_999_999 } });
+    let off = json!({ "type": "stream_event", "event": off, "parent_tool_use_id": null });
+    let (_folder, mut core, thread) = played(&[&[cached(700), end], &[cached(800), off, ends(None)]]).await;
+    for turn in ["counted", "refused"] {
+        is_done(&core.turn(thread, "hello").await);
+        assert_eq!(core.row(thread).await.prompt_cache.unwrap().read_tokens, 700, "{turn}");
     }
     core.stop().await;
 }

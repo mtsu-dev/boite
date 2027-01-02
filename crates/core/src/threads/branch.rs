@@ -12,7 +12,7 @@ use crate::{
     aside::Seen,
     asks, attachments, background, checkpoints, contacts, drafts,
     error::{Error, Result, log, refuse},
-    goals, messages, moves,
+    goals, guide, messages, moves,
     providers::models,
     router::Ctx,
     snapshot::Undo,
@@ -401,6 +401,9 @@ fn copy_to(
     tx.put(&thread)?;
     messages::copy_through(tx, from, seq, thread.id)?;
     contacts::copied(tx, from, thread.id)?;
+    if mode == Memory::Native {
+        guide::copied(tx, from, &thread)?;
+    }
     Ok(thread)
 }
 

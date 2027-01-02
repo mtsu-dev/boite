@@ -5,7 +5,7 @@ mod boiteos;
 mod told;
 
 pub use blocks::{Words, names};
-pub use told::{Former, compacted, take_over};
+pub use told::{Former, compacted, copied, moved, take_over};
 
 use crate::{
     App, brain, contacts, context,

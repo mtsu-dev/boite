@@ -52,8 +52,10 @@ impl Run {
         }
         // It may be another one by now, which has read nothing yet.
         let model = self.model(tx)?.unwrap_or(thread.model);
-        let read_tokens = self.usage.as_ref().map_or(0, |usage| usage.cache_read_tokens);
         let known = thread.prompt_cache.filter(|it| it.model == model && it.account_id == thread.account_id);
+        // Nobody knows what a turn without a count read: that is no zero.
+        let read = self.usage.as_ref().map(|usage| usage.cache_read_tokens);
+        let Some(read_tokens) = read.or(known.as_ref().map(|known| known.read_tokens)) else { return Ok(()) };
         let cache = match (life, known) {
             (Some(life), _) => PromptCache {
                 at,

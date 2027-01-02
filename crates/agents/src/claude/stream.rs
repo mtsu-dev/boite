@@ -253,6 +253,10 @@ impl Claude {
             self.told = line["modelUsage"].clone();
         }
         let Some(turn) = &mut self.turn else { return };
+        if turn.is_off {
+            // It is written without a count, and what comes after it would pass for the whole.
+            self.told = Value::Null;
+        }
         add(&mut turn.usage, line);
         turn.busy = false;
         // It could not go back to where the conversation was cut, and must not go on with what was taken out of it.

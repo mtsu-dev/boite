@@ -81,12 +81,17 @@ pub(super) fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String>
     // What its session has does not go with a process.
     let child = child.filter(|_| !keeps);
     let mut told = Told::of(tx, thread.id)?;
+    // What one from before this was told is not known.
+    let is_new = thread.session_id.is_none() || told.parts.is_empty();
     if thread.session_id.is_none() || told.generation != generation || told.child != child {
-        told = Told { generation, child, ..Told::default() };
+        // It may go on from before a turn that brought some. What it began with is there wherever it goes on from.
+        told.parts.retain(|_, held| keeps && held.turn.is_none());
+        let parts = if thread.session_id.is_some() { told.parts } else { BTreeMap::new() };
+        told = Told { generation, child, parts, ..Told::default() };
     }
     let (former, mut given) = (told.former.take(), String::new());
-    // It has them all where its session begins. What one from before this was told is not known.
-    let begins = keeps && words.is_none() && told.parts.is_empty();
+    // It has them all where its session begins.
+    let begins = keeps && words.is_none() && is_new;
     let hears_all = !keeps || words.is_some();
     for (part, text) in parts(tx.app, tx, thread)?.into_iter().filter(|(part, _)| hears_all || comes_again(*part)) {
         let hash = token::hash(&text);
@@ -125,6 +130,28 @@ pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let parts = parts(tx.app, tx, &row)?.into_iter().filter(|(part, _)| comes_again(*part));
     let parts = parts.map(|(part, text)| (part, Held { hash: held(&text), turn: None })).collect();
     Told { generation: row.session_generation, parts, ..Told::default() }.put(tx, thread)
+}
+
+/// It goes on in another session, which may have begun with others: all of it is told again, once.
+pub fn moved(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let mut told = Told::of(tx, thread)?;
+    if told.parts.is_empty() {
+        return Ok(());
+    }
+    told.parts.values_mut().for_each(|held| *held = Held { hash: String::new(), turn: None });
+    told.put(tx, thread)
+}
+
+/// A conversation goes on from a point of this one, in a copy of its session.
+pub fn copied(tx: &mut Tx, from: ThreadId, copy: &Thread) -> Result<()> {
+    let keeps = tx.app.providers.get(&copy.provider_id)?.protocol.is_some_and(Protocol::keeps_instructions);
+    let mut told = Told::of(tx, from)?;
+    if !keeps || told.parts.is_empty() {
+        return Ok(());
+    }
+    // That point may be before the turn that brought it.
+    told.parts.values_mut().filter(|held| held.turn.is_some()).for_each(|held| held.hash.clear());
+    Told { generation: copy.session_generation, parts: told.parts, ..Told::default() }.put(tx, copy.id)
 }
 
 /// The rest waits for the next session, or until this one is made shorter: a new version of Boite has other words, and

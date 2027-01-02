@@ -95,6 +95,11 @@ fn usage(results: u32) -> Event {
     })
 }
 
+/// What it gives when it counted nothing more.
+fn none() -> Usage {
+    Usage { cache_write_hour_tokens: Some(0), cost_usd_equivalent: Some(0.0), ..Usage::default() }
+}
+
 const MODEL: &str = "claude-sonnet-5-6";
 
 /// It answers a prompt.
@@ -212,6 +217,22 @@ fn a_count_that_no_request_has_is_none() {
     let end = json!({ "type": "message_delta", "delta": {}, "usage": { "output_tokens": 123_456_789 } });
     let events = begun().reads([counted(json!({ "input_tokens": 3 })), stream(end), result(json!({}))]);
     assert!(!events.iter().any(|event| matches!(event, Event::Usage(_))), "{events:?}");
+}
+
+/// Its file says what the whole conversation took, for whoever reads it after its process.
+#[test]
+fn what_came_after_a_turn_is_counted_once() {
+    let used = |tokens: u64| json!({ "modelUsage": { MODEL: { "inputTokens": tokens } } });
+    let more = |talk: &mut Talk| talk.does(|codec, out| codec.billed(&used(1300), out)).0;
+    let mut talk = begun();
+    talk.reads([result(used(1000))]);
+    assert!(talk.0.bills().is_some());
+    assert_eq!(more(&mut talk), [Event::Late(Usage { input_tokens: 300, ..none() })]);
+    assert_eq!(more(&mut talk), [], "after a crash it is read again");
+    let prompt = talk.prompt("two");
+    let off = json!({ "type": "message_delta", "delta": {}, "usage": { "output_tokens": 123_456_789 } });
+    talk.reads([state(&prompt, "started"), stream(off), result(used(1400))]);
+    assert_eq!(talk.0.bills(), None, "it would pass for what that whole turn took");
 }
 
 #[test]

@@ -447,6 +447,8 @@ impl Codec for Claude {
 
     fn billed(&mut self, tally: &Value, out: &mut Out) {
         out.events.extend(stream::since(&self.told, &tally["modelUsage"]).map(Event::Late));
+        // Whoever reads that again after a crash counts nothing twice.
+        self.told = tally["modelUsage"].clone();
     }
 
     fn save(&self) -> Box<RawValue> {

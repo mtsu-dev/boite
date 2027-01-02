@@ -2004,7 +2004,9 @@ starts a new session; a change to the guide reaches a running session the same
 way, except for the subagents and coordination guides: `guide/told.rs` keeps a
 hash of both as the session has them and puts a changed one ahead of the next
 prompt. A compaction sets the hashes again from the instructions its process was
-started with.
+started with. A fork, a rewind and a return to the session of another account go
+on from a point that may be before the turn that carried them, so they are sent
+once more there.
 
 ## Reasoning and tool summaries
 

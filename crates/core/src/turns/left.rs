@@ -10,6 +10,7 @@
 use super::{Turn, resume::forget_session};
 use crate::{
     error::Result,
+    guide,
     messages::{self, Place, Since},
     store::{Db, Document, Tx},
 };
@@ -223,6 +224,9 @@ pub fn moves(tx: &mut Tx, thread: &Thread, to: &Account) -> Result<impl FnOnce(&
         Missed { generation, after: *after, place: None, is_summed: false, before }
     });
     left.put(tx, thread.id)?;
+    if found.is_some() {
+        guide::moved(tx, thread.id)?;
+    }
     Ok(move |thread: &mut Thread| {
         forget_session(thread);
         if let Some((saved, _)) = found {
