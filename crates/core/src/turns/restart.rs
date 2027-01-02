@@ -178,7 +178,7 @@ fn unready(db: &Db) -> Result<HashSet<(ThreadId, TurnId)>> {
 /// Starts another agent for a turn whose own may never have begun: the journal knows one before the host does, and
 /// nobody heard a word of it.
 fn begins_again(tx: &mut Tx, run: &Run) -> Result<bool> {
-    let begins = run.turn.map_or(Ok(false), |turn| resume::start_again(tx, turn))?;
+    let begins = run.turn.map_or(Ok(false), |turn| resume::start_again(tx, turn, false))?;
     if begins {
         dsh::clear(run);
         Run::forget(tx, run.thread)?;

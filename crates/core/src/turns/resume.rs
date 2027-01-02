@@ -42,6 +42,15 @@ const HELD: Duration = Duration::from_secs(15);
 
 /// The same for one that did not even start.
 const START: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(1)];
+/// The same when the system had no process left to give: there is one once others end.
+const FULL: [Duration; 6] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 
 pub const CARRY_ON: &str = "Continue the current task from where it stopped. Verify interrupted work and give your final \
                         answer if finished.";
@@ -144,17 +153,25 @@ pub fn wait_for_room(tx: &mut Tx, turn: &Turn, refusal: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Whether an agent that did not start says that the system had no process or thread left to give, in the words of Unix
+/// or of Node.
+pub fn is_full(said: &str) -> bool {
+    let said = said.to_lowercase();
+    ["resource temporarily unavailable", "eagain"].iter().any(|words| said.contains(words))
+}
+
 /// The agent could not start, for a reason that goes away by itself: the turn starts another, unless it did often enough
-/// or a person stopped it.
-pub fn start_again(tx: &mut Tx, turn: TurnId) -> Result<bool> {
+/// or a person stopped it. One for which the system `is_full` has more patience.
+pub fn start_again(tx: &mut Tx, turn: TurnId, is_full: bool) -> Result<bool> {
     let turn = tx.get::<Turn>(turn)?;
     let is_stopped = r#"SELECT 1 FROM commands WHERE thread = ?1 AND data = '"Interrupt"'"#;
     if tx.one::<i64>(is_stopped, [turn.thread_id])?.is_some() {
         return Ok(false);
     }
     let attempt = note(tx, turn.thread_id, |trouble| trouble.unborn += 1)?.unborn;
-    let Some(delay) = START.get(attempt - 1) else { return Ok(false) };
-    let (kind, at, attempts) = (RetryKind::Capacity, tx.now + *delay, START.len());
+    let delays = if is_full { &FULL[..] } else { &START };
+    let Some(delay) = delays.get(attempt - 1) else { return Ok(false) };
+    let (kind, at, attempts) = (RetryKind::Capacity, tx.now + *delay, delays.len());
     plan(tx, &turn, Retry { kind, turn_id: turn.id, at, attempt, attempts, resets_at: None })?;
     Ok(true)
 }
