@@ -803,6 +803,26 @@ test('searching an internal status shows its display name', async () => {
   expect(document.querySelector('[data-testid=palette-match-hint]')?.textContent).toBe('Status: Idle');
 });
 
+test('the field is a combobox that names the selected row, its list and their headings', async () => {
+  store.paletteOpen = true;
+  flushSync(); await tick();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  const list = document.querySelector<HTMLElement>('[data-testid=palette-list]')!;
+  expect(input.getAttribute('role')).toBe('combobox');
+  expect(input.getAttribute('aria-expanded')).toBe('true');
+  expect(input.getAttribute('aria-controls')).toBe(list.id);
+  expect(list.getAttribute('aria-label')).toBeTruthy();
+  const active = () => document.getElementById(input.getAttribute('aria-activedescendant')!);
+  const first = active();
+  expect(first?.getAttribute('aria-selected')).toBe('true');
+  key('ArrowDown');
+  expect(active()).not.toBe(first);
+  expect(active()?.getAttribute('aria-selected')).toBe('true');
+  await type('zzzqqqxxx');
+  expect(input.getAttribute('aria-expanded')).toBe('false');
+  expect(input.hasAttribute('aria-activedescendant')).toBe(false);
+});
+
 test('archived work of a bot without a project is found by its title, before a near miss', async () => {
   const base = store.threads.find((thread) => thread.id === 't-descriptors')!;
   store.threads.push({ ...base, id: 't-near', title: 'somaloga tido lise' });
