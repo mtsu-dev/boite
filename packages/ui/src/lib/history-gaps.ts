@@ -2,6 +2,7 @@ import type { Message, MessageId } from '@boite/contracts';
 import { ESTIMATE, atOrBefore } from './message-window';
 import type { TimelineRow } from './timeline-rows';
 import type { MissingStretch } from './store/message-positions.svelte';
+import type { Store } from './store.svelte';
 
 /**
  * The history a thread does not hold, drawn where it belongs. Each stretch of
@@ -286,4 +287,32 @@ export class RangeAsk {
       if (this.#wanted && this.#load) this.soon(this.#wanted, this.#load);
     });
   }
+}
+
+/** How many messages are read where one stands that the window lacks, from it on. */
+export const AROUND = 40;
+
+/** Where each held message sits in its conversation. */
+export function positionsOf(store: Store | undefined, threadId: string, messages: readonly Message[]): Map<MessageId, number> {
+  const gaps = store?.messagePlacement(threadId, messages).gaps;
+  let at = -1;
+  return new Map(messages.map((message) => [message.id, at += 1 + (gaps?.get(message.id)?.count ?? 0)]));
+}
+
+/**
+ * Keeps hold of the message a reader is on while a search reads other pages:
+ * one that took the place of theirs has it no more. What it gives waits for
+ * the page on its way (`reading`) and says whether their message had to be
+ * read again and is back.
+ */
+export function keepsPlace(store: Store, threadId: string, messages: readonly Message[], id: MessageId | undefined): (reading?: Promise<void>) => Promise<boolean> {
+  const at = id === undefined ? undefined : positionsOf(store, threadId, messages).get(id);
+  const isOpen = () => store.openThread?.id === threadId;
+  const isHeld = () => store.openThread!.messages.some(message => message.id === id);
+  return async (reading) => {
+    await reading;
+    if (at === undefined || !isOpen() || isHeld()) return false;
+    await store.rangeSettled();
+    return isOpen() && (isHeld() || await store.loadRange(at, AROUND) > 0);
+  };
 }

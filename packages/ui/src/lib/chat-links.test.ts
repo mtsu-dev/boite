@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chatLink, fileLike, fullPath } from './chat-links';
+import { chatLink, escapeHtml, fileLike, fullPath, linkTokens, richInline } from './chat-links';
 import { renderMarkdown } from './markdown';
 
 test('a copied file path is whole, resolved and in the separators of its system', () => {
@@ -95,4 +95,22 @@ test('numeric directories and explicit links to numeric files remain clickable',
   for (const path of ['2026/10/report.json', '/123/report.json', '123/report.json', '/123']) {
     expect(html).toContain(`data-file-path="${path}"`);
   }
+});
+
+test('a long word without spaces is scanned in linear time', () => {
+  // Each took seconds: the path pattern read the whole word again from every character of it.
+  for (const word of ['a/'.repeat(40_000) + 'b', 'a_b_c_'.repeat(20_000), 'a'.repeat(60_000), 'a./'.repeat(13_000) + 'b', `/a${'.'.repeat(40_000)}x`, `/a${')'.repeat(40_000)}`]) {
+    const started = performance.now();
+    const html = richInline(word, escapeHtml);
+    expect(performance.now() - started, word.slice(0, 8)).toBeLessThan(400);
+    expect(new DOMParser().parseFromString(html, 'text/html').body.textContent).toBe(word);
+  }
+});
+
+test('the scan reads a path, a thread and an address where they meet', () => {
+  const read = (text: string) => [...linkTokens(text)].map(token => token.text);
+  expect(read('see a/b.c:12, x/y.tar.gz@v1 and a/b/')).toEqual(['a/b.c:12', 'x/y.tar.gz']);
+  expect(read(':a-b/c.d ./x C:/y z:/w')).toEqual(['b/c.d', './x', 'C:/y', 'z:/w']);
+  expect(read('m1/thr_abcdefghijkl thr_abcdefghijkl.ts src/thr_abcdefghijkl/x.ts')).toEqual(['m1/thr_abcdefghijkl', 'src/thr_abcdefghijkl/x.ts']);
+  expect(read('<https://a.b/c> <mailto:x y> https://a.b<c')).toEqual(['<https://a.b/c>', 'https://a.b']);
 });

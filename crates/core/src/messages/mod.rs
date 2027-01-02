@@ -4,6 +4,7 @@
 
 mod diffs;
 mod fade;
+mod finds;
 mod history;
 mod light;
 mod moves;
@@ -33,7 +34,7 @@ use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
     messages::{
-        Attachment, Completed, File, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartParams,
+        Attachment, Completed, File, Find, Head, Image, Kind, List, Message, MessageState, Outline, Part, PartParams,
         Prompts, PromptsAnswer, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput,
         ToolOutputAnswer, ToolPart,
     },
@@ -45,6 +46,7 @@ use serde_json::{Value, json};
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<List>(|view, asked| pages::asked(view, &asked));
+    routes.read::<Find>(|view, asked| finds::find(view, &asked));
     routes.read::<Prompts>(|view, asked| Ok(PromptsAnswer { prompts: pages::starts(view, asked.thread_id)? }));
     routes.read::<ToolPart>(|view, asked| {
         let part = match shown::call(view, &asked)? {

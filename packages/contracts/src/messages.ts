@@ -694,6 +694,24 @@ export interface MessagesRpcMethods {
     params: { threadId: ThreadId; before?: MessageId; after?: MessageId; from?: number; limit?: number; maxBytes?: number; compactTools?: boolean; compactFiles?: boolean; compactImages?: boolean; compactToolParts?: boolean; compactThinking?: boolean; fullText?: boolean; omitThinking?: boolean; omitTools?: boolean | 'running' };
     result: { messages: Message[]; before: MessageId | null; after?: MessageId | null; turns?: Turn[]; offset?: number };
   };
+  /**
+   * The messages of one conversation that hold every word of `query`, wherever
+   * in the message, without case or accents: what a client that holds only
+   * some pages needs to find a phrase in all of it. The client tells where the
+   * phrase is drawn. An answer ends at 256 KiB or 4,000 messages read, the
+   * newest first across answers and oldest first inside one; `before` is then
+   * the cursor for the next one, null once the first message was read.
+   * `offsets` is the position of each message in the conversation.
+   *
+   * Messages carry only the parts a page shows words of: texts, plans and
+   * council titles. Any other part comes as an empty reasoning step, so the
+   * parts keep their index. A blank query finds nothing
+   * (`features.messageFind`).
+   */
+  'messages.find': {
+    params: { threadId: ThreadId; query: string; before?: MessageId };
+    result: { messages: Message[]; offsets: number[]; before: MessageId | null };
+  };
   /** The full output of a tool already visible in this conversation. No filesystem path is accepted. */
   'messages.toolOutput': {
     params: { threadId: ThreadId; messageId: MessageId; toolId: string };

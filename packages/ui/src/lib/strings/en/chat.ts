@@ -86,6 +86,7 @@ export const strings = {
     newMessages: '{count} new messages',
     findPlaceholder: 'Find in conversation',
     findNone: 'No match',
+    findSearching: 'Searching',
     findCount: '{at} of {total}',
     findPrevious: 'Previous match (Shift+Enter)',
     findNext: 'Next match (Enter)',

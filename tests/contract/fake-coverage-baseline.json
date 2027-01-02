@@ -95,7 +95,6 @@
   "keybindings.get",
   "keybindings.reset",
   "keybindings.set",
-  "messages.list",
   "messages.toolOutput",
   "messages.toolPart",
   "pairing.grant",

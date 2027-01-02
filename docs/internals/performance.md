@@ -832,6 +832,18 @@ thinking deltas. The attachment index uses file names without directories.
 The `message-search:attachments` setting records the trigger replacement.
 That update also restarts the background scan for existing attachments.
 
+The find bar (`FindBar.svelte`) counts the matches of the messages it holds,
+and a long conversation opens on its last page. With the `messageFind` feature
+it asks `messages.find` for the messages of the whole conversation that hold
+every word of the query, newest first, and counts in those the window lacks
+with the same `findHits` (`lib/find-whole.svelte.ts`). An answer stops past
+256 KiB, or 4,000 messages read, and gives the cursor of the next in `before`.
+It carries the texts, plans and titles a search reads; any other part is an
+empty thought, so part indexes hold. Until the last answer the bar says
+"Searching" rather than "No match". A match outside the window reads the page
+around it with `messages.list` before the bar goes there. A core without the
+feature is searched in the loaded messages alone.
+
 Migration 54 creates the empty tables and their triggers only. The messages
 already in the journal are indexed after startup by
 `scheduleMessageSearchBackfill` (`journal/retention.ts`): 30 s after start, then
@@ -2028,8 +2040,15 @@ long animation frames of the window and their total.
   mean that moves never shifts the rows under it.
 - A text part from 8 KB (`SPLIT_FROM`) is cut at top-level Markdown blocks into
   rows of at least 4 KB (`textCuts` in `lib/timeline-rows.ts`): after a blank
-  line, never inside a fence, a list, an indented block or a table, never on
-  the line after a list. The renderer has no reference links or footnotes, so
+  line, never inside a fence, a list or an indented block, never on the line
+  after a list. The fences are read as the renderer reads them (`FenceScan`), a
+  fence opened on a list bullet included. A table is whole up to 100 rows
+  (`TABLE_ROWS`); a longer one is cut every 100 rows, and the slice that goes on
+  with it draws the header again (`TextSlice.head`), which Find skips. A
+  paragraph over 8 KB (`PARAGRAPH_CHARS`), a log without a blank line, is cut at
+  a line break where no mark stands open (`OpenMarks`), and the next slice
+  follows with no gap (`TextSlice.line`). One line of any length stays whole. The
+  renderer has no reference links or footnotes, so
   a `[label]: …` line binds nothing across a cut. Rows are
   `<message>#<part>.<block>`, the first keeping the message's id. Only whole
   lines decide, so a streamed answer keeps its row ids when it ends. A long
@@ -2078,9 +2097,20 @@ long animation frames of the window and their total.
   another slice draws finds the heading in the whole answer (`headingAt` in
   `lib/markdown.ts`) and goes to the row that holds it, mounted or not, aligned
   on the heading.
-- Find opens the slice that holds the match (`FindHit.at`, `rowIndexOf`), and
+- Find opens the slice that holds the match (`FindHit.at`, `rowIndexOf`) and
+  the list then lets go of that row's top, which can be screens above it, and
   every slice of a cut answer takes the whole reading measure, so a short last
   slice is as wide as the slices above it.
+
+On 2027-01-02, an answer of one table of 5,000 rows, opened by its address in
+headless Chrome at 1280 x 900 on a loaded machine (1 min load about 30), three
+loads each, longest task from a `longtask` `PerformanceObserver`: 551, 548 and
+491 ms with about 40,600 nodes and 5,001 table rows mounted before the table was
+cut, 88 ms and twice none over 50 ms with 5,479 to 8,726 nodes after. An answer
+of 600,000 characters in 9,400 lines without a blank one (`[flood:600000]` to
+the echo driver) while 38 characters are typed, same day and browser, load 31
+to 42, six runs each: longest task 86 to 146 ms before its paragraph was cut,
+none over 50 ms in five runs and 80 ms in the sixth after.
 
 On 2026-11-15, `nice bun bench/ui-frames.ts --cpu 4 --runs 2 --only "long
 thread scroll,open heavy thread,heavy answers scroll"`, 1280 x 890, software

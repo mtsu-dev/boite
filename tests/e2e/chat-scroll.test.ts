@@ -520,6 +520,34 @@ test('cancelling Find keeps the first unread reply in view as the conversation n
   expect(Math.abs(await page.evaluate<number>(offset) - 20)).toBeLessThan(2);
 }, 30_000);
 
+test('Escape puts a reader back where a search in another page took them from', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 780, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(url.replace('&open=recent', ''));
+  await page.waitFor('window.__boiteTest?.workspace.active.booted');
+  await page.evaluate(`(async () => {
+    const store = window.__boiteTest.workspace.active;
+    store.readingPositions.set('t-long', { top: 0, pinned: false, heights: new Map(), anchor: { id: 'm-long-100', offset: 0 } });
+    await store.open('t-long');
+  })()`);
+  const held = (id: string) => `window.__boiteTest.workspace.active.openThread.messages.some(message => message.id === '${id}')`;
+  const top = `(document.querySelector('[data-mid="m-long-100"]')?.getBoundingClientRect().top ?? NaN) - document.querySelector('${timeline}').getBoundingClientRect().top`;
+  await page.waitFor(`Math.abs(${top}) < 200`);
+  await settled();
+  const before = await page.evaluate<number>(top);
+  expect(await page.evaluate<boolean>(held('m-long-390'))).toBe(false);
+  await page.evaluate('window.__boiteTest.workspace.active.findOpen = true');
+  await page.waitFor("document.querySelector('[data-testid=find-input]')");
+  await page.type('[data-testid=find-input]', '(390)');
+  await page.waitFor(`document.querySelector('[data-mid="m-long-390"]') && !${held('m-long-100')}`);
+  await settled();
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await page.waitFor(`!document.querySelector('[data-testid=find-input]') && Math.abs(${top} - ${before}) < 2`);
+  // The pages around it land one after the other, and their rows take their height.
+  await settled();
+  await page.evaluate('new Promise((done) => setTimeout(done, 600))');
+  expect(Math.abs(await page.evaluate<number>(top) - before)).toBeLessThan(2);
+}, 30_000);
+
 // A text-only turn still has room for replies. The fake driver's normal
 // thinking block would release it before the reader could scroll up.
 async function startTextReply() {

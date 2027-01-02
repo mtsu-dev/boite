@@ -1,4 +1,5 @@
 import type { Message } from '@boite/contracts';
+import { tick } from 'svelte';
 import { rowOnScreen } from './history-gaps';
 import type { ReadingPosition } from './store/reading-pages.svelte';
 import type { SlotTotals } from './message-window';
@@ -30,6 +31,8 @@ export class ReadingAnchor {
    * each snap's remainder in, and a landing moved the text 1.23 px on a phone.
    */
   held = false;
+  /** Counts the moves of the reader: what waits for a page knows by it that they went on. */
+  moves = 0;
   /** The rows on the page by id, kept by the list as it mounts them: an anchor is found without searching every node of the thread. */
   readonly nodes = new Map<string, HTMLElement>();
   #frame = 0;
@@ -98,11 +101,11 @@ export class ReadingAnchor {
   bookmark(viewport: HTMLElement | undefined, topOf: (id: string) => number | undefined) {
     const row = viewport && rowOnScreen(viewport);
     const top = viewport?.scrollTop ?? 0;
-    const message = row ? this.nodes.get(row.id)?.dataset['message'] : undefined;
-    return (view: HTMLElement): number => {
+    const message = row ? this.nodes.get(row.id)?.dataset['message'] ?? row.id : undefined;
+    const restore = (view: HTMLElement): number => {
       const start = row && topOf(row.id);
       if (row && start != null) {
-        this.hold({ ...row, message: message ?? row.id });
+        this.hold({ ...row, message: message! });
         const drift = this.drift(view, row);
         view.scrollTop = drift === null ? start - row.offset : view.scrollTop + drift;
       } else {
@@ -110,6 +113,25 @@ export class ReadingAnchor {
         view.scrollTop = top;
       }
       return view.scrollTop;
+    };
+    return { message, restore };
+  }
+
+  /**
+   * Takes the reader back to a bookmark with `land`, and again once `held` says their message had to be read again. It
+   * then stands among rows never measured: it is kept in view while they take their height, unless the reader went on.
+   */
+  comingBack(land: () => void, held: (reading?: Promise<void>) => Promise<boolean>): (reading?: Promise<void>) => void {
+    return (reading) => {
+      land();
+      const moved = this.moves;
+      void held(reading).then(async readAgain => {
+        if (!readAgain) return;
+        await tick();
+        if (this.moves !== moved) return;
+        land();
+        this.restoring = true;
+      });
     };
   }
 

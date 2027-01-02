@@ -12,7 +12,7 @@ wherever a shortcut says Ctrl.
 | Ctrl+N | Start a new conversation in the open project |
 | Ctrl+Enter | Send the message. In an existing conversation, stay in it. From a new draft, open a fresh draft with the same choices; Open conversation on the toast goes to the message |
 | Ctrl+Shift+S | Stash the composer text, or take it back |
-| Ctrl+F | Find in this conversation. Enter and Shift+Enter move through matches. Click the count or press Down for the first 200 by day and author. Escape closes the list, then returns to where you were reading unless you picked a match |
+| Ctrl+F | Find in this conversation, from its first message to its last, with or without the accents, in the words as they are shown. Enter and Shift+Enter move through matches. Click the count or press Down for the first 200 by day and author. Escape closes the list, then returns to where you were reading unless you picked a match |
 | Ctrl+Alt+C | Copy the last answer |
 | Ctrl+Shift+M | Open the model menu of the message box |
 | Ctrl+Shift+T | Reopen the conversation archived last |

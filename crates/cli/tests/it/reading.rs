@@ -3,7 +3,7 @@
 use crate::core::{Core, Folder, PIXEL};
 use api::{
     ThreadId, code,
-    messages::{self, Attachment, Channel, Channels, PartChanged, Prompts, ToolParams, ToolPart},
+    messages::{self, Attachment, Channel, Channels, Find, FindParams, PartChanged, Prompts, ToolParams, ToolPart},
     threads::{self, Get, SubscribeParams, ThreadParams},
     turns,
 };
@@ -37,6 +37,53 @@ async fn every_prompt_is_known_by_its_start() {
     let said: Vec<_> = prompts.iter().map(|prompt| &*prompt.text).collect();
     assert_eq!(said, ["The first one", &"long ".repeat(32), "The last one"]);
     assert!(page["messages"].as_array().unwrap().iter().all(|message| message["id"] != json!(prompts[0].id)));
+    core.stop().await;
+}
+
+/// What a client looks for is found in all of a conversation, by the words that a page shows.
+#[tokio::test]
+async fn a_word_is_found_in_all_of_a_conversation() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    core.turn(id, "/think of zebras\nThe **Cr\u{e8}me** br\u{fb}l\u{e9}e, an \u{152}uvre").await;
+    for round in 0..3 {
+        core.turn(id, &format!("round {round}")).await;
+    }
+    let find = async |query: &str| {
+        let found = core.call::<Find>(FindParams { thread_id: id, query: query.into(), before: None }).await;
+        assert_eq!(found.before, None);
+        let messages = found.messages.iter().map(|message| serde_json::from_str(message.text()).unwrap());
+        (found.offsets, messages.collect::<Vec<Value>>())
+    };
+    let (offsets, messages) = find("creme brulee, oeuvre").await;
+    assert_eq!(offsets, [0, 1]);
+    assert_eq!(messages[0]["role"], "user");
+    // The reasoning of the answer says nothing, and the text that follows it keeps its place.
+    let page = json!({ "messages": messages });
+    let parts = last(&page);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0], json!({ "type": "thinking", "text": "" }));
+    assert!(parts[1]["text"].as_str().unwrap().contains("**Cr"));
+    assert_eq!(find("zebras").await.0, [0]);
+    assert_eq!(find("round 1").await.0, [4, 5]);
+    assert_eq!(find("  ").await.0, [0; 0]);
+    assert_eq!(find("nowhere").await.0, [0; 0]);
+    // A long conversation is read in several answers.
+    let long = "word ".repeat(60_000);
+    for _ in 0..2 {
+        core.turn(id, &long).await;
+    }
+    let (mut before, mut offsets) = (None, vec![]);
+    loop {
+        let found = core.call::<Find>(FindParams { thread_id: id, query: "word".into(), before }).await;
+        offsets.extend(found.offsets);
+        before = found.before;
+        if before.is_none() {
+            break;
+        }
+    }
+    assert_eq!(offsets, [11, 10, 9, 8]);
     core.stop().await;
 }
 

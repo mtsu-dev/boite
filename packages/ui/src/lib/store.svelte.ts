@@ -660,6 +660,7 @@ export class Store {
     if (open?.id === threadId && open.messages === timeline) return this.#ctx.threads.timelineRows.get(open);
   }
   get loadingRange() { return this.#ctx.positions.loading; }
+  rangeSettled() { return this.#ctx.positions.settled(); }
   loadRange(from: number, limit: number, landing?: () => void, below?: MessageId) { return this.#ctx.positions.loadRange(from, limit, landing, below); }
   loadAttachments(threadId: ThreadId, message: Message) { return loadAttachments(this.#ctx, threadId, message); }
   loadOlder(...args: Parameters<Threads['loadOlder']>) { return this.#ctx.threads.loadOlder(...args); }

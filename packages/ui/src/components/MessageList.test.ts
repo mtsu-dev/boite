@@ -213,6 +213,8 @@ const store = {
   permissionRequests: {},
   answer: async () => {},
   messagesBefore: null,
+  messagesAfter: null,
+  messagePlacement: () => ({ first: null, gaps: new Map() }),
   loadingOlder: false,
   loadOlder: async () => 0,
   releaseOlder: () => 0,
@@ -1501,6 +1503,8 @@ test('the find count opens every match by day, time and author; a pick goes ther
   window.localStorage.clear();
   Range.prototype.getBoundingClientRect ??= () => new DOMRect(0, 0, 0, 0);
   const { store: live } = await ready({ delayMs: 0, long: true });
+  // The window's own matches alone: those of the rest come whenever they are read (FindBar.whole.svelte.test.ts).
+  live.core = { ...live.core!, features: { ...live.core!.features, messageFind: false } };
   await live.open('t-long');
   const messages = live.openThread?.messages ?? [];
   stubLayout(messages.length * ESTIMATE);
@@ -2121,6 +2125,107 @@ test('Ctrl+F opens the row of a long message that holds the match, not its first
     expect(row.dataset['mid']!.startsWith(`${giant.id}#`)).toBe(true);
   }, { timeout: 4_000 });
   expect(document.querySelector('[data-testid=find-count]')!.textContent?.trim()).toBe('1 of 1');
+});
+
+test.for(['Escape brings a reader back to the page a search took the place of', 'a reader who went on after Escape is not pulled back'])('%s', async (name, { ready }) => {
+  const went = name.startsWith('a reader');
+  window.localStorage.clear();
+  const ranged = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 200, 60, 20);
+  const { store: live, client } = await ready({ delayMs: 0, long: true });
+  live.readingPositions.set('t-long', { top: 0, pinned: false, heights: new Map(), anchor: { id: 'm-long-100', offset: 0 } });
+  await live.open('t-long');
+  expect(live.messagesAfter).toBe('m-long-119');
+  stubLayout(400 * ESTIMATE);
+  // The page as it is laid out: each row under the ones above it, at the height a paragraph is worth.
+  const tall = (node: Element) => node instanceof HTMLElement ? Number.parseFloat(node.style.height) || (node.dataset['mid'] ? 100 : 0) : 0;
+  const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (!(this instanceof HTMLElement) || !this.dataset['mid']) return new DOMRect(0, 0, 800, VIEW_HEIGHT);
+    let above = 0;
+    for (let one = this.previousElementSibling; one; one = one.previousElementSibling) above += tall(one);
+    return new DOMRect(0, above - document.querySelector('[data-testid=timeline]')!.scrollTop, 800, tall(this));
+  });
+  onTestFinished(() => { rects.mockRestore(); Range.prototype.getBoundingClientRect = ranged; live.findOpen = false; });
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', get messages() { return live.openThread!.messages; } } });
+  await settle();
+  const held = (id: string) => live.openThread!.messages.some(message => message.id === id);
+  const place = () => document.querySelector('[data-mid="m-long-100"]')?.getBoundingClientRect().top;
+  expect(place()).toBe(0);
+
+  live.findOpen = true;
+  const input = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLInputElement>('[data-testid=find-input]');
+    if (!found) throw new Error('the find bar is not drawn yet');
+    return found;
+  }, { timeout: 8_000 });
+  const { messages: [last] } = await client.call('messages.list', { threadId: 't-long', from: 399, limit: 1 });
+  const said = { ...last!, parts: [{ type: 'text' as const, text: 'xylophone' }] };
+  const call = client.call.bind(client);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'messages.find') return { messages: [said], offsets: [399], before: null };
+    if (method === 'messages.list') await gate;
+    return call(method as never, params);
+  }) as never);
+  input.value = 'xylophone';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await vi.waitFor(() => expect(held('m-long-399')).toBe(true));
+  expect(held('m-long-100')).toBe(false);
+
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await settle();
+  const timeline = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  if (went) {
+    timeline.scrollTop += 300;
+    timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, bubbles: true }));
+    timeline.dispatchEvent(new Event('scroll'));
+    await settle();
+  }
+  release();
+  await vi.waitFor(() => expect(held('m-long-100')).toBe(true), { timeout: 5_000 });
+  const back = () => Math.abs(place() ?? Infinity) < ESTIMATE;
+  // The pages beside theirs land meanwhile: no late read takes a reader who went on back, and the place of one who waits holds.
+  for (let frame = 0; frame < 5; frame += 1) { await new Promise(resolve => requestAnimationFrame(resolve)); await settle(); if (went) expect(back()).toBe(false); }
+  if (!went) await vi.waitFor(() => expect(back()).toBe(true), { timeout: 5_000 });
+});
+
+test('a match screens below the top of its row stays in view when the rows are measured after the jump', async () => {
+  const messages = thread(200);
+  const wanted = messages[10]!;
+  wanted.parts = [{ type: 'text', text: 'xylophone' }];
+  stubLayout(messages.length * ESTIMATE);
+  const observers: ResizeObserverCallback[] = [];
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: ResizeObserverCallback) { observers.push(callback); } observe() {} unobserve() {} disconnect() {} });
+  store.findOpen = true;
+  running = mount(MessageList, { target: document.body, props: { store, threadId: 't-long', messages } });
+  const input = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLInputElement>('[data-testid=find-input]');
+    if (!found) throw new Error('the find bar is not drawn yet');
+    return found;
+  }, { timeout: 8_000 });
+  await settle();
+  const timeline = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  const column = articles()[0]!.parentElement!;
+  const row = () => document.querySelector<HTMLElement>(`[data-mid="${wanted.id}"]`);
+  // The row that holds the match is 3,000 px tall, and the match stands 2,500 px into it.
+  const tall = (node: Element) => node === row() ? 3_000 : node instanceof HTMLElement && node.dataset['mid'] ? ESTIMATE : Number.parseFloat((node as HTMLElement).style.height) || 0;
+  const above = (node: Element | null) => { let sum = 0; for (let one = node?.previousElementSibling; one; one = one.previousElementSibling) sum += tall(one); return sum; };
+  const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this.parentElement === column ? new DOMRect(0, above(this) - timeline.scrollTop, 300, tall(this)) : new DOMRect(0, 0, 300, VIEW_HEIGHT);
+  });
+  const ranged = Range.prototype.getBoundingClientRect;
+  const match = () => above(row()) + 2_500 - timeline.scrollTop;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, match(), 60, 20);
+  onTestFinished(() => { rects.mockRestore(); Range.prototype.getBoundingClientRect = ranged; vi.unstubAllGlobals(); store.findOpen = false; });
+
+  input.value = 'xylophone';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await vi.waitFor(() => { expect(row()).not.toBeNull(); expect(match()).toBe(VIEW_HEIGHT / 2); });
+  observers.at(-1)!([row()!].map(target => ({ target, borderBoxSize: [{ blockSize: 3_000, inlineSize: 300 }] }) as unknown as ResizeObserverEntry), {} as ResizeObserver);
+  await settle();
+  for (let frame = 0; frame < 3; frame += 1) { await new Promise(resolve => requestAnimationFrame(resolve)); await settle(); }
+  expect(match()).toBe(VIEW_HEIGHT / 2);
 });
 
 test('a place read inside a long message is saved by message with its row, and opened again on that row', async ({ ready }) => {

@@ -1476,5 +1476,6 @@ export const KNOWN_DIVERGENCES: Record<string, { side: 'core' | 'fake'; reason: 
   'questions.withdraw closes a card of its own conversation, which says so': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'subscriptionProxy.logo refuses by field a logo that no quota names': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'an incident waits for the pull request that fixes it, and an answer of incidents.fix says nothing else': { side: 'core', reason: 'the TypeScript core gets no new method' },
+  'messages.find reads a whole conversation, keeps the place of every part and refuses by field a query that is no text': { side: 'core', reason: 'the TypeScript core gets no new method' },
   'screens are those of a conversation: one that is not there has ended, nobody controls it, and an agent sees none': { side: 'core', reason: 'the TypeScript core gets no new method' },
 };

@@ -114,6 +114,8 @@ export interface CoreInfo {
     resumeAfterAbsence?: boolean;
     /** `threads.search` searches the text of conversations on this machine. */
     messageSearch?: boolean;
+    /** `messages.find` exists: a client searches a whole conversation while it holds a page of it. */
+    messageFind?: boolean;
     /** `threads.subscribe` and an opening `threads.get` take `channels`: a client leaves live command output, or more, on the core. */
     streamChannels?: boolean;
     /** `browser.remoteStream`: a viewer's frames are pushed on a websocket of their own (`BROWSER_STREAM_ROUTE`). Without it a viewer asks for each frame with `browser.remoteFrame`, which every core answers. */

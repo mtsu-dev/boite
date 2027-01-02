@@ -147,3 +147,15 @@ test('a paragraph being written stops where a diagram, a formula or a view opens
   expect(pendingDrawing(ruledSteps, true)).toEqual({ text: '- item\n  ---', drawing: true });
   expect(renderMarkdown(ruledSteps, true)).toContain('md-native-steps');
 });
+
+test('a draft whose line starts with thousands of quote marks is still read', () => {
+  const quoted = `${'>'.repeat(20_000)} deep`;
+  const scan = new ParagraphScan();
+  scan.blocks(quoted, true);
+  expect(scan.drafting(quoted, true)).toEqual({ text: quoted, drawing: false });
+  // The deepest quote drawn takes the marks left, here as in the renderer.
+  const drawn = `${'>'.repeat(20_000)} $$x$$\n`;
+  const math = new ParagraphScan();
+  math.blocks(drawn, true);
+  expect(math.drafting(drawn, true).drawing).toBe(true);
+});

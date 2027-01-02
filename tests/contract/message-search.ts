@@ -51,4 +51,22 @@ export const MESSAGE_SEARCH_SCENARIOS: Record<string, Scenario> = {
     const agent = await env.peer({ agentThreadId: visible.id });
     await refused(agent.call('threads.search', { query: 'zephyr-contract-token' }), RpcErrorCode.Refused);
   },
+  'messages.find reads a whole conversation, keeps the place of every part and refuses by field a query that is no text': async (env: ContractEnv) => {
+    const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
+    const project = await env.call('projects.add', { path: await env.newFolder(), name: 'Find contract' });
+    const thread = await env.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Long conversation' });
+    await finishedTurn(env, thread.id, 'The **cr\u00e8me** br\u00fbl\u00e9e recipe');
+    await finishedTurn(env, thread.id, 'Something else');
+
+    const found = await env.call('messages.find', { threadId: thread.id, query: 'creme brulee' });
+    check(found.offsets[0] === 0 && found.messages[0]!.role === 'user' && found.before === null, `expected the first prompt, got ${JSON.stringify(found.offsets)}`);
+    const all = await env.call('messages.list', { threadId: thread.id, from: 0 });
+    for (const [index, message] of found.messages.entries()) {
+      const whole = all.messages[found.offsets[index]!]!;
+      check(whole.id === message.id && whole.parts.length === message.parts.length, 'expected the message at its offset, with a part for each of its own');
+    }
+    const blank = await env.call('messages.find', { threadId: thread.id, query: '  ' });
+    check(blank.messages.length === 0 && blank.before === null, 'a blank query must find nothing');
+    await refused(env.call('messages.find', { threadId: thread.id, query: 7 as unknown as string }), RpcErrorCode.InvalidParams, 'query');
+  },
 };

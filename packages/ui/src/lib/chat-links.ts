@@ -98,7 +98,8 @@ export function fileLike(text: string): boolean {
  * `<core-id>/thr_x`.
  */
 const THREAD_ID = 'thr_[0-9a-z]{12,32}';
-const THREAD_TOKEN = String.raw`(?:[\w.-]+\/)?${THREAD_ID}`;
+/** A thread's id where no path goes on after it (`thr_x.ts`, `src\\thr_x`). */
+const THREAD_END = String.raw`${THREAD_ID}(?![\w/\\-]|\.\w)`;
 const THREAD_ADDRESS = new RegExp(String.raw`^(?:([\w.-]+)\/)?(${THREAD_ID})$`);
 
 export function threadAddress(text: string): { where: string | null; threadId: string } | null {
@@ -125,16 +126,6 @@ export function linkHtml(label: string, raw: string): string {
   return `<a href="${escapeHtml(link.target)}"${link.kind === 'web' ? ' target="_blank" rel="noopener noreferrer"' : ''}>${title}</a>`;
 }
 
-const ABSOLUTE_PATH = String.raw`(?:[A-Za-z]:[\\/]|\.\.?[\\/]|\/)[^\s<>]+`;
-const RELATIVE_PATH = String.raw`((?:[\w@.-]+[\\/])+[\w@.-]+\.[\w.-]+(?::\d+)?)`;
-/**
- * The tokens other than `[label](destination)`: group 1 an autolink's address,
- * group 2 a relative path, group 3 a thread. The thread comes before the
- * absolute path, which would otherwise take `/thr_x` out of `machine/thr_x`,
- * and is no thread where a path goes on around it (`thr_x.ts`, `src\thr_x`).
- */
-const OTHER_TOKENS = String.raw`<((?:https?:\/\/|mailto:|steam:\/\/)[^>\s]+)>|(?:https?|steam):\/\/[^\s<>]+|` + `${RELATIVE_PATH}|(${THREAD_TOKEN})(?![\\w/\\\\-]|\\.\\w)|${ABSOLUTE_PATH}`;
-
 const SPACE = /\s/;
 
 /** `\s` for one UTF-16 unit, without a regex for ASCII. */
@@ -148,6 +139,18 @@ const ANGLE_STOP = (code: number) => code === 62 || code === 10; // > \n
 const WEB_RUN_STOP = (code: number) => code === 41 || isSpace(code); // )
 const RUN_STOP = (code: number) => code === 40 || code === 41 || isSpace(code); // ( )
 const GROUP_STOP = (code: number) => code === 40 || code === 41;
+const AUTO_STOP = (code: number) => code === 62 || isSpace(code); // >
+const PATH_STOP = (code: number) => code === 60 || code === 62 || isSpace(code); // < >
+const WHERE_STOP = (code: number) => code === 64 || !isNameChar(code); // @
+
+/** `[\w@.-]` for one UTF-16 unit. */
+function isNameChar(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 64 && code <= 90) || (code >= 48 && code <= 57) || code === 95 || code === 46 || code === 45;
+}
+
+function isSeparator(code: number): boolean {
+  return code === 47 || code === 92;
+}
 
 /**
  * The first index at or after a position whose character `stop` accepts, the
@@ -266,44 +269,167 @@ class BracketLinks {
 export type LinkToken = { index: number; text: string; label?: string; target?: string; auto?: string; thread?: boolean };
 
 /**
- * The link tokens of `text`, in order: the leftmost of the next bracket link
- * and the next other token, as one regex of both would find. They never start
- * on the same character: a bracket link starts on `[` or `!`, no other token
- * does. A relative path must not follow a word character or a colon; that check
- * is made here instead of in a lookbehind, which Safari before 16.4 cannot
- * parse. A path refused at one position falls through to the absolute path
- * there, as the next alternative of one regex would, and the scan then moves
- * on by one character.
+ * Where a relative path ends, as `(?:[\w@.-]+[\\/])+[\w@.-]+\.[\w.-]+(?::\d+)?`
+ * reads. That regex reads to the end of the stretch of names and separators from
+ * every character of it, so 80 KB of `a/a/a` took seconds. Every start in one
+ * stretch shares its last name with an extension, so the stretch is read once.
  */
-export function* linkTokens(text: string): Generator<LinkToken> {
-  const tokens = new RegExp(OTHER_TOKENS, 'g');
-  const absoluteAt = new RegExp(ABSOLUTE_PATH, 'y');
-  // Every bracket link holds `](`: a text without one never builds the scanner.
-  const links = text.includes('](') ? new BracketLinks(text, false) : null;
-  const nextOther = (from: number): LinkToken | null => {
-    tokens.lastIndex = from;
-    for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
-      if (match[3] !== undefined) {
-        if (match.index === 0 || !/[\w:/\\.-]/.test(text[match.index - 1]!)) return { index: match.index, text: match[0], thread: true };
-        tokens.lastIndex = match.index + 1;
-        continue;
-      }
-      const before = match.index === 0 ? '' : text[match.index - 1]!;
-      // An absolute path starts a word: `image/png`, `cwd/project` and `` `a`/`b` `` name no root.
-      const rooted = match[1] === undefined && match[2] === undefined && !/^(?:https?|steam):/i.test(match[0]);
-      if (rooted && /[\w`.)\]}-]/.test(before)) { tokens.lastIndex = match.index + 1; continue; }
-      if (match[2] === undefined || !before || !/[\w:]/.test(before)) return { index: match.index, text: match[0], auto: match[1] };
-      absoluteAt.lastIndex = match.index;
-      const absolute = absoluteAt.exec(text);
-      if (absolute) return { index: absolute.index, text: absolute[0] };
-      tokens.lastIndex = match.index + 1;
+class RelativePaths {
+  #from = 0;
+  #stop = 0;
+  /** Where the stretch's last name with an extension starts, and where the path that holds it ends. */
+  #name = -1;
+  #end = -1;
+
+  constructor(private readonly text: string) {}
+
+  /** The end of the path that starts at the name character `at`, -1 when none does. */
+  end(at: number): number {
+    if (at < this.#from || at >= this.#stop) this.#read(at);
+    return at < this.#name ? this.#end : -1;
+  }
+
+  #read(at: number): void {
+    const text = this.text;
+    this.#from = at;
+    this.#name = -1;
+    for (let start = at; ;) {
+      let stop = start;
+      while (stop < text.length && isNameChar(text.charCodeAt(stop))) stop += 1;
+      this.#stop = stop;
+      if (start > at) this.#extension(start, stop);
+      if (stop === start || stop === text.length || !isSeparator(text.charCodeAt(stop))) return;
+      start = stop + 1;
+    }
+  }
+
+  /** Keeps the name `[start, stop)` when it has an extension: its last `.` past the first character with `[\w.-]` after it. */
+  #extension(start: number, stop: number): void {
+    const text = this.text;
+    let dot = stop - 2;
+    while (dot > start && !(text[dot] === '.' && text[dot + 1] !== '@')) dot -= 1;
+    if (dot <= start) return;
+    const at = text.slice(dot, stop).indexOf('@');
+    let end = at < 0 ? stop : dot + at;
+    if (end === stop && text[end] === ':') {
+      let line = end + 1;
+      while (text.charCodeAt(line) >= 48 && text.charCodeAt(line) <= 57) line += 1;
+      if (line > end + 1) end = line;
+    }
+    this.#name = start;
+    this.#end = end;
+  }
+}
+
+/**
+ * The tokens other than `[label](destination)`, read forward in linear time. At
+ * each position, in this order: an autolink `<https://...>`, a bare address, a
+ * relative path, a thread, an absolute path. The thread comes before the
+ * absolute path, which would otherwise take `/thr_x` out of `machine/thr_x`.
+ */
+class OtherTokens {
+  readonly #auto: Forward;
+  readonly #path: Forward;
+  readonly #where: Forward;
+  readonly #relative: RelativePaths;
+  readonly #autoScheme = /<(?:https?:\/\/|mailto:|steam:\/\/)/y;
+  readonly #scheme = /(?:https?|steam):\/\//y;
+  readonly #thread = new RegExp(THREAD_END, 'y');
+
+  constructor(private readonly text: string) {
+    this.#auto = new Forward(text, AUTO_STOP);
+    this.#path = new Forward(text, PATH_STOP);
+    this.#where = new Forward(text, WHERE_STOP);
+    this.#relative = new RelativePaths(text);
+  }
+
+  /** The first token that starts at or after `from`, null when none does. */
+  next(from: number): LinkToken | null {
+    for (let at = from; at < this.text.length; at += 1) {
+      const code = this.text.charCodeAt(at);
+      const token = code === 60 ? this.#autolink(at) : code === 47 || isNameChar(code) ? this.#at(at, code) : null;
+      if (token) return token;
     }
     return null;
-  };
+  }
+
+  #token(at: number, end: number): LinkToken {
+    return { index: at, text: this.text.slice(at, end) };
+  }
+
+  /** Where `pattern` ends at `at`, -1 when it does not match there. */
+  #after(pattern: RegExp, at: number): number {
+    pattern.lastIndex = at;
+    return pattern.test(this.text) ? pattern.lastIndex : -1;
+  }
+
+  #autolink(at: number): LinkToken | null {
+    const start = this.#after(this.#autoScheme, at);
+    if (start < 0) return null;
+    const end = this.#auto.find(start);
+    return end > start && this.text[end] === '>' ? { ...this.#token(at, end + 1), auto: this.text.slice(at + 1, end) } : null;
+  }
+
+  #at(at: number, code: number): LinkToken | null {
+    if (code === 104 || code === 115) { // h s
+      const start = this.#after(this.#scheme, at);
+      const end = start < 0 ? -1 : this.#path.find(start);
+      if (end > start) return this.#token(at, end);
+    }
+    const before = at === 0 ? '' : this.text[at - 1]!;
+    if (code !== 47) {
+      const relative = this.#relative.end(at);
+      // A relative path does not follow a word character or a colon; an absolute one may start there.
+      if (relative >= 0 && !/[\w:]/.test(before)) return this.#token(at, relative);
+      if (relative >= 0) {
+        const absolute = this.#absolute(at, code);
+        return absolute < 0 ? null : this.#token(at, absolute);
+      }
+      const thread = this.#threadEnd(at);
+      if (thread >= 0) return /[\w:/\\.-]/.test(before) ? null : { ...this.#token(at, thread), thread: true };
+    }
+    // An absolute path starts a word: `image/png`, `cwd/project` and `` `a`/`b` `` name no root.
+    const absolute = this.#absolute(at, code);
+    return absolute < 0 || /[\w`.)\]}-]/.test(before) ? null : this.#token(at, absolute);
+  }
+
+  /** The end of `<machine>/thr_x` or `thr_x` at `at`, -1 when neither is there. */
+  #threadEnd(at: number): number {
+    const where = this.#where.find(at);
+    const named = where > at && this.text[where] === '/' ? this.#after(this.#thread, where + 1) : -1;
+    return named >= 0 ? named : this.#after(this.#thread, at);
+  }
+
+  /** The end of `(?:[A-Za-z]:[\\/]|\.\.?[\\/]|\/)[^\s<>]+` at `at`, -1 when it does not match. */
+  #absolute(at: number, code: number): number {
+    const text = this.text;
+    let start = at + 1;
+    if (code === 46) { // .
+      if (text[start] === '.') start += 1;
+      if (!isSeparator(text.charCodeAt(start))) return -1;
+      start += 1;
+    } else if (code !== 47) {
+      if (text[start] !== ':' || !isSeparator(text.charCodeAt(start + 1)) || !/[A-Za-z]/.test(text[at]!)) return -1;
+      start += 2;
+    }
+    const end = this.#path.find(start);
+    return end > start ? end : -1;
+  }
+}
+
+/**
+ * The link tokens of `text`, in order: the leftmost of the next bracket link
+ * and the next other token. They never start on the same character: a bracket
+ * link starts on `[` or `!`, no other token does.
+ */
+export function* linkTokens(text: string): Generator<LinkToken> {
+  // Every bracket link holds `](`: a text without one never builds the scanner.
+  const links = text.includes('](') ? new BracketLinks(text, false) : null;
+  const others = new OtherTokens(text);
   // The next other token from where the last search started: it holds while it lies ahead.
   let other: LinkToken | null | undefined;
   for (let at = 0; ;) {
-    if (other === undefined || (other !== null && other.index < at)) other = nextOther(at);
+    if (other === undefined || (other !== null && other.index < at)) other = others.next(at);
     const link = links?.next(at) ?? null;
     const token: LinkToken | null = link && (!other || link.index < other.index)
       ? { index: link.index, text: text.slice(link.index, link.end), label: link.label, target: link.target }
@@ -334,9 +460,13 @@ export function richInline(text: string, format: (text: string) => string, expli
     let raw = token.target ?? token.auto ?? token.text;
     let suffix = '';
     if (token.label === undefined && token.auto === undefined) {
-      const clean = raw.replace(/[.,;!?]+$/, '');
-      suffix = raw.slice(clean.length); raw = clean;
-      while (raw.endsWith(')') && (raw.match(/\)/g)?.length ?? 0) > (raw.match(/\(/g)?.length ?? 0)) { raw = raw.slice(0, -1); suffix = ')' + suffix; }
+      let end = raw.length;
+      while (end > 0 && '.,;!?'.includes(raw[end - 1]!)) end -= 1;
+      // A `)` that closes nothing in the address belongs to the sentence.
+      let unopened = 0;
+      for (let i = 0; i < end; i += 1) unopened += raw[i] === ')' ? 1 : raw[i] === '(' ? -1 : 0;
+      for (; unopened > 0 && raw[end - 1] === ')'; unopened -= 1) end -= 1;
+      suffix = raw.slice(end); raw = raw.slice(0, end);
     }
     if (token.label === undefined && token.auto === undefined && NUMERIC_PATH.test(raw)) continue;
     out += format(text.slice(start, token.index));

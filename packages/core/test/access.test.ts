@@ -54,7 +54,7 @@ async function pairedDevice(): Promise<Awaited<ReturnType<typeof connect>>> {
 
 /** What the live core has and this one, kept as the way back, does not get. */
 const RUST_ONLY: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
-  'questions.askAndWait', 'questions.withdraw', 'incidents.fix', 'subscriptionProxy.logo',
+  'questions.askAndWait', 'questions.withdraw', 'incidents.fix', 'subscriptionProxy.logo', 'messages.find',
   'screens.list', 'screens.stream', 'screens.take', 'screens.input', 'screens.release'
 ]);
 

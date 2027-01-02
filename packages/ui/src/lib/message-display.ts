@@ -1,6 +1,6 @@
 import { inlineGroups } from '@boite/contracts';
 import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
-import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
+import { HEADING, ITEM, LIST_CONT, RULE, blockText, continuesOrderedList, listLine, quotedText, trailingOrderedList, type ListMarker } from './markdown';
 import { DraftParts, type DraftPart } from './draft-parts';
 import { FenceScan, fenceLanguage, openFence } from './fences';
 import { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, markerless, type AnswerReader } from './answer-text';
@@ -269,8 +269,10 @@ class DrawingScan {
   #quote: DrawingScan | null = null;
   #inList = false;
   readonly #rich: boolean;
+  /** How many quotes hold the document this reads. */
+  readonly #depth: number;
 
-  constructor(rich: boolean) { this.#rich = rich; }
+  constructor(rich: boolean, depth = 0) { this.#rich = rich; this.#depth = depth; }
 
   line(line: string, complete = true): boolean {
     // pendingDrawing splits CRLF before descending through quote documents.
@@ -303,11 +305,11 @@ class DrawingScan {
       if (complete) { this.#quote = null; this.#inList = false; }
       return false;
     }
-    const quote = QUOTE.exec(line);
-    if (quote) {
-      const inner = this.#quote ?? new DrawingScan(this.#rich);
+    const quote = quotedText(line, this.#depth);
+    if (quote !== null) {
+      const inner = this.#quote ?? new DrawingScan(this.#rich, this.#depth + 1);
       if (complete) { this.#quote = inner; this.#inList = false; }
-      return inner.line(quote[1]!, complete);
+      return inner.line(quote, complete);
     }
     if (complete) {
       this.#quote = null;
