@@ -31,7 +31,8 @@ const NAMED: &str = "SELECT id AS thread, data ->> 'accountId' AS account, data 
     UNION SELECT thread, data ->> '$.execution.accountId', data ->> '$.execution.sessionId' FROM turns
     UNION SELECT thread, data ->> '$.execution.accountId', data ->> '$.checkpoint.sessionId' FROM turns
     UNION SELECT substr(documents.id, 6), saved.key, saved.value ->> 'session'
-        FROM documents, json_each(documents.data, '$.saved') AS saved WHERE documents.id GLOB 'left/*'";
+        FROM documents, json_each(iif(json_valid(documents.data), documents.data, '{}'), '$.saved') AS saved
+        WHERE documents.id GLOB 'left/*'";
 
 /// An account that is gone may have been the usual login, and counts as that.
 pub fn named(db: &Db, which: &str, params: impl Params) -> Result<Vec<Owned>> {

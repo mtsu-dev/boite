@@ -14,6 +14,7 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    keys,
     router::Ctx,
     server::{Body, reply},
     store::Tx,
@@ -108,6 +109,7 @@ impl Invite {
 }
 
 pub fn invite(tx: &mut Tx) -> Result<Invitation> {
+    keys::check()?;
     let roster = required(tx)?;
     let (own, grant, expires_at) = (&tx.app.keys, token::new(), tx.now + GOOD_FOR);
     let mut addresses = roster.addresses(&own.id);
@@ -136,6 +138,7 @@ pub fn withdraw(app: &App, text: &str) {
 
 /// Goes into the group of an invitation. A group of this machine alone gives way, and its devices come along.
 pub async fn enter(Ctx { app, .. }: Ctx, JoinParams { invite: text }: JoinParams) -> Result<Group> {
+    keys::check()?;
     let own = &app.keys.id;
     let alone = |mine: Option<Roster>| match mine {
         Some(mine) if mine.members().any(|member| member.card.core_id != *own) => {

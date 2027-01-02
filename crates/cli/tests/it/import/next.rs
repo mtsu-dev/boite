@@ -73,7 +73,7 @@ impl Before {
 }
 
 /// What a core says that does not start.
-pub(super) async fn refused(folder: &Folder) -> String {
+pub async fn refused(folder: &Folder) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
     command.args(["core", "--port", "0"]).env("BOITE_DATA_DIR", folder.data()).env("BOITE_TAILNET", "0");
     command.env("HOME", folder.path()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);

@@ -37,6 +37,36 @@ impl Document for Leaving {
     type Id = ThreadId;
 }
 
+/// A copy on its way in, a piece at a time. It is [leaving](Leaving) until the change that makes it a conversation, so
+/// that nothing stays of one that a core ends before that, or that fails.
+pub(super) struct Coming(ThreadId);
+
+/// Those that this core is making, which are not to be taken out.
+static COMING: Mutex<Vec<ThreadId>> = Mutex::new(vec![]);
+
+impl Coming {
+    pub fn new(tx: &mut Tx, id: ThreadId) -> Result<Self> {
+        COMING.lock().push(id);
+        let coming = Self(id);
+        Leaving::default().put(tx, id)?;
+        watch(tx).map(|()| coming)
+    }
+
+    /// From this change on it is a conversation like any other. Until that is in the journal it is still coming, or it
+    /// would be taken out as what a fork that failed left.
+    pub fn arrive(self, tx: &mut Tx) -> Result<()> {
+        Leaving::forget(tx, self.0)?;
+        tx.then(move |_| drop(self));
+        Ok(())
+    }
+}
+
+impl Drop for Coming {
+    fn drop(&mut self) {
+        COMING.lock().retain(|id| *id != self.0);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Old {
     Done,
@@ -136,7 +166,13 @@ pub fn tidy(app: &'static App) -> Result<usize> {
         let sessions = transcripts::named(tx, "thread = ?1", [id])?;
         take_out(tx, id, sessions).map(|()| true)
     })?;
-    let mut gone = app.read(|view| Leaving::ids(view))?;
+    let mut gone = {
+        // Held until the journal is read, or one that comes in between would be both there and no longer coming.
+        let coming = COMING.lock();
+        let mut gone = app.read(|view| Leaving::ids(view))?;
+        gone.retain(|id| !coming.contains(id));
+        gone
+    };
     gone.retain(|&id| {
         loop {
             match step(app, |tx| forget_some(tx, id)) {

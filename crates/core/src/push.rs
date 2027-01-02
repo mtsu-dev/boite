@@ -10,7 +10,7 @@ use crate::{
     App, asks,
     devices::{self, Paired},
     error::{Error, Result, log, refuse},
-    group,
+    group, keys,
     logs::story,
     policy,
     router::{Ctx, Routes},
@@ -359,6 +359,8 @@ fn wants(wanted: &Wanted, kind: Option<Kind>, covered: &[Kind]) -> bool {
 async fn send(app: &'static App, paired: &Paired, note: &Notification) -> Result<()> {
     let Some(push) = &paired.push else { return Err(off()) };
     policy::check(Rule::NetworkPush)?;
+    // It would say that this device wants nothing any more.
+    keys::check()?;
     let service: Uri = push.endpoint.parse()?;
     let service = service.host().unwrap_or_default();
     let owner = app.read(|view| settings(view))?.public_url;

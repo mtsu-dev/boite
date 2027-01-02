@@ -76,8 +76,9 @@ impl Away {
             Self::Refused => return words.fill(REFUSED, machine),
             Self::Apart => return words.fill(APART, machine),
             Self::Failed(why) => {
+                let why = words.kept(why);
                 let ends = why.ends_with(['.', '!', '?']);
-                return words.fill(FAILED, if ends { why.clone() } else { format!("{why}.") });
+                return words.fill(FAILED, if ends { why } else { format!("{why}.") });
             }
         };
         words.say(text).into()

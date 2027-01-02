@@ -8,7 +8,7 @@ use crate::{
     ask::{Question, ask},
     error::{Result, refuse},
     messages, moves,
-    router::Routes,
+    router::{Ctx, Routes},
     store::Tx,
     threads::fork_aside,
 };
@@ -62,7 +62,7 @@ impl Drop for Aside {
 pub fn routes(routes: &mut Routes) {
     routes.write::<AskAside>(question);
     routes.write::<CancelAside>(cancel);
-    routes.write::<ForkAside>(fork);
+    routes.call::<ForkAside, _>(fork);
 }
 
 fn question(tx: &mut Tx, AskAsideParams { thread_id, question, request_id }: AskAsideParams) -> Result<AsideAsked> {
@@ -179,21 +179,31 @@ pub fn is_asked(app: &App) -> bool {
     app.asides.lock().values().any(|aside| aside.said.is_none())
 }
 
-fn fork(tx: &mut Tx, AsideParams { thread_id, request_id }: AsideParams) -> Result<Json<Thread>> {
-    let kept = tx
-        .app
+async fn fork(ctx: Ctx, asked: AsideParams) -> Result<Json<Thread>> {
+    let (seen, _) = answered(ctx.app, &asked)?;
+    let thread_id = asked.thread_id;
+    fork_aside(ctx, thread_id, seen, |tx| {
+        // Somebody may have gone on from it meanwhile.
+        let (_, said) = answered(tx.app, &asked)?;
+        tx.then(move |app| drop(app.asides.lock().remove(&thread_id)));
+        Ok(said)
+    })
+    .await
+}
+
+/// An answer that is still there: what had been said when its question came, then the two.
+fn answered(app: &App, AsideParams { thread_id, request_id }: &AsideParams) -> Result<(Seen, (String, String))> {
+    let kept = app
         .asides
         .lock()
-        .get(&thread_id)
-        .filter(|aside| aside.request_id == request_id)
+        .get(thread_id)
+        .filter(|aside| aside.request_id == *request_id)
         .and_then(|aside| Some((aside.seen, aside.said.clone()?)));
-    let Some((seen, (question, answer))) = kept else {
+    let Some(kept) = kept else {
         refuse!(
             { "says": "aside-gone", "threadId": thread_id },
             "The answer to this side question is no longer there. Ask it again."
         );
     };
-    let fork = fork_aside(tx, thread_id, seen, question, answer)?;
-    tx.then(move |app| drop(app.asides.lock().remove(&thread_id)));
-    Ok(fork)
+    Ok(kept)
 }

@@ -23,7 +23,7 @@ use crate::{
         self, Member,
         ask::{self, SettingChanged},
     },
-    policy,
+    keys, policy,
     router::Routes,
     settings::{settings, there::Stand},
     store::{Db, Tx},
@@ -88,7 +88,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// Whether this machine takes part: its builds may go to the others.
 fn shares(db: &Db) -> Result<bool> {
-    Ok(settings(db)?.group_builds && !policy::forbids(Rule::NetworkGroups))
+    Ok(settings(db)?.group_builds && !policy::forbids(Rule::NetworkGroups) && keys::check().is_ok())
 }
 
 /// Whether the others may use this machine.

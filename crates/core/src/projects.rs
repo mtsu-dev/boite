@@ -115,7 +115,7 @@ const PUT_AWAY: &str = "SELECT project, count(*), count(done), max(moved)
 pub fn names(db: &Db) -> Result<Vec<(ProjectId, String, bool)>> {
     let all = "SELECT id, data ->> 'name', 0 FROM projects
                UNION ALL SELECT data ->> '$.project.id', data ->> '$.project.name', 1 FROM documents
-                WHERE id GLOB 'removed/*'";
+                WHERE id GLOB 'removed/*' AND json_valid(data)";
     db.all(all, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
 }
 

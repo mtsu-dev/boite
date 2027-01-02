@@ -4,6 +4,8 @@
 //! change implies happens when it commits and not before: events reach the clients, live state moves, and what
 //! [`Tx::then`] was given acts on the world.
 
+mod aside;
+mod damage;
 mod document;
 mod kept;
 #[cfg(test)]
@@ -15,6 +17,8 @@ mod view;
 #[cfg(debug_assertions)]
 mod walks;
 
+pub use aside::{forget as forget_aside, notice};
+pub use damage::told;
 pub use document::Document;
 pub use kept::Kept;
 pub use row::Row;
@@ -24,6 +28,7 @@ pub use view::View;
 
 use crate::error::{Error, Result, log};
 use api::{Json, Time};
+use damage::Unread;
 use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{CachedStatement, Connection, ErrorCode, OptionalExtension, Params, config::DbConfig, types::FromSql};
 use serde::de::DeserializeOwned;
@@ -57,6 +62,8 @@ const MOVES: Duration = Duration::from_secs(30);
 const FULL: i64 = 3500;
 /// How long whoever asks for something waits while another program holds the journal.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// The same for a core that ends, which a person may be waiting for.
+const ENDS: Duration = Duration::from_secs(2);
 
 pub struct Store {
     path: PathBuf,
@@ -68,7 +75,16 @@ pub struct Store {
 }
 
 impl Store {
+    /// One that is damaged is left as it is, and the error is [for a person](told).
     pub fn open(path: &Path) -> Result<Self> {
+        damage::refuse_lone_log(path)?;
+        Self::opened(path).map_err(|error| {
+            let error = error.into_anyhow().context(format!("could not open the journal {}", path.display()));
+            told(path, error).into()
+        })
+    }
+
+    fn opened(path: &Path) -> Result<Self> {
         let own = "PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
             PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;";
         let writer = Db::open(path, &format!("{own} {LOG}"))?;
@@ -104,9 +120,7 @@ impl Store {
     }
 
     fn log(&self) -> PathBuf {
-        let mut log = self.path.clone().into_os_string();
-        log.push("-wal");
-        log.into()
+        log_of(&self.path)
     }
 
     fn wrote(&self) {
@@ -135,6 +149,25 @@ impl Store {
         self.is_closed.store(true, Ordering::Relaxed);
     }
 
+    /// Moves all of the log into the file, which is the whole journal by itself from then on: whoever copies it alone, or
+    /// takes the log away, loses nothing. Not for a program that did not [stay](Self::keep), or nothing could undo it.
+    pub fn gather(&self) -> Result<()> {
+        if self.wrote.get().is_none() {
+            return Ok(());
+        }
+        self.readers.lock().clear();
+        let (db, since) = (Db::open(&self.path, LOG)?, Instant::now());
+        db.0.busy_timeout(ENDS)?;
+        // SQLite does not wait for the thread that may be moving it.
+        while db.0.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, bool>(0))? {
+            if since.elapsed() > ENDS {
+                return Err(held());
+            }
+            thread::sleep(PIECE);
+        }
+        Ok(())
+    }
+
     pub fn reader(&self) -> Result<Db> {
         let idle = self.readers.lock().pop();
         idle.map_or_else(|| Db::open(&self.path, "PRAGMA query_only = ON; PRAGMA cache_size = -2000;"), Ok)
@@ -158,6 +191,12 @@ impl Store {
             readers.push(db);
         }
     }
+}
+
+fn log_of(journal: &Path) -> PathBuf {
+    let mut log = journal.to_path_buf().into_os_string();
+    log.push("-wal");
+    log.into()
 }
 
 /// Makes sure of what was committed, then moves it from the log into the file, on its own thread so that nobody waits
@@ -300,7 +339,7 @@ impl Db {
     pub fn find<R: Row>(&self, id: R::Id) -> Result<Option<R>> {
         let written = || -> Result<Option<R>> {
             let text = self.one::<String>(&format!("SELECT data FROM {} WHERE id = ?1", R::TABLE), [id.to_string()])?;
-            Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
+            Ok(text.map(|text| serde_json::from_str(&text)).transpose().map_err(Unread::of::<R>)?)
         };
         if let Some(row) = R::kept(&id, &self.1) {
             // Whoever writes one in another way than `put` would be read by nobody.
@@ -324,7 +363,10 @@ impl Db {
     /// The rows a condition selects: `db.rows::<Turn>("WHERE thread = ?1 ORDER BY queued", [thread])`.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn rows<R: Row>(&self, filter: &str, params: impl Params) -> Result<Vec<R>> {
-        self.texts::<R>(filter, params)?.iter().map(|text| Ok(serde_json::from_str(text)?)).collect()
+        self.texts::<R>(filter, params)?
+            .iter()
+            .map(|text| Ok(serde_json::from_str(text).map_err(Unread::of::<R>)?))
+            .collect()
     }
 
     /// The same rows as the JSON they are stored as.
@@ -385,11 +427,20 @@ impl Db {
         Ok(())
     }
 
-    /// The document of this name, or its default while nobody has written it. One that there are many of, each for a
-    /// conversation or another thing, is a [`Document`].
+    /// The document of this name, or its default while nobody has written it, or [nobody can read it](aside). One that
+    /// there are many of, each for a conversation or another thing, is a [`Document`].
     pub fn document<D: DeserializeOwned + Default>(&self, id: &str) -> Result<D> {
-        let text = self.one::<String>("SELECT data FROM documents WHERE id = ?1", [id])?;
-        Ok(text.map(|text| serde_json::from_str(&text)).transpose()?.unwrap_or_default())
+        // As bytes: one that is torn may not even be text.
+        let Some(text) = self.one::<Vec<u8>>("SELECT CAST(data AS BLOB) FROM documents WHERE id = ?1", [id])? else {
+            return Ok(D::default());
+        };
+        match serde_json::from_slice(&text) {
+            Ok(document) => Ok(document),
+            Err(why) => {
+                let dir = self.0.path().and_then(|path| Path::new(path).parent()).unwrap_or(Path::new(""));
+                aside::keep(dir, id, &text, &why).map(|()| D::default())
+            }
+        }
     }
 }
 

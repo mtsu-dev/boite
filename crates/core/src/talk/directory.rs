@@ -68,7 +68,7 @@ pub fn last(db: &Db, is_remote: bool, condition: &str, params: impl Params) -> R
     let closed = if is_remote { "OR NOT data ->> '$.config.remote'" } else { "" };
     let filter = format!(
         "WHERE {condition} AND {LIVING} AND NOT EXISTS (SELECT 1 FROM documents
-           WHERE id = 'talk/' || threads.id AND (data ->> '$.config.mode' = 'off' {closed}))
+           WHERE id = 'talk/' || threads.id AND json_valid(data) AND (data ->> '$.config.mode' = 'off' {closed}))
          ORDER BY updated DESC LIMIT {LISTED}"
     );
     db.rows(&filter, params)
@@ -209,7 +209,7 @@ fn put_aside(db: &Db, Reached { near, is_wide }: Reached) -> Result<Vec<(ThreadI
               UNION ALL SELECT id, data FROM shelved)
            WHERE data ->> 'councilId' IS NULL AND {PUBLIC}) AS away
          LEFT JOIN projects ON projects.id = away.data ->> 'projectId'
-         LEFT JOIN documents AS talk ON talk.id = 'talk/' || away.id
+         LEFT JOIN documents AS talk ON talk.id = 'talk/' || away.id AND json_valid(talk.data)
          WHERE talk.data ->> '$.config.mode' IS NOT 'off' AND (talk.id IS NOT NULL OR away.id NOT IN
              (SELECT substr(id, 10) FROM documents
               WHERE id >= 'imported:thr_' AND id < 'imported:thr`' AND {IN_PARTS}))

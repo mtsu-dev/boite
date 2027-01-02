@@ -7,18 +7,18 @@ mod note;
 use crate::{
     App,
     error::{Error, Result, log},
-    policy,
+    keys, policy,
     providers::newest::compare,
     router::Routes,
     settings::experiments::{Build, build},
-    store::{Db, Tx},
+    store::{self, Db, Tx},
     timers::{self, Timer},
     web,
 };
 use anyhow::ensure;
 use api::{
     Time,
-    announcements::{Announcement, Blocked, Channel, List, Listed, MarkRead, MarkReadParams, State, Translate},
+    announcements::{Announcement, Blocked, Channel, List, Listed, MarkRead, MarkReadParams, State, Translate, Words},
     policy::Rule,
 };
 use hyper::StatusCode;
@@ -67,11 +67,31 @@ fn known(db: &Db) -> Result<Kept> {
 fn state(app: &App, db: &Db) -> Result<State> {
     let Kept { versions, items, read, fetched, error, .. } = known(db)?;
     let ours = items.into_iter().filter(|item| is_for_us(db, item));
-    let mut items: Vec<_> = ours.chain(app.coming.notice()).collect();
+    let mut items: Vec<_> = ours.chain(own(app)).collect();
     items.sort_by_cached_key(|item| (Reverse(db.moment(&item.at)), item.id.clone()));
     let items = items.into_iter().map(|item| Listed { read: read.contains(&item.id), item }).collect();
     let versions = (!versions.is_empty()).then(|| versions.iter().map(Note::listed).collect());
     Ok(State { versions, items, fetched_at: fetched, error, blocked: blocked() })
+}
+
+/// What it has to say now.
+fn own(app: &App) -> Vec<Announcement> {
+    app.coming.notice().into_iter().chain(store::notice(&app.dir)).chain(keys::notice()).collect()
+}
+
+/// What this core has to say itself, in English and in French. No name of the file of the team has a colon.
+pub fn local(id: &str, at: Time, titles: [&str; 2], bodies: [String; 2]) -> Announcement {
+    let words = titles.into_iter().zip(bodies).map(|(title, body)| Words { title: title.into(), body });
+    Announcement {
+        id: format!("local:{id}"),
+        at: at.iso(),
+        channels: None,
+        min_version: None,
+        max_version: None,
+        expires: None,
+        url: None,
+        text: ["en".into(), "fr".into()].into_iter().zip(words).collect(),
+    }
 }
 
 /// It is where the updates are, so who may not look for these does not look for it either.
@@ -187,7 +207,7 @@ fn keep(tx: &mut Tx, source: &str, found: anyhow::Result<Option<Vec<Announcement
         Ok(None) if kept.fetched.is_none() => kept.error = None,
         Ok(None) => kept.error = Some(format!("Could not fetch {source}: HTTP 404")),
         Ok(Some(items)) => {
-            let ours = tx.app.coming.notice();
+            let ours = own(tx.app);
             kept.read.retain(|id| items.iter().chain(&ours).any(|item| item.id == *id));
             (kept.items, kept.fetched, kept.error) = (items, Some(kept.looked), None);
         }
@@ -219,7 +239,7 @@ fn mark_read(tx: &mut Tx, MarkReadParams { ids, undo }: MarkReadParams) -> Resul
         return wrong(format!("ids[{place}]"), format!("an announcement id of 1 to {} characters", check::NAME));
     }
     let undo = undo == Some(true);
-    let ours = tx.app.coming.notice();
+    let ours = own(tx.app);
     let mut kept = known(tx)?;
     let mut changed = false;
     for id in ids {

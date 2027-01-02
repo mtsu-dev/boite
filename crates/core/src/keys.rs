@@ -3,15 +3,27 @@
 //!
 //! They are in a file of their own, so that a copy of the journal opens nothing.
 
-use crate::{disk::write_private, group::seal, token};
+use crate::{
+    announcements,
+    disk::write_private,
+    error::{self, log, refuse},
+    group::seal,
+    token,
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use api::{Time, announcements::Announcement};
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use ring::{
     rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, ED25519, EcdsaKeyPair, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 /// What comes before the 32 bytes of an Ed25519 key in the usual format of public keys.
 const SPKI: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
@@ -44,23 +56,86 @@ struct Kept {
     push: String,
 }
 
+impl Kept {
+    fn make() -> Result<Self> {
+        let random = SystemRandom::new();
+        Ok(Self {
+            own: BASE64.encode(Ed25519KeyPair::generate_pkcs8(&random)?),
+            sealed: String::new(),
+            push: BASE64.encode(EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random)?),
+        })
+    }
+
+    /// Those of the file, if there is one and each of them makes sense.
+    fn read(path: &Path) -> Result<Option<Self>> {
+        let kept = match fs::read(path) {
+            Ok(text) => serde_json::from_slice::<Self>(&text)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let sealed = if kept.sealed.is_empty() { seal_key()? } else { kept.sealed.clone() };
+        Keys::of(&Self { sealed, ..kept.clone() })?;
+        Ok(Some(kept))
+    }
+}
+
+fn seal_key() -> Result<String> {
+    Ok(BASE64.encode(seal::random().map_err(error::Error::into_anyhow)?))
+}
+
+/// The file that nobody can read, and since when this core knows.
+static UNREADABLE: OnceLock<(PathBuf, Time)> = OnceLock::new();
+
+/// Refuses what another machine, a contact or a push service would know this core by, while nobody can read its keys. Its
+/// group would take it for a stranger, and it would take itself out of the group for that.
+pub fn check() -> error::Result<()> {
+    let Some((path, _)) = UNREADABLE.get() else { return Ok(()) };
+    refuse!(
+        { "says": "keys-unreadable", "file": path },
+        "{} is damaged, and other devices, machines and contacts know this machine by it. Put a copy you saved in its place, or move it away to have new keys, then restart Boite. With new keys, add your devices again.",
+        path.display()
+    )
+}
+
+/// What a person is told for as long as that lasts.
+pub fn notice() -> Option<Announcement> {
+    let (path, since) = UNREADABLE.get()?;
+    let en = format!(
+        "Your conversations are all here, but your other devices, machines and contacts do not recognize this machine any more: {} is damaged. It was left as it is. Put a copy you saved in its place, or move it away to have new keys, then restart Boite. With new keys, add your devices again.",
+        path.display()
+    );
+    let fr = format!(
+        "Vos conversations sont toutes là, mais vos autres appareils, vos machines et vos contacts ne reconnaissent plus cette machine : {} est endommagé. Ce fichier a été laissé tel quel. Mettez à sa place une copie que vous aviez enregistrée, ou déplacez-le pour obtenir de nouvelles clés, puis redémarrez Boite. Avec de nouvelles clés, ajoutez de nouveau vos appareils.",
+        path.display()
+    );
+    let titles = ["The keys of this machine cannot be read", "Les clés de cette machine sont illisibles"];
+    Some(announcements::local("keys-unreadable", *since, titles, [en, fr]))
+}
+
 impl Keys {
     /// They are made once: with others, every device would have to be let in again. With the keys of the core `before` this
     /// one goes on under the name of that, unless somebody already knows it by its own.
+    ///
+    /// Those that nobody can read stay where they are, to the byte: only a person can say that they are lost. The core
+    /// has others until it ends, and [does nothing with them](check) that somebody else would know it by.
     pub fn load(dir: &Path, before: Option<Former>, is_known: bool) -> Result<Self> {
-        let (path, random) = (dir.join("keys.json"), SystemRandom::new());
-        let mut kept = match fs::read(&path) {
-            Ok(text) => serde_json::from_slice::<Kept>(&text).with_context(|| format!("{}", path.display()))?,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                let kept = Kept {
-                    own: BASE64.encode(Ed25519KeyPair::generate_pkcs8(&random)?),
-                    sealed: String::new(),
-                    push: BASE64.encode(EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random)?),
-                };
+        let path = dir.join("keys.json");
+        let mut kept = match Kept::read(&path) {
+            Ok(Some(kept)) => kept,
+            Ok(None) => {
+                let kept = Kept::make()?;
                 write_private(&path, &serde_json::to_vec(&kept)?)?;
                 kept
             }
-            Err(error) => return Err(error).with_context(|| format!("could not read {}", path.display())),
+            Err(why) => {
+                log!(Error, "{} cannot be read, and stays as it is: {why:#}", path.display());
+                let _ = UNREADABLE.set((path, Time::now()));
+                // What it takes over goes on under the name of these, and it takes over once.
+                if before.is_some() {
+                    check().map_err(error::Error::into_anyhow)?;
+                }
+                return Self::of(&Kept { sealed: seal_key()?, ..Kept::make()? });
+            }
         };
         let last = kept.clone();
         if let Some(Former { own, sealed, push }) = before {
@@ -73,16 +148,20 @@ impl Keys {
             kept = Kept { own, sealed: sealed.unwrap_or(kept.sealed), push };
         }
         if kept.sealed.is_empty() {
-            kept.sealed = BASE64.encode(seal::random().map_err(crate::error::Error::into_anyhow)?);
+            kept.sealed = seal_key()?;
         }
         if kept != last {
             write_private(&path, &serde_json::to_vec(&kept)?)?;
         }
+        Self::of(&kept)
+    }
+
+    fn of(kept: &Kept) -> Result<Self> {
         let own = pair(&kept.own)?;
-        let push = &BASE64.decode(kept.push)?;
-        let push = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, push, &random)?;
+        let push = &BASE64.decode(&kept.push)?;
+        let push = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, push, &SystemRandom::new())?;
         let public = format!("{BEGIN}{}{END}", BASE64.encode([&SPKI, own.public_key().as_ref()].concat()));
-        let sealed = BASE64.decode(&kept.sealed)?.try_into().map_err(|_| anyhow!("{}: a torn key", path.display()))?;
+        let sealed = BASE64.decode(&kept.sealed)?.try_into().map_err(|_| anyhow!("a torn key"))?;
         let sealed_public = seal::public(&sealed);
         Ok(Self { own, id: token::hash(&public), public, sealed, sealed_public, push })
     }

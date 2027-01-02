@@ -13,14 +13,14 @@ use crate::{
     agent::{self, door},
     artifacts::previews,
     aside, asks, attachments, browser, checkpoints, contacts, council, desktop,
-    error::{Error, Result, refuse},
+    error::{Error, Result, log, refuse},
     goals, import, incognito, letters, messages, mobiles,
     mochis::{self, afar},
     moves, panel_apps, plugins, protected, pulls,
     router::Ctx,
     secrets,
     settings::{settings, storage},
-    store::{Tx, View},
+    store::{self, Tx, View},
     team::{self, far},
     terminals, tickets, transcripts, turns, usage, windows, workflows, worktrees,
 };
@@ -359,6 +359,11 @@ pub(super) fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM private WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM documents WHERE replace(id, rtrim(id, replace(id, '/', '')), '') = ?1", [thread])?;
+    tx.then(move |app| {
+        if let Err(error) = store::forget_aside(&app.dir, thread) {
+            log!("{thread}: what could not be read of it stays: {error}");
+        }
+    });
     tx.execute("DELETE FROM workflows WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM posts WHERE council IN (SELECT id FROM councils WHERE thread = ?1)", [thread])?;
     tx.execute("DELETE FROM councils WHERE thread = ?1", [thread])?;

@@ -14,7 +14,7 @@ use crate::{
         ask::{self, LIMIT, OpenBuilds, PEER, named},
         seal,
     },
-    policy,
+    keys, policy,
     server::{Body, bearer, reply},
     token, web,
 };
@@ -260,7 +260,8 @@ fn allowed(app: &'static App, with: &Member, is_lent: bool) -> Result<(), String
         (false, _) => Err(format!("{name} and {own} are not in one group any more.")),
         _ if is_lent => Err(format!("{own} does not lend itself to the builds of other machines any more.")),
         _ => {
-            policy::check(Rule::NetworkGroups).map_err(|error| error.problem().message)?;
+            let may = policy::check(Rule::NetworkGroups).and_then(|()| keys::check());
+            may.map_err(|error| error.problem().message)?;
             Err(format!("Builds between machines is off on {own}, so its builds stay there."))
         }
     }
