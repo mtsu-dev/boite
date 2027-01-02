@@ -227,8 +227,9 @@ async fn remove(ctx: Ctx, RemoveParams { project_id, path, force }: RemoveParams
 async fn go(one: &Listed, force: bool) -> Result<()> {
     let folder = Path::new(&one.path);
     let git = Git::at(folder);
-    let has_modules = undo::store(folder).is_none_or(|store| store.join("modules").exists());
-    if one.locked.is_some() || has_modules || !emptied::staged(&git).await?.gitlinks.is_empty() {
+    let has_modules = || undo::store(folder).is_none_or(|store| store.join("modules").exists());
+    let is_refused = !force && (has_modules() || !emptied::staged(&git).await?.gitlinks.is_empty());
+    if one.locked.is_some() || is_refused {
         return Ok(());
     }
     // Files that came since the last look count, as they do for git.
