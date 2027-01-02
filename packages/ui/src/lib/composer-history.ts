@@ -123,6 +123,11 @@ export function lastStep(state: ComposerState): ComposerSnapshot | undefined {
   return histories.get(state)?.undo.at(-1);
 }
 
+/** When the box was last edited; 0 with no step kept. */
+export function editedAt(state: ComposerState): number {
+  return histories.get(state)?.at ?? 0;
+}
+
 /** An app write that grew took the place of every edit since this step: one undo goes back to it. */
 export function foldInto(state: ComposerState, step: ComposerSnapshot | undefined): void {
   const history = historyOf(state), at = step ? history.undo.lastIndexOf(step) : -1;

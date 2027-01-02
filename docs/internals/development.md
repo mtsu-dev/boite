@@ -881,8 +881,9 @@ the question and `agent.done` until it reports protection or disconnects. This
 keeps older connected UIs from clearing parked input on an archive event;
 disconnected clients cannot report their input. The current UI retains unsent
 composer input, paused queues, preview undo and unsaved panel drafts when an
-older core's merged-PR archive arrives. Manual archive and deletion keep their
-explicit clearing behavior.
+older core's merged-PR archive arrives. A manual archive, and a deletion that
+can be undone (`thread.removed` with `undoable: true`), keep the unsent input
+too; only a permanent deletion clears it on the core.
 
 ### Moving a thread
 

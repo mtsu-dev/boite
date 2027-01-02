@@ -343,6 +343,12 @@ export function shortProjectName(project: { name: string; kind?: 'drafts' } | nu
   return chars.length <= max ? chars.join('') : `${chars.slice(0, max - 1).join('').trimEnd()}\u2026`;
 }
 
+/** A file's name for a message that quotes it: a long one loses its middle and keeps its extension. */
+export function shortFileName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length <= 60 ? name : `${chars.slice(0, 43).join('').trimEnd()}\u2026${chars.slice(-16).join('').trimStart()}`;
+}
+
 /** How the core names a council's salon (`council/store.ts`), in English whatever the reader's language. */
 const SALON_TITLE = 'Council · ';
 
