@@ -256,7 +256,7 @@ fn is_with(Seen { letter, .. }: &Seen, other: &Address) -> bool {
 }
 
 /// Refuses an address that no conversation has: [`around`] asks nobody for a whole one, and silence would pass for an
-/// answer that is still to come. One that may not be read is there all the same.
+/// answer that is still to come. One that may not be read is there all the same, and so may be one whose machine sleeps.
 async fn exists(boite: &Boite, around: &Around, other: &Address) -> Result<()> {
     if around.find(other).is_some() {
         return Ok(());
@@ -268,8 +268,8 @@ async fn exists(boite: &Boite, around: &Around, other: &Address) -> Result<()> {
         problem.message != NOT_HERE
     } else {
         let address = format!("{}/{}", other.core_id, other.thread_id);
-        let found = within_reach(boite, Some(address)).await?.agents;
-        found.iter().any(|one| one.core_id == other.core_id && one.thread_id == other.thread_id)
+        let Directory { agents: found, unavailable: silent } = within_reach(boite, Some(address)).await?;
+        !silent.is_empty() || found.iter().any(|one| one.core_id == other.core_id && one.thread_id == other.thread_id)
     };
     if is_there { Ok(()) } else { Err(refused(problem)) }
 }
@@ -298,13 +298,17 @@ pub async fn wait(boite: Boite) -> Result<Said> {
         }
         from = Some(to);
     }
-    let (lines, letters) = answers(&boite, from, &own).await?;
+    let (lines, letters) = answers(&boite, from, &own, patience(&boite)?).await?;
     Said::new(lines, &letters)
 }
 
 /// The letters that come before the command has waited enough, and how they are told.
-async fn answers(boite: &Boite, from: Option<Address>, own: &Address) -> Result<(Vec<String>, Vec<Seen>)> {
-    let seconds = patience(boite)?;
+async fn answers(
+    boite: &Boite,
+    from: Option<Address>,
+    own: &Address,
+    seconds: f64,
+) -> Result<(Vec<String>, Vec<Seen>)> {
     let params = WaitParams { thread_id: boite.thread()?, from, timeout_ms: (seconds * 1000.0).round() as u64 };
     let letters = boite.call::<Wait>(params).await?.letters;
     if letters.is_empty() {
@@ -356,6 +360,8 @@ pub async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
 async fn deliver(boite: &Boite, around: &Around, to: Address, text: String, reply_to: Option<String>) -> Result<Said> {
     let known = around.find(&to).map(|one| recipient(one, &around.own.core_id));
     let (length, from) = (text.encode_utf16().count(), to.clone());
+    // A delay that cannot be is refused before the letter leaves.
+    let seconds = if boite.args.has("--wait") { Some(patience(boite)?) } else { None };
     let params = SendParams { thread_id: boite.thread()?, to, text, reply_to, request_id: boite.request_id() };
     let sent = boite.call::<Send>(params).await?;
     let mut lines = vec![known.unwrap_or_else(|| UNKNOWN.into())];
@@ -367,8 +373,8 @@ async fn deliver(boite: &Boite, around: &Around, to: Address, text: String, repl
              already sees your thread, project and task."
         ));
     }
-    if boite.args.has("--wait") && sent.status != LetterStatus::Rejected {
-        lines.extend(answers(boite, Some(from), &around.own).await?.0);
+    if let Some(seconds) = seconds.filter(|_| sent.status != LetterStatus::Rejected) {
+        lines.extend(answers(boite, Some(from), &around.own, seconds).await?.0);
     } else {
         lines.push("Delivery is not consent. Wait for an explicit reply before a disruptive action.".into());
     }

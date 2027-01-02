@@ -147,7 +147,7 @@ test('a task longer than the core takes is refused without changing the list', a
   expect(await code(client.call('threads.tasks.change', { threadId, action: 'add', text }))).toBe(RpcErrorCode.Refused);
   expect(await code(client.call('threads.tasks.set', { threadId, tasks: [{ id: 'a', text, status: 'pending' }] }))).toBe(RpcErrorCode.Refused);
   expect(await client.call('threads.tasks.get', { threadId })).toEqual(before);
-  expect(await code(client.call('threads.tasks.change', { threadId, action: 'add', text: 'é'.repeat(2000) }))).toBe('answered');
+  expect(await code(client.call('threads.tasks.change', { threadId, action: 'add', text: `${'é'.repeat(2000)}\n` }))).toBe('answered');
 });
 
 test('conversation search returns the best message and follows archive visibility like the core', async () => {

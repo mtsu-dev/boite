@@ -237,6 +237,10 @@ export function activityMethods(ctx: FakeContext) {
     'threads.tasks.set': async ({ threadId, tasks }) => setTasks(ctx.thread(threadId), tasks),
     'threads.tasks.change': async (params) => {
       const thread = ctx.thread(params.threadId);
+      const count = params.action === 'add' ? [...params.text.trim()].length : 0;
+      if (count > MAX_TASK_LENGTH) {
+        throw refusal(`A task is at most ${MAX_TASK_LENGTH} characters, this one is ${count}.`, { says: 'task-long', max: MAX_TASK_LENGTH, count });
+      }
       let tasks: AgentTask[];
       try {
         tasks = applyAgentTaskChange(thread.activity?.tasks ?? [], params);

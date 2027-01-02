@@ -245,7 +245,7 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
     let agent = Agent::of(&mut core, &folder, thread).await;
     let (own, there) =
         (agent.json(&["threads", "inbox"])["self"]["coreId"].as_str().unwrap().to_string(), "f".repeat(64));
-    let huge = "z".repeat(50_000);
+    let (huge, lines) = ("z".repeat(50_000), "a/b said \"no\"\n".repeat(4000));
     write(folder.path(), "project/a.txt", "one\ntwo\n");
 
     let mut wrong = vec![];
@@ -300,11 +300,15 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
         (&["threads", "read", " "], "usage: boite threads read <thread>"),
         (&["threads", "read", "@"], "thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>"),
         (&["threads", "wait", " ", "--timeout", "0"], "thread: expected <thread-id>"),
+        (&["threads", "log", &near, &lines], "does not take \"a/b said \\\"no\\\"\\n"),
+        (&["threads", "send", &lines, &near], "thread: expected <thread-id>"),
         (&["threads", "read", &named], "thread: expected <thread-id>"),
         (&["send", " ", "x"], to),
         (&["send", "@", "x"], to),
         (&["threads", "read", &near, "--last", "0"], "--last needs an integer from 1 to 100\nusage: "),
         (&["threads", "read", &near, "--last", "101"], "--last needs an integer from 1 to 100\nusage: "),
+        // None of it has left: what was exchanged with that one is looked at below.
+        (&["threads", "send", &near, "x", "--wait", "--timeout", "999"], "--timeout: expected 0 to 300 seconds\n"),
         (&["delegate", "wait", "--timeout", "3600.1"], "--timeout: expected 0 to 3600 seconds\nusage: "),
         (&["logs", "--limit", "501"], "--limit needs an integer from 1 to 500\nusage: boite logs"),
         (&["secret", "ask", "A_KEY", "--why", "x", "--timeout", "61"], "--timeout takes 1 to 60 whole minutes\n"),

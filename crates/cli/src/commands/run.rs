@@ -38,8 +38,8 @@ pub fn run(typed: Vec<String>) -> ExitCode {
         Ok(Said { value, errors, code, .. }) if is_json => (format!("{value}\n"), errors, code),
         Ok(Said { output, errors, code, .. }) => (output, errors, code),
         Err(error) => match error.downcast_ref::<Usage>() {
-            Some(usage) => (String::new(), cut(told(usage, &words), &long), 2),
-            None => (String::new(), cut(format!("error: {error:#}\n"), &long), 1),
+            Some(usage) => (String::new(), told(usage, &words, &long), 2),
+            None => (String::new(), cut(&format!("error: {error:#}\n"), &long), 1),
         },
     };
     // Whoever reads may have had enough, as `head` does.
@@ -69,11 +69,17 @@ fn is_long(word: &str) -> bool {
     word.chars().count() > LONGEST
 }
 
-/// A message with only the beginning of the long words that it quotes: an agent reads all of it.
-fn cut(message: String, long: &[String]) -> String {
-    long.iter().fold(message, |message, word| {
+/// A message with only the beginning of the long words that it quotes, as they were typed or between quotes: an agent
+/// reads all of it.
+fn cut(message: &str, long: &[String]) -> String {
+    let inside = |quotes: String| quotes[1..quotes.len() - 1].to_string();
+    let forms = |text: &str| [text.to_string(), inside(format!("{text:?}")), inside(json!(text).to_string())];
+    long.iter().fold(message.into(), |message, word| {
         let begins: String = word.chars().take(SHOWN).collect();
-        message.replace(word.as_str(), &format!("{begins}... ({} characters)", word.chars().count()))
+        let forms = forms(word).into_iter().zip(forms(&begins));
+        forms.fold(message, |message, (whole, begins)| {
+            message.replace(&whole, &format!("{begins}... ({} characters)", word.chars().count()))
+        })
     })
 }
 
@@ -81,7 +87,8 @@ fn plain(error: Error) -> Error {
     if error.is::<Usage>() { anyhow!("{error}") } else { error }
 }
 
-fn told(Usage { message, is_whole }: &Usage, words: &[String]) -> String {
+fn told(Usage { message, is_whole }: &Usage, words: &[String], long: &[String]) -> String {
+    let message = cut(message, long);
     let message = message.lines().next().map(|line| format!("{line}\n")).unwrap_or_default();
     if *is_whole || message.starts_with("usage: ") { message } else { message + &help::hint(words) }
 }

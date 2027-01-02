@@ -157,7 +157,10 @@ pub async fn swipe(boite: Boite) -> Result<Said> {
 }
 
 pub async fn text(boite: Boite) -> Result<Said> {
-    let text = boite.word(0, "text")?.into();
+    // A space alone is a text too.
+    let Some(text) = boite.args.words.first().filter(|text| !text.is_empty()).cloned() else {
+        usage!("{} needs text", boite.called);
+    };
     let id = named(&boite, 1)?;
     send(&boite, id, Act::Text { text }).await
 }
