@@ -434,7 +434,12 @@ impl Db {
         let Some(text) = self.one::<Vec<u8>>("SELECT CAST(data AS BLOB) FROM documents WHERE id = ?1", [id])? else {
             return Ok(D::default());
         };
-        match serde_json::from_slice(&text) {
+        // From text, as every row is: read from bytes, each type has a second reader of its own in the program.
+        let read = match str::from_utf8(&text) {
+            Ok(text) => serde_json::from_str(text),
+            Err(_) => serde_json::from_slice::<serde_json::Value>(&text).map(|_| D::default()),
+        };
+        match read {
             Ok(document) => Ok(document),
             Err(why) => aside::keep(self.dir(), id, &text, &why).map(|()| D::default()),
         }
