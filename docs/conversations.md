@@ -551,7 +551,8 @@ prevents the next iteration. On a phone, press and hold the row for its menu.
   conversation will be deleted (Settings, General, Keep conversations).
   Archive keeps it in the Archived list to pick up later; the toast offers Undo,
   or press Ctrl+Z. If you archive several conversations in a row, Undo
-  restores them together, even across machines.
+  restores them together, even across machines. What it stopped stays stopped:
+  a message that was waiting to leave is there again, held until you send it.
   An archived conversation says so over the message box. The
   header menu explains where each action sends the conversation. Delete asks
   for confirmation.
