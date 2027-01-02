@@ -70,3 +70,11 @@ test('documents, unknown extensions and empty files use file attachments', async
     expect(acceptAttachments([], [attachment]).accepted).toEqual([attachment]);
   }
 });
+
+test('a refusal quotes the start and the extension of a long file name, never all of it', () => {
+  const name = `${'m'.repeat(240)} report.xlsx`;
+  const { refused } = acceptAttachments([], [{ kind: 'image', mimeType: 'image/x-odd' as never, name, data: '' }]);
+  expect(refused).toContain('mmm');
+  expect(refused).toContain('report.xlsx');
+  expect(refused!.length).toBeLessThan(160);
+});

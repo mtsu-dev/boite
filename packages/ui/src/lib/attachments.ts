@@ -13,7 +13,7 @@ import {
   type Attachment,
   type ImageMimeType
 } from '@boite/contracts';
-import { bytes } from './format';
+import { bytes, shortFileName } from './format';
 import { fill, strings } from './strings';
 
 /** The formats named in a refusal, the contract's own list and nothing else. */
@@ -103,7 +103,7 @@ export function acceptAttachments(
   };
 
   for (const attachment of incoming) {
-    const name = attachment.name ?? strings.composer.attachUnnamed;
+    const name = attachment.name ? shortFileName(attachment.name) : strings.composer.attachUnnamed;
     if (attachment.kind === 'image' && !isImageMimeType(attachment.mimeType)) {
       refuse(fill(strings.composer.attachFormat, { name, type: attachment.mimeType, formats: FORMATS }));
       continue;

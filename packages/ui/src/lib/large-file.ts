@@ -3,6 +3,7 @@ import { stripDataPrefix } from './attachments';
 import type { DraftAttachment } from './draft-attachments';
 import { droppedSlice } from './native-drop';
 import type { Client } from './client';
+import { shortFileName } from './format';
 import { fill, strings } from './strings';
 
 function base64(blob: Blob): Promise<string> {
@@ -26,11 +27,11 @@ export async function uploadFile(client: Client, file: File, tile: DraftAttachme
     while (selected() && offset < file.size) {
       const end = Math.min(file.size, offset + UPLOAD_CHUNK_BYTES);
       const slice = await droppedSlice(file, offset, end);
-      if (slice.size !== end - offset) throw new Error(fill(strings.composer.attachReadError, { name: file.name }));
+      if (slice.size !== end - offset) throw new Error(fill(strings.composer.attachReadError, { name: shortFileName(file.name) }));
       const data = await base64(slice);
       if (!selected()) break;
       const result = await client.call('attachments.append', { id, offset, data });
-      if (result.offset !== end) throw new Error(fill(strings.composer.attachReadError, { name: file.name }));
+      if (result.offset !== end) throw new Error(fill(strings.composer.attachReadError, { name: shortFileName(file.name) }));
       offset = end;
       tile.transfer.done = offset;
       if (result.file && offset === file.size) {
@@ -38,7 +39,7 @@ export async function uploadFile(client: Client, file: File, tile: DraftAttachme
         return complete ? result.file : null;
       }
     }
-    if (selected()) throw new Error(fill(strings.composer.attachReadError, { name: file.name }));
+    if (selected()) throw new Error(fill(strings.composer.attachReadError, { name: shortFileName(file.name) }));
     return null;
   } finally {
     if (!complete) await client.call('attachments.cancel', { id }).catch(() => undefined);
