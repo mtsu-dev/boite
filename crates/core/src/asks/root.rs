@@ -67,6 +67,7 @@ pub fn open(tx: &mut Tx, held: &root::Held) -> Result<()> {
         tool_name: asked.tool_name.clone(),
         decision: None,
         unanswered: None,
+        by_script: None,
         started_at: Some(tx.now),
         finished_at: None,
     };

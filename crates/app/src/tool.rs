@@ -61,13 +61,13 @@ pub fn about(words: &Words, parts: &[Part], index: usize) -> About {
                 (_, changed) => changed,
             },
         },
-        Some(Part::Permission { tool_name, decision, unanswered, .. }) => {
+        Some(asked @ Part::Permission { tool_name, .. }) => {
             // It is asked for the call before it.
             let call = parts[..index]
                 .iter()
                 .rev()
                 .find_map(|part| if let Part::Tool(call) = part { Some(call) } else { None });
-            let detail = match Verdict::of(*decision, *unanswered) {
+            let detail = match Verdict::of(asked) {
                 Some(Verdict::Allowed) => words.say(ALLOWED),
                 Some(verdict) => words.say(verdict.receipt()).trim_end_matches([' ', '\u{a0}', ':', '{', '}']),
                 None => "",
@@ -361,9 +361,12 @@ mod tests {
         let run = Part::Tool(call("Bash", Deed::Command, json!({ "command": "rm -rf target" })));
         let (request_id, decision) = (RequestId::new(), Some(Decision::Allow));
         let (unanswered, started_at, finished_at) = (None, None, None);
-        let asked =
-            Part::Permission { request_id, tool_name: "Bash".into(), decision, unanswered, started_at, finished_at };
-        let said = about(Words::of("fr"), &[run, asked], 1);
-        assert_eq!((&*said.name, &*said.detail), ("rm -rf target", "Autorisé par vous"));
+        for (by_script, who) in [(None, "Autorisé par vous"), (Some(true), "Autorisé par un script")] {
+            let tool_name = "Bash".into();
+            let asked =
+                Part::Permission { request_id, tool_name, decision, unanswered, by_script, started_at, finished_at };
+            let said = about(Words::of("fr"), &[run.clone(), asked], 1);
+            assert_eq!((&*said.name, &*said.detail), ("rm -rf target", who));
+        }
     }
 }

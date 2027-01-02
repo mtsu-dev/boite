@@ -681,7 +681,7 @@ test('move recovery still reads a checkout state recorded before intent-to-add f
   git(cwd, 'commit', '-q', '--allow-empty', '-m', 'Start');
   const checkoutGit = async (args: string[]) => {
     const result = Bun.spawnSync(['git', ...args], { cwd });
-    return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+    return { code: result.exitCode ?? -1, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
   writeFileSync(join(cwd, 'plan.txt'), '');
   git(cwd, 'add', '--intent-to-add', 'plan.txt');

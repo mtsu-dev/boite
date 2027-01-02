@@ -35,9 +35,20 @@ updates:
     schedule:
       interval: monthly
     ignore:
-      # svelte-check's --tsgo needs TypeScript 6 beside @typescript/native 7.
+      # svelte-check's --tsgo needs TypeScript 6 beside @typescript/native 7.0
+      # (docs/internals/development.md). The other packages are on 7, and a
+      # grouped update can still move the UI's 6 with them: put it back.
       - dependency-name: typescript
         update-types: [version-update:semver-major]
+      - dependency-name: '@typescript/native'
+        versions: ['>=7.1.0']
+      # Vitest 5.1.2 cannot read a Blob of jsdom 31.3 (docs/internals/development.md).
+      - dependency-name: jsdom
+        versions: ['>=31.3.0']
+      # 2.16 drops `usage` from the prompt response, where the ACP driver reads a
+      # turn's tokens: it must advertise `tokenUsage` and read `token_usage` first.
+      - dependency-name: '@agentclientprotocol/sdk'
+        versions: ['>=2.16.0']
     groups:
       # Majors arrive one pull request each, so a breaking SDK stays isolated.
       workspace:

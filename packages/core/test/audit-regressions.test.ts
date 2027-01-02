@@ -51,7 +51,7 @@ test('git status does not run a core.fsmonitor command', async () => {
     },
     stdout: 'pipe',
     stderr: 'pipe',
-  }).exitCode;
+  }).exitCode ?? -1;
   expect(git(['init', '-q'])).toBe(0);
   writeFileSync(join(repo, 'README.md'), 'hello\n');
   expect(git(['add', 'README.md', 'watch.js'])).toBe(0);

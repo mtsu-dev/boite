@@ -10,6 +10,7 @@ use api::{
     messages::{Part, Role},
     mochis::NewSession,
     notebooks::Recall,
+    permissions::{Answer, Requested, Resolved},
     questions::Asked,
     threads::Updated,
     turns::{self, Finished, TurnStatus},
@@ -127,6 +128,31 @@ async fn an_agent_is_told_that_a_script_answered_its_card() {
     core.next_end(thread).await;
     let said = core.last_words(thread).await;
     assert!(said.contains(&format!("{MARK}\n> Which?\n\nRed")), "{said}");
+    core.stop().await;
+}
+
+/// What is decided of a tool carries no words for its agent: the conversation alone says who did.
+#[tokio::test]
+async fn a_conversation_tells_what_a_script_allowed() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    for (decision, by_script) in [("allow", true), ("deny", true), ("allow", false)] {
+        let turn = core.prompt(thread, "/permit").await;
+        let asked = core.hear::<Requested>(|_| true).await.0.id;
+        if by_script {
+            boite(&folder, &[decision, &thread.to_string(), &asked.to_string()]).unwrap();
+        } else {
+            core.ask::<Answer>(json!({ "requestId": asked, "decision": decision })).await;
+        }
+        let told = core.hear::<Resolved>(|told| told.request_id == asked).await;
+        assert_eq!(told.by_script, by_script.then_some(true));
+        core.finished(turn.id).await;
+        let said = json!(core.messages(thread).await.last().unwrap().parts);
+        let card = said.as_array().unwrap().iter().find(|part| part["type"] == "permission").unwrap();
+        let expected = if by_script { json!(true) } else { Value::Null };
+        assert_eq!((&card["decision"], &card["byScript"]), (&json!(decision), &expected), "{card}");
+    }
     core.stop().await;
 }
 

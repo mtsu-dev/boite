@@ -75,7 +75,7 @@ base64 = "0.23"
 # one the user is looking at. The UI decides when; Rust carries the toast and
 # hands a click back as `notification://open`, which the notification plugin
 # cannot do on a desktop.
-tauri-winrt-notification = "0.8"
+tauri-winrt-notification = "0.9"
 # The Windows build, which decides the window materials the setting offers.
 windows-version = "0.101"
 windows-sys = { version = "0.101", features = [

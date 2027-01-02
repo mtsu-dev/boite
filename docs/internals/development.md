@@ -1145,7 +1145,8 @@ shows them again; the app mounts a popover only while it is open.
 Since 31.1 `setPointerCapture` throws for any pointer but jsdom's mouse, so
 `test-setup.ts` ignores that refusal for dispatched touch and pen events. 31.3
 no longer ships `lib/generated/idl/utils.js`, which Vitest 5.1.2 reads for a
-Blob's bytes, so the UI stays on jsdom 31.2.
+Blob's bytes, so the UI stays on jsdom 31.2 and `.github/dependabot.yml` skips
+31.3 and later. Move both once a stable Vitest reads them another way.
 
 `test-setup.ts` also loads the parts the app fetches at idle (`lib/deferred-parts.ts`,
 `lib/nested-parts.ts`, the phone's navigation and the composer's idle cards) before a file's first
@@ -1155,11 +1156,13 @@ them and skip it, which was about half the CPU time of a small file. A test
 that imports a registry inside its body fails with a message to import it at
 the top of the file instead.
 
-The UI keeps `typescript` 6 beside `@typescript/native` (TypeScript 7):
-svelte-check refuses `--tsgo` unless both are installed. As of 4.7.7 its
-`bin/ts-version-check.js` throws when the package named `typescript` is major
-7, and its peer range stops at `^6.0.0`: re-check that range before moving the
-UI's `typescript` to 7. The check already runs on TypeScript 7.
+The UI keeps `typescript` 6 beside `@typescript/native` 7.0.2, exactly:
+svelte-check refuses `--tsgo` unless both are installed. With a TypeScript 7.1
+under either name, svelte-check 4.8.2 takes another path that checks no Svelte
+file until `tsconfig.json` names `@sveltejs/ts-content-mapper` in
+`contentMappers`, and fails without it. Moving the UI to 7.1 means adopting
+that mapper, in a pull request of its own. The check already runs on
+TypeScript 7.
 
 `bun run e2e` exercises real-core RPC with echo, browser UI and the Windows
 WebView2 shell when available. Its cores are the one that builds pack

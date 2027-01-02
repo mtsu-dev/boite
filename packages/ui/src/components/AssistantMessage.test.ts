@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { messageSearchTerms, proofPart, type Message } from '@boite/contracts';
+import { messageSearchTerms, proofPart, type Message, type RequestId } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { strings } from '../lib/strings';
 import { findHits, findRanges, paintMessageSearch, unfold } from '../lib/find';
@@ -478,6 +478,19 @@ test('several answered asks with no call read as their decisions, not as one fol
   const cards = [...document.querySelectorAll('[data-testid=permission-card]')];
   expect(cards.map((card) => card.getAttribute('data-decision'))).toEqual(['allow', 'deny', 'deny']);
   expect(cards[2]?.hasAttribute('data-unanswered')).toBe(true);
+});
+
+test('what a script allowed says so on its call, on the line of its run and on an ask with no call', async () => {
+  const { store } = await openTrace();
+  const last = store.openThread!.messages.at(-1)!;
+  const call = (id: string) => ({ type: 'tool' as const, toolId: id, name: 'Bash', input: { command: `echo ${id}` }, output: 'ok', status: 'done' as const });
+  const ask = (id: string, toolName: string, byScript?: true) => ({ type: 'permission' as const, requestId: id as RequestId, toolName, decision: 'allow' as const, byScript });
+  const text = { type: 'text' as const, text: 'Done.' };
+  show(store, { ...last, id: 'm-script', role: 'assistant', state: 'complete', parts: [call('a'), ask('1', 'Bash', true), text, call('b'), ask('2', 'Bash', true), call('c'), ask('3', 'Bash'), text, call('d'), ask('4', 'Bash'), text, ask('5', 'fake_tool', true)] } as Message);
+  const shields = [...document.querySelectorAll<HTMLElement>('[data-testid=tool-permission]')];
+  expect(shields.map(shield => [shield.textContent?.trim(), shield.title])).toEqual([['Allowed by a script', 'Allowed by a script'], ['Allowed', 'Allowed by you']]);
+  expect(document.querySelector('[data-testid=tool-group-permission]')?.textContent?.trim()).toBe('Allowed by a script');
+  expect(document.querySelector('[data-testid=permission-verdict]')?.textContent).toBe('Allowed by a script: ');
 });
 
 test('a compaction between calls rides on their line instead of taking a row', async () => {
