@@ -701,3 +701,17 @@ test('a docked list that shows every choice draws no count line', () => {
   flushSync();
   expect(document.querySelector('[data-testid=question-more]')).toBeNull();
 });
+
+test('the choices are named by the question they answer, docked or in the timeline, one or several', () => {
+  for (const docked of [true, false]) for (const multiple of [true, false]) {
+    running = mount(QuestionCard, {
+      target: document.body,
+      props: { text: 'Which shape should the echo take?', options: OPTIONS, allowText: false, multiple, answer: null, pending: true, docked, async: !docked, submit: () => {} }
+    });
+    flushSync();
+    const group = query(multiple ? '.options[role=group]' : '.options[role=radiogroup]');
+    expect(document.getElementById(group.getAttribute('aria-labelledby') ?? '')?.textContent?.trim()).toBe('Which shape should the echo take?');
+    unmount(running, { outro: false });
+    running = null;
+  }
+});
