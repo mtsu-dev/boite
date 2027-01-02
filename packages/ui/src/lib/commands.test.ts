@@ -272,7 +272,8 @@ test('one command stops every agent of every connected machine, parents first, o
   expect(mine).toContain(child.id);
 
   runCommand(here.store, 'stop-agents', false);
-  await vi.waitFor(() => expect(confirm.current?.body).toContain(`${mine.length + theirs.length} conversations`));
+  // The parent at rest is stopped and not counted.
+  await vi.waitFor(() => expect(confirm.current?.body).toContain(`${mine.length + theirs.length - 1} conversations`));
   confirm.answer(false);
   await Promise.resolve();
   expect(stopped()).toEqual([[], []]);
