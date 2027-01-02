@@ -447,6 +447,9 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   the same for a conversation still open but idle that long with no process
   in its folder: the folder goes, the branch stays, the next message brings it
   back.
+- When you go back to an older version of Boite that cannot read your Cleanup
+  choices, it retires no unused worktree and empties no scratch folder. Your
+  choices come back with the newer version, unless you change Cleanup meanwhile.
 - Scratch folders (Cleanup) are folders whose subfolders agents make for one
   task, such as `~/projects/.temp`. Boite deletes a subfolder nothing changed
   in for Delete scratch after (7 days by default), unless its name is under

@@ -9,17 +9,29 @@ use crate::{
 use api::{
     Time,
     rules::{SyncKey, Whole},
-    settings::{ConversationStorage, Settings, TranscriptMode, TranscriptPolicy, TranscriptStorage},
+    settings::{
+        ConversationStorage, KeepWhen, Settings, StorageCleanup, TranscriptMode, TranscriptPolicy, TranscriptStorage,
+    },
     trash::DeletionsUpdated,
 };
 use std::time::Duration;
 
 pub const NAME: &str = "conversationStorage";
+pub const CLEANUP: &str = "storageCleanup";
 /// The settings that it took the place of.
 pub const OLDER: [&str; 3] = ["threadDoneRetentionDays", "threadDeletionRetentionDays", "transcriptStorage"];
 const MONTH: u32 = 30;
 /// The Boite before this one has the same under this name.
 pub const TURNED: &str = "thirty-days";
+
+/// For whoever chose what to clean in words that this version cannot read. Its own rules may delete what they keep.
+pub fn no_cleanup() -> StorageCleanup {
+    StorageCleanup {
+        worktree_keep_when: KeepWhen::AnyLocalFiles,
+        worktree_idle_days: Whole(0),
+        ..StorageCleanup::default()
+    }
+}
 
 /// When this machine last turned from keeping everything to thirty days. Whatever was in the trash by then stays for as
 /// long after it: a choice made by mistake erases nothing that day.
