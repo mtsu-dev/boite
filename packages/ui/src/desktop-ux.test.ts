@@ -919,26 +919,31 @@ test('the project cards float a thread that waits on the user, Recent keeps stri
   expect(document.querySelector(`[data-thread-id="${last}"] [data-testid=thread-state]`)?.getAttribute('data-state')).toBe('waiting');
 });
 
-test('an archive offers its way back for a moment: the toast button, or Ctrl+Z outside a field', async () => {
+test('an archive offers its way back for a moment: the toast button, or Ctrl+Z, in the message box or outside a field', async () => {
   await mountOnFake();
-  expect(await archiveThread(store, 't-trace')).toBe(true);
-  await waitFor(() => document.querySelector('[data-testid=undo-toast]') !== null);
+  const archived = async () => {
+    expect(await archiveThread(store, 't-trace')).toBe(true);
+    await waitFor(() => document.querySelector('[data-testid=undo-toast]') !== null);
+    await waitFor(() => !store.threads.some((t) => t.id === 't-trace'));
+  };
+  const broughtBack = async () => {
+    await waitFor(() => store.threads.find((t) => t.id === 't-trace')?.archived === false);
+    await waitFor(() => document.querySelector('[data-testid=undo-toast]') === null);
+  };
+  const ctrlZ = () => new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+
+  await archived();
   expect(query('[data-testid=undo-toast]').textContent).toContain('Finish the trace tab');
   query<HTMLButtonElement>('[data-testid=undo-action]').click();
-  await waitFor(() => store.threads.find((t) => t.id === 't-trace')?.archived === false);
-  await waitFor(() => document.querySelector('[data-testid=undo-toast]') === null);
+  await broughtBack();
 
-  expect(await archiveThread(store, 't-trace')).toBe(true);
-  await waitFor(() => !store.threads.some((t) => t.id === 't-trace'));
-  // In the composer, Ctrl+Z is the text's own undo.
-  const box = document.querySelector('textarea');
-  if (box) {
-    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(store.threads.some((t) => t.id === 't-trace')).toBe(false);
-  }
-  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
-  await waitFor(() => store.threads.find((t) => t.id === 't-trace')?.archived === false);
+  await archived();
+  query('[data-testid=composer-input]').dispatchEvent(ctrlZ());
+  await broughtBack();
+
+  await archived();
+  document.body.dispatchEvent(ctrlZ());
+  await broughtBack();
 });
 
 test('a thread left with words in its box carries a draft mark on its row, the open one none', async () => {

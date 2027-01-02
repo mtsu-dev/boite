@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { sendAfterKeys } from './send-after-keys';
+import { pressLeaves, sendAfterKeys } from './send-after-keys';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -122,4 +122,24 @@ test('a click still waiting sends nothing once cancelled, and the next click wai
   keys.send(send);
   vi.advanceTimersByTime(300);
   expect(send).toHaveBeenCalledOnce();
+});
+
+test('leaving the box sends a waiting click at once and once, and a press that opens nothing is no way out', () => {
+  vi.useFakeTimers();
+  const keys = sendAfterKeys();
+  const send = vi.fn();
+  keys.hurry();
+  keys.typed();
+  keys.send(send);
+  keys.hurry();
+  expect(send).toHaveBeenCalledOnce();
+  keys.hurry();
+  vi.advanceTimersByTime(5000);
+  expect(send).toHaveBeenCalledOnce();
+
+  document.body.innerHTML = '<div id="card"><button id="send"></button></div><p id="words"></p><div data-thread-id="t"><span id="row"></span></div><button><i id="icon"></i></button>';
+  const at = (id: string) => pressLeaves(document.getElementById(id), document.getElementById('card')!);
+  expect(['send', 'words', 'row', 'icon'].map(at)).toEqual([false, false, true, true]);
+  expect(pressLeaves(document, undefined)).toBe(false);
+  document.body.innerHTML = '';
 });
