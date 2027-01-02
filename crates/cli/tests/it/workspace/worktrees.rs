@@ -573,7 +573,7 @@ async fn manual_removal_keeps_a_file_that_is_too_large_for_a_copy() {
 async fn a_large_file_that_is_committed_keeps_no_worktree() {
     let folder = Folder::new();
     let path = repository(&folder);
-    let core = Core::start(&folder).await;
+    let mut core = Core::start(&folder).await;
     let project = add_project(&core, &path).await;
     let thread = converse(&core, &project, json!({ "worktree": { "branch": "mine" } })).await.unwrap();
     assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
