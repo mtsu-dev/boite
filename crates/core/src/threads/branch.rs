@@ -6,13 +6,20 @@
 
 mod pictures;
 
-use super::{new::created, opened::whole, refuse_busy, tidy};
+use super::{
+    new::created,
+    opened::whole,
+    refuse_busy,
+    tidy::{self, Coming},
+};
 use crate::{
     App,
     aside::Seen,
     asks, attachments, background, checkpoints, contacts, drafts,
     error::{Error, Result, log, refuse},
-    goals, messages, moves,
+    goals,
+    messages::{self, Copying},
+    moves,
     providers::models,
     router::Ctx,
     snapshot::Undo,
@@ -255,7 +262,8 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
         Ok((source, project))
     })?;
     if !worktree {
-        return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| copy(tx, point, None));
+        let said = say_again(ctx.app, point).await?;
+        return ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| copy(tx, point, said, None));
     }
     let Some(project) = project else {
         refuse!({ "says": "fork-project" }, "Only a conversation of a project can be forked into a worktree.")
@@ -266,62 +274,28 @@ pub async fn fork(ctx: Ctx, ForkParams { point, worktree }: ForkParams) -> Resul
     };
     let start = Some(Start { commit, fallback: None, diverged: None });
     let new = New { start, ..New::default() };
-    worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, Some(made))).await
+    let said = say_again(ctx.app, point).await?;
+    worktrees::add(ctx, &project, new, |tx, made| copy(tx, point, said, Some(made))).await
 }
 
-/// The message a fork ends with, once it is whole.
-fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
-    let (seq, head) = find(db, point)?;
-    if head.state == MessageState::Streaming {
-        refuse!(
-            {
-                "says": "fork-writing", "threadId": point.thread_id, "field": "messageId",
-                "messageId": point.message_id, "expected": "a finished message"
-            },
-            "This message is still being written. Fork once it is complete."
-        );
-    }
-    Ok((seq, head))
+/// Has all that was said up to a message said again where no conversation is yet, a piece at a time: it can be hundreds
+/// of megabytes, and everybody waits for each change.
+async fn say_again(app: &'static App, point: PointParams) -> Result<(Copying, Coming)> {
+    host::task::spawn_blocking(move || {
+        let (mut said, coming) = app.write(|tx| {
+            may_copy(&tx.get(point.thread_id)?)?;
+            let said = Copying::new(point.thread_id, find(tx, point)?.0);
+            let coming = Coming::new(tx, said.to)?;
+            Ok((said, coming))
+        })?;
+        while app.write(|tx| said.say_some(tx))? {}
+        Ok((said, coming))
+    })
+    .await?
 }
 
-fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thread>> {
-    let (seq, head) = copied(tx, point)?;
-    let source: Thread = tx.get(point.thread_id)?;
-    moves::refuse_locked(&source)?;
-    // Most agents find their conversation by the folder it was in.
-    let is_near = own.is_none() || protocol(tx.app, &source)?.is_some_and(Protocol::goes_anywhere);
-    let checkpoint = if is_near { checkpoint(tx.app, tx, &source, seq + 1)? } else { None };
-    let thread = copy_to(tx, source, (seq, head), checkpoint, own)?;
-    created(tx, &thread)
-}
-
-/// A conversation as it was when a question was asked beside it, which ends with that question and its answer.
-pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answer: String) -> Result<Json<Thread>> {
-    let source = tx.get::<Thread>(id)?;
-    if source.archived {
-        refuse!(
-            { "says": "archived-fork", "field": "archived", "expected": false },
-            "This conversation is archived. Bring it back to go on from it."
-        );
-    }
-    moves::refuse_locked(&source)?;
-    let place = find(tx, PointParams { thread_id: id, message_id: seen.last })?;
-    // Its agent never heard the question: it is told everything.
-    let thread = copy_to(tx, source, place, None, None)?;
-    let later = "DELETE FROM parts WHERE message = (SELECT max(seq) FROM messages WHERE thread = ?1) AND idx >= ?2";
-    tx.execute(later, (thread.id, seen.parts))?;
-    let (asked, answered) = ((tx.now, vec![question.into()]), (tx.now, vec![answer.into()]));
-    turns::add_done(tx, &thread, &Elsewhere { asked, answered, ended: tx.now })?;
-    created(tx, &thread)
-}
-
-fn copy_to(
-    tx: &mut Tx,
-    source: Thread,
-    (seq, head): (i64, Head),
-    checkpoint: Option<(String, String)>,
-    own: Option<&Made>,
-) -> Result<Thread> {
+fn may_copy(source: &Thread) -> Result<()> {
+    moves::refuse_locked(source)?;
     if source.incognito {
         refuse!(
             {
@@ -340,6 +314,91 @@ fn copy_to(
             "The conversation of a mochi has no project to fork into."
         );
     }
+    Ok(())
+}
+
+/// The message a fork ends with, once it is whole.
+fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
+    let (seq, head) = find(db, point)?;
+    if head.state == MessageState::Streaming {
+        refuse!(
+            {
+                "says": "fork-writing", "threadId": point.thread_id, "field": "messageId",
+                "messageId": point.message_id, "expected": "a finished message"
+            },
+            "This message is still being written. Fork once it is complete."
+        );
+    }
+    Ok((seq, head))
+}
+
+/// The last change of a fork. Something may have become of the conversation since the first.
+fn copy(tx: &mut Tx, point: PointParams, said: (Copying, Coming), own: Option<&Made>) -> Result<Json<Thread>> {
+    let (seq, head) = copied(tx, point)?;
+    let source: Thread = tx.get(point.thread_id)?;
+    may_copy(&source)?;
+    // Most agents find their conversation by the folder it was in.
+    let is_near = own.is_none() || protocol(tx.app, &source)?.is_some_and(Protocol::goes_anywhere);
+    let checkpoint = if is_near { checkpoint(tx.app, tx, &source, seq + 1)? } else { None };
+    let thread = copy_to(tx, source, head, said, checkpoint, own)?;
+    created(tx, &thread)
+}
+
+/// A conversation as it was when a question was asked beside it, which ends with that question and its answer. `take`
+/// gives these two, in the change that makes the conversation.
+pub async fn fork_aside(
+    ctx: Ctx,
+    thread_id: ThreadId,
+    seen: Seen,
+    take: impl FnOnce(&mut Tx) -> Result<(String, String)>,
+) -> Result<Json<Thread>> {
+    let point = PointParams { thread_id, message_id: seen.last };
+    ctx.app.read(|view| refuse_archived(&view.get(thread_id)?))?;
+    let said = say_again(ctx.app, point).await?;
+    ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        let asked = take(tx)?;
+        copy_aside(tx, point, seen.parts, asked, said)
+    })
+}
+
+fn refuse_archived(source: &Thread) -> Result<()> {
+    if source.archived {
+        refuse!(
+            { "says": "archived-fork", "field": "archived", "expected": false },
+            "This conversation is archived. Bring it back to go on from it."
+        );
+    }
+    Ok(())
+}
+
+fn copy_aside(
+    tx: &mut Tx,
+    point: PointParams,
+    parts: u32,
+    (question, answer): (String, String),
+    said: (Copying, Coming),
+) -> Result<Json<Thread>> {
+    let source = tx.get::<Thread>(point.thread_id)?;
+    refuse_archived(&source)?;
+    may_copy(&source)?;
+    let (_, head) = find(tx, point)?;
+    // Its agent never heard the question: it is told everything.
+    let thread = copy_to(tx, source, head, said, None, None)?;
+    let later = "DELETE FROM parts WHERE message = (SELECT max(seq) FROM messages WHERE thread = ?1) AND idx >= ?2";
+    tx.execute(later, (thread.id, parts))?;
+    let (asked, answered) = ((tx.now, vec![question.into()]), (tx.now, vec![answer.into()]));
+    turns::add_done(tx, &thread, &Elsewhere { asked, answered, ended: tx.now })?;
+    created(tx, &thread)
+}
+
+fn copy_to(
+    tx: &mut Tx,
+    source: Thread,
+    head: Head,
+    (said, coming): (Copying, Coming),
+    checkpoint: Option<(String, String)>,
+    own: Option<&Made>,
+) -> Result<Thread> {
     let from = source.id;
     let mode = if checkpoint.is_some() { Memory::Native } else { Memory::Seeded };
     let (session_id, session_resume_at) = checkpoint.unzip();
@@ -350,7 +409,7 @@ fn copy_to(
         branch_naming_pending: own.is_some(),
         worktree_removed: None,
         folder_gone: None,
-        id: ThreadId::new(),
+        id: said.to,
         parent_thread_id: None,
         parent_is_bot: false,
         fork_origin: Some(ForkOrigin {
@@ -399,7 +458,8 @@ fn copy_to(
         ..source
     };
     tx.put(&thread)?;
-    messages::copy_through(tx, from, seq, thread.id)?;
+    said.end(tx)?;
+    coming.arrive(tx)?;
     contacts::copied(tx, from, thread.id)?;
     Ok(thread)
 }

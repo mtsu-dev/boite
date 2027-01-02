@@ -427,6 +427,11 @@ the document (`schema.sql`).
   words after it, which can be hundreds of megabytes. The document
   `leaving/<id>` says so until the last of them is gone, for the core after one
   that stops in between.
+- A fork comes in the same way (`messages::Copying`), for it may be as large: what was
+  said goes first, under the name of a conversation that is not there yet, at most 100
+  messages or 1 MB a change. The last change makes the conversation. Until then
+  `leaving/<id>` is there too (`Coming`), so a fork that is cut goes as what was
+  deleted does.
 - What nobody reads again leaves a conversation that stays (`messages/fade/`),
   looked for every hour too. An hour after a turn, the pictures that its calls
   gave; a week after it, the outputs and thoughts over 256 bytes, all but the

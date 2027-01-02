@@ -23,7 +23,7 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
-use tokio::time::sleep;
+use tokio::{select, time::sleep};
 
 async fn keep(core: &Core, how: &str) {
     core.ask::<settings::Set>(json!({ "conversationStorage": how })).await;
@@ -478,6 +478,104 @@ async fn a_long_conversation_opens_like_a_short_one() {
     };
     let (short, long) = (time(short).await, time(long).await);
     assert!(long < short * 2 + Duration::from_millis(5), "{long:?} for 6,000 messages, {short:?} for 150");
+    core.stop().await;
+}
+
+/// Gives a conversation that has one turn so many messages more, four a turn, and names the last of them.
+fn lengthen(folder: &Folder, thread: ThreadId, messages: i64) -> MessageId {
+    let mut journal = folder.journal();
+    let tx = journal.transaction().unwrap();
+    let count = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)";
+    let turns = format!(
+        "{count} INSERT INTO turns (id, data) SELECT printf('trn_%020d', i), json_set(data, '$.id', printf('trn_%020d', i))
+         FROM n, (SELECT data FROM turns WHERE thread = ?1 LIMIT 1)"
+    );
+    tx.execute(&turns, params![thread.to_string(), messages / 4]).unwrap();
+    let said = format!(
+        "{count} INSERT INTO messages (data) SELECT json_object('id', printf('msg_%020d', i), 'threadId', ?1,
+            'turnId', printf('trn_%020d', (i + 3) / 4), 'role', 'assistant', 'state', 'complete', 'createdAt', i) FROM n"
+    );
+    tx.execute(&said, params![thread.to_string(), messages]).unwrap();
+    let parts = "INSERT INTO parts (message, idx, head) SELECT seq, 0, json_object('type', 'text', 'text',
+            'number ' || (data ->> 'createdAt') || ?1) FROM messages WHERE id LIKE 'msg_00000000%'";
+    tx.execute(parts, [" and many words".repeat(70)]).unwrap();
+    tx.commit().unwrap();
+    format!("msg_{messages:020}").parse().unwrap()
+}
+
+/// How many messages and turns are of no conversation.
+fn of_nobody(folder: &Folder) -> (i64, i64) {
+    let sql = "SELECT (SELECT count(*) FROM messages WHERE thread NOT IN (SELECT id FROM threads)),
+                      (SELECT count(*) FROM turns WHERE thread NOT IN (SELECT id FROM threads))";
+    folder.journal().query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
+}
+
+/// Every other change waits for the one that holds the journal: each agent at work, and each person.
+#[tokio::test]
+async fn others_go_on_while_a_long_conversation_is_forked() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let long = core.thread(&folder).await.id;
+    core.say(long, "one").await;
+    let point = PointParams { thread_id: long, message_id: lengthen(&folder, long, 12_000) };
+
+    let mut waits = vec![];
+    let begun = Instant::now();
+    let others = async {
+        loop {
+            sleep(Duration::from_millis(5)).await;
+            let asked = Instant::now();
+            // What is looked for then is not to take out what comes in.
+            hasten(&core).await;
+            waits.push(asked.elapsed());
+        }
+    };
+    let fork = select! {
+        fork = core.call::<branches::Fork>(ForkParams { point, worktree: false }) => fork.read().unwrap(),
+        () = others => unreachable!(),
+    };
+    let (whole, longest) = (begun.elapsed(), waits.iter().max().copied().unwrap_or(begun.elapsed()));
+    println!("a fork of 12,000 messages in {whole:?}, {} changes meanwhile, the longest in {longest:?}", waits.len());
+    assert!(longest < whole / 4, "one waited {longest:?} of the {whole:?} that the fork took");
+
+    hasten(&core).await;
+    let said = |thread: ThreadId| {
+        let sql =
+            "SELECT head FROM parts JOIN messages ON messages.seq = message WHERE thread = ?1 ORDER BY message, idx";
+        let journal = folder.journal();
+        let mut rows = journal.prepare(sql).unwrap();
+        rows.query_map([thread.to_string()], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+    };
+    purged(&folder).await;
+    assert!(said(fork.id) == said(long), "all of it was said again, in its order");
+    let turns = "SELECT count(*) FROM turns WHERE thread = ?1";
+    let turns =
+        |thread: ThreadId| folder.journal().query_row(turns, [thread.to_string()], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!((turns(fork.id), turns(long)), (3_001, 3_001));
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn nothing_stays_of_a_fork_that_was_cut() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let long = core.thread(&folder).await.id;
+    core.say(long, "one").await;
+    let point = PointParams { thread_id: long, message_id: lengthen(&folder, long, 12_000) };
+    let begun = async || of_nobody(&folder).0 > 0;
+    select! {
+        _ = core.call::<branches::Fork>(ForkParams { point, worktree: false }) => panic!("it was to be cut"),
+        () = soon("some of it is said again", begun) => {}
+    }
+    core.crash().await;
+
+    let core = Core::start(&folder).await;
+    hasten(&core).await;
+    purged(&folder).await;
+    assert_eq!(of_nobody(&folder), (0, 0));
     core.stop().await;
 }
 
