@@ -464,6 +464,10 @@ as git prints them; one where only files changed is refused with
 `diff-repository`. When the right to run a file changed, the answer carries
 `executable`, unless `core.fileMode` is false.
 
+A name that is not UTF-8 is shown with U+FFFD for each odd byte. The reads find
+it again by how it is shown, on disk (`files/place.rs`) and in the commit, as
+long as one file of its folder is shown like that.
+
 A text in UTF-16, with its mark or without, is read and compared as text, and
 `files.write` keeps its encoding (`Letters` in `files/sides.rs`).
 

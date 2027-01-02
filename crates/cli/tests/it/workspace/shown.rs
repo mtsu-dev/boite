@@ -128,6 +128,37 @@ async fn a_repository_inside_another_says_where_it_stands() {
     core.stop().await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_file_whose_name_is_not_utf_8_opens_by_how_it_is_shown() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let at = |name: &[u8]| path.join(OsStr::from_bytes(name));
+    for (name, text) in [(&b"gone\xe9.txt"[..], "gone\n"), (b"kept\xe9.txt", "one\n")] {
+        fs::write(at(name), text).unwrap();
+    }
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-qm", "Names"]);
+    fs::remove_file(at(b"gone\xe9.txt")).unwrap();
+    fs::write(at(b"kept\xe9.txt"), "two\n").unwrap();
+    fs::create_dir(at(b"caf\xe9")).unwrap();
+    fs::write(at(b"caf\xe9/menu\xe9.txt"), "new\n").unwrap();
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    for (shown, wanted) in [
+        ("gone\u{fffd}.txt", (Some("gone\n"), None)),
+        ("kept\u{fffd}.txt", (Some("one\n"), Some("two\n"))),
+        ("caf\u{fffd}/menu\u{fffd}.txt", (None, Some("new\n"))),
+    ] {
+        assert!(paths(&changes(&core, id).await).contains(&shown));
+        assert_eq!(sides(&diff(&core, id, shown).await.unwrap()), wanted, "{shown}");
+    }
+    let read = core.ask::<files::Read>(json!({ "threadId": id, "path": "kept\u{fffd}.txt" })).await;
+    assert!(matches!(read.content, Content::Text { text, .. } if text == "two\n"));
+    core.stop().await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_file_that_may_be_run_now_says_so() {

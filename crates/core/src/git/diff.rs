@@ -1,6 +1,6 @@
 //! One file as it is and as it was at a commit.
 
-use super::{Git, status};
+use super::{Git, records, status};
 use crate::{
     error::{Result, refuse},
     files::{self, Side},
@@ -9,7 +9,7 @@ use crate::{
 use api::git::{DiffParams, GitChangeStatus, GitDiff};
 use host::task::spawn_blocking;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const PATH: &str = "git.diff path";
 
@@ -151,6 +151,16 @@ fn program(path: &Path) -> Option<bool> {
     return Some(metadata).and(None);
 }
 
+/// A name of a commit, from how it was shown: one that is not UTF-8 stands for the one file shown like that.
+async fn recorded(git: &Git, revision: &str, path: &str) -> Result<PathBuf> {
+    if !path.contains(char::REPLACEMENT_CHARACTER) {
+        return Ok(path.into());
+    }
+    let names = git.finish(["ls-tree", "-r", "-z", "--name-only", revision], &[]).await?.stdout;
+    let mut same = records(&names).filter(|name| String::from_utf8_lossy(name) == path);
+    Ok(if let (Some(name), None) = (same.next(), same.next()) { host::path_of(name) } else { path.into() })
+}
+
 fn kind(value: &Value) -> &'static str {
     match value {
         Value::Bool(_) => "boolean",
@@ -177,7 +187,9 @@ async fn held(git: &Git, revision: &str, path: &str) -> Result<Held> {
         return Ok(Held::Nothing);
     }
     let what = "ls-tree";
-    let output = git.finish([what, "--long", "-z", revision, "--", path], &[]).await?;
+    let name = recorded(git, revision, path).await?;
+    let args = [what, "--long", "-z", revision, "--"].map(AsRef::as_ref);
+    let output = git.finish(args.into_iter().chain([name.as_os_str()]), &[]).await?;
     if !output.status.success() {
         let tree = format!("{revision}^{{tree}}");
         let tree = git.finish(["rev-parse", "--verify", "--quiet", &tree], &[]).await?;
