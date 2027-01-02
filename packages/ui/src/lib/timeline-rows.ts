@@ -1,6 +1,7 @@
 import type { MemoryEvent, Message, MessagePart } from '@boite/contracts';
 import { ITEM, placedPath, promptText, visibleAnswer } from './answer-text';
 import { drawnPart } from './drawn-parts';
+import { FenceScan } from './fences';
 import { failedRun, failureKind } from './failed-attempts';
 import { writtenPlan } from './plan';
 import { textSlotEstimate } from './message-window';
@@ -103,7 +104,8 @@ class TextCutScan {
   #length = 0;
   #lineStart = 0;
   #previousLine = '';
-  #fence = '';
+  /** The renderer's own fences: a cut inside one breaks its code and swallows the text after it. */
+  #fences = new FenceScan();
   #rowStart = 0;
   #blank = false;
   #afterList = false;
@@ -112,7 +114,8 @@ class TextCutScan {
   slices(text: string, epoch?: object): TextSlice[] {
     if (epoch === undefined || epoch !== this.#epoch || text.length < this.#length) {
       this.#length = this.#lineStart = this.#rowStart = 0;
-      this.#previousLine = this.#fence = '';
+      this.#previousLine = '';
+      this.#fences.reset();
       this.#blank = this.#afterList = false;
       this.#slices = [];
     }
@@ -124,8 +127,8 @@ class TextCutScan {
       const line = text.slice(start, end);
       const trimmed = line.trim();
       this.#lineStart = end + 1;
-      if (this.#fence) {
-        if (trimmed.startsWith(this.#fence) && trimmed.replaceAll(this.#fence[0]!, '') === '') this.#fence = '';
+      if (this.#fences.inside) {
+        this.#fences.line(line);
         this.#blank = false;
       } else {
         const continues = CONTINUES.test(line) || ITEM.test(line);
@@ -137,7 +140,7 @@ class TextCutScan {
             paths ? { start, pages: { above: paths } } : { start });
           this.#rowStart = start;
         }
-        this.#fence = /^(`{3,}|~{3,})/.exec(trimmed)?.[1] ?? '';
+        this.#fences.line(line);
         if (trimmed) this.#afterList = continues;
         this.#blank = trimmed === '';
       }

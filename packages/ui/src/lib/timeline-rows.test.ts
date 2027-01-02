@@ -251,6 +251,19 @@ test('a long answer is cut into rows at its top-level blocks, ids kept through i
   expect(done.map(row => row.text?.start ?? 0)).toEqual(rows.map(row => seen.get(row.id)));
 });
 
+test('a code block under a list bullet, or holding an indented run of backticks, is never cut', () => {
+  const code = Array.from({ length: 200 }, (_, i) => `const line${i} = ${i}; // some code to fill the block`).join('\n');
+  const words = 'Some words of a paragraph. '.repeat(20).trim();
+  for (const [open, inner, close] of [['- ```js', '', '  ```'], ['```markdown', '    ```', '```']]) {
+    const block = [open, code, inner, '', code, '', 'const last = 1;', close].join('\n');
+    const answer = `${words}\n\n${block}\n\n${words}\n\n${Array.from({ length: 12 }, () => words).join('\n\n')}`;
+    const from = answer.indexOf(open!), to = from + block.length;
+    const cuts = textCuts(answer);
+    expect(cuts.length).toBeGreaterThan(0);
+    expect(cuts.filter(at => at > from && at < to)).toEqual([]);
+  }
+});
+
 test('a long numbered list with one leading space stays in one row', () => {
   const words = 'words '.repeat(Math.ceil(SPLIT_FROM / 12));
   expect(textCuts(` 4. First ${words}\n\n 1. Second ${words}\n\n`)).toEqual([]);
