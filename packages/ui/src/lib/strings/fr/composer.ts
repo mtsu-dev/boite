@@ -158,6 +158,7 @@ export const fr: Translation = {
     attachFolder: 'Joindre un dossier',
     editQueued: 'Modifier ce message en attente, ou appuyez sur Haut dans un champ vide',
     attachReadError: '{name} est illisible.',
+    attachUnreadable: 'Image illisible',
     attachRemove: 'Retirer {name}',
     attachAlt: 'Image jointe',
     pastedText: 'Texte collé.txt',

@@ -2440,6 +2440,21 @@ test('the composer buttons keep the focus where it was, and a removed chip opens
   expect(document.activeElement).toBe(input());
 });
 
+test('a picture that cannot be drawn says so on its tile, opens nothing and comes off', async ({ app: _app }) => {
+  await store.open('t-trace');
+  paste(new File(['not a picture'], 'broken.png', { type: 'image/png' }));
+  await waitFor(() => chips().length === 1 && loaded());
+  query('[data-testid=composer-attachment] img').dispatchEvent(new Event('error'));
+  await waitFor(() => chips()[0]!.textContent?.includes(strings.composer.attachUnreadable) === true);
+  expect(chips()[0]!.textContent).toContain('broken.png');
+  expect(chips()[0]!.querySelector('img, [data-testid=composer-image-open]')).toBeNull();
+  query('[data-testid=composer-image-reference]').click();
+  flushSync();
+  expect(document.querySelector('[data-testid=composer-image-preview]')).toBeNull();
+  query<HTMLButtonElement>('[data-testid=composer-attachment-remove]').click();
+  await waitFor(() => chips().length === 0);
+});
+
 test('image references follow the caret, mixed attachments and removal without losing browser references', async ({ app: _app }) => {
   await store.open('t-trace');
   await type('Before after');

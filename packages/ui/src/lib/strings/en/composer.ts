@@ -200,6 +200,8 @@ export const strings = {
     attachFolder: 'Attach a folder',
     editQueued: 'Edit this pending message, or press Up in the empty composer',
     attachReadError: '{name} could not be read.',
+    /** On the tile of an attached picture the browser cannot draw: damaged, or not a picture at all. */
+    attachUnreadable: 'Unreadable image',
     attachRemove: 'Remove {name}',
     attachAlt: 'Attached file',
     /** The file a pasted text goes in when it is too long for the box. */
