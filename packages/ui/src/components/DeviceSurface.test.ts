@@ -453,3 +453,15 @@ test('a device being typed in keeps its place when the agent shows a file, until
     expect(panel.active?.kind).toBe('file');
   } finally { vi.unstubAllGlobals(); }
 });
+
+test('a connection that comes back shows the devices that are open now', async () => {
+  const open = (deviceId: string) => client.elsewhere('devices.open', { threadId: thread, deviceId });
+  const close = (deviceId: string) => client.elsewhere('devices.close', { threadId: thread, deviceId });
+  app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  expect(document.querySelector('[data-testid=device-starting]')).toBeNull();
+  client.drop(); await settle();
+  await open('Pixel_8_API_35'); await client.restore(); await settle();
+  expect(document.querySelector('[data-testid=device-starting]')?.textContent).toContain('Pixel 8 API 35');
+  client.drop(); await close('Pixel_8_API_35'); void client.restore(); await settle();
+  expect(document.querySelector('[data-testid=device-starting]')).toBeNull();
+});

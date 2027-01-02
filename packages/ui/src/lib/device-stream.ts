@@ -35,7 +35,7 @@ export interface StreamHandlers {
   fallback(reason: StreamFallback): void;
   /** A call that failed; the player tries again. */
   error(message: string): void;
-  /** A call answered after one failed: the error it reported is over. */
+  /** A call answered after one failed, or nobody asks any more: the error it reported is over. */
   ok(): void;
 }
 
@@ -70,7 +70,7 @@ const same = (a: StreamPicture | null, b: StreamPicture) => !!a && a.id === b.id
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
-  let stopped = false, decoder: VideoDecoder | null = null, codec = '';
+  let stopped = false, failing = false, decoder: VideoDecoder | null = null, codec = '';
   /** The run and last chunk decoded; null asks the core for its latest key frame. */
   let at: { id: string; seq: number } | null = null;
   let picture: StreamPicture | null = null, shown: StreamPicture | null = null, failures = 0;
@@ -132,7 +132,6 @@ export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
   }
 
   async function loop() {
-    let failing = false;
     while (!stopped) {
       let answer: LiveStream;
       try {
@@ -198,6 +197,7 @@ export function playDeviceStream(handlers: StreamHandlers): StreamPlayer {
     stop() {
       stopped = true;
       drop();
+      if (failing) handlers.ok();
     },
   };
 }

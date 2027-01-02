@@ -329,5 +329,6 @@ export const fr: Translation = {
     claudeUnstarted: "Claude Code n'a pas démarré",
     hostGone: "le programme de Boite qui porte les agents s'est arrêté",
     unspawned: "{program} n'a pas pu être lancé",
+    boiteosSilent: 'BoiteOS ne répond pas',
   }
 };

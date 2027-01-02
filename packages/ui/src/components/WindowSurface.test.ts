@@ -185,3 +185,13 @@ test('the allowed apps list reads again when a project is added, and on Refresh 
   $<HTMLButtonElement>('window-allowlist-refresh')!.click(); await settle();
   expect(document.body.textContent).toContain('blender.exe');
 });
+
+test('a connection that comes back shows the window that is watched now', async () => {
+  apps.push(mount(WindowSurface, { target: document.body, props: { store, threadId: thread } })); await settle();
+  client.drop(); await settle();
+  await client.elsewhere('windows.watch', { threadId: thread, target: { process: 'Unity.exe' } });
+  await client.restore(); await settle();
+  expect($('window-process')?.textContent).toBe('Unity.exe');
+  client.drop(); await client.elsewhere('windows.close', { threadId: thread }); void client.restore(); await settle();
+  expect($('window-empty')).not.toBeNull();
+});

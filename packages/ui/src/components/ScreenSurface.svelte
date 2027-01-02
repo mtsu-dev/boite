@@ -4,7 +4,9 @@
   import { RpcErrorCode, SCREEN_TEXT_MAX, type AgentScreen } from '@boite/contracts';
   import { canDecode, playDeviceStream, type StreamPicture } from '../lib/device-stream';
   import { errorText } from '../lib/errors';
+  import { keptText } from '../lib/kept-words';
   import { hasKeyboard, liveInput, type LiveInput } from '../lib/live-input';
+  import { connectionRound } from '../lib/panel-watch';
   import { screenPoint } from '../lib/remote-browser-view';
   import { RpcFailure } from '../lib/rpc-error';
   import { screenHand, type ScreenHand } from '../lib/screen-hand';
@@ -21,13 +23,15 @@
    */
   let { store, threadId }: { store: Store; threadId: string } = $props();
   let screens = $state.raw<AgentScreen[]>([]), picked = $state<string | null>(null);
-  /** What the canvas shows, which stays once its screen is gone. */
-  let shown = $state.raw<{ screenId: string; title: string; picture: StreamPicture } | null>(null);
-  let failed = $state(''), error = $state(''), pageHidden = $state(document.hidden);
+  /** What the canvas shows, which stays once its screen is gone, and the connection it came by. */
+  let shown = $state.raw<{ screenId: string; title: string; picture: StreamPicture; round: string } | null>(null);
+  let failed = $state(''), tries = $state(0), error = $state(''), pageHidden = $state(document.hidden);
   /** A browser that decodes no film gets JPEGs made from it. */
   let pictures = $state(!canDecode());
   /** The screen the person controls, and what the core calls their turn. */
   let mine = $state.raw<{ screenId: string; hand: string } | null>(null), taking = $state(false);
+  /** The last turn of this page, which the core may still name for a while after it ended. */
+  let had = $state('');
   /** Whether the keys go to the screen, or to the app since a click elsewhere. */
   let typing = $state(false);
   let canvas = $state<HTMLCanvasElement>(), viewer = $state<HTMLElement>(), surface = $state<HTMLButtonElement>(), text = $state('');
@@ -40,9 +44,10 @@
 
   const screen = $derived(screens.find((one) => one.id === picked) ?? screens.at(-1) ?? null);
   const screenId = $derived(screen?.id ?? null);
-  const live = $derived(!!screen && shown?.screenId === screen.id && !failed && store.connection === 'ready');
+  const round = $derived(connectionRound(store));
+  const live = $derived(!!screen && shown?.screenId === screen.id && shown.round === round && !failed);
   const inHand = $derived(!!mine && mine.screenId === screenId);
-  const theirs = $derived(!inHand && !taking && !!screen?.hand);
+  const theirs = $derived(!inHand && !taking && !!screen?.hand && screen.hand !== had);
 
   /** The person only watches from now on. */
   function drop(): void {
@@ -59,28 +64,35 @@
     if (mine && next.find((one) => one.id === mine?.screenId)?.hand !== mine.hand) drop();
     // The next play comes to the front, but never from under the person's hand.
     if (added && !mine) picked = added.id;
+    if (!failed) return;
+    // BoiteOS may be back: the picture is asked for now. Of a screen that left without a picture, nobody saw the end.
+    tries++;
+    if (!next.some((one) => one.id === shown?.screenId)) shown = null;
   }
   $effect(() => {
     const client = store.client;
-    if (!client) return;
+    if (!client || round === null) return;
+    let isOver = false;
     const feed = new SnapshotFeed<AgentScreen[]>(heard);
     const off = client.on('screens.changed', (event) => { if (event.threadId === threadId) feed.push(event.screens); });
     untrack(() => void feed.read(() => client.call('screens.list', { threadId }), (result) => heard(result.screens)).catch((cause) => {
       // A core from before this panel has no screen to show.
-      if (!(cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound)) error = errorText(cause);
+      if (!isOver && !(cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound)) error = errorText(cause);
     }));
-    return () => { feed.dispose(); off(); untrack(give); };
+    // A connection that is gone took the hand with it.
+    return () => { isOver = true; feed.dispose(); off(); untrack(give); };
   });
 
   // The picture plays while somebody can see it: the core films nothing for a hidden page.
   $effect(() => {
-    const client = store.client, id = screenId, asJpeg = pictures;
-    if (!client || !id || pageHidden || store.connection !== 'ready') return;
+    const client = store.client, id = screenId, asJpeg = pictures, by = round;
+    void tries;
+    if (!client || !id || pageHidden || by === null) return;
     let streamError = '';
     const player = playDeviceStream({
       ask: (after) => client.call('screens.stream', { threadId, screenId: id, ...(asJpeg ? { pictures: true } : {}), ...(after ? { after } : {}) }),
       canvas: () => canvas,
-      live(picture) { failed = ''; shown = { screenId: id, title: screens.find((one) => one.id === id)?.title ?? '', picture }; },
+      live(picture) { failed = ''; shown = { screenId: id, title: screens.find((one) => one.id === id)?.title ?? '', picture, round: by }; },
       fallback(reason) {
         if (reason.why === 'decoder') pictures = true;
         else if (reason.why === 'failed') failed = reason.reason;
@@ -92,7 +104,6 @@
     return () => player.stop();
   });
   $effect(() => { void screenId; untrack(() => { failed = ''; error = ''; }); });
-  $effect(() => { if (store.connection !== 'ready') untrack(drop); });
 
   async function take(): Promise<void> {
     const client = store.client, target = screen;
@@ -102,7 +113,7 @@
     try {
       const { hand: id } = await client.call('screens.take', { threadId, screenId: target.id });
       const on = { threadId, screenId: target.id, hand: id };
-      // A connection that is gone took the hand with it.
+      had = id;
       const back = () => { void client.call('screens.release', on).catch(() => {}); };
       if (!alive || store.client !== client || screenId !== target.id) { back(); return; }
       release = back;
@@ -245,8 +256,8 @@
       <div class="note" data-testid="screen-note">
         <p>
           {#if !shown && !screen}<MonitorPlay size={22} strokeWidth={1.75} />{/if}
-          {#if screen && failed}{fill(strings.screenPanel.failed, { reason: failed.replace(/\.$/, '') })}
-          {:else if screen}{store.connection === 'ready' ? strings.screenPanel.starting : strings.remoteBrowser.reconnecting}
+          {#if screen && failed}{fill(strings.screenPanel.failed, { reason: keptText(failed).replace(/\.$/, '') })}
+          {:else if screen}{round === null ? strings.remoteBrowser.reconnecting : strings.screenPanel.starting}
           {:else if shown}{fill(strings.screenPanel.ended, { title: shown.title })}
           {:else}{strings.screenPanel.empty}{/if}
         </p>

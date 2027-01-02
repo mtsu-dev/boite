@@ -13,7 +13,7 @@ export interface FakePlay {
   /** The program is over, or `held` comes back to nobody as after minutes without an input. */
   end(): void;
   rest(): void;
-  /** Its picture cannot be made any more, as `reason` says, until it is called with null. */
+  /** Its picture cannot be made any more, as `reason` says, until it is called with null, which tells the list again as BoiteOS does when it is back. */
   fail(reason: string | null): void;
 }
 interface Play { threadId: string; screen: AgentScreen; inputs: AgentScreenInput[]; startedAt: number; failed: string | null }
@@ -38,7 +38,7 @@ export class FakeScreens {
       id, inputs,
       end: () => { if (this.#plays.delete(id)) this.#tell(threadId); },
       rest: () => this.#let(play),
-      fail: (reason) => { play.failed = reason; },
+      fail: (reason) => { play.failed = reason; if (reason === null) this.#tell(threadId); },
     };
   }
 

@@ -10,6 +10,7 @@
   import { localDefault } from '../lib/machine-names';
   import { FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, screenPoint } from '../lib/remote-browser-view';
   import { liveViews, machineName } from '../lib/live-view.svelte';
+  import { connectionRound } from '../lib/panel-watch';
   import { SnapshotFeed } from '../lib/snapshot-feed';
   /**
    * The simulators and emulators open in this conversation, live (docs/internals/devices.md).
@@ -106,7 +107,7 @@
   let feed: SnapshotFeed<MobileDeviceSession[]> | null = null;
   $effect(() => {
     const client = store.client;
-    if (!client) return;
+    if (!client || connectionRound(store) === null) return;
     const changes = feed = new SnapshotFeed<MobileDeviceSession[]>(next => {
       const known = new Set(sessions.map(one => one.deviceId));
       sessions = next;

@@ -174,6 +174,79 @@ test('control is lost to somebody else, to a long rest and to the end of the pla
   expect(calls).not.toHaveBeenCalled();
 });
 
+test('a connection that comes back shows what runs now, and the hand of before is nobody else\'s', async () => {
+  await show();
+  const first = client.play(thread, game); await settle(200);
+  await click('take');
+  expect(text('state')).toBe('You have control');
+  client.drop(); await settle(100);
+  expect(text('note')).toBe('Reconnecting');
+  // The core has not seen yet that the hand of before is gone, so its list still names it.
+  let answer = () => {};
+  const call = client.call.bind(client), held = new Promise<void>((resolve) => { answer = resolve; });
+  const slow = vi.spyOn(client, 'call').mockImplementation(async (method, params, options) => { if (method.startsWith('screens.')) await held; return call(method, params, options); });
+  await client.restore(); await settle(100);
+  // Its last picture is from before: nobody knows yet whether the program runs.
+  expect($('view')!.classList.contains('stale')).toBe(true);
+  expect($<HTMLButtonElement>('take')!.disabled).toBe(true);
+  answer(); await settle(200);
+  slow.mockRestore();
+  expect(text('state')).toBe('You are watching');
+  expect($('note')).toBeNull();
+  await client.call('screens.take', { threadId: thread, screenId: first.id }); await settle();
+  expect(text('state')).toBe('Controlled from another device');
+
+  // A program that ended meanwhile is over, and one that began is there.
+  client.drop(); first.end(); await settle(100);
+  await client.restore(); await settle(200);
+  expect(text('note')).toBe(`${game} is over. The next one shows here by itself.`);
+  expect($('take')).toBeNull();
+  client.drop(); client.play(thread, './other'); await settle(100);
+  await client.restore(); await settle(200);
+  expect([text('state'), $('note'), $('view')!.getAttribute('aria-label')]).toEqual(['You are watching', null, 'Live screen of ./other']);
+
+  // A socket that is replaced at once is never seen as gone, and told nothing of the meantime either.
+  client.drop(); const last = client.play(thread, './last'); void client.restore();
+  await settle(200);
+  expect($('view')!.getAttribute('aria-label')).toBe('Live screen of ./last');
+  client.drop(); last.end(); void client.restore(); await settle(200);
+  expect($('view')!.getAttribute('aria-label')).toBe('Live screen of ./other');
+});
+
+test('the error of a picture that was on its way goes with the connection that was cut', async () => {
+  await show();
+  client.play(thread, game); await settle(200);
+  const call = client.call.bind(client);
+  const cut = vi.spyOn(client, 'call').mockImplementation((method, params, options) => method === 'screens.stream' ? Promise.reject(new Error('the connection was cut')) : call(method, params, options));
+  await settle(1100);
+  expect(text('error')).toBe('the connection was cut');
+  client.drop(); await settle(100);
+  cut.mockRestore();
+  await client.restore(); await settle(200);
+  expect([text('state'), $('error'), $('note')]).toEqual(['You are watching', null, null]);
+});
+
+test('while BoiteOS is away the panel says so, and never that the program is over', async () => {
+  await show();
+  const play = client.play(thread, game); await settle(200);
+  play.fail('BoiteOS does not answer'); await settle(200);
+  const away = 'The screen does not show: BoiteOS does not answer. Boite tries again by itself.';
+  expect(text('note')).toBe(away);
+  await setLocaleSetting('fr'); await settle();
+  expect(text('note')).toBe("L'écran ne s'affiche pas : BoiteOS ne répond pas. Boite réessaie tout seul.");
+  await setLocaleSetting('en'); await settle(500);
+  expect(text('note')).toBe(away);
+  // The list that comes as it is back brings the picture at once.
+  play.fail(null); await settle(300);
+  expect($('note')).toBeNull();
+  // Nobody saw the end of a program that is gone from the list with BoiteOS.
+  play.fail('BoiteOS does not answer'); await settle(200);
+  play.end(); await settle();
+  expect(text('note')).toContain('As soon as the agent starts a game');
+  client.play(thread, game); await settle(200);
+  expect($('note')).toBeNull();
+});
+
 test('on a phone a finger is the mouse, its keys are held and its text field writes', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   await setLocaleSetting('fr');
