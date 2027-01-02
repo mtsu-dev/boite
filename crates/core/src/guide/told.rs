@@ -3,7 +3,7 @@
 //! as its process starts hears in a prompt what changed since, as long as that process is kept for what it left running.
 //! One whose session keeps the words it began with hears of the others, and of its work with them, when these change.
 
-use super::{Part, parts};
+use super::{Part, instructions, parts};
 use crate::{
     brain,
     error::Result,
@@ -82,7 +82,7 @@ pub(super) fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String>
     let child = child.filter(|_| !keeps);
     let mut told = Told::of(tx, thread.id)?;
     // What one from before this was told is not known.
-    let is_new = thread.session_id.is_none() || told.parts.is_empty();
+    let is_new = thread.session_id.is_none() || !told.parts.keys().any(|part| comes_again(*part));
     if thread.session_id.is_none() || told.generation != generation || told.child != child {
         // It may go on from before a turn that brought some. What it began with is there wherever it goes on from.
         told.parts.retain(|_, held| keeps && held.turn.is_none());
@@ -93,6 +93,7 @@ pub(super) fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String>
     // It has them all where its session begins.
     let begins = keeps && words.is_none() && is_new;
     let hears_all = !keeps || words.is_some();
+    let mut is_learned = false;
     for (part, text) in parts(tx.app, tx, thread)?.into_iter().filter(|(part, _)| hears_all || comes_again(*part)) {
         let hash = token::hash(&text);
         let is_there = match told.parts.get(&part) {
@@ -100,6 +101,11 @@ pub(super) fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String>
             None => words.as_ref().is_some_and(|words| words.contains(&text)),
         };
         if text.is_empty() && !begins || is_there {
+            // Its next process says nothing of what it has.
+            if keeps && is_there && comes_again(part) && !told.parts.contains_key(&part) {
+                told.parts.insert(part, Held { hash, turn: None });
+                is_learned = true;
+            }
             continue;
         }
         let is_known = begins || former.as_ref().is_some_and(|former| former.knows(part, &text));
@@ -108,7 +114,7 @@ pub(super) fn given(tx: &mut Tx, thread: &Thread, turn: &Turn) -> Result<String>
         }
         told.parts.insert(part, Held { hash, turn: (!is_known).then_some(turn.id) });
     }
-    if begins || former.is_some() || !given.is_empty() {
+    if begins || is_learned || former.is_some() || !given.is_empty() {
         told.put(tx, thread.id)?;
     }
     Ok(if given.is_empty() { given } else { given + "\n" })
@@ -122,14 +128,29 @@ fn is_kept(tx: &Tx, held: &Held) -> Result<bool> {
 
 /// Its session was made shorter, and may have lost them. One that keeps them has those of its process from here on.
 pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let words = Run::words(tx, thread)?;
+    begun(tx, thread, words.as_deref())
+}
+
+/// A session starts over with these words, or with those of now when nobody says which.
+pub fn begun(tx: &mut Tx, thread: ThreadId, words: Option<&str>) -> Result<()> {
     let row = tx.get::<Thread>(thread)?;
     let keeps = tx.app.providers.get(&row.provider_id)?.protocol.is_some_and(Protocol::keeps_instructions);
-    let words = if keeps { Run::words(tx, thread)? } else { None };
-    let Some(words) = words else { return Told::forget(tx, thread) };
+    let Some(words) = words.filter(|_| keeps) else { return Told::forget(tx, thread) };
     let held = |text: &String| if words.contains(text) { token::hash(text) } else { String::new() };
     let parts = parts(tx.app, tx, &row)?.into_iter().filter(|(part, _)| comes_again(*part));
     let parts = parts.map(|(part, text)| (part, Held { hash: held(&text), turn: None })).collect();
     Told { generation: row.session_generation, parts, ..Told::default() }.put(tx, thread)
+}
+
+/// A session may begin with a command, which takes nothing along: what its process is started with is all it has.
+pub fn unsaid(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let row = tx.get::<Thread>(thread)?;
+    if row.session_id.is_some() {
+        return Ok(());
+    }
+    let words = instructions(tx.app, tx, &row)?;
+    begun(tx, thread, Some(&words))
 }
 
 /// It goes on in another session, which may have begun with others: all of it is told again, once.

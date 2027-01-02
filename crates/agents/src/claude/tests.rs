@@ -215,8 +215,13 @@ fn a_count_that_no_request_has_is_none() {
         assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
     }
     let end = json!({ "type": "message_delta", "delta": {}, "usage": { "output_tokens": 123_456_789 } });
-    let events = begun().reads([counted(json!({ "input_tokens": 3 })), stream(end), result(json!({}))]);
-    assert!(!events.iter().any(|event| matches!(event, Event::Usage(_))), "{events:?}");
+    // What it did on the side has no line of its own.
+    let side = json!({ "model_usage_since_last_result": { MODEL: { "inputTokens": 9_000_000_000_000_000_u64 } } });
+    for end in [vec![stream(end), result(json!({}))], vec![result(side)]] {
+        let counted = counted(json!({ "input_tokens": 3 }));
+        let events = begun().reads([counted].into_iter().chain(end));
+        assert!(!events.iter().any(|event| matches!(event, Event::Usage(_))), "{events:?}");
+    }
 }
 
 /// Its file says what the whole conversation took, for whoever reads it after its process.

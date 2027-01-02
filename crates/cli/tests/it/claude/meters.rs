@@ -377,6 +377,20 @@ async fn what_changed_of_its_guide_comes_with_the_next_prompt() {
     core.stop().await;
 }
 
+/// Nothing goes ahead of a command, and the session it begins has the guide of then.
+#[tokio::test]
+async fn a_guide_that_changed_after_a_first_command_is_told() {
+    let end = [ends(None)];
+    let (folder, mut core, thread) = played(&[&end, &end]).await;
+    is_done(&core.turn(thread, "/shout hello").await);
+    core.set(json!({ "boiteInstructions": { "coordination.guide": "Speak up." } })).await;
+    is_done(&core.turn(thread, "hello").await);
+    let prompts = fs::read_to_string(folder.path().join("here/prompts")).unwrap();
+    let told = prompts.lines().map(|prompt| prompt.contains("Speak up.")).collect::<Vec<_>>();
+    assert_eq!(told, [false, true], "{prompts}");
+    core.stop().await;
+}
+
 /// What came with a turn is not before it, and its session goes on there.
 #[tokio::test]
 async fn a_guide_that_changed_is_told_again_where_its_turn_is_not() {

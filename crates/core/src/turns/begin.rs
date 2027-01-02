@@ -261,7 +261,12 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     let received = "SELECT data ->> 'received' FROM runs WHERE id = ?1";
     let received = tx.one::<Option<TurnId>>(received, [turn.thread_id])?.flatten();
     let (said, attachments) = messages::prompt(tx, turn.id, received)?;
-    let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
+    let text = if messages::is_command(&said) {
+        guide::unsaid(tx, turn.thread_id)?;
+        said
+    } else {
+        guide::before(tx, turn, &said)?
+    };
     let (typed, files) = messages::prompt_of(tx, turn.id)?;
     let (wordless, earlier) = (typed.trim().is_empty(), attachments.len() - files.len());
     let attachments = for_agent(tx.app, tx, attachments)?;

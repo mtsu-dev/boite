@@ -210,7 +210,9 @@ pub fn bill(session: &Session, conversation: &str) -> Option<Value> {
     end.lines()
         .rev()
         .filter(|line| line.contains(r#""cost-state""#))
-        .find_map(|line| serde_json::from_str::<Value>(line).ok().filter(|record| record["type"] == "cost-state"))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        // A copy may have that of the session it was made of.
+        .find(|it| it["type"] == "cost-state" && it["sessionId"].as_str().is_none_or(|own| own == conversation))
 }
 
 /// The end of a file this long, and where it starts.

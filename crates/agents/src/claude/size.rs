@@ -23,6 +23,15 @@ pub fn is_off(usage: &Value) -> bool {
         .any(|tokens| !(0.0..=MOST as f64).contains(&tokens))
 }
 
+/// The same of what each model did since the last answer, which is of many requests.
+pub fn is_off_in_all(models: &Value) -> bool {
+    let most = MOST as f64 * 100.;
+    ["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"].iter().any(|field| {
+        let counts = models.as_object().into_iter().flat_map(|models| models.values());
+        counts.filter_map(|used| used[*field].as_f64()).any(|tokens| !(0.0..=most).contains(&tokens))
+    })
+}
+
 /// Who counted, the least sure first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum By {

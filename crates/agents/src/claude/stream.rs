@@ -1,6 +1,9 @@
 //! What Claude Code writes, turned into events: all of it but the [answer](super::message).
 
-use super::{Claude, failure, hooks, models, notices, size::is_off};
+use super::{
+    Claude, failure, hooks, models, notices,
+    size::{is_off, is_off_in_all},
+};
 use crate::{
     Background, Cached, Event, Failure, MOST, Out, Outcome,
     read::{list, string, words},
@@ -253,6 +256,7 @@ impl Claude {
             self.told = line["modelUsage"].clone();
         }
         let Some(turn) = &mut self.turn else { return };
+        turn.is_off |= is_off_in_all(&line["model_usage_since_last_result"]);
         if turn.is_off {
             // It is written without a count, and what comes after it would pass for the whole.
             self.told = Value::Null;
