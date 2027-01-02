@@ -624,21 +624,27 @@
      chips. A phone's chips keep their words. */
   @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     /* Snug, the effort says its level alone and the gaps and both chips' chevrons give their room to the words. */
-    .chips:global(.snug) { gap: 2px; }
+    .chips:global(:is(.snug, .bare)) { gap: 2px; }
     .chips:global(.snug) :global(.effort > .trigger .name) { display: none; }
-    .chips:global(.snug) :global(:is(.effort, .permission) > .trigger > .lucide-chevron-down) { display: none; }
+    .chips:global(:is(.snug, .bare)) :global(:is(.effort, .permission) > .trigger > .lucide-chevron-down) { display: none; }
     /* The level opens the chip's words: in French its capital comes back. */
     .chips:global(.snug) :global(.effort > .trigger .level) { display: inline-block; }
     .chips:global(.snug) :global(.effort > .trigger .level::first-letter) { text-transform: uppercase; }
     .chips:global(.tight) :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
     .bar .chips:global(.tight) :global(:is(.effort, .permission) > .trigger) { padding: 0 9px; }
+    /* Bare, the context keeps its ring and its clock: its words pushed it over the chips, the microphone and send.
+       The chevrons go as they do snug, for the model's name. */
+    .chips:global(.bare) :global(.context :is(.percent, .cache-chip .ui-label)) { display: none; }
     /* The row never wraps: a wrapped chip took a row of its own between the field and the buttons,
        or left "+" and send a row below the chips. The model is the one value with words left once
        the others are icons, so it is the one that gives: its name ends in an ellipsis (its menu says
        it whole) and the icon chips keep their size. */
     .chips { flex-wrap: nowrap; }
-    .chips > :global(*) { flex: none; }
-    .chips :global(.picker) { flex: 0 1 auto; min-width: 0; }
+    .chips > :global(*), .chips > .line > :global(*) { flex: none; }
+    .chips > .line > :global(.picker) { flex: 0 1 auto; min-width: 34px; }
+    /* Once the model is its icon alone, what keeps it from running gives the rest: its tooltip says it whole. */
+    .chips > .line > .signed-out { flex: 0 1 auto; min-width: 0; }
+    .chips .signed-out > .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chips :global(.picker > .trigger) { min-width: 0; max-width: 100%; }
     .chips :global(.picker > .trigger > .label) { min-width: 0; }
     .chips :global(.picker > .trigger > svg) { flex: none; }
