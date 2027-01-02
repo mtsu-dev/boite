@@ -10,6 +10,8 @@ import { recordContactDelivery } from '../lib/fake-client/contact-hold';
 import { TestComposerCore } from '../test/composer-core';
 import { RpcFailure } from '../lib/client';
 import { runCommand } from '../lib/commands.svelte';
+import { archiveThread } from '../lib/archive';
+import { undo } from '../lib/undo.svelte';
 import { actionNotice } from '../lib/action-notice.svelte';
 import { latest } from '../lib/latest.svelte';
 import { defaultPrefs, PREFS_STORAGE_KEY, STASH_STORAGE_KEY } from '../lib/prefs';
@@ -517,6 +519,26 @@ test('New conversation on an empty draft gives the keyboard back to the box, so 
   button.click();
   await waitFor(() => document.activeElement === input());
   expect(store.draft!.id).toBe(draft);
+});
+
+test('Ctrl+Z in the box an archive left the keyboard in brings the conversation back, and after typing undoes the text', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  await archiveThread(store, 't-trace');
+  await waitFor(() => undo.current !== null && document.activeElement === input());
+  press('z', { ctrlKey: true });
+  await waitFor(() => store.openThread?.id === 't-trace');
+  expect(undo.current).toBeNull();
+
+  await archiveThread(store, 't-trace');
+  await waitFor(() => undo.current !== null && document.activeElement === input());
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await type('typed since');
+  press('z', { ctrlKey: true });
+  expect(input().value).toBe('');
+  expect(undo.current).not.toBeNull();
+  // Nothing typed is left to undo: the next one is the archive's.
+  press('z', { ctrlKey: true });
+  await waitFor(() => store.openThread?.id === 't-trace');
 });
 
 test('on a touch keyboard Enter writes a new line and only the button sends', async ({ app: _app }) => {

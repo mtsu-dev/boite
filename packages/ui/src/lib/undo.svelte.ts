@@ -2,7 +2,8 @@ import { fill, strings } from './strings';
 
 /**
  * The current undo action expires after a few seconds. Ctrl+Z outside
- * a text field runs it; Settings keeps deletions after the toast expires.
+ * a text field runs it, and in the message box until the next edit there
+ * (`undoKey` in `composer-editing.ts`); Settings keeps deletions after the toast expires.
  */
 
 /** How long the way back stays offered. */
@@ -20,6 +21,8 @@ interface UndoOffer {
 
 class UndoStore {
   current = $state<UndoOffer | null>(null);
+  /** When the offer on screen was made: an edit of the message box since is undone before it. */
+  offeredAt = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #next = 0;
   #archives: UndoOffer[] = [];
@@ -61,6 +64,7 @@ class UndoStore {
   #show(offer: UndoOffer): void {
     clearTimeout(this.#timer);
     this.current = offer;
+    this.offeredAt = Date.now();
     this.#timer = setTimeout(() => this.dismiss(), UNDO_MS);
   }
 

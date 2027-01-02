@@ -2,9 +2,10 @@ import { ATTACHMENTS_TOTAL_MAX_BYTES } from '@boite/contracts';
 import type { ComposerState } from './composer-queue';
 import type { Store } from './store.svelte';
 import { editComposerInput } from './composer-images';
-import { recordEdit, redoStep, settled, undoStep, type ComposerSnapshot } from './composer-history';
+import { editedAt, lastStep, recordEdit, redoStep, settled, undoStep, type ComposerSnapshot } from './composer-history';
 import { copiedFrom, copyImages, fitCopy, pastesAsText } from './composer-clipboard';
 import { acceptAttachments, attachedBytes } from './attachments';
+import { errorText } from './errors';
 import { bytes } from './format';
 import { fitHeld } from './turn-fit';
 import { fill, strings } from './strings';
@@ -43,6 +44,17 @@ export function travel(host: EditingHost, back: boolean): void {
   const { state, box } = host;
   const step = back ? undoStep(state, boxSelection(box)) : redoStep(state, boxSelection(box));
   if (step) restoreStep(host, step);
+}
+
+/**
+ * Ctrl+Z and Ctrl+Y pressed in the box. An archive or a deletion leaves the
+ * keyboard here, so its undo toast takes Ctrl+Z while it is newer than the
+ * last edit, or once the box has no step left.
+ */
+export function undoKey(host: EditingHost, back: boolean): void {
+  if (back && undo.current && (undo.offeredAt >= editedAt(host.state) || !lastStep(host.state))) {
+    void undo.take(error => { host.store.error = errorText(error); });
+  } else travel(host, back);
 }
 
 /** Less than this gone, and no picture: a box cleared on a phone is no loss worth a toast. */
