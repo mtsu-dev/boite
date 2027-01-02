@@ -53,8 +53,8 @@ const QUIET_SETTINGS: PluginSetting[] = [
 
 /**
  * Every state the Plugins page draws, in the order the core lists them: Bots,
- * the one recommended plugin, installed and running as a desktop app, with an
- * update source a check finds 0.1.10 at; then one added from a URL and
+ * which the real list no longer has, as a recommended desktop app, installed and
+ * running, with an update source a check finds 0.1.10 at; Douane, a gateway; then one added from a URL and
  * installed, one stuck mid-download, and one whose installed.json the core refuses.
  */
 export function fakePlugins(): PluginState[] {

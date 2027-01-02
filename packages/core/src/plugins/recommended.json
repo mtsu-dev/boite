@@ -1,48 +1,6 @@
 [
   {
     "schema": 1,
-    "id": "bots",
-    "name": "B.O.T.S",
-    "version": "0.1.21",
-    "description": "Little robots on your desktop that follow your Boite agents, answer your questions and keep you company while you work.",
-    "homepage": "https://github.com/Skollheim/bots",
-    "executable": "bots",
-    "artifacts": {
-      "win32-x64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-x86_64-pc-windows-msvc.exe",
-        "sha256": "9f61d698caced34868dbff574731f1a74ff7e7ac1ba95da112ef70bc3d79c67d"
-      },
-      "win32-arm64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-aarch64-pc-windows-msvc.exe",
-        "sha256": "54b50085157539c49228e29fa6bf1f9a0b675b069479970b167cd59868a7c562"
-      },
-      "darwin-x64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-x86_64-apple-darwin",
-        "sha256": "5c777f0caa2b51d29c0ee1f859e2cb93f6990da77499a2e85237a2cbe8e763f5"
-      },
-      "darwin-arm64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-aarch64-apple-darwin",
-        "sha256": "f4742099da7e09a744588dec314104d6dacd03594b51da40c0e76cc8004881a7"
-      },
-      "linux-x64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-x86_64-unknown-linux-gnu",
-        "sha256": "dbb0f792f075d5062a50194ca8a8f720b62bcd0f28846e113ad2129ee89709c4"
-      },
-      "linux-arm64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-aarch64-unknown-linux-gnu",
-        "sha256": "5c94539580c975b54d447cc5c58ddf2e0cf5ee6f066d61e3b47366222016a501"
-      }
-    },
-    "provides": {
-      "desktopApp": {}
-    },
-    "updates": {
-      "repository": "https://github.com/Skollheim/bots",
-      "ref": "main"
-    }
-  },
-  {
-    "schema": 1,
     "id": "douane",
     "name": "Douane",
     "version": "0.4.0",

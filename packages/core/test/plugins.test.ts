@@ -419,7 +419,7 @@ describe('plugins from a git URL', () => {
     const dir = join(harness.dataDir, 'plugins', 'seat-pool');
     const record = JSON.parse(readFileSync(join(dir, 'installed.json'), 'utf8')) as { source: { commit: string } };
     expect(record.source.commit).toBe(repo.commit);
-    expect((await client.call('plugins.list', {})).map((plugin) => plugin.id)).toEqual(['bots', 'douane', 'seat-pool']);
+    expect((await client.call('plugins.list', {})).map((plugin) => plugin.id)).toEqual(['douane', 'seat-pool']);
 
     // A preview is used once.
     expect(await thrown(client.call('plugins.add', { previewId: preview.previewId! }))).toThrow('unknown or expired');
@@ -448,7 +448,7 @@ describe('plugins from a git URL', () => {
     const removed = await client.call('plugins.uninstall', { id: 'seat-pool' });
     expect(removed.status).toBe('not-installed');
     expect(existsSync(dir)).toBe(false);
-    expect((await client.call('plugins.list', {})).map((plugin) => plugin.id)).toEqual(['bots', 'douane']);
+    expect((await client.call('plugins.list', {})).map((plugin) => plugin.id)).toEqual(['douane']);
     expect(await thrown(client.call('plugins.install', { id: 'seat-pool' }))).toThrow('unknown plugin');
   }, GIT_URL_TEST_MS);
 
@@ -468,7 +468,7 @@ describe('plugins from a git URL', () => {
     const broken = repository('broken', '{"schema": 1,');
     expect((await client.call('plugins.inspect', { url: broken.path })).rejected?.expected).toBe('valid JSON');
 
-    const squat = repository('squat', manifest({ id: 'bots' }));
+    const squat = repository('squat', manifest({ id: 'douane' }));
     const squatted = await client.call('plugins.inspect', { url: squat.path });
     expect(squatted.rejected?.field).toBe('id');
     expect(squatted.rejected?.expected).toContain('no recommended plugin uses');
@@ -537,7 +537,7 @@ describe('plugins from a git URL', () => {
     await waitFor(() => harness!.core.plugins.state('seat-pool').status !== 'installing');
     expect(harness.core.plugins.state('seat-pool')).toMatchObject({ status: 'installed', source: { commit: repo.commit } });
     await client.call('plugins.uninstall', { id: 'seat-pool' });
-    expect((await client.call('plugins.list', {})).map((plugin) => plugin.id)).toEqual(['bots', 'douane']);
+    expect((await client.call('plugins.list', {})).map((plugin) => plugin.id)).toEqual(['douane']);
   }, GIT_URL_TEST_MS);
 
   test('an installed.json the core no longer accepts is listed as rejected: it can be removed, never run', async () => {
@@ -585,7 +585,7 @@ describe('plugins from a git URL', () => {
     try {
       expect(await thrown(device.call('plugins.inspect', { url: 'https://github.com/owner/repo' }))).toThrow('plugins.inspect is for the owner only');
       expect(await thrown(device.call('plugins.add', { previewId: 'f'.repeat(64) }))).toThrow('plugins.add is for the owner only');
-      expect(await thrown(device.call('plugins.install', { id: 'bots' }))).toThrow('plugins.install is for the owner only');
+      expect(await thrown(device.call('plugins.install', { id: 'douane' }))).toThrow('plugins.install is for the owner only');
       expect(await thrown(device.call('plugins.list', {}))).toThrow('plugins.list is for the owner only');
     } finally { device.close(); }
   });
