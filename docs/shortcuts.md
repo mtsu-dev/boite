@@ -83,7 +83,9 @@ or use the desktop app.
 
 Ctrl+K lists the commands too, each with its shortcut. Keyboard shortcuts
 opens Settings, Keyboard, and while the chat shows a message box, its model,
-effort, permissions and Attach files are there. On a phone showing the conversation
+effort, permissions and Attach files are there. The commands that act on a
+conversation, such as Rename and Find, are listed once one is open: a new draft
+does not have them. On a phone showing the conversation
 list, the commands of the conversation left open behind it are not offered. The
 Keyboard page is the computer owner's: a paired device does not show it.
 
