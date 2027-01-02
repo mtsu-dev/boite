@@ -397,6 +397,8 @@
 <div class="page" data-testid="keyboard-page" bind:this={page}>
   <!-- Reset all shares the filter's line: coming or going, it never moves the rows under the pointer. -->
   <div class="bar">
+    <!-- On the page before it speaks: the row's own line comes with its words, which a screen reader does not announce. -->
+    <span class="visually-hidden" role="status" data-testid="keybinding-said">{cancelled ? strings.keyboard.cancelled : ''}</span>
     {#if anyCustom && confirmingReset}
       <div class="row-note reset-confirm" role="alert" data-testid="keybindings-reset-confirm">
         <span class="ui-label">{fill(customCount === 1 ? strings.keyboard.resetAllAskOne : strings.keyboard.resetAllAsk, { count: String(customCount) })}</span>

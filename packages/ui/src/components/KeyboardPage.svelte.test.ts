@@ -304,3 +304,17 @@ test('the keyboard stays on the row: in the recorder while it listens, back on t
   await settle();
   expect(document.activeElement).toBe(document.querySelector('[data-testid=keybindings-filter]'));
 });
+
+test('a cancelled recording is announced by a status that was already on the page', async () => {
+  page({});
+  await settle();
+  const status = document.querySelector('[data-testid=keybinding-said]');
+  expect(status?.getAttribute('role')).toBe('status');
+  expect(status?.textContent).toBe('');
+  row('pin').querySelector<HTMLButtonElement>('[data-testid=keybinding-edit]')!.click();
+  await settle();
+  press({ key: 'Escape' });
+  await settle();
+  expect(document.querySelector('[data-testid=keybinding-said]')).toBe(status);
+  expect(status?.textContent).toBe('Recording cancelled. The shortcut did not change.');
+});
