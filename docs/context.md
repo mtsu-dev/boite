@@ -11,7 +11,8 @@ conversation.
 The context ring appears at the right of the message bar after you send
 the first message in a new conversation. You can open it before the agent
 reports its first measurement. From 70% used,
-it also shows the percentage of context left. Hover it, tap it, or press Enter or Space on it to
+it also shows the percentage of context left, when the message bar has room
+for the words. Hover it, tap it, or press Enter or Space on it to
 see the exact counts:
 
 - The share used, and the tokens available before the model's limit, or before

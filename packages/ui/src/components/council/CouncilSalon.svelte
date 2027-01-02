@@ -443,7 +443,9 @@
     font-size: var(--text-sm);
   }
   /* One line, cut with an ellipsis, however narrow the panel: a second line would be cut in half. */
-  textarea::placeholder { color: var(--color-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Chrome reads a placeholder's ellipsis from the field. */
+  textarea { text-overflow: ellipsis; }
+  textarea::placeholder { color: var(--color-subtle); white-space: nowrap; overflow: hidden; }
   .send { flex: none; gap: 6px; }
   .send :global(.spinner) { animation: spin 1s linear infinite var(--loops); }
   .note { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-xs); }

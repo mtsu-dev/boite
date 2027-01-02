@@ -873,9 +873,9 @@
   .composer-wrap { --deck-gap: 6px; --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-meta); }
   .speech-error { margin: 0; padding: 0 14px 6px; font-size: var(--text-xs); color: var(--color-danger); overflow-wrap: anywhere; }
   @media (max-width: 720px), (max-height: 720px) {
-    /* A phone, or a short window, keeps the conversation: the whole card, rows,
-       chips and field, stays under 45% of the screen. The deck gives way first. */
-    .composer { --composer-cap: 45dvh; max-height: var(--composer-cap); }
+    /* A phone, or a short window, keeps the conversation: the whole card stays under 45% of the screen, the deck giving
+       way first, but never under its controls and one line of field (52px with the borders): zoomed to 400% they hung off screen. */
+    .composer { --composer-cap: max(45dvh, var(--bar-height) + 52px); max-height: var(--composer-cap); }
     /* A question keeps its own cap, half the conversation (ThreadDecision), and the field and chips stay whole under it. */
     .composer:has(> :global(.deck > .thread-decision)) { max-height: none; }
     /* So does an image the user enlarged: under the cap it pushed the field and chips off the screen. */
