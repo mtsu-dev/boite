@@ -716,9 +716,6 @@
     min-width: 4px;
   }
 
-  /* The bot's info alone: the strip leaves the flow without its tabs; add,
-     expand and close show under the pointer, or always without one. */
-
   .body {
     flex: 1;
     min-height: 0;
