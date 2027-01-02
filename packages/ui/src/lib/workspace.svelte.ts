@@ -34,6 +34,7 @@ import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePr
 import { distinctLabel, localDefault, machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
 import { isolated } from './bidi';
+import { dictations } from './dictations.svelte';
 
 export { machineIcons, type MachineIconName } from './machine-names';
 
@@ -646,6 +647,7 @@ export class Workspace {
     if (!machine || machine.store === store) return;
     ++this.#generation;
     this.settingsSync.forget(machine);
+    dictations.leave(machine.store);
     void machine.store.purgeLocalSnapshots(new Set(this.machines.flatMap(m => m !== machine && m.store.core?.coreId ? [m.store.core.coreId] : [])));
     machine.store.client?.close();
     machine.store.detach();

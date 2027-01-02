@@ -511,8 +511,11 @@
   function take(files: File[]) {
     if (files.length === 0) return;
     track(); resumed.refresh(bringsPictures(files));
-    const into = stateForInput();
-    void takeFiles(store, into, files, imageRefusal, () => { if (sendWhenLoaded?.state === into) sendWhenLoaded = null; });
+    filesInto()(files);
+  }
+  /** Takes files for the box as it is now, whatever is open when they come: a voice note goes where it began. */
+  function filesInto(into = stateForInput(), refusal = imageRefusal): (files: File[]) => void {
+    return files => void takeFiles(store, into, files, refusal, () => { if (sendWhenLoaded?.state === into) sendWhenLoaded = null; });
   }
 
   let pasteDialog: ReturnType<typeof PasteKeyDialog>;
@@ -822,7 +825,7 @@
     <ComposerBar bind:this={toolbar} bind:barHeight {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
       onmention={!reply && mentionProject !== null ? startMention : undefined} oncommand={!reply && text.trim() === '' ? startCommand : undefined} bind:choice bind:picking bind:dictating
       onsubmit={() => keys.send(() => void submit(), pointedAt)}
-      onfiles={(files) => void take(files)}
+      onfiles={(files) => void take(files)} filesInto={() => filesInto()} hidden={stopped}
       onspeecherror={(error) => (speechError = error)} spoken={() => spokenBox(editing())} />
   </div>
   {#if stopped}{@render notice?.()}{/if}

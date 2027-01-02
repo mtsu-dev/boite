@@ -1,8 +1,10 @@
-import { mobileAction, newMobileThread, openSettings, screensSettled } from './lib/mobile.ts';
+import { mobileAction, newMobileThread, openMobilePanel, openSettings, screensSettled } from './lib/mobile.ts';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { openBot } from './lib/bots.ts';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { BrowserPage, freePort } from './lib/cdp.ts';
+import { fixtureBridge } from './lib/ui.ts';
 const requireUi = createRequire(join(import.meta.dir, '../../packages/ui/package.json'));
 const { build, preview } = await import(requireUi.resolve('vite'));
 let server: Awaited<ReturnType<typeof preview>>;
@@ -14,7 +16,7 @@ beforeAll(async () => {
   const root = join(import.meta.dir, '../../packages/ui');
   const outDir = join(import.meta.dir, '.artifacts/speech-ui');
   // A test-only bundle keeps fixtures while avoiding dev-server reloads mid-recording.
-  await build({ root, define: { 'import.meta.env.DEV': 'true' }, build: { outDir, emptyOutDir: true }, logLevel: 'error' });
+  await build({ root, plugins: [fixtureBridge], define: { 'import.meta.env.DEV': 'true' }, build: { outDir, emptyOutDir: true }, logLevel: 'error' });
   server = await preview({ root, build: { outDir }, preview: { host: '127.0.0.1', port, strictPort: true }, logLevel: 'error' });
   page = await BrowserPage.launch({ url: `${url}/?fake=1&open=recent` });
   await page.waitFor(`document.querySelector('${id('dictation-start')}')`);
@@ -123,6 +125,87 @@ test('dictation writes in the box while it listens, without sending or overwriti
   await page.evaluate(`document.querySelector('${id('composer-input')}').dispatchEvent(new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true }))`);
   expect(await page.evaluate(`document.querySelector('${id('composer-input')}').value`)).toBe('Existing draft.');
 }, 30_000);
+
+test('a dictation goes on under a picture, in the settings and in another conversation', async () => {
+  const panel = id('dictation-panel'), time = `Number(document.querySelector('${panel} .duration')?.textContent.split(':')[1])`;
+  const box = `document.querySelector('${id('composer-input')}')`;
+  /** The person is still heard: one microphone is open, and the time goes on in the panel, which is in view above all else. */
+  const goesOn = async () => {
+    await page.waitFor(`${time} > ${await page.evaluate<number>(time)}`);
+    expect(await page.evaluate('window.__audioFixtures.size')).toBe(1);
+    expect(await page.evaluate(`(() => { const panel = document.querySelector('${panel}'), r = panel.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && panel.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()`)).toBe(true);
+  };
+  for (const phone of [false, true]) {
+    const shot = (place: string) => capture(`speech-${phone ? 'phone' : 'desktop'}-goes-on-${place}.png`);
+    await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1360, height: phone ? 844 : 950, deviceScaleFactor: 1, mobile: phone });
+    await page.navigate(`${url}/?fake=1&open=recent&diagrams=1`);
+    await page.waitFor(`document.querySelector('${id('dictation-start')}')`);
+    await installMicrophone();
+    await page.evaluate(`globalThis.__boiteTest.store.open('t-trace')`);
+    await type('Look at this screen');
+    await page.evaluate(`(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 360;
+      const ctx = canvas.getContext('2d'); ctx.fillStyle = '#edf2f7'; ctx.fillRect(0, 0, 640, 360); ctx.fillStyle = '#182534'; ctx.font = '28px sans-serif'; ctx.fillText('Checkout settings', 32, 60);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve));
+      const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'screen.png', { type: 'image/png' }));
+      ${box}.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }));
+    })()`);
+    await page.waitFor(`document.querySelector('${id('composer-attachment')}:not([data-loading])')`);
+    await page.click(id('composer-send'));
+    await page.waitFor(`document.querySelector('${id('image-open')}') && globalThis.__boiteTest.store.openThread.status === 'idle'`);
+    await page.settleAnimations();
+    await record();
+    await page.evaluate(`document.querySelector('${id('image-open')}').click()`);
+    await page.waitFor(`document.querySelector('${id('image-viewer')} img')`);
+    await goesOn(); await shot('picture');
+    await page.click(id('image-viewer-close'));
+    await page.waitFor(`!document.querySelector('${id('image-viewer')}') && document.querySelector('${id('dictation')}').dataset.phase === 'recording'`);
+    /** The menu leads back to the box it is written in. */
+    const back = async () => {
+      await page.click(id('dictation-where'));
+      await page.waitFor(`!document.querySelector('${id('dictation-where')}') && document.querySelector('${id('dictation')}')?.dataset.phase === 'recording' && ${box}.value.includes('Please add a test')`);
+    };
+    if (phone) await openMobilePanel(page);
+    else { await page.click(id('panel-toggle')); await page.click(id('panel-maximize')); }
+    await page.waitFor(`document.querySelector('${id('dictation-where')}')`);
+    await goesOn(); await shot('panel');
+    await back();
+    await openSettings(page);
+    await goesOn(); await shot('settings');
+    await back();
+    if (phone) { await mobileAction(page, 'mobile-conversations'); await goesOn(); await shot('list'); }
+    const other = phone ? id('mobile-thread-t-scheduler') : `${id('thread-row')}:not([data-thread-id="t-trace"])`;
+    await page.waitFor(`document.querySelector('${other}')`);
+    await page.evaluate(`document.querySelector('${other}').click()`);
+    await page.waitFor(`globalThis.__boiteTest.store.openThread?.id !== 't-trace' && ${box} && document.querySelector('${id('dictation-where')}') && ${screensSettled}`);
+    await goesOn(); await shot('conversation');
+    expect(await page.evaluate<string>(`${box}.value`)).not.toContain('Please add a test');
+    // A page of an answer that takes the whole screen opens after the menu, in the same layer.
+    // No core serves that page here: one that only says it is up takes its place.
+    await page.evaluate(`(() => {
+      const { store } = globalThis.__boiteTest;
+      const url = 'data:text/html,' + encodeURIComponent('<script>parent.postMessage({ boiteView: 1, type: "ready" }, "*")</script>');
+      store.readArtifact = async () => ({ ok: true, value: { url } });
+      return store.open('t-diagrams');
+    })()`);
+    await page.evaluate(`globalThis.__boiteTest.store.openThread.messages.at(-1).parts.push({ type: 'artifact', id: 'pendulum', name: 'pendulum.html', mimeType: 'text/html', bytes: 64, view: { title: 'Pendulum', height: 240 } })`);
+    await page.waitFor(`document.querySelector('${id('inline-view')}')`);
+    await page.evaluate(`document.querySelector('${id('inline-view')}').scrollIntoView({ block: 'center' })`);
+    await page.waitFor(`document.querySelector('${id('inline-view-expand')}')`);
+    await page.evaluate(`document.querySelector('${id('inline-view-expand')}').click()`);
+    await page.waitFor(`document.querySelector('${id('inline-view-stage')}').matches(':popover-open')`);
+    await goesOn(); await shot('view');
+    await page.evaluate(`document.querySelector('${id('inline-view-collapse')}').click()`);
+    await page.waitFor(`!document.querySelector('${id('inline-view-stage')}').matches(':popover-open')`);
+    await page.click(id('dictation-finish'));
+    await page.waitFor(`!document.querySelector('${panel}') && window.__audioFixtures.size === 0`);
+    expect(await page.evaluate<string>(`${box}.value`)).not.toContain('Please add a test');
+    await page.evaluate(`globalThis.__boiteTest.store.open('t-trace')`);
+    await page.waitFor(`${box}?.value === 'Please add a test for this change.'`);
+  }
+  expect(page.errors()).toEqual([]);
+}, 90_000);
 
 test('phone dictation fits, cancels with Escape, and does not change the draft', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -323,6 +406,31 @@ test('Appearance hides Worktree on desktop and phone while preserving the draft 
   expect(await page.evaluate(`document.querySelector('${id('composer-input')}').value`)).toBe('Preserve this worktree draft.');
   expect(page.errors()).toEqual([]);
 }, 30_000);
+
+test('on a phone, what is said to a mochi shows over the list of the mochis and leads back to it', async () => {
+  const panel = id('dictation-panel'), box = `document.querySelector('${id('composer-input')}')`;
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await page.navigate(`${url}/?fake=1&agents=1`);
+  await page.waitFor(`globalThis.__boiteTest?.workspace.active.connection === 'ready'`);
+  await installMicrophone();
+  const iris = await page.evaluate<string>(`(async () => (await globalThis.__boiteTest.workspace.active.client.call('agents.snapshot', {})).profiles.find(one => one.name === 'Iris').id)()`);
+  await openBot(page, iris);
+  await page.waitFor(`document.querySelector('${id('dictation-start')}') && ${screensSettled}`);
+  await record();
+  await page.click(id('agent-back'));
+  await page.waitFor(`document.querySelector('${id('dictation-where')}') && ${screensSettled}`);
+  expect(await page.evaluate('window.__audioFixtures.size')).toBe(1);
+  expect(await page.evaluate(`(() => { const r = document.querySelector('${panel}').getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`)).toBe(true);
+  await capture('speech-phone-goes-on-mochis.png');
+  await page.click(id('dictation-where'));
+  await page.waitFor(`!document.querySelector('${id('dictation-where')}') && ${box}?.getBoundingClientRect().width > 0 && document.querySelector('${id('dictation')}')?.dataset.phase === 'recording'`);
+  await page.click(id('dictation-stop'));
+  await page.waitFor(`${box}.value === 'Please add a test for this change.' && window.__audioFixtures.size === 0`);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 950, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(`${url}/?fake=1&open=recent`);
+  await page.waitFor(`document.querySelector('${id('dictation-start')}')`);
+  expect(page.errors()).toEqual([]);
+}, 60_000);
 
 test('a denied microphone preserves the draft and shows a readable light-theme error', async () => {
   await page.evaluate(`document.documentElement.dataset.theme = 'light'; navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));`);

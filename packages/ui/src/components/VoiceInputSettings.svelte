@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronDown, Mic } from '@lucide/svelte';
   import { onMount, onDestroy } from 'svelte';
+  import { dictations } from '../lib/dictations.svelte';
   import { MicrophoneMonitor, pageShows } from '../lib/microphone';
   import { microphoneError } from '../lib/speech-recorder';
   import { voice, VOICE_STORAGE_KEY } from '../lib/voice-prefs.svelte';
@@ -46,6 +47,8 @@
 
   async function start() {
     stop(); error = '';
+    // A phone mutes the microphone that was open first.
+    dictations.rest();
     const run = generation;
     const capture = new MicrophoneMonitor(); monitor = capture;
     phase = 'opening';

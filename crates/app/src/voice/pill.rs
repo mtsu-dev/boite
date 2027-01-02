@@ -1,5 +1,5 @@
 //! What shows of a dictation beside its words: its button next to the one that sends, a pill at the corner of the box with
-//! how it sounds, and what went wrong under what is written.
+//! how it sounds, and what went wrong under what is written. The pill goes where the person goes while they speak.
 
 use super::{Dictation, Ear, Stage, Why, Wish, spectrum::Moves};
 use crate::{
@@ -7,14 +7,15 @@ use crate::{
     menu,
     pages::Page,
     phone,
-    sheet::{Look, Setter, press, spinner},
+    sheet::{self, Look, Setter, press, spinner},
     texts::{self, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     words::Words,
 };
 use api::speech::Engine;
 use egui::{
-    Area, Galley, Id, Pos2, Rect, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Live as Told, pos2, vec2,
+    Area, Context, Galley, Id, Pos2, Rect, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, accesskit::Live as Told,
+    pos2, vec2,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -29,12 +30,16 @@ const THERE: Text = Text("Transcribed by your API provider", "Transcrit par votr
 const LISTENS: Text = Text("Listening", "Écoute");
 const WRITES: Text = Text("Transcribing", "Transcription");
 const QUIET: Text = Text(
-    "The words no longer come as you speak. Finish to transcribe the full recording.",
-    "Les mots ne s'écrivent plus pendant que vous parlez. Terminez pour transcrire tout l'enregistrement.",
+    "The model gave no words. Boite starts it again and keeps listening: nothing you say is lost.",
+    "Le modèle n'a pas donné de mots. Boite le relance et continue d'écouter\u{a0}: rien de ce que vous dites n'est perdu.",
 );
 const SETUP: Text = Text(
     "Dictation is not set up on this machine yet. Open Voice settings to set it up in one click.",
     "La dictée n'est pas encore configurée sur cette machine. Ouvrez les réglages Voix pour le faire en un clic.",
+);
+const LEFT: Text = Text(
+    "Voice uses an API provider now. \"Retry transcription\" sends it this recording.",
+    "La voix passe maintenant par un fournisseur d'API. «\u{a0}Relancer la transcription\u{a0}» lui envoie cet enregistrement.",
 );
 const SILENCE: Text = Text(
     "No speech was detected. Try again closer to the microphone.",
@@ -42,9 +47,12 @@ const SILENCE: Text = Text(
 );
 const DISCARD: Text = Text("Discard recording", "Supprimer l'enregistrement");
 const AGAIN: Text = Text("Retry transcription", "Relancer la transcription");
+const ELSEWHERE: Text = Text("Written in {}", "S'écrit dans {}");
 
 /// The text that says how it goes, in the box or in the pill.
 const STATE: &str = "how it is heard";
+/// The line under a box, which shows beside the pill of what is said elsewhere.
+const TROUBLE: &str = "why it is not heard";
 const SIDE: f32 = 30.0;
 /// What is between the button and the one that sends.
 const BESIDE: f32 = 9.0;
@@ -54,11 +62,29 @@ const WAVE: Vec2 = vec2(140.0, 22.0);
 const CLOCK: f32 = 30.0;
 /// What is between the pill and the sides of what covers the box, and under it: buttons stand at the foot of a panel.
 const INSET: Vec2 = vec2(16.0, 56.0);
-/// How wide the reason of a failure is in a pill without its box.
+/// How wide the reason of a failure is in a pill without its box, and where its words go.
 const REASON: f32 = 260.0;
+const TARGET: f32 = 170.0;
+/// The least of both that says something, and of the wave on a phone.
+const LEAST: f32 = 60.0;
 
 /// A button that ends the pill: its icon, its name and what it asks for.
 type Offer = (char, Text, Order);
+
+/// What the pill has: why it failed or the size of its wave, where its words go and how to go there, whether there is
+/// a recording, and a button.
+type Parts = ((Option<Arc<Galley>>, Vec2), Option<(Arc<Galley>, String, Order)>, bool, Option<Offer>);
+
+/// What is around the pill.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Around {
+    /// A box, whose button ends it.
+    Box,
+    /// What covers the box.
+    Cover,
+    /// All of the window.
+    Window,
+}
 
 /// The button that begins and ends it, and the one that listens again.
 pub(super) fn dictate() -> Id {
@@ -135,7 +161,7 @@ impl Wrong {
     }
 
     pub fn draw(self, ui: &Ui, at: Pos2) {
-        read(ui, Rect::from_min_size(at, self.why.size()), STATE, self.why.text().into(), Told::Assertive);
+        read(ui, Rect::from_min_size(at, self.why.size()), TROUBLE, self.why.text().into(), Told::Assertive);
         ui.painter().galley(at, self.why, egui::Color32::PLACEHOLDER);
     }
 }
@@ -163,32 +189,58 @@ impl Dictation {
             Stage::Failed(Why::Microphone(trouble)) => trouble.text(),
             Stage::Failed(Why::Setup) => SETUP,
             Stage::Failed(Why::Silence) => SILENCE,
+            Stage::Failed(Why::Left) => LEFT,
         };
         (words.say(text).into(), !self.is_busy())
+    }
+
+    /// Whether the microphone is open.
+    pub const fn is_open(&self) -> bool {
+        self.microphone.is_some()
+    }
+
+    /// Whether the pill goes where the person goes: while it lasts, and when it failed far from its box.
+    pub const fn is_out(&self) -> bool {
+        self.is_busy() || self.away
+    }
+
+    pub fn is_drawn(&self, ctx: &Context) -> bool {
+        self.drawn == ctx.cumulative_pass_nr()
     }
 
     /// The pill under the box, or over what is above it when there is no room.
     pub fn show(&mut self, ui: &Ui, view: &View, (rect, top): (Rect, f32), orders: &mut Vec<Order>) {
         let under = rect.bottom() + 8.0;
         let bottom = if under + TALL < ui.clip_rect().bottom() { under + TALL } else { top - 8.0 };
-        self.stand(ui, view, (pos2(rect.right(), bottom), None), orders);
+        self.stand(ui, view, (Around::Box, pos2(rect.right(), bottom), rect.width()), orders);
     }
 
-    /// The pill in the corner of what covers the box. It is all that shows of it there, so it also ends it and says why
-    /// it failed.
+    /// The pill in the corner of what covers the box. It is all that shows of it there, so it also ends it and says what
+    /// went wrong.
     pub fn over(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
-        self.stand(ui, view, (cover.right_bottom() - INSET, Some(cover.width() - 2.0 * INSET.x)), orders);
+        let wide = cover.width() - 2.0 * INSET.x;
+        self.stand(ui, view, (Around::Cover, cover.right_bottom() - INSET, wide), orders);
     }
 
-    /// Draws the pill on the left of this point and above it: beside its box, or without it and at most this wide.
-    fn stand(&mut self, ui: &Ui, view: &View, (end, alone): (Pos2, Option<f32>), orders: &mut Vec<Order>) {
-        self.drawn = ui.ctx().cumulative_pass_nr();
+    /// The same in the corner of the window, over all else.
+    pub fn aloft(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) {
+        let window = ui.ctx().content_rect();
+        let wide = window.width() - 2.0 * INSET.x;
+        self.stand(ui, view, (Around::Window, window.right_bottom() - INSET, wide), orders);
+    }
+
+    /// Draws the pill on the left of this point and above it, and at most this wide.
+    fn stand(&mut self, ui: &Ui, view: &View, (around, end, wide): (Around, Pos2, f32), orders: &mut Vec<Order>) {
         let set = view.set;
+        let is_elsewhere = self.of != view.shown || !view.is_front();
+        self.drawn = ui.ctx().cumulative_pass_nr();
+        self.away = is_elsewhere || around == Around::Window;
         let speaks = self.stage == Stage::Speaking;
         let holds = self.is_busy() || self.keeps();
         let does = match &self.stage {
             Stage::Failed(Why::Setup) => Some((icon::SLIDERS, Page::Voice.name(), Order::Setting(Page::Voice, None))),
-            Stage::Speaking if alone.is_some() => {
+            // The button of a box ends what is said to its own machine.
+            Stage::Speaking if around != Around::Box || !view.is_front() => {
                 Some((icon::CHECK, if self.note { ATTACHES } else { FINISH }, Order::Voice(Wish::Finish)))
             }
             _ if self.keeps() => {
@@ -196,22 +248,38 @@ impl Dictation {
             }
             _ => None,
         };
-        let parts = [(speaks, 7.0 + GAP), (holds, CLOCK + GAP), (does.is_some(), SIDE + GAP), (!speaks, GAP)];
+        // A button fills the round end, which cuts a text.
+        let end_of = if does.is_some() { SIDE + GAP } else { 2.0 * GAP };
+        let parts = [(speaks, 7.0 + GAP), (holds, CLOCK + GAP), (true, end_of), (!speaks, GAP)];
         let more: f32 = parts.iter().filter(|(on, _)| *on).map(|(_, wide)| wide).sum();
-        let around = GAP + SIDE + 4.0 * GAP + more;
-        // The box says it when it is there.
-        let reason = alone.filter(|_| !self.is_busy()).map(|wide| {
-            let ink = Theme::text(Face::Text, TEXT_META, set.theme.danger);
-            set.text(self.state(set.words).0, ink, (wide - around).clamp(WAVE.x, REASON))
+        let mut room = wide - (GAP + SIDE + 4.0 * GAP + more);
+        let small = |text: String, ink, wide| set.line(text, Theme::text(Face::Text, TEXT_META, ink), wide);
+        let target = is_elsewhere.then(|| {
+            let of = self.of.thread().and_then(|thread| view.store.thread(thread));
+            let name = of.map_or_else(|| set.words.say(texts::NEW_CONVERSATION), |thread| &thread.title);
+            let name = set.words.fill(ELSEWHERE, name);
+            let said = small(name.clone(), set.theme.muted, (room - LEAST - 3.0 * GAP).clamp(LEAST, TARGET));
+            room -= said.size().x + 3.0 * GAP;
+            (said, name, Order::Show(self.of))
         });
-        let middle = reason.as_ref().map_or(WAVE, |reason| reason.size());
-        let size = vec2(around + middle.x, TALL.max(middle.y + 4.0 * GAP));
+        // The box says it when it is there.
+        let reason =
+            (self.away || around == Around::Cover).then(|| self.state(set.words)).filter(|(_, is_bad)| *is_bad);
+        let reason = reason.map(|(why, _)| {
+            let ink = Theme::text(Face::Text, TEXT_META, set.theme.danger);
+            set.text(why, ink, room.clamp(LEAST, REASON))
+        });
+        let wave = vec2(WAVE.x.min(room).max(LEAST), WAVE.y);
+        let middle = reason.as_ref().map_or(wave, |reason| reason.size());
+        let size = vec2(wide - room + middle.x, TALL.max(middle.y + 4.0 * GAP));
         let place = Rect::from_min_size(end - size, size);
-        let area = Area::new(Id::unique("dictation")).order(egui::Order::Foreground);
+        // What takes all of the window lets no click through to what is under it.
+        let order = if around == Around::Window { egui::Order::Tooltip } else { egui::Order::Foreground };
+        let area = Area::new(Id::unique("dictation")).order(order);
         area.fixed_pos(place.min).constrain(false).show(ui.ctx(), |ui| {
             ui.allocate_rect(place, Sense::click());
             crate::web::spare(ui, place);
-            self.pill(ui, set, place, (reason, holds, does), orders);
+            self.pill(ui, set, place, ((reason, wave), target, holds, does), orders);
         });
     }
 
@@ -220,7 +288,7 @@ impl Dictation {
         ui: &Ui,
         set: &Setter,
         place: Rect,
-        (reason, holds, does): (Option<Arc<Galley>>, bool, Option<Offer>),
+        ((reason, wave), target, holds, does): Parts,
         orders: &mut Vec<Order>,
     ) {
         let (theme, words, speaks) = (set.theme, set.words, self.stage == Stage::Speaking);
@@ -258,13 +326,13 @@ impl Dictation {
             at.x = said.right();
             ui.painter().galley(said.min, reason, theme.danger);
         } else {
-            let wave = Rect::from_min_size(at - vec2(0.0, WAVE.y / 2.0), WAVE);
+            let wave = Rect::from_min_size(at - vec2(0.0, wave.y / 2.0), wave);
             self.spectrum.show(ui, wave, moves, &self.tape, ink);
             // The box says it when it is bad news.
             if let (state, false) = self.state(words) {
                 read(ui, wave, STATE, state, Told::Polite);
             }
-            at.x += WAVE.x;
+            at.x = wave.right();
         }
         at.x += 2.0 * GAP;
         if holds {
@@ -273,6 +341,17 @@ impl Dictation {
             let clock = set.line(clock, Theme::text(Face::Text, TEXT_META, ink), CLOCK);
             ui.painter().galley(at + vec2(CLOCK - clock.size().x, -clock.size().y / 2.0), clock, ink);
             at.x += CLOCK + GAP;
+        }
+        if let Some((said, name, order)) = target {
+            at.x += GAP;
+            let middle = Rect::from_min_size(at - vec2(0.0, SIDE / 2.0), vec2(said.size().x + 2.0 * GAP, SIDE));
+            let pressed = press(ui, Id::unique("dictated in"), middle, &name, Look::Bare, theme);
+            let light = sheet::ink(ui, &pressed, theme);
+            ui.painter().galley_with_override_text_color(at + vec2(GAP, -said.size().y / 2.0), said, light);
+            if pressed.on_hover_text(name).clicked() {
+                orders.push(order);
+            }
+            at.x = middle.right();
         }
         if let Some((sign, name, order)) = does {
             let center = at + vec2(SIDE / 2.0, 0.0);

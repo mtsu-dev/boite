@@ -142,3 +142,13 @@ test('one undo takes the dictation back, with what was typed while it went on', 
   expect(undoStep(state)?.text).toBe('Say');
   expect(undoStep(state)).toBeNull();
 });
+
+test('a box is gone with its conversation, not while its machine answers anew on another address', () => {
+  const store = { whole: true, composerStates: {} as Record<string, unknown>, rowOf: (id: string) => id === 'kept' ? {} : undefined };
+  const gone = (key: string) => spokenBox({ store, key, state: { text: '' }, box: null } as never).gone!();
+  expect([gone('kept'), gone('removed')]).toEqual([false, true]);
+  store.composerStates.removed = { text: '' };
+  expect(gone('removed')).toBe(false);
+  store.composerStates = {}; store.whole = false;
+  expect(gone('removed')).toBe(false);
+});

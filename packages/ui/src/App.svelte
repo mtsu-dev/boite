@@ -56,6 +56,7 @@
   import { keepChoicesFile } from './lib/choices-file';
   import { rightPanel } from './lib/right-panel.svelte';
   import { workspace } from './lib/workspace.svelte';
+  import DictationElsewhere from './components/DictationElsewhere.svelte';
   import { listGone as listGoneOf } from './lib/list-absent';
   import { visibleSidebarWidth } from './lib/prefs';
   import { hostLocalAgentBrowser } from './lib/agent-browser-host.svelte';
@@ -708,6 +709,7 @@
     </div>
   {/if}
   <Toasts onerror={(error) => (store.error = errorText(error))} />
+  <DictationElsewhere covered={chatCovered || panelCovers || (store.page === 'agents' && !agentsChat.shown)} onopen={() => { mobileScreen = 'chat'; if (panelCovers && narrow.current) store.panel.hide(); else if (panelCovers) rightPanel.maximized = false; }} />
   {#if (store.page === 'chat' || store.memoryStop) && appViews.MemoryCorner.current}{@const MemoryCorner = appViews.MemoryCorner.current}<MemoryCorner {store} chat={store.page === 'chat'} />{/if}
   {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}<WhipOverlay {store} onerror={(error) => (store.error = errorText(error))} />{/if}
 </div>
