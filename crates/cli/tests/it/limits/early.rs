@@ -246,6 +246,20 @@ async fn a_conversation_that_is_paused_keeps_its_hour() {
     core.stop().await;
 }
 
+/// What is known of a plan cannot be read. The turn that it refused ends all the same, and waits for its hour.
+#[tokio::test]
+async fn a_reading_that_is_broken_costs_no_turn_its_end() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let broken = (format!("limits/{}", thread.account_id), json!({ "limits": "?" }).to_string());
+    folder.journal().execute("INSERT OR REPLACE INTO documents (id, data) VALUES (?1, ?2)", broken).unwrap();
+    assert_eq!(core.turn(thread.id, "/limit 3600000").await.status, TurnStatus::Error);
+    let retry = core.row(thread.id).await.retry.expect("it waits for its hour");
+    assert_eq!((retry.attempt, retry.at.0 - retry.resets_at.unwrap().0), (1, MINUTE));
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn the_accounts_of_a_gateway_are_looked_at_too() {
     let machine = Machine::new().await;
