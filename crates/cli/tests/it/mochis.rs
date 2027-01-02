@@ -229,6 +229,32 @@ async fn a_check_wakes_it_only_for_what_is_new() {
     core.stop().await;
 }
 
+/// What a command printed says nothing of the one that took its place while it ran.
+#[tokio::test]
+async fn a_check_that_changes_while_it_runs_is_looked_at_anew() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let hourly = json!({ "kind": "interval", "everyMinutes": 60 });
+    let ink = routine(&core, id, hourly, "/say The ink is low.").await;
+    let [began, go] = ["began", "go"].map(|name| folder.path().join(name));
+    let slow = format!("touch '{}'; until [ -e '{}' ]; do sleep 0.05; done; echo alpha", began.display(), go.display());
+    let change = async |core: &Core, check: &str| {
+        core.ask::<routines::Save>(json!({ "id": ink.id, "value": { "check": check } })).await;
+    };
+    change(&core, &slow).await;
+    let mut core = back_later(core, &folder, &missed(&ink)).await;
+    crate::core::soon("its check runs", async || began.exists()).await;
+    change(&core, "echo beta").await;
+    std::fs::write(&go, "").unwrap();
+    let is_done = |one: &Routine| one.id == ink.id && one.last_outcome == Some(Outcome::Done);
+    until(&mut core, |snapshot| snapshot.routines.iter().any(is_done)).await;
+    let told = core.messages(thread).await.iter().map(|message| crate::core::words(&message.parts)).collect::<String>();
+    assert!(told.contains("Check: \"echo beta\"\nOutput: \"beta\""), "{told}");
+    assert!(!told.contains("alpha"), "{told}");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn its_conversation_has_no_copy() {
     let folder = Folder::new();

@@ -1595,7 +1595,8 @@ behind holding the pipes) is dropped. A
 check whose news meets a busy thread keeps its result and starts the turn
 when the thread is free, without running the command again. Run now starts
 the routine's turn without the check. Changing the command clears
-`checkSeen`; a move carries the command and not `checkSeen`. The owner may
+`checkSeen`, and a command that was still running then is not listened to: the
+new one runs in its place; a move carries the command and not `checkSeen`. The owner may
 set any check. The mochi's own `boite mochi schedule` may add or change one only
 while its thread runs in a mode that never asks before a command
 (`bypassPermissions` or `yolo`): a check runs unattended, so a mochi that must
