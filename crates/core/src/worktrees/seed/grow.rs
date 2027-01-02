@@ -1,8 +1,7 @@
 //! How a seed is made, kept near the commit that worktrees start from, and removed again. Nobody waits for any of it.
 
 use super::{
-    FACTS, FOLDER, Facts, OWN, PLAIN, READY, VERSION, are_filtered, erase, index, name, packages, setup, store,
-    turns_into,
+    FACTS, FOLDER, Facts, OWN, PLAIN, READY, VERSION, are_filtered, erase, index, name, setup, store, turns_into,
 };
 use crate::{
     App,
@@ -63,7 +62,7 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
     let seeds = root.join(FOLDER);
     sweep(&seeds);
     let old = Facts::of(&seeds.join(READY)).ok().filter(|old| (old.version, &old.setup) == (VERSION, &setup));
-    if old.as_ref().is_some_and(|old| old.commit == commit && !old.packages.is_empty()) {
+    if old.as_ref().is_some_and(|old| old.commit == commit) {
         return Ok(());
     }
     fs::create_dir_all(&seeds)?;
@@ -74,13 +73,10 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
         let _ = fs::remove_dir(&seeds);
         return Ok(());
     }
-    let grown =
-        match prepare(&git, project, &seeds, &next, old, Facts { version: VERSION, commit, setup, ..Facts::default() })
-            .await
-        {
-            Ok(true) => take_place(&next, &seeds.join(READY)),
-            other => other.map(drop),
-        };
+    let grown = match prepare(&git, &seeds, &next, old, Facts { version: VERSION, commit, setup }).await {
+        Ok(()) => take_place(&next, &seeds.join(READY)),
+        other => other,
+    };
     spawn_blocking(move || erase(&next)).await?;
     grown
 }
@@ -96,33 +92,22 @@ fn take_place(next: &Path, ready: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Puts the files and the packages of a commit in a new seed. Says no when it has nothing that the old one has not.
-async fn prepare(
-    git: &Git,
-    project: &str,
-    seeds: &Path,
-    next: &Path,
-    old: Option<Facts>,
-    mut facts: Facts,
-) -> Result<bool> {
+/// Puts the files of a commit in a new seed.
+async fn prepare(git: &Git, seeds: &Path, next: &Path, old: Option<Facts>, facts: Facts) -> Result<()> {
     let own = next.join(OWN);
     let at = Git::at(next).with_store(store(git).await?).with_index(own.join("index")).behind().within(CHECKOUT);
-    let is_same = old.as_ref().is_some_and(|old| old.commit == facts.commit);
     // The new one has no index yet to find attributes in.
     let ready = seeds.join(READY);
     let there = at.clone().over(ready.clone()).with_index(ready.join(OWN).join("index"));
     let near = match old {
-        Some(old) if is_same || turns_into(&there, &old, &facts.commit).await? => Some(old),
+        Some(old) if turns_into(&there, &old, &facts.commit).await? => Some(old),
         _ => None,
     };
     if let Some(old) = near {
         // What both have is on the disk once.
         fs::remove_dir(next)?;
         subvolume::copy(&ready, next)?;
-        if !is_same {
-            at.run(PLAIN.iter().chain(&["read-tree", "-m", "-u", &old.commit, &facts.commit])).await?;
-        }
-        (facts.packages, facts.locks) = (old.packages, old.locks);
+        at.run(PLAIN.iter().chain(&["read-tree", "-m", "-u", &old.commit, &facts.commit])).await?;
     } else {
         fs::create_dir(&own)?;
         at.run(PLAIN.iter().chain(&["read-tree", &facts.commit])).await?;
@@ -131,16 +116,10 @@ async fn prepare(
         }
         at.run(PLAIN.iter().chain(&["checkout-index", "--all", "--index", "--quiet"])).await?;
     }
-    if !is_same {
-        let folder = next.to_path_buf();
-        let index = spawn_blocking(move || index::date(&folder, &folder.join(OWN).join("index"))).await??;
-        fs::write(own.join("index"), index)?;
-    }
-    if facts.packages.is_empty() {
-        (facts.packages, facts.locks) = packages::bring(project, &at, next).await?;
-    }
-    fs::write(own.join(FACTS), serde_json::to_vec(&facts)?)?;
-    Ok(!is_same || !facts.packages.is_empty())
+    let folder = next.to_path_buf();
+    let index = spawn_blocking(move || index::date(&folder, &folder.join(OWN).join("index"))).await??;
+    fs::write(own.join("index"), index)?;
+    Ok(fs::write(own.join(FACTS), serde_json::to_vec(&facts)?)?)
 }
 
 /// Removes what a core that ended had on its way.

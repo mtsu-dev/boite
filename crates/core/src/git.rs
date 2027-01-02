@@ -325,7 +325,7 @@ impl Git {
 }
 
 /// A program that leaves the processor to all others. Only for the systems that have `nice`.
-pub fn behind(program: impl AsRef<OsStr>) -> Command {
+fn behind(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new("nice");
     command.args(["-n", "19"]).arg(program);
     command

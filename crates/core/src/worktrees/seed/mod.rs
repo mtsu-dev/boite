@@ -1,12 +1,11 @@
 //! A worktree in an instant, where the disk copies a whole folder in one call.
 //!
-//! Beside the worktrees of a project lies one folder more, its seed: the files of a commit, and the packages they ask
-//! for if a folder of the project had them. A new worktree is a copy of it, in which git then writes only what its own
-//! commit has otherwise. What is unusual, and what fails on the way, is left to `git worktree add`.
+//! Beside the worktrees of a project lies one folder more, its seed: the files of a commit. A new worktree is a copy of
+//! it, in which git then writes only what its own commit has otherwise. What is unusual, and what fails on the way, is
+//! left to `git worktree add`.
 
 mod grow;
 mod index;
-mod packages;
 
 pub(super) use grow::{forget, grow, tidy};
 
@@ -63,9 +62,6 @@ struct Facts {
     commit: String,
     /// The settings that its files were written by.
     setup: String,
-    /// The folders of its packages, and the lockfiles that name these.
-    packages: Vec<String>,
-    locks: Vec<String>,
 }
 
 impl Facts {
@@ -139,9 +135,6 @@ async fn fill(git: &Git, project: &str, commit: &str, seed: &Path, copy: &Path) 
         let turn = ["read-tree", "-m", "-u", &facts.commit, commit];
         at.run(PLAIN.iter().chain(workers).chain(&turn)).await?;
     }
-    if !packages::are_ignored(&at, &facts.packages).await? {
-        refuse!("git would show the packages of the seed");
-    }
     let copy = copy.to_path_buf();
     spawn_blocking(move || index::date(&copy, &index)).await?
 }
@@ -198,12 +191,10 @@ async fn store(git: &Git) -> Result<PathBuf> {
 }
 
 /// Whether git makes the files of a commit of those of a seed by writing only what differs. Other attributes can change
-/// any file, and another lockfile asks for other packages.
+/// any file.
 async fn turns_into(at: &Git, facts: &Facts, commit: &str) -> Result<bool> {
     let changed = at.run(["diff-tree", "-r", "-z", "--name-only", &facts.commit, commit]).await?;
-    let is_apart =
-        |name: &[u8]| name.ends_with(b".gitattributes") || facts.locks.iter().any(|lock| lock.as_bytes() == name);
-    Ok(!records(&changed).any(is_apart) && !are_filtered(at, &changed).await?)
+    Ok(!records(&changed).any(|name| name.ends_with(b".gitattributes")) && !are_filtered(at, &changed).await?)
 }
 
 /// Whether a command of the repository or of the person writes any of these files. Only git knows how to run it.

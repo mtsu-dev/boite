@@ -138,61 +138,6 @@ async fn a_worktree_that_is_a_copy_is_what_git_makes() {
     core.stop().await;
 }
 
-/// Puts a package in a folder, as a package manager would.
-fn install(folder: &Path) {
-    write(
-        folder,
-        "node_modules/left/package.json",
-        r#"{ "name": "left", "version": "1.0.0", "dependencies": { "right": "1" } }"#,
-    );
-    write(folder, "node_modules/right/package.json", r#"{ "name": "right", "version": "1.2.0" }"#);
-    write(folder, "node_modules/.cache/built", "by a tool");
-    let old = SystemTime::now() - Duration::from_secs(600);
-    fs::File::open(folder.join("node_modules")).unwrap().set_modified(old).unwrap();
-}
-
-#[tokio::test]
-async fn packages_come_along_when_a_folder_of_the_project_has_just_these() {
-    let folder = Folder::new();
-    let path = repository(&folder);
-    let lock = |right: &str| {
-        let packages = json!({
-            "": { "dependencies": { "left": "1" } },
-            "node_modules/left": { "version": "1.0.0" },
-            "node_modules/right": { "version": right },
-        });
-        json!({ "lockfileVersion": 3, "packages": packages }).to_string()
-    };
-    write(&path, "package.json", r#"{ "dependencies": { "left": "1" } }"#);
-    write(&path, "package-lock.json", lock("1.2.0"));
-    write(&path, ".gitignore", "node_modules\n");
-    git(&path, &["add", "."]);
-    git(&path, &["commit", "-q", "-m", "packages"]);
-    install(&path);
-    if !is_instant(&folder) {
-        return;
-    }
-    let core = start(&folder, "").await;
-    let project = add_project(&core, &path).await;
-    seeded(&core, &project).await;
-    let second = converse(&core, &project, json!({ "worktree": {} })).await.unwrap();
-    let packages = Path::new(&second.cwd).join("node_modules");
-    assert!(is_copy(&second) && packages.join("right/package.json").is_file());
-    assert!(!packages.join(".cache").exists(), "what a tool built stays where it is");
-    assert_eq!(git(Path::new(&second.cwd), &["status", "--porcelain"]), "");
-
-    // Others are asked for from here on, and nobody has them.
-    write(&path, "package-lock.json", lock("1.3.0"));
-    git(&path, &["commit", "-q", "-a", "-m", "other packages"]);
-    let third = converse(&core, &project, json!({ "worktree": {} })).await.unwrap();
-    assert!(!is_copy(&third) && !Path::new(&third.cwd).join("node_modules").exists());
-    let seed = Path::new(&third.cwd).with_file_name(".boite-seed").join("ready");
-    soon("the seed has none either", async || seed.is_dir() && !seed.join("node_modules").exists()).await;
-    let fourth = converse(&core, &project, json!({ "worktree": {} })).await.unwrap();
-    assert!(is_copy(&fourth) && !Path::new(&fourth.cwd).join("node_modules").exists());
-    core.stop().await;
-}
-
 #[tokio::test]
 async fn git_makes_every_worktree_where_it_does_more_than_write_files() {
     let folder = Folder::new();

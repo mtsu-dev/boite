@@ -275,7 +275,7 @@ after any failure on the way, `git worktree add` makes it as above.
 - The seed is the subvolume `.boite-seed/ready` beside the worktrees, one per
   project and read-only. Where a worktree has its `.git` file, it has a folder
   with its index and `seed.json`: its commit, a hash of the Git settings its
-  files were written by, and its packages. It is in no list of worktrees.
+  files were written by. It is in no list of worktrees.
 - It is made and brought to the default branch's commit 20 s after a worktree
   was made (`BOITE_SEED_PACE`, in milliseconds, for tests), one project at a
   time, by programs that run with `nice -n 19`. The first subvolume that cannot
@@ -296,17 +296,9 @@ after any failure on the way, `git worktree add` makes it as above.
   checkouts, `core.worktree`, `extensions.worktreeConfig`, a partial clone or
   SHA-256 objects, when a tracked file has a `filter` (LFS included), when the
   settings changed since the seed was made, or when the commit has another
-  `.gitattributes` or another lockfile than the seed.
-- Packages come only from the main checkout or a worktree of the same project
-  whose `bun.lock`, `package-lock.json` or `pnpm-lock.yaml` has the content
-  that the seed's commit has. Every package that a `package.json` asks for, and
-  all they ask for in turn, has to be there in a version the lockfile names,
-  before the copy and after it. A folder that lacks some is passed over for the
-  next. The copy shares its data with the original
-  (`cp --reflink=always`). `.cache` and `.vite*` stay out; packages with any other
-  hidden name in `node_modules` that no package manager makes are not taken, nor
-  are those that changed in the last minute. Nothing else that Git ignores is
-  copied, and Boite runs no package manager.
+  `.gitattributes` than the seed.
+- Nothing that Git ignores is copied, packages (`node_modules`) included: whoever
+  works there installs them, as in any new worktree.
 - It goes with its project, when no worktree was made of it for 14 days, and
   when the storage setting names another folder. The pass of the
   [cleanup](#settled-worktree-cleanup) sees to the last two.
