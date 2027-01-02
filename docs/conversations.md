@@ -449,7 +449,7 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   task, such as `~/projects/.temp`. Boite deletes a subfolder nothing changed
   in for Delete scratch after (7 days by default), unless its name is under
   Never delete, a Boite project or an open conversation is in it, a process
-  works in it, or a Git repository in it has uncommitted
+  works in it, or a Git repository in it, bare ones included, has uncommitted
   changes, untracked files, commits no remote has (stashes included) or
   worktrees elsewhere.
   Agents are asked to delete the scratch folders they made once done.

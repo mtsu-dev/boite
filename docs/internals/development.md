@@ -601,7 +601,8 @@ none of these keeps it:
 - a Boite project, or a conversation not archived, inside it;
 - a process whose working directory is inside it (Linux, from `/proc`);
 - more than 200,000 entries, or more than 50 repositories;
-- a git repository (found by its `.git` entry, rebuilt folders not entered) with uncommitted changes,
+- a git repository (found by its `.git` entry, or bare by its `HEAD`,
+  `objects` and `refs`; rebuilt folders not entered) with uncommitted changes,
   those in files `git status` skips included, or untracked files, commits
   `--all` has that no remote-tracking branch has (stashes included), or a
   worktree outside it;
