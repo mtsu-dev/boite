@@ -481,6 +481,30 @@ async fn a_long_conversation_opens_like_a_short_one() {
     core.stop().await;
 }
 
+/// What a client asks beside it as it starts waits behind the first page.
+#[tokio::test]
+async fn a_long_list_begins_with_a_short_page() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let one = core.thread(&folder).await.id;
+    // Many of the same moment, so that a page ends between two of them.
+    let fill = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+        INSERT INTO threads (id, data) SELECT printf('thr_%020d', i),
+            json_set(data, '$.id', printf('thr_%020d', i), '$.updatedAt', i / 400) FROM n, threads WHERE id = ?1";
+    folder.journal().execute(fill, [one.to_string()]).unwrap();
+
+    let (mut pages, mut page) = (vec![], Some(ListPage::First(true)));
+    while let Some(asked) = page {
+        let read = core.call::<threads::ListChanges>(ChangesParams { since: None, page: Some(asked) }).await;
+        pages.push(read.threads.read().unwrap().iter().map(|thread| thread.id).collect::<Vec<_>>());
+        page = read.next.map(ListPage::Next);
+    }
+    // The later ones go on to a megabyte.
+    assert_eq!((pages[0].len(), pages.len()), (256, 3));
+    assert_eq!(pages.concat(), core.listed().await, "in the order of the whole list, and none of them twice");
+    core.stop().await;
+}
+
 #[tokio::test]
 async fn what_a_conversation_was_asked_is_counted_without_reading_it() {
     let folder = Folder::new();
@@ -522,30 +546,6 @@ async fn what_a_conversation_was_asked_is_counted_without_reading_it() {
     };
     let (light, heavy) = (time(light).await, time(heavy).await);
     assert!(heavy < light * 2 + Duration::from_millis(5), "{heavy:?} for 40 MB, {light:?} for 100 kB");
-    core.stop().await;
-}
-
-/// What a client asks beside it as it starts waits behind the first page.
-#[tokio::test]
-async fn a_long_list_begins_with_a_short_page() {
-    let folder = Folder::new();
-    let core = Core::start(&folder).await;
-    let one = core.thread(&folder).await.id;
-    // Many of the same moment, so that a page ends between two of them.
-    let fill = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
-        INSERT INTO threads (id, data) SELECT printf('thr_%020d', i),
-            json_set(data, '$.id', printf('thr_%020d', i), '$.updatedAt', i / 400) FROM n, threads WHERE id = ?1";
-    folder.journal().execute(fill, [one.to_string()]).unwrap();
-
-    let (mut pages, mut page) = (vec![], Some(ListPage::First(true)));
-    while let Some(asked) = page {
-        let read = core.call::<threads::ListChanges>(ChangesParams { since: None, page: Some(asked) }).await;
-        pages.push(read.threads.read().unwrap().iter().map(|thread| thread.id).collect::<Vec<_>>());
-        page = read.next.map(ListPage::Next);
-    }
-    // The later ones go on to a megabyte.
-    assert_eq!((pages[0].len(), pages.len()), (256, 3));
-    assert_eq!(pages.concat(), core.listed().await, "in the order of the whole list, and none of them twice");
     core.stop().await;
 }
 
