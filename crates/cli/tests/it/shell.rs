@@ -245,7 +245,8 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
     let agent = Agent::of(&mut core, &folder, thread).await;
     let (own, there) =
         (agent.json(&["threads", "inbox"])["self"]["coreId"].as_str().unwrap().to_string(), "f".repeat(64));
-    let (huge, lines) = ("z".repeat(50_000), "a/b said \"no\"\n".repeat(4000));
+    // Longer than what the core says of an error, and Windows takes 32,767 letters for a whole command.
+    let (huge, lines) = ("z".repeat(20_000), "a/b said \"no\"\n".repeat(1400));
     write(folder.path(), "project/a.txt", "one\ntwo\n");
 
     let mut wrong = vec![];
@@ -260,7 +261,7 @@ async fn an_agent_that_is_refused_reads_what_to_do() {
     let lost = "error: target: no reachable thread has this address\n";
     let moment = r#"{"tokens":200000,"moments":["cache-expiry"]}"#;
     let (here, far) = (format!("{own}/thr_nobody"), format!("{there}/thr_nobody"));
-    let (named, long) = (format!("@{huge}"), format!("{huge} {huge}"));
+    let (named, long) = (format!("@{huge}"), format!("{huge} {}", "z".repeat(8000)));
     for (words, told) in [
         (&["mochi", "notice", "x"][..], "is not a mochi's: only a mochi does this, or the user in Boite\n"),
         (&["threads", "log", "@thr_nobody"], lost),
