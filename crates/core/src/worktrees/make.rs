@@ -394,7 +394,7 @@ pub(super) async fn back(
     let git = Git::at(&project.path).of_person().within(CHECKOUT);
     let folder = Path::new(&thread.cwd);
     let was_part = undo::is_part(folder);
-    let is_part = was_part && undo::stays_part(folder).await;
+    let is_part = was_part && undo::stays_part(folder).await?;
     let known = commit(&git, &format!("refs/heads/{branch}")).await.ok().flatten();
     let is_new = thread.worktree_removed.as_ref().map_or(thread.worktree_start.is_none(), |gone| gone.branch_deleted);
     // Made with that part of a worktree, the branch has nothing of its own yet.

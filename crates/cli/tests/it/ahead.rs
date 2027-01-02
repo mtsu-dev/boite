@@ -15,7 +15,7 @@ use api::{
     turns::{self, TurnStatus},
 };
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 use tokio::time::sleep;
 
 fn shown(thread_id: Option<ThreadId>, is_writing: bool) -> FocusParams {
@@ -172,7 +172,7 @@ async fn another_agent_is_ready_after_one_that_dies_of_the_stop() {
     core.stop().await;
 }
 
-/// It would sit in there like a git that puts the rest of the files, which a prompt waits for.
+/// On Windows it would sit in there like a git that puts the rest of the files, which a prompt waits for.
 #[tokio::test]
 async fn an_agent_is_not_made_ready_in_half_a_worktree() {
     let folder = Folder::new();
@@ -200,7 +200,9 @@ async fn an_agent_is_not_made_ready_in_half_a_worktree() {
     let (other, _events) = core.another().await;
     other.call::<Focus>(&shown(Some(whole), true)).await.unwrap();
     ready(&folder, whole).await;
-    assert_eq!(at_work(&folder, half.id), None);
+    let link = fs::read_to_string(Path::new(&half.cwd).join(".git"));
+    let known = || git(&path, &["worktree", "list", "--porcelain"]);
+    assert_eq!(at_work(&folder, half.id), None, "{link:?}, {}", known());
     core.subscribe(half.id).await;
     assert_eq!(core.turn(half.id, "hello again").await.status, TurnStatus::Done);
     assert_eq!(git(Path::new(&half.cwd), &["status", "--porcelain"]), "", "all its files are there");

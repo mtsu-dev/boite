@@ -1,5 +1,6 @@
 //! The files of Linux and macOS, opened as they were looked at, whatever takes their place meanwhile.
 
+use super::system;
 use crate::machine::Disk;
 use rustix::fs::{Mode, OFlags, openat};
 use std::{
@@ -23,11 +24,9 @@ pub fn identity(folder: &Path) -> io::Result<[u64; 2]> {
     fs::metadata(folder).map(|found| [found.dev(), found.ino()])
 }
 
-/// Whether a program has it as the folder it works in, or one inside it. Only Linux tells.
+/// Whether a git works in it, or in a folder inside it. What a person has open there does not count.
 pub fn is_worked_in(folder: &Path) -> bool {
-    let Ok(own) = real(folder) else { return false };
-    let mut programs = fs::read_dir("/proc").into_iter().flatten().flatten();
-    programs.any(|program| fs::read_link(program.path().join("cwd")).is_ok_and(|there| there.starts_with(&own)))
+    real(folder).is_ok_and(|own| system::git_places().any(|there| there.starts_with(&own)))
 }
 
 /// Opens a file, or fails: nothing that waits for a writer, and no link that stands in its place.
@@ -184,6 +183,11 @@ pub fn disk(name: String) -> Option<Disk> {
 mod tests {
     use super::*;
     use crate::remove_folder;
+    use std::{
+        process::{Child, Stdio},
+        thread::sleep,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn a_folder_nobody_may_read_goes_too() {
@@ -192,5 +196,33 @@ mod tests {
         fs::set_permissions(folder.join("inside"), fs::Permissions::from_mode(0o000)).unwrap();
         remove_folder(&folder).unwrap();
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn a_folder_is_worked_in_for_as_long_as_a_git_is_in_it() {
+        let folder = std::env::temp_dir().join(format!("boite-worked-{}", std::process::id()));
+        fs::create_dir_all(folder.join("inside")).unwrap();
+        let waits = |program: PathBuf, words: &[&str]| {
+            let mut program = std::process::Command::new(program);
+            program.args(words).current_dir(folder.join("inside"));
+            program.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap()
+        };
+        let ends = |mut program: Child| {
+            drop(program.stdin.take());
+            assert!(program.wait().unwrap().success());
+        };
+        let of_a_person = waits("cat".into(), &[]);
+        assert!(!is_worked_in(&folder));
+        let git = waits(crate::git(), &["hash-object", "--stdin"]);
+        let began = Instant::now();
+        while !is_worked_in(&folder) {
+            assert!(began.elapsed() < Duration::from_secs(20), "nobody is seen in it");
+            sleep(Duration::from_millis(10));
+        }
+        assert!(is_worked_in(&folder.join("inside")));
+        ends(git);
+        assert!(!is_worked_in(&folder));
+        ends(of_a_person);
+        fs::remove_dir_all(folder).unwrap();
     }
 }
