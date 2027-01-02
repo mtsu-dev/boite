@@ -26,6 +26,7 @@
     request,
     jump,
     rowOf,
+    found,
     reading,
     onclose
   }: {
@@ -36,6 +37,8 @@
     jump: (messageId: string, part: number, offset: number) => void;
     /** The row of the timeline that draws a part of a message at `offset` of its text. `folded`: no row does until the jump opens what hides it. */
     rowOf: (messageId: string, part: number, offset: number) => { id: string; folded?: boolean };
+    /** The match is drawn and the bar brings it into view: the list stops holding the top of the row it jumped to, which can be screens above the match. */
+    found?: () => void;
     /** Called once as the bar opens: reads where the reader is and returns what puts them back there. */
     reading?: () => () => void;
     onclose: () => void;
@@ -182,6 +185,7 @@
     // A match in a closed note opens it; its rows then grow like any fold below.
     if (unfold(target)) await tick();
     if (call !== shown) return;
+    found?.();
     const reveal = () => {
       const rect = target.getBoundingClientRect();
       const view = box.getBoundingClientRect();
