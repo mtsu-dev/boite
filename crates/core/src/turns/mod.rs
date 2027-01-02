@@ -47,11 +47,11 @@ pub use compact::{MARGIN, due as compact_if_full, in_words, needs_list};
 pub use copies::{Copies, close as close_copies, forget as forget_copy};
 pub use ends::{Again, End};
 pub use left::{Saved, Until, begin_anew, can_come_back, moves, session as session_of, take_over as sessions_left};
-pub use limited::{forget_limits, freed, moved};
+pub use limited::{forget_limits, freed, look_again, moved, reviewed};
 pub use live::chosen;
 pub use now::{
     active, has_running, is_free, is_quiet, is_upkeep, last, last_begun, last_call, last_own, last_work, left_running,
-    moving, programs, running, schedule, shown_last, working,
+    moving, programs, running, schedule, shown_last, without, working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{
@@ -109,7 +109,7 @@ impl Row for Turn {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<scheduler::Get>(|view, _| schedule(view));
+    routes.read::<scheduler::Get>(|view, _| Ok(without(&schedule(view)?, &view.live.hidden(view.caller))));
     let added = |app: &'static App, asked: &mut SteerParams| {
         refuse_named(app, asked.thread_id, &asked.attachments)?;
         settle(app, &mut asked.attachments, &[])?;

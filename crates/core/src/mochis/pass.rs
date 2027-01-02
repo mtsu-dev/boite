@@ -238,6 +238,7 @@ const READS: &[&str] = &[
     "agent.projects",
     "agent.state",
     "agent.settings",
+    "builds.list",
     "threads.capabilities",
     "threads.pullRequests",
     "threads.tasks.get",

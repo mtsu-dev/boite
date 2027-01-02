@@ -225,7 +225,7 @@
   .activity-row button { flex: none; }
   .kind { flex: none; white-space: nowrap; font-weight: 600; color: var(--color-foreground); }
   .status { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--color-surface-2); }
-  .status.live { color: var(--color-accent); }
+  .status.live { color: var(--color-accent-text); }
   .finished .status { color: var(--color-success); }
   /*
    * A blocked goal waits on the user. The question's yellow marks it in two

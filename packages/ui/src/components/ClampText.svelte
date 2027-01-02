@@ -1,5 +1,10 @@
+<script lang="ts" module>
+  /** The texts unfolded in this window: a row a long list lets go of comes back as it was left. */
+  const unfolded = new Set<string>();
+</script>
+
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { ChevronDown, ChevronUp } from '@lucide/svelte';
   import { strings } from '../lib/strings';
 
@@ -16,8 +21,8 @@
     /** The words drawn in place of `text` (a command's unbreakable words); `text` stays the measure and the tooltip. */
     children?: Snippet;
   } = $props();
-  let open = $state(false);
-  let over = $state(false);
+  let open = $state(untrack(() => unfolded.has(text)));
+  let over = $state(untrack(() => open));
   let box = $state<HTMLElement>();
 
   $effect(() => {
@@ -35,7 +40,7 @@
 <div class="clamp-text" class:mono>
   <div class="frame"><p class="body" class:open data-testid={testid} bind:this={box}>{#if children}{@render children()}{:else}{text}{/if}</p></div>
   {#if over}
-    <button type="button" class="text small fold" data-testid="clamp-text-toggle" aria-expanded={open} onclick={() => { open = !open; }}>
+    <button type="button" class="text small fold" data-testid="clamp-text-toggle" aria-expanded={open} onclick={() => { open = !open; if (open) unfolded.add(text); else unfolded.delete(text); }}>
       <span class="ui-label">{open ? strings.activity.textLess : strings.activity.textAll}</span>{#if open}<ChevronUp size={14} aria-hidden="true" />{:else}<ChevronDown size={14} aria-hidden="true" />{/if}
     </button>
   {/if}

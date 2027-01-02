@@ -60,6 +60,7 @@ import { groupMethods } from './fake-client/group';
 import { contactMethods, contactState, flushFakeMessages } from './fake-client/contacts';
 import { pairingMethods } from './fake-client/pairing';
 import { projectMethods } from './fake-client/projects';
+import { namedHiddenThread } from './fake-client/private-threads';
 import { pathKey } from './fake-client/checks';
 import { projectIconMethods } from './fake-client/project-icons';
 import { announceProviders, changedSetups, providerSetups, providerCatalogMethods } from './fake-client/provider-catalog';
@@ -474,6 +475,8 @@ export class FakeClient implements ObservableClient {
     const checked = checkRpcParams(method, params);
     if (!checked.ok) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: checked.message, data: { field: checked.field } });
     params = checked.params as RpcParams<M>;
+    const hidden = namedHiddenThread(this.#ctx, params);
+    if (hidden !== null) throw this.#ctx.notFound('thread', hidden);
     // The admin policy's gate runs before the method, as the core's router does.
     policyGate(this.#ctx, method, params);
     if (bus.principal === 'agent' && this.#ctx.agentThreadId && contactToolMethod(method)) {

@@ -3,7 +3,7 @@
 
 use crate::{
     AGENT,
-    Audience::Everyone,
+    Audience::About,
     DEVICE, OWNER, PanelAppId, PanelSourceId, ProjectId, ThreadId, Time,
     call::{events, methods},
     none,
@@ -31,7 +31,7 @@ methods! {
 }
 
 events! {
-    Changed = "panelApps.changed", |_| Everyone, DEVICE;
+    Changed = "panelApps.changed", |event| About(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

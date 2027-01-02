@@ -46,9 +46,9 @@
   .counts.waiting { background: var(--color-live-soft); }
   .counts.error { background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
   .counts.working { background: var(--color-accent-soft); }
-  .waiting .number { color: var(--color-live); font-weight: var(--weight-title); }
+  .waiting .number { color: var(--color-live-text); font-weight: var(--weight-title); }
   .error .number { color: var(--color-danger); font-weight: var(--weight-title); }
-  .working .number { color: var(--color-accent); font-weight: var(--weight-title); }
+  .working .number { color: var(--color-accent-text); font-weight: var(--weight-title); }
   /* A narrow sidebar keeps the category's name before the word. */
   @container sidebar (max-width: 279.98px) {
     .word { display: none; }

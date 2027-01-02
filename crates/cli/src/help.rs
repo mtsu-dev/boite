@@ -30,8 +30,19 @@ const FAMILIES: &[(&str, &str)] = &[
 /// What an agent reads of a subject that is no command: the guide names it, and carries none of it.
 const VISUALS: (&str, &str) = ("visuals", include_str!("help/visuals.txt"));
 const INCIDENTS: &str = include_str!("help/incidents.txt");
-/// A word that agents guess, and what it is.
-const GUESSED: (&str, &str) = ("council", "unknown command council: it is boite delegate council <request>");
+/// The words that agents guess, and what each is.
+const GUESSED: [(&str, &str); 2] = [
+    ("council", "unknown command council: it is boite delegate council <request>"),
+    ("version", "unknown command version: it is boite --version"),
+];
+/// What the manual leaves out, since `boite send` does it, and how it is written when it was typed wrong.
+const UNLISTED: [(&str, &str, &str); 3] = [
+    ("threads", "send", "boite threads send <thread> <text> [--wait] [--timeout <s>]"),
+    ("threads", "reply", "boite threads reply <message-id> <text> [--wait] [--timeout <s>]"),
+    ("delegate", "send", "boite delegate send <thread-id> <text>"),
+];
+/// How any of them is written.
+const ANY: &str = "boite <command> [args] [--json]";
 
 /// What there is to say of a command, or of all of them.
 pub fn about(words: &[String]) -> Result<String> {
@@ -49,8 +60,10 @@ pub fn about(words: &[String]) -> Result<String> {
         return Ok(text.trim_end().into());
     }
     let action = words.get(1).map(String::as_str);
-    let found = Some(entries(family, action)).filter(|found| !found.is_empty());
-    Ok(found.unwrap_or_else(|| entries(family, None)).join("\n\n"))
+    let found = [entries(family, action), entries(family, None)].into_iter().find(|found| !found.is_empty());
+    // The manual says nothing of `help` itself, nor of what the program starts by itself.
+    let any = || format!("usage: {ANY}\nboite help lists the commands, and boite help <command> tells of one.");
+    Ok(found.map_or_else(any, |found| found.join("\n\n")))
 }
 
 pub fn unknown(word: &str, why: &str) -> anyhow::Error {
@@ -60,7 +73,8 @@ pub fn unknown(word: &str, why: &str) -> anyhow::Error {
 
 /// What to type instead of a word that agents take for a command.
 pub fn guessed(word: &str) -> Option<anyhow::Error> {
-    (word == GUESSED.0).then(|| Usage { message: GUESSED.1.into(), is_whole: true }.into())
+    let (_, message) = GUESSED.iter().find(|(guess, _)| *guess == word)?;
+    Some(Usage { message: (*message).into(), is_whole: true }.into())
 }
 
 /// The lines under a command that was typed wrong.
@@ -70,7 +84,7 @@ pub fn hint(words: &[String]) -> String {
             let line = synopsis(family, words.get(1).map(String::as_str));
             format!("usage: {line}\nSee boite {family} help.\n")
         }
-        None => "usage: boite <command> [args] [--json]\nSee boite help.\n".into(),
+        None => format!("usage: {ANY}\nSee boite help.\n"),
     }
 }
 
@@ -79,6 +93,10 @@ pub fn hint(words: &[String]) -> String {
 fn synopsis(family: &str, action: Option<&str>) -> String {
     let line = |entry: &String| entry.lines().next().and_then(|line| line.split("  ").next()).unwrap_or("").to_string();
     let is_bare = |line: &String| line.split(' ').nth(2).is_none_or(|word| word.starts_with(['<', '[', '-']));
+    let unlisted = UNLISTED.iter().find(|(of, name, _)| *of == family && Some(*name) == action);
+    if let Some((.., line)) = unlisted {
+        return (*line).into();
+    }
     let named = action.and_then(|action| entries(family, Some(action)).first().map(line));
     let bare = || entries(family, None).iter().map(line).find(is_bare);
     named.or_else(bare).unwrap_or_else(|| format!("boite {family} <action> [args] [--json]"))
@@ -154,6 +172,9 @@ mod tests {
             ("task add", "boite task add <text>"),
             ("task nope", "boite task <action> [args] [--json]"),
             ("ask", "boite ask <question> [option ...]"),
+            ("threads send", "boite threads send <thread> <text> [--wait] [--timeout <s>]"),
+            ("threads reply", "boite threads reply <message-id> <text> [--wait] [--timeout <s>]"),
+            ("delegate send", "boite delegate send <thread-id> <text>"),
         ] {
             let family = words.split(' ').next().unwrap();
             assert_eq!(hint(&of(words)), format!("usage: {line}\nSee boite {family} help.\n"));

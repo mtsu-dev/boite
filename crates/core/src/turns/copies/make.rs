@@ -163,6 +163,7 @@ async fn attempted(
     if let Some(rules) = &mut session.compaction {
         rules.tokens = None;
     }
+    let words = session.instructions.clone();
     let agent = agent.insert(Apart::ready(app, &account, (protocol, session, env))?);
     agent.tell(Command::Compact);
     let (mut compacted, mut read, mut window) = (None, None, None);
@@ -190,5 +191,5 @@ async fn attempted(
     let (Some(session), Some(tokens)) = (name.clone(), compacted) else { refuse!("its agent did not compact it") };
     // The request for the summary itself read all there was before.
     let tokens = tokens.or(read.filter(|read| *read < from.full));
-    Ok(Made { session, file: None, tokens, window })
+    Ok(Made { session, file: None, tokens, window, words })
 }

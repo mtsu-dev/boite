@@ -215,3 +215,28 @@ test('a mouse that rests on the meter opens the details', async ({ ready }) => {
   flushSync();
   expect(document.querySelector('[data-testid="context-popup"]')).not.toBeNull();
 });
+
+test('a warm clock says so when the last turn read nothing from the cache', async ({ ready }) => {
+  const { store } = await ready();
+  await store.open('t-trace');
+  const stats = vi.spyOn(store, 'threadStats');
+  const missed = () => document.querySelector('[data-testid="prompt-cache-missed"]')?.textContent ?? null;
+  for (const [readTokens, prompts, note] of [
+    [0, 2, strings.thread.cacheMissed],
+    // The first turn of a conversation has nothing to read.
+    [0, 1, null],
+    [12_400, 2, null],
+  ] as const) {
+    stats.mockResolvedValue({ threadId: 't-trace', compactions: 0, prompts });
+    const thread = store.openThread!;
+    thread.promptCache = { at: Date.now(), ttlSeconds: 3600, source: 'reported', readTokens, model: thread.model, accountId: thread.accountId };
+    view = mount(ContextControl, { target: document.body, props: { store } });
+    flushSync(); open();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="context-stats"]')).not.toBeNull());
+    expect(document.querySelector('[data-testid="prompt-cache-read"]')!.textContent).toBe(strings.thread.cacheReadLast + readTokens.toLocaleString());
+    expect(missed()).toBe(note);
+    unmount(view, { outro: false });
+    view = undefined;
+  }
+  stats.mockRestore();
+});

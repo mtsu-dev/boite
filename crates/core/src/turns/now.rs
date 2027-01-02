@@ -24,6 +24,15 @@ pub fn schedule(db: &Db) -> Result<Schedule> {
     Ok(schedule)
 }
 
+/// The same with nothing of these conversations. What waits has its place among what is left.
+pub fn without(Schedule { running, queued }: &Schedule, hidden: &[ThreadId]) -> Schedule {
+    let queued = queued.iter().filter(|turn| !hidden.contains(&turn.thread_id));
+    Schedule {
+        running: running.iter().filter(|turn| !hidden.contains(&turn.thread_id)).copied().collect(),
+        queued: queued.enumerate().map(|(position, turn)| Queued { position, ..*turn }).collect(),
+    }
+}
+
 /// What every agent at work was started from.
 pub fn programs(db: &Db) -> Result<Vec<String>> {
     db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))

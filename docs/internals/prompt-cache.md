@@ -35,6 +35,10 @@ readTokens, model, accountId }` or null, stored in `threads.prompt_cache`.
   Boite checked that the prefix is still cached.
 - `model` and `accountId` identify the execution that wrote it. A different
   account or model does not inherit that record as a warm cache.
+- `readTokens` is what the last turn read from the cache. The details of the
+  context meter always show it. At 0, after the first prompt of the thread and
+  while the clock still runs, they add that the turn paid its full input: the
+  clock alone would read warm on a gateway that never reuses a prefix.
 - A cache-read-only result without a new lifetime refreshes an earlier matching
   record. A stopped turn with no usage leaves the previous reading unchanged.
 

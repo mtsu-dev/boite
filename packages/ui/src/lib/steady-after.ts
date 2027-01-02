@@ -1,7 +1,7 @@
 import { tick } from 'svelte';
 
 /** The engine anchors a scrolled list itself, as Chromium does. WebKit does not: there the list is moved by hand. */
-const anchoring = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'none');
+export const anchoring = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'none');
 
 const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 

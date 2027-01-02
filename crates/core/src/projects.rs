@@ -80,11 +80,11 @@ pub fn routes(routes: &mut Routes) {
             Ok(Looked { repository, missing })
         })
     });
-    routes.call::<Browse, _>(|_, BrowseParams { path }| in_background(move || folders::browse(path)));
+    routes.call::<Browse, _>(|ctx, BrowseParams { path }| in_background(move || folders::browse(ctx, path)));
     routes.call::<ListFiles, _>(|ctx, asked| async move {
         let project = ctx.app.read(|view| view.get::<Project>(asked.project_id))?;
         let limit = asked.limit.unwrap_or(OFFERED).clamp(1, MOST_OFFERED);
-        find::files(ctx.app, project.path.into(), asked.query, limit).await
+        find::files(ctx, project.path.into(), asked.query, limit).await
     });
     routes.call::<Drafts, _>(|ctx, _| in_background(move || drafts(ctx)));
     routes.read::<Icon>(icon::image);
@@ -173,8 +173,8 @@ pub fn edit(tx: &mut Tx, id: ProjectId, change: impl FnOnce(&mut Project)) -> Re
 /// A name as it is kept, or why it is none.
 fn named(method: &str, name: &str, longest: usize) -> Result<String> {
     let name = name.trim();
-    if name.is_empty() || name.encode_utf16().count() > longest {
-        let expected = format!("a string of 1 to {longest} characters after trimming");
+    if name.is_empty() || name.encode_utf16().count() > longest || name.contains(char::is_control) {
+        let expected = format!("a string of 1 to {longest} characters after trimming, without control characters");
         refuse!({ "field": "name", "expected": expected }, "{method}.name must be {expected}");
     }
     Ok(name.into())

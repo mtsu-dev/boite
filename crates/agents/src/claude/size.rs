@@ -3,7 +3,10 @@
 //! The program counts what a request had the model read. What the model wrote for it, and what its calls gave back, are
 //! in the next one: they are guessed from their length, unless the program says how much the model wrote.
 
-use crate::read::{list, words};
+use crate::{
+    MOST,
+    read::{list, words},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -11,6 +14,23 @@ use serde_json::Value;
 const LETTERS: u64 = 4;
 /// What a picture takes at the size the program sends, whatever the size of its file.
 const PICTURE: u64 = 1_600;
+
+/// Whether a count of a request cannot be one: a gateway may send any number.
+pub fn is_off(usage: &Value) -> bool {
+    ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+        .iter()
+        .filter_map(|field| usage[*field].as_f64())
+        .any(|tokens| !(0.0..=MOST as f64).contains(&tokens))
+}
+
+/// The same of what each model did since the last answer, which is of many requests.
+pub fn is_off_in_all(models: &Value) -> bool {
+    let most = MOST as f64 * 100.;
+    ["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"].iter().any(|field| {
+        let counts = models.as_object().into_iter().flat_map(|models| models.values());
+        counts.filter_map(|used| used[*field].as_f64()).any(|tokens| !(0.0..=most).contains(&tokens))
+    })
+}
 
 /// Who counted, the least sure first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -76,6 +96,9 @@ impl Size {
             None if by == By::End => return None,
             None => (usage, By::Sum),
         };
+        if is_off(last) {
+            return None;
+        }
         let input = last["input_tokens"].as_u64().filter(|_| by >= self.by)?;
         let cached = ["cache_read_input_tokens", "cache_creation_input_tokens"].map(|field| last[field].as_u64());
         let read = input + cached.into_iter().flatten().sum::<u64>();

@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** The rows' measured heights, kept while a thread is on screen: the way back finds its scroll and its row. */
+  const measured = { needs: new Map<string, number>(), updates: new Map<string, number>() };
+</script>
+
 <script lang="ts">
   import type { Store } from '../lib/store.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -14,6 +19,7 @@
   import ActivityFile from './ActivityFile.svelte';
   import { count } from '../lib/format';
   import ActivityRow from './ActivityRow.svelte';
+  import WindowList from './WindowList.svelte';
   import EmptyState from './EmptyState.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
@@ -87,6 +93,12 @@
 
 <svelte:window onkeydowncapture={onkeydown} />
 
+{#snippet list(items: Entry[], measurements: Map<string, number>)}
+  <WindowList {items} {keyOf} scrollRoot={page} estimate={137} whole {measurements}>
+    {#snippet row(entry)}<ActivityRow row={entry.row} helpers={entry.helpers} {now} />{/snippet}
+  </WindowList>
+{/snippet}
+
 <!-- The window's band names the page, in its empty state too: the card carries no second title. -->
 <section class="activity-page" data-testid="activity-list" aria-label={strings.mobile.activity} tabindex="-1" bind:this={page}>
   <div class="column">
@@ -98,10 +110,10 @@
     </div>{/if}
     <ActivityFilters {needs} contacts={inbox.contacts} held={hold.held} />
     {#if ContactInboxRows && contactsShownAnywhere(store) && (kind === 'all' || kind === 'contacts')}<ContactInboxRows {store} />{/if}
-    {#each above as entry (keyOf(entry))}<ActivityRow row={entry.row} helpers={entry.helpers} {now} />{/each}
-    {#if kind === 'all'}
-      {#if drawn.below.length > 0}<ActivityUpdates />{/if}
-      {#each drawn.below as entry (keyOf(entry))}<ActivityRow row={entry.row} helpers={entry.helpers} {now} />{/each}
+    {#if above.length > 0}{@render list(above, measured.needs)}{/if}
+    {#if kind === 'all' && drawn.below.length > 0}
+      <ActivityUpdates />
+      {@render list(drawn.below, measured.updates)}
     {/if}
     {#if kind === 'all' && rows.length === 0 && inbox.contacts === 0}
       <!-- Nothing waits: the app's one empty view, small, with the one thing left to do. -->
@@ -125,16 +137,22 @@
   .column:has(:global([data-testid=activity-empty])) { justify-content: center; }
   /* Every entry, in Needs you and in Updates, is one card: the card's ground, one step over the page (app.css ladder),
      4 px apart. */
-  .column > :global(:is(.thread.feed, .contact-row)) { background: var(--color-surface); border-radius: var(--radius-lg); }
-  .column > :global(:is(.thread.feed, .contact-row):hover) { background: var(--color-surface-2); }
-  .column > :global(:is(.thread.feed, .contact-row) + :is(.thread.feed, .contact-row)) { margin-top: 4px; }
+  .column :global(:is(.thread.feed, .contact-row)) { background: var(--color-surface); border-radius: var(--radius-lg); }
+  .column :global(:is(.thread.feed, .contact-row):hover) { background: var(--color-surface-2); }
+  .column > :global(.contact-row + .contact-row) { margin-top: 4px; }
+  /* The cards' gap is inside each windowed row, so its measured height holds it; the list takes the first one back. */
+  .column > :global(.window-list) { margin-top: -6px; }
+  .column > :global(.contact-row + .window-list) { margin-top: -2px; }
+  .column :global([data-window-key]) { padding-top: 6px; }
   /* Room for the pair beside the text: the rows share three columns, the text, then one for every Deny, Skip and
      Refuse and one for every Allow once, Answer and Accept, each as wide as its widest word, so the pairs stand in
      one aligned column on the cards' right edge. */
   @container activity (min-width: 640px) {
     .column { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-content: start; row-gap: 2px; }
     .column:has(:global([data-testid=activity-empty])) { align-content: center; }
-    .column > :global(*) { grid-column: 1 / -1; }
+    .column > :global(*), .column > :global(.window-list > *) { grid-column: 1 / -1; }
+    .column > :global(.window-list), .column > :global(.window-list > [data-window-key]) { display: grid; grid-template-columns: subgrid; }
+    .column :global([data-window-key] > *) { grid-column: 1 / -1; }
   }
   /* A section's name over its rows, from the rows' text edge; the next section stands off the last row. */
   /* From the rows' tile edge (ThreadCard's compact 10 px). */
@@ -143,7 +161,7 @@
   .feed-head > :is(h2, .all-done) { margin-bottom: 0; }
   .feed-head.calm { margin-bottom: var(--space-4); }
   /* The section's count, the rail badge's number: amber marks it, the word stays grey. */
-  h2 .count { margin-left: 6px; color: var(--color-live); font-variant-numeric: tabular-nums; }
+  h2 .count { margin-left: 6px; color: var(--color-live-text); font-variant-numeric: tabular-nums; }
   h2 { display: flex; align-items: center; }
   .dot { width: 8px; height: 8px; margin-right: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
   /* Only updates left: one quiet line says nothing waits. */

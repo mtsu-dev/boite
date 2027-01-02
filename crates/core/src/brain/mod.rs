@@ -30,6 +30,7 @@ use links::Failure;
 pub use links::Ours;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -206,7 +207,8 @@ async fn configure(ctx: Ctx, wanted: Config) -> Result<Status> {
         }
     }
     if wanted.enabled && wanted.path.is_none() {
-        return Err(Error::Invalid("brain.path is required when enabled".into()));
+        let data = json!({ "field": "path", "expected": "a folder when enabled" });
+        return Err(Error::Wrong("brain.path is required when enabled".into(), data));
     }
     if wanted.auto_pull.is_some_and(|pull| pull.interval_minutes > RAREST) {
         return Err(Error::Invalid(format!("brain.autoPull.intervalMinutes: expected 0 to {RAREST}, 0 for never")));

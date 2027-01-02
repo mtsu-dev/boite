@@ -739,10 +739,10 @@ for help without a core connection. Add `--json` for a JSON object with a
 `boite help visuals` is a subject, not a command: the blocks the chat draws,
 which the Boite guide only names.
 A first word that is neither Boite's nor fit to name a plugin's command is
-refused without a core. Two guesses agents make get the right command in a one-line error instead of
-the generic one: `boite council`, when no plugin provides that command, names
-`boite delegate council` (`GUESSED`, `crates/cli/src/help.rs`),
-and `boite thread show --full` names `boite threads read <thread>`
+refused without a core. Three guesses agents make get the right command in a one-line error instead of
+the generic one: `boite council` and `boite version`, when no plugin provides
+that command, name `boite delegate council` and `boite --version` (`GUESSED`,
+`crates/cli/src/help.rs`), and `boite thread show --full` names `boite threads read <thread>`
 (`crates/cli/src/args.rs`).
 
 A `<thread>` is `thr_x`, `<machine>/thr_x`, `<core-id>/thr_x` or a unique
@@ -755,7 +755,9 @@ the same project and settings rules as a live one, on this machine or on
 another that lets this one read its conversations; a message to it is still
 refused. `threads find` names those that are done, archived or deleted too, and
 `threads read` opens them by the address it prints: the bare id for this
-machine, `<core-id>/<thread-id>` for another one.
+machine, `<core-id>/<thread-id>` for another one. `threads log` and
+`threads wait` refuse an address that no thread has, where no letter was
+exchanged with it, rather than say that nothing came.
 
 With `boite send`, `--wait` waits for a coordination reply and `--timeout`
 limits that wait in seconds. Delegation and mochi steering return immediately.
@@ -1100,7 +1102,8 @@ opens it full size.
 
 The core allocates task IDs `t1`, `t2` and so on. `start 2` selects the exact
 ID `2` when it exists and falls back to `t2` otherwise. `task` rows print as `t1 [ ] text`, `[>]` in
-progress, `[x]` completed. A todo is a card of the project's list, shared by
+progress, `[x]` completed. A task is at most 2000 characters: a longer one is
+refused, and one that an agent's own tool lists is cut. A todo is a card of the project's list, shared by
 every thread of the project: an agent adds one or claims one, which marks it
 finished and awaiting the user's confirmation; `done` and removal are the user's
 in the Tasks surface. An agent's add is refused once the project holds 200 open
@@ -1332,7 +1335,9 @@ usage error: on stderr the message, then the synopsis of the action asked for
 (`boite delegate result --limit 20000` names `delegate result`), else the
 command's form without an action, and `See boite <command> help.`. A command
 made only of actions, asked with none or an unknown one, points to its help
-without borrowing another action's line. No core is needed when parsing
+without borrowing another action's line. One that the manual leaves out, such as
+`threads send`, has its line in `UNLISTED` (`crates/cli/src/help.rs`). A typed
+word of more than 300 characters is cut in the message, with its length. No core is needed when parsing
 refuses the words.
 
 [Agent coordination](coordination.md) is on by default for ordinary

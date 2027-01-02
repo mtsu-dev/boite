@@ -400,10 +400,11 @@
 .speed :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
 /* The bolt is a live control: the one accent-soft fill (owner's decision), with accent ink and a glow, under the pointer and while on. */
 @media (hover: hover) {
-  .speed:hover { color: var(--color-accent); background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px transparent, 0 0 12px var(--color-accent-soft); }
+  .speed:hover { color: var(--color-accent-text); background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px transparent, 0 0 12px var(--color-accent-soft); }
   .speed:hover :global(svg) { transform: rotate(-12deg) scale(1.16); }
 }
-.speed.active { color: var(--color-accent); background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-accent) 45%, transparent); }
+.speed.active { color: var(--color-accent-text); background: var(--color-accent-soft); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-accent) 45%, transparent); }
+.speed:is(:hover, .active) .bolt { color: var(--color-accent); }
 .speed.active .bolt { filter: drop-shadow(0 0 5px var(--color-accent-soft)); }
 .agent-default.speed { box-shadow: none; }
 .agent-default.speed:hover { color: var(--color-foreground); background: var(--color-hover); box-shadow: none; }

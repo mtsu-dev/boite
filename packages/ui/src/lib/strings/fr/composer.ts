@@ -98,7 +98,7 @@ export const fr: Translation = {
     sendWhenLoaded: 'Part dès que les fichiers sont prêts',
     stop: 'Arrêter',
     queued: 'Envoyé après le prochain outil, ou à la fin du tour',
-    queuedPaused: 'Retenu après un envoi refusé',
+    queuedPaused: "Retenu jusqu'à votre envoi",
     sendNow: 'Envoyer maintenant',
     sendNowHint: "Arrête le tour en cours et envoie les messages en attente. Entrée dans le champ vide fait de même.",
     retryQueuedHint: 'Renvoie tous les messages en attente ensemble. Entrée dans le champ vide fait de même.',

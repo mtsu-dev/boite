@@ -401,6 +401,9 @@ fn copy_to(
     tx.put(&thread)?;
     messages::copy_through(tx, from, seq, thread.id)?;
     contacts::copied(tx, from, thread.id)?;
+    if mode == Memory::Native {
+        crate::guide::copied(tx, from, &thread)?;
+    }
     Ok(thread)
 }
 

@@ -5,7 +5,7 @@ use crate::{
     reach::{self, at},
 };
 use anyhow::{Context as _, Result, bail};
-use api::{Empty, builds::List};
+use api::{builds::List, threads::AboutParams};
 use boite_core::{
     builds::{
         NEAR,
@@ -35,7 +35,7 @@ const ANSWERS: Duration = Duration::from_secs(10);
 
 pub async fn list(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
-    let builds = boite.call::<List>(Empty {}).await?;
+    let builds = boite.call::<List>(AboutParams { thread_id: boite.agent }).await?;
     let own = match (builds.fleet, builds.lends) {
         (false, _) => "This machine has no fleet: it neither lends itself nor uses another.",
         (_, true) => "This machine lends itself to the builds of the others, and uses theirs.",

@@ -46,7 +46,7 @@
   .entry { text-align: start; height: auto; padding-block: var(--space-3); }
   .state, .number, .meta, p { color: var(--color-muted-foreground); }
   .state[data-status='resolved'] { color: var(--color-success); }
-  .state[data-status='in_progress'] { color: var(--color-accent); }
+  .state[data-status='in_progress'] { color: var(--color-accent-text); }
   .summary { flex: 1; display: grid; gap: var(--space-1); min-width: 0; }
   .title { font-size: var(--text-sm); white-space: normal; overflow-wrap: anywhere; }
   .number { font-family: var(--font-mono); }

@@ -256,7 +256,7 @@ async fn change_own(boite: &Boite, action: Change) -> Result<Vec<Grouped>> {
             found.retain(|one| one.id.to_string() == project || is(&one.name, &project));
             let project_id = match &found[..] {
                 [one] => one.id,
-                [] => usage!("no project {project} in Boite"),
+                [] => usage!("no project {project} in Boite; boite projects lists them"),
                 _ => usage!("{} projects are named {project}; name one by its id", found.len()),
             };
             let category_id = category.map(|typed| named(&typed)).transpose()?;

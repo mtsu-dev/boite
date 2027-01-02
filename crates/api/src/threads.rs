@@ -14,7 +14,7 @@ pub use shape::*;
 
 use crate::{
     AccountId,
-    Audience::{Everyone, Watchers},
+    Audience::{self, About, Everyone, Watchers},
     DEVICE, Done, Json, OWNER, ProjectId, ThreadId, Time,
     call::{events, methods},
     context::Asked,
@@ -280,13 +280,22 @@ pub struct CompactParams {
 }
 
 events! {
-    Updated = "thread.updated", |_| Everyone, DEVICE;
-    Created = "thread.created", |_| Everyone, DEVICE;
-    Removed = "thread.removed", |_| Everyone, DEVICE;
-    LoadChanged = "thread.load", |_| Everyone, DEVICE;
-    ProgressChanged = "thread.progress", |_| Everyone, DEVICE;
+    Updated = "thread.updated", |event| about(&event.0), DEVICE;
+    Created = "thread.created", |event| about(&event.0), DEVICE;
+    Removed = "thread.removed", |event| About(event.thread_id), DEVICE;
+    LoadChanged = "thread.load", |event| About(event.thread_id), DEVICE;
+    ProgressChanged = "thread.progress", |event| About(event.thread_id), DEVICE;
     CommandsChanged = "thread.commands", |event| Watchers(event.thread_id), DEVICE;
     BackgroundChanged = "thread.background", |event| Watchers(event.thread_id), DEVICE;
+}
+
+/// Whom a row is for. It comes as the text it is stored as.
+fn about(row: &Json<Thread>) -> Audience {
+    #[derive(Deserialize)]
+    struct Named {
+        id: ThreadId,
+    }
+    serde_json::from_str::<Named>(row.text()).map_or(Everyone, |row| About(row.id))
 }
 
 /// A row changed. It carries the row as written, so that it is serialised once for the journal and the clients.

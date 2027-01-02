@@ -37,6 +37,7 @@
   import UsagePage from './UsagePage.svelte';
   import VoiceSettings from './VoiceSettings.svelte';
   import { providerGroups } from '../lib/provider-family';
+  import { GATEWAY_SECTION } from '../lib/provider-setup';
   import { isThisPC, listedName, machineName, workspace } from '../lib/workspace.svelte';
   import { insideTauri } from '../lib/endpoint';
   import SettingsMachineBar from './SettingsMachineBar.svelte';
@@ -128,8 +129,8 @@
 
   /** A page as the nav names it. */
   type Tab = { id: SettingsTab; label: string };
-  /** One place the search can land: a page, or a card on it. */
-  type SettingsEntry = { tab: SettingsTab; section: string | null; label: string; trail: string; family: string };
+  /** One place the search can land: a page, or a card on it. `also`: everyday words that find it, never shown. */
+  type SettingsEntry = { tab: SettingsTab; section: string | null; label: string; trail: string; family: string; also?: string };
 
   // Derived, not built once: the nav is written in the language the app is
   // speaking, and the language changes without a reload. Each entry wears its
@@ -156,7 +157,7 @@
 
   let providerList = $derived(providerGroups(store.providers, store.shownAccounts()));
 
-  let children: Partial<Record<SettingsTab, { id: string; label: string }[]>> = $derived({
+  let children: Partial<Record<SettingsTab, { id: string; label: string; also?: string }[]>> = $derived({
     general: [
       { id: 'thread-list', label: strings.settings.threadList },
       { id: 'conversations', label: strings.settings.inConversation },
@@ -171,7 +172,7 @@
       ...(store.owner ? [{ id: 'worktrees', label: strings.settings.worktrees.heading }] : []),
       { id: 'app', label: strings.settings.app },
       ...(store.owner ? [{ id: 'discord-presence', label: strings.presence.title }] : []),
-      ...(store.owner ? [{ id: 'privacy', label: strings.telemetry.heading }] : []),
+      ...(store.owner ? [{ id: 'privacy', label: strings.telemetry.heading, also: strings.settings.searchWords.privacy }] : []),
       ...(target.policy?.present ? [{ id: 'policy', label: strings.policy.heading }] : [])
     ],
     // The buttons' card is a desktop's (AppearancePage.svelte): a phone's search does not lead to it.
@@ -184,6 +185,7 @@
     // The page's order: connected providers first, then the ones still to add.
     accounts: [
       ...[...providerList.connected, ...providerList.rest, ...providerList.off].map((row) => ({ id: `provider-${row.id}`, label: row.name })),
+      ...(store.owner ? [{ id: GATEWAY_SECTION, label: strings.subscriptionProxy.heading }] : []),
       { id: 'agent-updates', label: strings.harnessUpdates.heading },
       { id: 'secrets', label: strings.secrets.heading }
     ],
@@ -277,9 +279,10 @@
 
   /**
    * Single settings the search also finds, each with the card it sits on:
-   * people look for "network" or "accent", not for the card's title.
+   * people look for "network" or "accent", not for the card's title. A fourth
+   * part is what else finds it: its choices, and the everyday words for it.
    */
-  let settingsWords = $derived<[SettingsTab, string | null, string][]>([
+  let settingsWords = $derived<[SettingsTab, string | null, string, string?][]>([
     ['general', 'thread-list', strings.settings.groupWorkingThreads],
     ['general', 'thread-list', strings.settings.groupOtherProjects],
     ['general', 'notifications', strings.settings.notifications],
@@ -297,7 +300,7 @@
     ...(inShell ? [['general', 'app', strings.settings.closeToTray] as [SettingsTab, string, string]] : []),
     ...(inShell ? [['general', 'app', strings.settings.launchAtLogin] as [SettingsTab, string, string]] : []),
     ['general', 'app', strings.onboarding.label],
-    ['appearance', 'theme', strings.settings.theme],
+    ['appearance', 'theme', strings.settings.theme, `${strings.settings.themeSystem} ${strings.settings.themeDark} ${strings.settings.themeLight} ${strings.settings.themeGrain} ${strings.settings.searchWords.theme}`],
     ['appearance', 'theme', strings.settings.colors.title],
     ['appearance', 'theme', strings.settings.chatWidth],
     ['appearance', 'theme', strings.settings.accent],
@@ -343,6 +346,8 @@
     ['advanced', 'phone', strings.phone.publicUrl],
     ...(!insideTauri() && workspace.machines.length > 1 ? [['machines', 'machines', strings.machines.main]] as [SettingsTab, string, string][] : []),
     ['advanced', 'execution', strings.settings.warmProcessMinutes],
+    ['voice', null, strings.speech.enabled, strings.settings.searchWords.voice],
+    ['voice', null, strings.speech.microphone, strings.settings.searchWords.voice],
     ['limits', 'limit-resume', strings.quotas.autoResume],
     ['diagnostics', 'diagnostics-status', strings.diagnostics.export],
     ['diagnostics', 'diagnostics-status', strings.diagnostics.report],
@@ -359,13 +364,14 @@
     const family = home ? strings.settings.families[home] : '';
     return [
       { tab: entry.id, section: null, label: entry.label, trail: '', family },
-      ...sections.map((child) => ({ tab: entry.id, section: child.id, label: child.label, trail: entry.label, family })),
-      ...words.map(([, section, label]) => ({
+      ...sections.map((child) => ({ tab: entry.id, section: child.id, label: child.label, trail: entry.label, family, also: child.also })),
+      ...words.map(([, section, label, also]) => ({
         tab: entry.id,
         section,
         label,
         trail: [entry.label, sections.find((child) => child.id === section)?.label].filter(Boolean).join(' · '),
-        family
+        family,
+        also
       }))
     ];
   // A word that repeats its section's own name ("Updates" under Updates) is one result, not two: two of one key broke the list.
@@ -390,7 +396,7 @@
     const words = fold(query).split(/\s+/).filter(Boolean);
     if (words.length === 0) return [];
     return reachable.filter((entry) => {
-      const text = fold(`${entry.label} ${entry.trail} ${entry.family}`);
+      const text = fold(`${entry.label} ${entry.trail} ${entry.family} ${entry.also ?? ''}`);
       // Every match is listed: the page scrolls, and a cap would hide whole pages' worth.
       return words.every((word) => text.includes(word));
     });

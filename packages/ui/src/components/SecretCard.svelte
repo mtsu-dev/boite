@@ -305,7 +305,7 @@
   }
 
   .warn {
-    color: var(--color-live);
+    color: var(--color-live-text);
   }
 
   .error {

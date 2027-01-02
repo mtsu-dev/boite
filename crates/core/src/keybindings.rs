@@ -10,6 +10,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     router::Routes,
     store::Tx,
+    words,
 };
 use api::keybindings::{Get, Key, Keybindings, Keys, Reset, ResetParams, Set, SetParams};
 use host::Changes;
@@ -115,7 +116,7 @@ fn entries(text: &str) -> Result<Map<String, Value>, String> {
 
 fn known(command: &str) -> Result<(), String> {
     let is_known = COMMANDS.split(' ').any(|known| known == command);
-    if is_known { Ok(()) } else { Err(format!("{command:?} is not a command Boite has")) }
+    if is_known { Ok(()) } else { Err(format!("{:?} is not a command Boite has", words::cut(command, 100))) }
 }
 
 fn set(tx: &mut Tx, SetParams { command, chord }: SetParams) -> Result<Keybindings> {
@@ -126,7 +127,7 @@ fn set(tx: &mut Tx, SetParams { command, chord }: SetParams) -> Result<Keybindin
 }
 
 fn reset(tx: &mut Tx, ResetParams { command }: ResetParams) -> Result<Keybindings> {
-    command.as_deref().map_or(Ok(()), known).map_err(Error::Invalid)?;
+    command.as_deref().map_or(Ok(()), known).map_err(|why| Error::Invalid(format!("command: {why}")))?;
     // What it does not know stays, for a newer Boite may.
     let goes = |name: &str| command.as_ref().map_or_else(|| known(name).is_ok(), |command| command == name);
     edit(tx, |entries| entries.retain(|name, _| !goes(name)))

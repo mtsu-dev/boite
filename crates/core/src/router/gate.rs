@@ -3,10 +3,11 @@
 use super::{Caller, Route};
 use crate::{
     App, contacts,
-    error::{Result, refuse},
-    mochis, plugins, policy,
+    error::{Error, Result, refuse},
+    incognito, mochis, plugins, policy,
+    store::Row,
 };
-use api::{Method, ThreadId, plugins::GetSettings};
+use api::{Method, ThreadId, plugins::GetSettings, threads::Thread};
 use serde_json::{Value, value::RawValue};
 
 impl App {
@@ -33,6 +34,13 @@ impl App {
             let may_device = route.callers & api::DEVICE != 0;
             let who = if may_device { "the owner and paired devices call it" } else { "it is for the owner only" };
             refuse!({ "method": method, "principal": "agent" }, "{method} is not one of the agent's methods: {who}");
+        }
+        // To this one there is no such conversation.
+        let hidden = self.hub.lock().live().hidden(caller);
+        if let Some(params) = params.filter(|_| !hidden.is_empty())
+            && let Some(thread) = incognito::named(&hidden, params.get())?
+        {
+            return Err(Error::missing(Thread::NAME, thread));
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
         let Caller::Agent(own) = caller else { return Ok(()) };

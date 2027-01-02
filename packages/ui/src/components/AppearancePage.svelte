@@ -427,11 +427,14 @@
      squeezed to one word a line and ran under the three-option control. */
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .page :global(.switch-row:has(.segmented)) { flex-direction: column; align-items: stretch; }
-    :global(.settings .page) .segmented { display: flex; }
+    /* A row that may wrap is as wide as its widest child, so the choices are held to the card. */
+    :global(.settings .page) .segmented { display: flex; max-width: 100%; }
     .page :global(.choice-row:not(.value)) { flex-direction: column; align-items: stretch; gap: var(--space-3); }
     /* Each option grows from its own word: equal thirds cut "Soulignement"
        and "Modifications" past their button's edge. */
     .segmented button { flex: 1 1 auto; min-width: 0; padding: 0 6px; }
     .segmented button .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   }
+  /* The narrowest phones have room for the four names or for their swatches: the names stay. */
+  @media (max-width: 374px) { .segmented .swatch { display: none; } }
 </style>

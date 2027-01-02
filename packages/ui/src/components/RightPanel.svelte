@@ -14,6 +14,7 @@
   import { closeTabs } from '../lib/panel-close';
   import { innerWidth } from 'svelte/reactivity/window';
   import { phoneMedia } from '../lib/viewport';
+  import { coverChat } from '../lib/panel-maximize';
   import { composerLift } from '../lib/panel-lift.svelte';
   import { panelOverChat, panelSibling, rightPanel, trackDockedWidth } from '../lib/right-panel.svelte';
   import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
@@ -85,6 +86,7 @@
   const docked = $derived(rightPanel.docked(viewport, sibling));
   /** Too little room for the chat beside the list and a column: the panel lies over the chat instead. */
   const over = $derived(panelOverChat(viewport, sibling));
+  $effect(() => { if (root && rightPanel.maximized && !rightPanel.floating && !over && !phone) return coverChat(root, untrack(() => entered)); });
   trackDockedWidth(() => ({ viewport, sibling }));
   $effect(() => {
     rightPanel.over = over && !rightPanel.floating;
@@ -570,18 +572,16 @@
     pointer-events: none;
   }
 
-  /* Maximized, it already fills the room the chat leaves: it fades in place. */
+  /* Maximized, it reaches over the chat's column (`lib/panel-maximize.ts`): it fades in place. */
   .panel.maximized {
+    width: calc(var(--panel-width) + var(--chat-room, 0px) + var(--frame-gap));
+    margin-left: calc(-1 * (var(--chat-room, 0px) + var(--frame-gap)));
+    z-index: 1;
     animation: fade var(--dur-3) var(--ease-out-quint) var(--motion-lead);
   }
 
   .panel.maximized.closing {
     animation: fade-out var(--dur-2) var(--ease-out-quint) var(--motion-lead);
-  }
-
-  .panel.maximized {
-    width: auto;
-    flex: 1;
   }
 
   .strip {
@@ -597,13 +597,14 @@
     min-width: 0;
   }
 
-  /* The strip's controls are as tall as its tabs: a target of 28 px at least. */
+  /* The strip's controls are as tall as its tabs, their glyph the 16 px of the bar beside them. */
+  .strip button.small.icon, .surface-head :global(button.small.icon) { --button-icon: 16px; }
   .strip button.small.icon {
     height: var(--control);
     width: var(--control);
   }
   /* The close and the head's refresh are app.css's icon button, their box as large as their 32 px target. */
-  .panel-close, .surface-head :global(button.icon-button) { flex: none; margin: calc((var(--icon-button-target) - var(--icon-button)) / 2); }
+  .panel-close, .surface-head :global(button.icon-button) { --icon-button: var(--icon-button-target); flex: none; }
   /* The tabs scroll, so they clip: a keyboard ring drawn outside a tab or its close would be cut, it goes inside. */
   .tabs :global(:focus-visible) { outline-offset: -2px; }
 
@@ -716,9 +717,6 @@
     min-width: 4px;
   }
 
-  /* The bot's info alone: the strip leaves the flow without its tabs; add,
-     expand and close show under the pointer, or always without one. */
-
   .body {
     flex: 1;
     min-height: 0;
@@ -781,6 +779,7 @@
   .panel.maximized:where(.over) {
     left: var(--frame-gap);
     width: auto;
+    margin-left: 0;
   }
 
   .panel.closing:where(.over),
@@ -821,6 +820,7 @@
       position: fixed;
       inset: 0;
       width: auto;
+      margin-left: 0;
       min-width: 0;
       background: var(--color-surface);
       box-shadow: var(--shadow-screen);
@@ -850,7 +850,7 @@
     width: var(--float-width);
     height: var(--float-height);
     min-width: 0;
-    flex: none;
+    margin-left: 0;
     z-index: 34;
     background: var(--color-surface);
     box-shadow: var(--shadow-overlay);

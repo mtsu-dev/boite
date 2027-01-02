@@ -16,7 +16,10 @@ impl Gateway {
     pub fn lead(&self, app: &App, db: &Db, provider: &Provider, session: &mut Session, env: &mut Env) -> Result<()> {
         let folder = app.dir.join("subscription-proxy");
         let set = match self.way {
-            Way::Claude => self.lead_claude(),
+            Way::Claude => {
+                session.window = session.asked_model().map_or(Ok(None), |model| self.window(db, model))?;
+                self.lead_claude()
+            }
             Way::Codex => {
                 session
                     .args

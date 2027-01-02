@@ -292,6 +292,11 @@ impl Run {
         Ok(run.map(|run| (run.child, run.session.instructions)))
     }
 
+    /// The words of Boite that its last process was started with.
+    pub fn words(db: &Db, thread: ThreadId) -> Result<Option<String>> {
+        Ok(db.find::<Self>(thread)?.map(|run| run.session.instructions))
+    }
+
     /// Compares the machine's current outbound addresses against what this process opened with, latching a change so
     /// switching away and back still reopens it once it rests.
     pub fn note_outbound(&mut self, now: impl FnOnce() -> Outbound) {
@@ -399,7 +404,16 @@ impl Run {
                 log!("{thread_id}: {why}");
                 Ok(())
             }
-            (Event::Late(usage), _) => self.last.map_or(Ok(()), |turn| count(tx, turn, Some(usage)).map(drop)),
+            (Event::Late(usage), _) => {
+                // A rewind may have taken that turn out of the conversation since: what is left of it is no turn.
+                let here = "SELECT 1 FROM turns WHERE id = ?1 AND thread = ?2";
+                match self.last {
+                    Some(turn) if tx.one::<i64>(here, (turn, thread_id))?.is_some() => {
+                        count(tx, turn, Some(usage)).map(drop)
+                    }
+                    _ => Ok(()),
+                }
+            }
             (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
             (Event::Billed(sum), _) => self.billed(tx, sum),
             (Event::SumsUpEarly(why), _) => {

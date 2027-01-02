@@ -26,7 +26,9 @@ const ORIGINS: &str = "core, shell or ui";
 pub async fn list(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
     let args = &boite.args;
-    let (limit, search) = (args.value("--limit")?, args.text("--search").map(Into::into));
+    // An agent reads less at once than the owner.
+    let most = if boite.agent.is_some() { 500 } else { 1000 };
+    let (limit, search) = (args.within("--limit", 1, most)?, args.text("--search").map(Into::into));
     let (since, origin, level) =
         (since(&boite)?, named(&boite, "--origin", ORIGINS)?, named(&boite, "--level", LEVELS)?);
     let min_level = named(&boite, "--min-level", LEVELS)?.or(Some(Level::Info));

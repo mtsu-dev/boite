@@ -137,9 +137,10 @@ hide it until the next answer. On a phone it shows as a chip above the box:
 tap it to write it in, or tap its x to hide it. The suggestion goes away once
 you type, and is not shown while a question or a permission waits for you.
 
-It comes from Claude and Codex themselves, at no extra cost, and only in
+It comes from Claude and Codex themselves, and only in
 conversations you lead, not in subagents, workflows, councils, mochis or team
-chats. Codex shows
+chats. Claude writes it with one more request to the conversation's model once
+the answer is over; its tokens and its cost count in that turn. Codex shows
 one only on versions that support it; Claude starts from its second answer. The conversation must be on screen when
 the answer ends, unless agents stay warm a few minutes. Turn it off with Suggest the next message in Settings,
 General; a Claude conversation already open follows the change the next time
@@ -190,7 +191,8 @@ Below them, Inactive gathers the projects where no conversation runs and nothing
 waits on you; fold it to hide them. The project of the conversation you have
 open stays among the others until you leave it. When no project has anything
 running or waiting, they stay at the top instead. No conversations, closed at launch, lists the
-projects without a single conversation: choose one to start a conversation there. Archived
+projects without a single conversation: choose one to start a conversation there. A project
+whose conversations are all hidden until later counts as Inactive, and its card says so. Archived
 projects come last, closed too: choosing one restores it and starts a conversation
 there, and a toast says it was restored, with Undo. A project in either list keeps its menu (Rename,
 Copy path, Manage project) on the dots at the end of its row; Copy path says in
@@ -310,7 +312,9 @@ With a conversation or a draft open, it also holds Send the message and Stash
 the composer text, which act on the message box as their shortcuts do, and
 the model, effort, permissions and Attach files of the box the chat shows.
 Stashing empties the box and a note says so, with Take it back. A second text
-stashed goes under the first, and both come back together.
+stashed goes under the first, and both come back together. Stop every agent
+[ends all that goes on](task-manager.md#open-the-task-manager), on every
+connected machine, after it says in how many conversations.
 
 - With a conversation open, Files lists the files of its project whose name
   matches what you typed, such as `readme`. Choose one to open it in the side
@@ -366,9 +370,10 @@ Turn on Incognito at the right of the draft's header before the first send.
 The conversation and its folder are erased as soon as you leave it: open
 another conversation, start a new draft, archive it or delete it. It never shows in
 the sidebar, the command palette or the phone's lists, and its usage leaves
-the Usage page with it. You cannot fork it or move it to a project. Files the
+the Usage page with it, as do the todo cards it wrote. You cannot fork it or move it to a project. Files the
 agent's own CLI writes elsewhere, such as its session transcripts in your home
-folder, stay.
+folder, stay. A paired phone knows only of those it started itself, and gets no
+notification of the others.
 
 ## Worktrees
 
@@ -443,6 +448,9 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   the same for a conversation still open but idle that long with no process
   in its folder: the folder goes, the branch stays, the next message brings it
   back.
+- When you go back to an older version of Boite that cannot read your Cleanup
+  choices, it retires no unused worktree and empties no scratch folder. Your
+  choices come back with the newer version, unless you change Cleanup meanwhile.
 - Scratch folders (Cleanup) are folders whose subfolders agents make for one
   task, such as `~/projects/.temp`. Boite deletes a subfolder nothing changed
   in for Delete scratch after (7 days by default), unless its name is under
@@ -549,7 +557,8 @@ prevents the next iteration. On a phone, press and hold the row for its menu.
   conversation will be deleted (Settings, General, Keep conversations).
   Archive keeps it in the Archived list to pick up later; the toast offers Undo,
   or press Ctrl+Z. If you archive several conversations in a row, Undo
-  restores them together, even across machines.
+  restores them together, even across machines. What it stopped stays stopped:
+  a message that was waiting to leave is there again, held until you send it.
   An archived conversation says so over the message box. The
   header menu explains where each action sends the conversation. Delete asks
   for confirmation.

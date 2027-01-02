@@ -28,6 +28,7 @@ use crate::{
     router::{Caller, Ctx, Routes},
     shared::{Shared, Turnstile},
     store::{Db, Document, Tx},
+    turns,
 };
 use api::{
     AccountId, Method, Time,
@@ -200,8 +201,9 @@ fn variable(app: &App, account: &Account, name: &str) -> Result<Option<String>> 
 
 async fn list(ctx: Ctx, asked: QuotasParams) -> Result<Vec<Quota>> {
     if asked.request_id.as_ref().is_some_and(|id| !(1..=128).contains(&id.len())) {
-        let what = "quotas.list requestId must be a non-empty string of at most 128 characters";
-        return Err(Error::Invalid(what.into()));
+        let expected = "a non-empty string of at most 128 characters";
+        let data = json!({ "field": "requestId", "expected": expected });
+        return Err(Error::Wrong(format!("quotas.list requestId must be {expected}"), data));
     }
     let haste = Haste::of(ctx.caller, Quotas::NAME, asked.refresh)?;
     look(ctx.app, haste, asked.request_id.map(|id| (ctx.client, id))).await?;
@@ -282,6 +284,7 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<(Limits, Option<Error>)>) 
     }
     let mut before = Reading::of(tx, account.id)?;
     let asked = Some(tx.now);
+    let is_whole = matches!(found, Ok((_, None)));
     let (limits, failure) = found.unwrap_or_else(|error| (Limits::default(), Some(error)));
     let reading = match failure {
         None => Reading { limits, at: asked, asked, ..Reading::default() },
@@ -298,6 +301,9 @@ fn keep(tx: &mut Tx, account: &Account, found: Result<(Limits, Option<Error>)>) 
         }
     };
     reading.put(tx, account.id)?;
+    if is_whole {
+        turns::reviewed(tx, Some(account.id))?;
+    }
     tell(tx)
 }
 
@@ -323,6 +329,7 @@ pub fn heard(tx: &mut Tx, account: AccountId, limits: Limits) -> Result<()> {
     if reading.limits != before || reading.error.is_some() {
         (reading.at, reading.heard, reading.error, reading.said) = (Some(tx.now), true, None, None);
         reading.put(tx, account)?;
+        turns::reviewed(tx, Some(account))?;
         tell(tx)?;
     }
     Ok(())

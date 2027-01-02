@@ -121,6 +121,8 @@ async fn a_prompt_waits_for_an_account_that_is_there() {
     let refused = core.refused::<threads::Update>(serde_json::json!({ "threadId": thread.id, "model": null })).await;
     assert!(refused.message.contains("The account of this conversation was removed."), "{}", refused.message);
     assert_eq!(core.change(thread.id, serde_json::json!({ "title": "Kept" })).await.title, "Kept");
+    // A title that shows nothing is no title.
+    assert_eq!(core.change(thread.id, serde_json::json!({ "title": "\u{200b}\u{200b}" })).await.title, "Kept");
 
     account.execute("INSERT INTO accounts (id, data) VALUES (?1, ?2)", (id, kept)).unwrap();
     let turn = core.turn(thread.id, "again").await;

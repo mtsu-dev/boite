@@ -161,7 +161,10 @@ turn. The model selected for later messages stays as it was.
 
 Resume conversations after a usage limit, in Settings, Limits, is on by default.
 A conversation stopped by a subscription limit resumes a minute after the limit
-resets. If the provider still refuses the same window, Boite tries up to three
+resets, or sooner when Boite sees that your usage is back. While a conversation
+waits, Boite reads that account's limits every 15 minutes, which uses none of
+your quota. It does not for an account you turned off under Tracked accounts.
+If the provider still refuses the same window, Boite tries up to three
 more times after 2, 5 and 15 minutes, then waits for you. If the provider
 reports a later reset time, Boite waits for that reset instead. When several
 conversations wait on the same reset, they resume a few seconds apart. Changing
@@ -189,7 +192,10 @@ cache is warm can cost less input, depending on the provider and model.
 Once the cache lapses the clock reads cache cold: the next message pays its
 full input again. Point at the meter, or tap it on a phone, to read this in
 its title and details, where Cache lifetime gives how long the provider keeps
-it.
+it. Read last turn is what the last turn took from the cache. When it is 0
+after the first message of a conversation, a line says that the turn paid its
+full input: if this repeats, the provider or the gateway does not reuse the
+cache.
 
 | Agent | Timer |
 | --- | --- |

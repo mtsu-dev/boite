@@ -49,6 +49,15 @@ async fn a_project_is_put_away_and_named_and_every_client_hears_it_once() {
         assert_eq!(core.ask::<projects::Rename>(with(json!({ "name": " Shop " }))).await.name, "Shop");
     }
     assert_eq!(heard(&mut core), ["project.updated", "project.updated"], "what is so already is no news");
+    for name in ["Two\nlines", "A\u{7}bell", "\u{1b}[31mRed"] {
+        let refused = core.refused::<projects::Rename>(with(json!({ "name": name }))).await;
+        assert_eq!(why(&refused).0, "name");
+        assert!(refused.message.ends_with("without control characters"), "{refused}");
+        assert_eq!(why(&core.refused::<projects::AddCategory>(json!({ "name": name })).await).0, "name");
+        let add = json!({ "path": folder.path(), "name": name });
+        assert_eq!(why(&core.refused::<projects::Add>(add).await).0, "name");
+    }
+    assert_eq!(listed(&core, id).await.name, "Shop");
     assert!(!core.row(thread.id).await.archived, "its conversations stay as they are");
 
     core.stop().await;

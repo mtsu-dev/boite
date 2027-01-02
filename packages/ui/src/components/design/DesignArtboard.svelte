@@ -293,7 +293,7 @@
   }
 
   .artboard.selected .ab-title {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   .ab-title {
