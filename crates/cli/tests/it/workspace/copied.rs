@@ -178,6 +178,60 @@ async fn git_makes_every_worktree_where_it_does_more_than_write_files() {
         (is_copy(&filtered), fs::read_to_string(Path::new(&filtered.cwd).join("src/main.rs")).unwrap()),
         (false, "ONE\nTWO\n".into())
     );
+    soon("a seed that no worktree is made of goes", async || !seeds(&path).join("ready").exists()).await;
+    core.stop().await;
+}
+
+/// Somebody has the branch at another commit while the folder that comes back with it is copied.
+#[tokio::test]
+async fn a_worktree_comes_back_at_the_commit_that_its_branch_has_by_then() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    if !is_instant(&folder) {
+        return;
+    }
+    let moves = r#"case "$*" in *--no-checkout*moves*)
+[ ! -e "$HERE/to" ] || "$GIT" -C "$HERE/project" update-ref refs/heads/moves "$(cat "$HERE/to")" ;;
+esac"#;
+    let mut core = start(&folder, moves).await;
+    let project = add_project(&core, &path).await;
+    seeded(&core, &project).await;
+    let thread = on(&core, &project, "moves").await;
+    let cwd = Path::new(&thread.cwd);
+    let commit = |text: &str| {
+        write(cwd, "work.txt", text);
+        git(cwd, &["add", "."]);
+        git(cwd, &["commit", "-q", "-m", text]);
+        git(cwd, &["rev-parse", "HEAD"])
+    };
+    let (old, new) = (commit("old"), commit("new"));
+    fs::remove_dir_all(cwd).unwrap();
+    git(&path, &["update-ref", "refs/heads/moves", &old]);
+    write(folder.path(), "to", &new);
+    assert_eq!(core.turn(thread.id, "hello").await.status, TurnStatus::Done);
+    assert_eq!(git(cwd, &["rev-parse", "HEAD"]), new);
+    assert_eq!(git(cwd, &["status", "--porcelain"]), "", "its next commit would take back what the branch got");
+    assert_eq!(fs::read_to_string(cwd.join("work.txt")).unwrap(), "new");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn no_seed_is_made_where_a_hook_has_git_make_every_worktree() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    if !is_instant(&folder) {
+        return;
+    }
+    git(folder.path(), &["clone", "-q", "project", "plain"]);
+    write(&path, ".git/hooks/post-checkout", "#!/bin/sh\n");
+    host::make_program(&path.join(".git/hooks/post-checkout")).unwrap();
+    let core = start(&folder, "").await;
+    let hooked = add_project(&core, &path).await;
+    on(&core, &hooked, "first").await;
+    // Seeds are made one after another, so the turn of that one is over by then.
+    let plain = add_project(&core, &folder.path().join("plain")).await;
+    seeded(&core, &plain).await;
+    assert!(!seeds(&path).exists());
     core.stop().await;
 }
 
@@ -210,13 +264,19 @@ esac"#;
     assert!(refused.message.contains("already exists"), "{}", refused.message);
     assert_eq!(fs::read_to_string(path.join(".boite/worktrees/theirs/file")).unwrap(), "mine\n");
 
-    // A seed that lacks a file is no seed.
-    let seed = seeds(&path).join("ready");
-    host::subvolume::freeze(&seed, false).unwrap();
-    fs::remove_file(seed.join("src/main.rs")).unwrap();
-    is_whole(&on(&core, &project, "lacks").await);
-    is_settled(&path).await;
-    assert_eq!(git(&path, &["worktree", "list"]).lines().count(), 4);
+    assert_eq!(git(&path, &["worktree", "list"]).lines().count(), 3);
+
+    // A seed whose files are not all whole is none, as after a power cut, and makes room for one that is.
+    let file = seeds(&path).join("ready/src/main.rs");
+    for (branch, is_there) in [("lacks", false), ("emptied", true)] {
+        host::subvolume::freeze(&seeds(&path).join("ready"), false).unwrap();
+        if is_there { fs::write(&file, "") } else { fs::remove_file(&file) }.unwrap();
+        is_whole(&on(&core, &project, branch).await);
+        is_settled(&path).await;
+        let next = on(&core, &project, &format!("after-{branch}")).await;
+        assert!(is_copy(&next), "the seed stays as it is: {branch}");
+        assert_eq!(git(Path::new(&next.cwd), &["status", "--porcelain"]), "");
+    }
     core.stop().await;
 }
 

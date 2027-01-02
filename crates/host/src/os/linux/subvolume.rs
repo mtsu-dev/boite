@@ -3,7 +3,7 @@
 use rustix::{
     fd::OwnedFd,
     fs::{
-        AtFlags, CWD, Mode, OFlags, RenameFlags, StatxFlags, Timespec, Timestamps, open, renameat_with, statx,
+        AtFlags, CWD, Mode, OFlags, RenameFlags, StatxFlags, Timespec, Timestamps, open, renameat_with, statx, syncfs,
         utimensat,
     },
     ioctl::{Getter, Setter, ioctl, opcode},
@@ -73,6 +73,12 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     ask::<COPY>(to, from.as_raw_fd().into())
 }
 
+/// Has all that was written in it on the disk, where a power cut leaves it. That takes as long as the disk needs, for
+/// what others wrote goes too.
+pub fn flush(path: &Path) -> io::Result<()> {
+    Ok(syncfs(folder(path)?)?)
+}
+
 /// Lets nobody write in it any more, or everybody again.
 pub fn freeze(path: &Path, is_frozen: bool) -> io::Result<()> {
     let folder = folder(path)?;
@@ -112,14 +118,15 @@ pub fn exchange(one: &Path, other: &Path) -> io::Result<()> {
 }
 
 /// Gives a file the time `at`, and says what its folder knows of it by now: when it was changed and when it was written,
-/// each in seconds and nanoseconds.
-pub fn date(file: &Path, at: SystemTime) -> io::Result<[u32; 4]> {
+/// each in seconds and nanoseconds, and how long it is.
+pub fn date(file: &Path, at: SystemTime) -> io::Result<([u32; 4], u64)> {
     let at = at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or(Duration::ZERO);
     let at = Timespec { tv_sec: at.as_secs() as i64, tv_nsec: at.subsec_nanos().into() };
     utimensat(CWD, file, &Timestamps { last_access: at, last_modification: at }, AtFlags::SYMLINK_NOFOLLOW)?;
-    let now = statx(CWD, file, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::CTIME | StatxFlags::MTIME)?;
+    let asked = StatxFlags::CTIME | StatxFlags::MTIME | StatxFlags::SIZE;
+    let now = statx(CWD, file, AtFlags::SYMLINK_NOFOLLOW, asked)?;
     let (changed, written) = (now.stx_ctime, now.stx_mtime);
-    Ok([changed.tv_sec as u32, changed.tv_nsec, written.tv_sec as u32, written.tv_nsec])
+    Ok(([changed.tv_sec as u32, changed.tv_nsec, written.tv_sec as u32, written.tv_nsec], now.stx_size))
 }
 
 #[cfg(test)]

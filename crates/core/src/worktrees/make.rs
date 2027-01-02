@@ -103,7 +103,7 @@ pub async fn carry_out(app: &'static App, project: &str, made: &Made) -> Result<
     // Another may have been made since, and that one stays.
     refuse_taken(&git, project, branch, Path::new(path)).await?;
     let options = ["--no-track", "-b", branch];
-    let wanted = Wanted { path, options: &options, what: commit, new: Some((branch, commit)) };
+    let wanted = Wanted { path, options: &options, what: commit, commit, new: Some((branch, commit)) };
     if let Some(hatched) = hatched
         && hatched.settle(&git, &wanted).await
     {
@@ -439,7 +439,7 @@ pub(super) async fn back(
     let is_beside = folder.parent() == Some(&root);
     if is_beside && let Some(hatched) = seed::hatch(&git, &project.path, path, commit).await {
         let new = known.is_none().then_some((&**branch, &**commit));
-        made = hatched.settle(&git, &Wanted { path, options: &options, what, new }).await;
+        made = hatched.settle(&git, &Wanted { path, options: &options, what, commit, new }).await;
     }
     if !made {
         let args: Vec<_> = ["worktree", "add", "--quiet"].into_iter().chain(options).chain([path, what]).collect();

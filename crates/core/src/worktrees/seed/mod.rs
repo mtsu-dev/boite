@@ -76,6 +76,8 @@ pub(super) struct Wanted<'a> {
     pub options: &'a [&'a str],
     /// The branch or the commit it is asked for by.
     pub what: &'a str,
+    /// The commit that is, as far as is known.
+    pub commit: &'a str,
     /// The branch that is made with it, and the commit this starts from.
     pub new: Option<(&'a str, &'a str)>,
 }
@@ -97,11 +99,9 @@ impl Drop for Hatched {
 /// make the worktree.
 pub(super) async fn hatch(git: &Git, project: &str, path: &str, commit: &str) -> Option<Hatched> {
     let seeds = Path::new(path).parent()?.join(FOLDER);
-    if !seeds.join(READY).is_dir() {
-        return None;
-    }
+    let id = subvolume::id(&seeds.join(READY)).ok()?;
     let mut hatched = Hatched { copy: name(&seeds, "new"), index: vec![] };
-    match fill(git, project, commit, &seeds.join(READY), &hatched.copy).await {
+    match make(git, project, commit, &seeds, &id, &hatched.copy).await {
         Ok(index) => hatched.index = index,
         Err(error) => {
             log!(Debug, "git makes the worktree {path} itself: {}", error.problem().message);
@@ -111,32 +111,49 @@ pub(super) async fn hatch(git: &Git, project: &str, path: &str, commit: &str) ->
     Some(hatched)
 }
 
-/// Makes the copy, and gives its index.
-async fn fill(git: &Git, project: &str, commit: &str, seed: &Path, copy: &Path) -> Result<Vec<u8>> {
-    let hook = ["rev-parse", "--git-path", "hooks/post-checkout"];
-    let (hook, setup, store) = tokio::join!(git.line(hook), setup(git), store(git));
-    let (hook, setup, store) = (Path::new(project).join(hook?), setup?, store?);
-    if does_something(&hook) {
-        refuse!("a hook of the person runs in every new worktree");
+/// Makes the copy, and gives its index. The seed goes when it is not whole, or when git no longer has its commit.
+async fn make(git: &Git, project: &str, commit: &str, seeds: &Path, id: &str, copy: &Path) -> Result<Vec<u8>> {
+    let (setup, store) = tokio::join!(setup(git, project), store(git));
+    let (setup, store) = (setup?, store?);
+    subvolume::copy(&seeds.join(READY), copy)?;
+    match fill(git, store, commit, &setup, copy).await {
+        Ok(Some(index)) => Ok(index),
+        Ok(None) => refuse!("the seed has other settings or attributes than {commit}"),
+        Err(error) => {
+            discard(seeds, id);
+            Err(error)
+        }
     }
-    subvolume::copy(seed, copy)?;
+}
+
+/// None where the seed is whole, and its files are written in another way than those of this commit.
+async fn fill(git: &Git, store: PathBuf, commit: &str, setup: &str, copy: &Path) -> Result<Option<Vec<u8>>> {
     // Another seed can have taken the place of the one that was there a moment ago.
     let facts = Facts::of(copy)?;
-    if (facts.version, &facts.setup) != (VERSION, &setup) {
-        refuse!("the seed was made by other settings");
+    if (facts.version, &*facts.setup) != (VERSION, setup) {
+        return Ok(None);
     }
     let index = copy.join(OWN).join("index");
     let at = Git::at(copy).with_store(store).with_index(index.clone()).within(CHECKOUT);
     if facts.commit != commit {
         if !turns_into(&at, &facts, commit).await? {
-            refuse!("the seed is too far from {commit}");
+            return Ok(None);
         }
         let workers = workers(git).await?;
         let turn = ["read-tree", "-m", "-u", &facts.commit, commit];
         at.run(PLAIN.iter().chain(workers).chain(&turn)).await?;
     }
     let copy = copy.to_path_buf();
-    spawn_blocking(move || index::date(&copy, &index)).await?
+    spawn_blocking(move || index::date(&copy, &index)).await?.map(Some)
+}
+
+/// Takes the seed with this id away, which nothing can be made of. It has another name before anything in it goes, so
+/// whoever copies it at that moment has all of it or none.
+fn discard(seeds: &Path, id: &str) {
+    let (ready, gone) = (seeds.join(READY), name(seeds, "next"));
+    if subvolume::id(&ready).is_ok_and(|now| now == id) && fs::rename(ready, &gone).is_ok() {
+        drop(spawn_blocking(move || erase(&gone)));
+    }
 }
 
 /// Whether a hook is there that does anything. Husky has one of each name, which calls the one that the project has in
@@ -158,6 +175,7 @@ impl Hatched {
         if undo::is_part(path) {
             let _ = undo::clear(git, wanted.path).await;
         }
+        // Git makes the branch before it looks at the folder, so it is there also when git refused that.
         if let Some((branch, commit)) = wanted.new {
             let _ = git.ask(["update-ref", "-d", &format!("refs/heads/{branch}"), commit]).await;
         }
@@ -169,6 +187,10 @@ impl Hatched {
         let add = ["worktree", "add", "--quiet", "--no-checkout", "--lock", "--reason", "initializing"];
         git.run(add.iter().chain(wanted.options).chain(&["--", wanted.path, wanted.what])).await?;
         let Some(store) = undo::store(path) else { refuse!("{} has no repository", wanted.path) };
+        // Somebody can have moved the branch meanwhile. The files of the old commit would take that back.
+        if wanted.what != wanted.commit && Git::at(path).line(["rev-parse", "HEAD"]).await? != wanted.commit {
+            refuse!("{} is no longer at {}", wanted.what, wanted.commit);
+        }
         fs::write(store.join("index"), &self.index)?;
         fs::write(store.join(SAYS), subvolume::id(&self.copy)?)?;
         let own = self.copy.join(OWN);
@@ -205,11 +227,15 @@ async fn are_filtered(at: &Git, names: &[u8]) -> Result<bool> {
 }
 
 /// All that decides how git writes a file, as one word. An error for a repository in which git does more than that.
-async fn setup(git: &Git) -> Result<String> {
+async fn setup(git: &Git, project: &str) -> Result<String> {
     let files = ["GIT_ATTR_SYSTEM", "GIT_ATTR_GLOBAL"].map(|name| git.ask(["var", name]));
     let [system, global] = files;
-    let (all, store, system, global) =
-        tokio::join!(git.run(["config", "--null", "--list"]), store(git), system, global);
+    let hook = git.line(["rev-parse", "--git-path", "hooks/post-checkout"]);
+    let (all, hook, store, system, global) =
+        tokio::join!(git.run(["config", "--null", "--list"]), hook, store(git), system, global);
+    if does_something(&Path::new(project).join(hook?)) {
+        refuse!("a hook of the person runs in every new worktree");
+    }
     let mut sum = Sha256::new();
     for record in records(&all?) {
         let text = String::from_utf8_lossy(record);
@@ -254,7 +280,7 @@ fn erase(path: &Path) {
 }
 
 /// Which copy a worktree is, if it is one that was made here.
-fn own(folder: &Path) -> Option<String> {
+pub(super) fn own(folder: &Path) -> Option<String> {
     let id = fs::read_to_string(undo::store(folder)?.join(SAYS)).ok()?;
     (subvolume::id(folder).ok()? == id).then_some(id)
 }

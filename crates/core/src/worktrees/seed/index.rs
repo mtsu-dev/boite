@@ -19,7 +19,8 @@ const SUM: usize = 20;
 const LINK: u32 = 0o160000;
 
 /// Dates every file of an index as written now, for tools that build what is newer than what they built, and gives the
-/// index that knows it: git reads none of them again.
+/// index that knows it: git reads none of them again. So each has to be there, and as long as the index has it: a power
+/// cut can leave one empty.
 pub(super) fn date(folder: &Path, index: &Path) -> Result<Vec<u8>> {
     let mut bytes = fs::read(index)?;
     let entries = entries(&bytes)?;
@@ -28,7 +29,11 @@ pub(super) fn date(folder: &Path, index: &Path) -> Result<Vec<u8>> {
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(now.saturating_sub(1));
     let dated = |part: &[(usize, Range<usize>)]| -> io::Result<Vec<(usize, [u32; 4])>> {
         part.iter()
-            .map(|(entry, name)| Ok((*entry, subvolume::date(&folder.join(path(&bytes[name.clone()])), at)?)))
+            .map(|(entry, name)| {
+                let (times, long) = subvolume::date(&folder.join(path(&bytes[name.clone()])), at)?;
+                let is_whole = number(&bytes, entry + 36) == Some(long as u32);
+                is_whole.then_some((*entry, times)).ok_or_else(|| io::Error::other("a file is cut short"))
+            })
             .collect()
     };
     let times = thread::scope(|scope| {

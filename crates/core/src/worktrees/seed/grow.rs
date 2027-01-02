@@ -1,7 +1,8 @@
 //! How a seed is made, kept near the commit that worktrees start from, and removed again. Nobody waits for any of it.
 
 use super::{
-    FACTS, FOLDER, Facts, OWN, PLAIN, READY, VERSION, are_filtered, erase, index, name, setup, store, turns_into,
+    FACTS, FOLDER, Facts, OWN, PLAIN, READY, VERSION, are_filtered, discard, erase, index, name, setup, store,
+    turns_into,
 };
 use crate::{
     App,
@@ -58,7 +59,7 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
     }
     let git = Git::at(project).behind();
     let commit = base::known(&git, project, base::remote(&git).await?.as_deref()).await?.commit;
-    let setup = setup(&git.clone().of_person()).await?;
+    let setup = setup(&git.clone().of_person(), project).await?;
     let seeds = root.join(FOLDER);
     sweep(&seeds);
     let old = Facts::of(&seeds.join(READY)).ok().filter(|old| (old.version, &old.setup) == (VERSION, &setup));
@@ -73,16 +74,23 @@ async fn refresh(app: &'static App, project: &str, root: &Path) -> Result<()> {
         let _ = fs::remove_dir(&seeds);
         return Ok(());
     }
-    let grown = match prepare(&git, &seeds, &next, old, Facts { version: VERSION, commit, setup }).await {
-        Ok(()) => take_place(&next, &seeds.join(READY)),
-        other => other,
-    };
-    spawn_blocking(move || erase(&next)).await?;
-    grown
+    let old_id = subvolume::id(&seeds.join(READY));
+    let prepared = prepare(&git, &seeds, &next, old, Facts { version: VERSION, commit, setup }).await;
+    spawn_blocking(move || {
+        let grown = prepared.and_then(|()| take_place(&next, &seeds.join(READY)));
+        // Nothing comes of the old one either, now or later.
+        if let (Err(_), Ok(id)) = (&grown, old_id) {
+            discard(&seeds, &id);
+        }
+        erase(&next);
+        grown
+    })
+    .await?
 }
 
 /// The new one in the place of the old, which has its name from then on.
 fn take_place(next: &Path, ready: &Path) -> Result<()> {
+    subvolume::flush(next)?;
     subvolume::freeze(next, true)?;
     if ready.symlink_metadata().is_ok() {
         subvolume::exchange(next, ready)?
@@ -155,6 +163,9 @@ pub(in crate::worktrees) fn forget(app: &'static App, roots: [PathBuf; 2]) {
 
 /// Removes the seeds that nobody used for long, and those where no worktree is made any more.
 pub(in crate::worktrees) async fn tidy(app: &'static App) -> Result<()> {
+    if !cfg!(target_os = "linux") {
+        return Ok(());
+    }
     let _alone = app.worktrees.seeds.growing.lock().await;
     let (projects, used) = app.read(|view| {
         let projects = view.rows::<Project>("", [])?;

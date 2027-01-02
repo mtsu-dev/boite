@@ -18,6 +18,10 @@ pub fn copy(_from: &Path, _to: &Path) -> Result<()> {
     none()
 }
 
+pub fn flush(_path: &Path) -> Result<()> {
+    none()
+}
+
 pub fn freeze(_path: &Path, _is_frozen: bool) -> Result<()> {
     none()
 }
@@ -34,6 +38,6 @@ pub fn exchange(_one: &Path, _other: &Path) -> Result<()> {
     none()
 }
 
-pub fn date(_file: &Path, _at: SystemTime) -> Result<[u32; 4]> {
+pub fn date(_file: &Path, _at: SystemTime) -> Result<([u32; 4], u64)> {
     none()
 }

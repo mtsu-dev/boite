@@ -278,15 +278,21 @@ after any failure on the way, `git worktree add` makes it as above.
   files were written by. It is in no list of worktrees.
 - It is made and brought to the default branch's commit 20 s after a worktree
   was made (`BOITE_SEED_PACE`, in milliseconds, for tests), one project at a
-  time, by programs that run with `nice -n 19`. The first subvolume that cannot
-  be made in a folder ends the matter there until the core starts again.
+  time, by programs that run with `nice -n 19`. It is on the disk (`syncfs`)
+  before it takes its place. The first subvolume that cannot be made in a folder
+  ends the matter there until the core starts again.
+- A seed that nothing can be made of goes, and the next worktree has another
+  made: when a file of it is missing or not as long as its index says, when Git
+  no longer has its commit, and when a new one cannot be made. It gets another
+  name first, so whoever copies it at that moment has all of it or none.
 - A worktree takes a snapshot, `git read-tree -m -u` writes what its commit has
   otherwise, and every tracked file is dated one second ago: Cargo and other
   tools that compare times would take the older ones for built. The times in
   the index follow, so the first `git status` reads no file. Until then other
   worktrees of the project can be made or removed. Under the project's gate,
   `git worktree add --no-checkout --lock --reason initializing` then registers
-  it, and `renameat2` puts the snapshot in the place of the empty folder. A core
+  it, and `renameat2` puts the snapshot in the place of the empty folder. One
+  that comes back with its branch is refused if that moved meanwhile. A core
   that ends before the lock goes leaves what Git would: a part of a worktree,
   which the next one takes away. A snapshot that got no place goes an hour
   later, when the seed is next looked at.
