@@ -2123,7 +2123,8 @@ test('Ctrl+F opens the row of a long message that holds the match, not its first
   expect(document.querySelector('[data-testid=find-count]')!.textContent?.trim()).toBe('1 of 1');
 });
 
-test('Escape brings a reader back to the page a search took the place of', async ({ ready }) => {
+test.for(['Escape brings a reader back to the page a search took the place of', 'a reader who went on after Escape is not pulled back'])('%s', async (name, { ready }) => {
+  const went = name.startsWith('a reader');
   window.localStorage.clear();
   const ranged = Range.prototype.getBoundingClientRect;
   Range.prototype.getBoundingClientRect = () => new DOMRect(0, 200, 60, 20);
@@ -2170,8 +2171,19 @@ test('Escape brings a reader back to the page a search took the place of', async
 
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await settle();
+  const timeline = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  if (went) {
+    timeline.scrollTop += 300;
+    timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, bubbles: true }));
+    timeline.dispatchEvent(new Event('scroll'));
+    await settle();
+  }
   release();
-  await vi.waitFor(() => { expect(held('m-long-1')).toBe(true); expect(Math.abs(place()!)).toBeLessThan(ESTIMATE); }, { timeout: 5_000 });
+  await vi.waitFor(() => expect(held('m-long-100')).toBe(true), { timeout: 5_000 });
+  const back = () => Math.abs(place() ?? Infinity) < ESTIMATE;
+  // The pages beside theirs land meanwhile: no late read takes a reader who went on back, and the place of one who waits holds.
+  for (let frame = 0; frame < 5; frame += 1) { await new Promise(resolve => requestAnimationFrame(resolve)); await settle(); if (went) expect(back()).toBe(false); }
+  if (!went) await vi.waitFor(() => expect(back()).toBe(true), { timeout: 5_000 });
 });
 
 test('a match screens below the top of its row stays in view when the rows are measured after the jump', async () => {

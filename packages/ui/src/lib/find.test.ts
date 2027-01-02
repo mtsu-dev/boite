@@ -1,10 +1,10 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { Message } from '@boite/contracts';
 import { findExcerpts, findHits, findRanges, type FindHit } from './find';
 import { renderBlock } from './markdown';
 import { paragraphBlocks } from './message-display';
 import { strings } from './strings';
-import { drawNativeBlock } from './rich-markdown-draw';
+import { draw, drawNativeBlock } from './rich-markdown-draw';
 import { TABLE_ROWS, textCuts, textSlices } from './timeline-rows';
 
 const findExcerpt = (message: Message, hit: FindHit, query: string) => findExcerpts(message, query)(hit);
@@ -162,6 +162,17 @@ test('a block drawn from its lines is read once, as its drawing or as its source
   expect(painted()).toEqual(['p', 'md-native-figure', 'md-native-figure', 'p']);
   steps.querySelector<HTMLElement>('[data-testid=diagram-toggle]')!.click();
   expect(painted()).toEqual(['p', 'code', 'code', 'p']);
+});
+
+test('a formula is drawn, not read: its source is no match, and moves no other', async () => {
+  const text = 'left \\(\\frac{left}{b}\\) then left';
+  const root = drawn(text), formula = root.querySelector<HTMLElement>('.md-math')!;
+  const counted = findHits([message('m-1', 'assistant', [{ type: 'text', text }])], 'left').length;
+  expect(counted).toBe(2);
+  expect(findRanges(root, 'left')).toHaveLength(counted);
+  draw(formula, () => ({}) as never);
+  await vi.waitFor(() => expect(formula.classList.contains('md-drawn')).toBe(true), { timeout: 5_000 });
+  expect(findRanges(root, 'left')).toHaveLength(counted);
 });
 
 test('a match of a long answer opens the slice that draws it, links above it or not', () => {

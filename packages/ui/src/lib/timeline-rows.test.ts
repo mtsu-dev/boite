@@ -302,10 +302,24 @@ test('a paragraph of thousands of lines is cut at its line breaks, and draws as 
     expect.soft(Math.max(...drawn(log).map(row => (row.text!.end ?? log.length) - row.text!.start)), line).toBeLessThan(2 * PARAGRAPH_CHARS + 200);
   }
 
+  // What stands between the lines of a log, or over it, leaves it cut: a title, an item, an indented trace, columns, a fence. Each slice draws what the whole does there.
+  const among = {
+    title: '## Output', item: '- a step of the log', numbered: '1. a step of the log', trace: '    at read (log.ts:12:3)', columns: 'INFO | server | started',
+    rule: '---', quote: '> said', fence: '```\ncode\n```', table: 'a | b\n--|--\n1 | 2'
+  };
+  const whole = (html: string) => html.replace(/\s*<\/p>(?!\n*<)/g, '</p>');
+  for (const [name, block] of Object.entries(among)) {
+    const log = `${block}\n${Array.from({ length: 4_000 }, (_, i) => i % 50 === 7 ? block : `${i} a line of the log, as long as most are`).join('\n')}`;
+    const rows = drawn(log);
+    expect.soft(Math.max(...rows.map(row => (row.text!.end ?? log.length) - row.text!.start)), name).toBeLessThan(2 * PARAGRAPH_CHARS + 200);
+    const joined = rows.reduce((html, row) => row.text!.line ? `${html.replace(/<\/p>$/, '')}\n${row.html.replace(/^<p>/, '')}` : html + row.html, '');
+    expect.soft(whole(joined) === whole(renderMarkdown(log)), name).toBe(true);
+  }
+
   // A streamed paragraph keeps the cuts it has; a shorter one, and a list, stay whole.
   expect(textCuts(flood.slice(0, 50_000))).toEqual(textCuts(flood).slice(0, textCuts(flood.slice(0, 50_000)).length));
   expect(textCuts(flood.slice(0, PARAGRAPH_CHARS))).toEqual([]);
-  expect(textCuts(`- item\n${flood.slice(0, 50_000)}`)).toEqual([]);
+  expect(textCuts(Array.from({ length: 900 }, (_, i) => `- item ${i}\n  ${'its text '.repeat(6)}`).join('\n'))).toEqual([]);
 });
 
 test('a long numbered list with one leading space stays in one row', () => {

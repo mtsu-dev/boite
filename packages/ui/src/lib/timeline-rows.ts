@@ -1,4 +1,4 @@
-import { HEADING, QUOTE, RULE, tableDelimiter, type MemoryEvent, type Message, type MessagePart } from '@boite/contracts';
+import { HEADING, LIST_CONT, QUOTE, RULE, tableDelimiter, type MemoryEvent, type Message, type MessagePart } from '@boite/contracts';
 import { ITEM, placedPath, promptText, visibleAnswer } from './answer-text';
 import { drawnPart } from './drawn-parts';
 import { FenceScan } from './fences';
@@ -93,7 +93,7 @@ export const SPLIT_FROM = 8192;
 export const ROW_CHARS = 4096;
 /** The body rows of a table a slice holds: one of 5,000 rows drawn whole was 40,000 nodes laid out in one task. */
 export const TABLE_ROWS = 100;
-/** The characters of one paragraph a slice holds before a line break may start another: a log of 600 KB without a blank line was laid out in one task. */
+/** The characters without a blank line a slice holds before a line break of a paragraph may start another: a log of 600 KB without a blank line was laid out in one task. */
 export const PARAGRAPH_CHARS = 8192;
 
 /** A line that continues a list, an indented block or a table: never the first line of a row. */
@@ -132,8 +132,14 @@ class TextCutScan {
   #fences = new FenceScan();
   #table: { head: string; rows: number } | null = null;
   #rowStart = 0;
-  /** Where the lines of the paragraph being read start, -1 once one of them is something else than its text. */
-  #paragraph = -1;
+  /** Where the lines since the last blank one start. */
+  #run = 0;
+  /** The line above is the text of a paragraph, as the renderer reads it. */
+  #paragraph = false;
+  /** An item is open above: an indented line is its text. */
+  #item = false;
+  /** A formula opened in these lines: where it ends is the renderer's to say. */
+  #formula = false;
   #marks = new OpenMarks();
   #blank = true;
   #afterList = false;
@@ -147,7 +153,8 @@ class TextCutScan {
       this.#table = null;
       this.#blank = true;
       this.#afterList = false;
-      this.#paragraph = -1;
+      this.#paragraph = this.#item = this.#formula = false;
+      this.#run = 0;
       this.#slices = [];
     }
     this.#epoch = epoch;
@@ -181,23 +188,32 @@ class TextCutScan {
             paths ? { start, pages: { above: paths } } : { start });
           this.#rowStart = start;
         }
-        const plain = trimmed !== '' && plainLine(line);
+        const table = !this.#blank && tableDelimiter(line) && opensTable(this.#previousLine);
+        this.#fences.line(line);
         if (this.#blank) {
-          this.#paragraph = plain ? start : -1;
-          this.#marks = new OpenMarks();
-        } else if (!plain) this.#paragraph = -1;
-        if (this.#paragraph >= 0) {
-          const held = start - Math.max(this.#paragraph, this.#rowStart);
-          // Twice as long without a good place to cut: the marks at every line are characters, as in a log with its colours.
-          if (held >= PARAGRAPH_CHARS && (held >= 2 * PARAGRAPH_CHARS || !this.#previousLine.endsWith('\\') && !this.#marks.openAt(start))) {
-            if (slices === this.#slices) slices = slices.slice();
-            slices.push({ ...slices.pop() ?? { start: 0 }, end: start }, { start, line: true });
-            this.#rowStart = start;
+          this.#run = start;
+          this.#item = this.#formula = false;
+        }
+        if (/^(?:\$\$|\\\[)/.test(line)) this.#formula = true;
+        const indented = LIST_CONT.test(line);
+        const paragraph = trimmed !== '' && !table && !this.#formula && !this.#fences.inside && !(this.#item && indented) && !OWN_BLOCK.some(block => block.test(line));
+        if (paragraph) {
+          if (!this.#paragraph) this.#marks = new OpenMarks();
+          else {
+            const held = start - Math.max(this.#run, this.#rowStart);
+            // Twice as long without a good place to cut: what stands at every line is characters, as in a log with its colours or its columns.
+            const sound = () => !indented && !line.includes('|') && !placed(line) && !placed(this.#previousLine) && !this.#previousLine.endsWith('\\') && !this.#marks.openAt(start);
+            if (held >= PARAGRAPH_CHARS && (held >= 2 * PARAGRAPH_CHARS || sound())) {
+              if (slices === this.#slices) slices = slices.slice();
+              slices.push({ ...slices.pop() ?? { start: 0 }, end: start }, { start, line: true });
+              this.#rowStart = start;
+            }
           }
           this.#marks.read(line, start);
         }
-        this.#fences.line(line);
-        if (!this.#blank && tableDelimiter(line) && opensTable(this.#previousLine)) this.#table = { head: `${this.#previousLine}\n${line}\n`, rows: 0 };
+        this.#paragraph = paragraph;
+        this.#item = ITEM.test(line) || this.#item && indented;
+        if (table) this.#table = { head: `${this.#previousLine}\n${line}\n`, rows: 0 };
         if (trimmed) this.#afterList = continues;
         this.#blank = trimmed === '';
       }
@@ -208,10 +224,9 @@ class TextCutScan {
   }
 }
 
-/** Whether a line is the text of a paragraph, whatever stands around it: no list, heading, quote, rule, table, fence, formula or placed page. */
-function plainLine(line: string): boolean {
-  return !/^(?:\s|!\[|`{3}|~{3}|\$\$|\\\[)|\|/.test(line) && !ITEM.test(line) && !HEADING.test(line) && !QUOTE.test(line) && !RULE.test(line);
-}
+/** The lines `walkMarkdown` (lib/markdown.ts) draws as a block of their own wherever they stand: any other goes on with the paragraph above it. */
+const OWN_BLOCK = [ITEM, HEADING, QUOTE, RULE];
+const placed = (line: string): boolean => line.startsWith('![');
 
 /** The marks a paragraph leaves open at the end of a line: cut there, what they hold would show them as text. */
 class OpenMarks {

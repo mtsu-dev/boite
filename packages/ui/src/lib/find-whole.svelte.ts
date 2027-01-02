@@ -7,6 +7,8 @@ import type { Store } from './store.svelte';
 const REST_MS = 150;
 /** How often the page of a match is asked before a person has to ask again. */
 const TRIES = 2;
+/** Past this many matches outside the window the rest is not read: a letter alone would bring the whole conversation here. */
+export const AWAY_MAX = 2_000;
 
 /**
  * The matches of a conversation in the messages its window does not hold: a
@@ -19,6 +21,8 @@ const TRIES = 2;
 export class WholeFind {
   /** The core still reads the conversation: no match yet is not no match. */
   searching = $state(false);
+  /** The reading stopped at `AWAY_MAX`: there may be more matches above. */
+  capped = $state(false);
   /** The window lacks a part of the conversation: its matches are asked of the core. */
   readonly partial = $derived.by(() => { const store = this.store(); return !!store && !holdsAll(store, this.threadId(), this.messages()); });
   /** The page a match is being read with. */
@@ -28,8 +32,18 @@ export class WholeFind {
   #run = 0;
   #tried: { id: MessageId; times: number } | undefined;
   #positions = $derived.by(() => positionsOf(this.store(), this.threadId(), this.messages()));
-  /** What the window lacks. A message it reads meanwhile is counted there. */
-  #away = $derived(this.#found.filter(({ message }) => !this.#positions.has(message.id)));
+  /**
+   * What the window lacks. A message it reads meanwhile is counted there, and
+   * one a rewind took away is no match any more: the window holds another at
+   * its place, or ends above it.
+   */
+  #away = $derived.by(() => {
+    const store = this.store(), held = this.#positions;
+    const known = store?.messagePlacement(this.threadId(), this.messages()).first != null;
+    const places = new Set(known ? held.values() : []);
+    const end = known && store?.messagesAfter === null ? [...places].at(-1)! : Infinity;
+    return this.#found.filter(({ message, at }) => !held.has(message.id) && !places.has(at) && at < end);
+  });
   #awayHits = $derived(this.#away.flatMap(({ hits }) => hits));
   #awayById = $derived(new Map(this.#away.map(({ message, at }) => [message.id, { message, at }])));
 
@@ -41,6 +55,7 @@ export class WholeFind {
     const stop = () => { if (run === this.#run) { this.#run++; this.searching = false; } };
     this.#found = [];
     this.#tried = undefined;
+    this.capped = false;
     const store = this.store(), threadId = this.threadId();
     this.searching = !!query.trim() && store?.connection === 'ready' && store.core?.features?.messageFind === true && this.partial;
     if (!this.searching) return stop;
@@ -51,14 +66,16 @@ export class WholeFind {
   async #read(store: Store, threadId: string, query: string, current: () => boolean): Promise<void> {
     const client = store.client;
     // The core finds the messages that hold the words: the start of a pasted page finds those that hold all of it.
-    const words = query.trim().slice(0, MESSAGE_SEARCH_QUERY_LIMIT);
+    const words = query.trim().slice(0, MESSAGE_SEARCH_QUERY_LIMIT).replace(/[\ud800-\udbff]$/, '');
     try {
       let before: MessageId | undefined;
       do {
         const page = await client!.call('messages.find', { threadId, query: words, ...(before === undefined ? {} : { before }) });
         if (!current()) return;
-        this.#found = [...page.messages.map((message, index) => ({ message, at: page.offsets[index]!, hits: findHits([message], query) })), ...this.#found];
+        const read = page.messages.map((message, index) => ({ message, at: page.offsets[index]!, hits: findHits([message], query) }));
+        this.#found = [...read.filter(({ hits }) => hits.length), ...this.#found];
         before = page.before ?? undefined;
+        if (before !== undefined && this.#awayHits.length >= AWAY_MAX) { this.capped = true; return; }
       } while (before !== undefined);
     } catch (error) {
       if (current() && client?.state === 'ready') store.reportError(error, 'minor');

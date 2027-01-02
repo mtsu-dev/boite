@@ -278,7 +278,7 @@
     <!-- The count is the list's door: every match, by day, to go straight to one. -->
     <button type="button" class="ghost small count" data-testid="find-count" aria-live="polite" aria-expanded={hits.length > 0 ? listOpen : undefined} aria-controls={listOpen ? 'find-results' : undefined}
       title={hits.length > 0 ? (listOpen ? strings.chat.findListHide : strings.chat.findListShow) : undefined} disabled={hits.length === 0} onclick={() => void openList()}>
-      {#if query.trim()}{hits.length === 0 ? (whole.searching ? strings.chat.findSearching : strings.chat.findNone) : fill(strings.chat.findCount, { at: String(index + 1), total: String(hits.length) })}{/if}
+      {#if query.trim()}{hits.length === 0 ? (whole.searching ? strings.chat.findSearching : strings.chat.findNone) : fill(strings.chat.findCount, { at: String(index + 1), total: `${hits.length}${whole.capped ? '+' : ''}` })}{/if}
     </button>
     <button type="button" class="ghost small icon" title={strings.chat.findPrevious} aria-label={strings.chat.findPrevious} disabled={hits.length === 0} onclick={() => step(-1)} data-testid="find-previous"><ChevronUp size={14} /></button>
     <button type="button" class="ghost small icon" title={strings.chat.findNext} aria-label={strings.chat.findNext} disabled={hits.length === 0} onclick={() => step(1)} data-testid="find-next"><ChevronDown size={14} /></button>

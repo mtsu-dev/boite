@@ -18,9 +18,11 @@ function foldText(text: string): { text: string; at: number[] | null } {
   if (!/[^\x00-\x7f]|\s\s/.test(text)) return { text: text.replace(/\s/g, ' ').toLowerCase(), at: null };
   let folded = '';
   const at: number[] = [];
-  let start = 0;
+  let start = 0, spaced = false;
   for (const letter of text) {
-    const bare = /\s/.test(letter) ? (folded.endsWith(' ') ? '' : ' ') : letter > '\x7f' ? bareText(letter) : letter.toLowerCase();
+    const space = /\s/.test(letter);
+    const bare = space ? (spaced ? '' : ' ') : letter > '\x7f' ? bareText(letter) : letter.toLowerCase();
+    spaced = space;
     for (let unit = 0; unit < bare.length; unit += 1) at.push(start);
     folded += bare;
     start += letter.length;
@@ -49,9 +51,9 @@ export function occurrences(text: string, needle: string): Span[] {
 
 /**
  * What the page draws that a search leaves out: what a click opens, the controls in the text, a table's header drawn
- * again where a long table is cut, a diagram or a page, and the one of a block's drawing and its source that is hidden.
+ * again where a long table is cut, a formula, a diagram or a page, and the one of a block's drawing and its source that is hidden.
  */
-export const UNREAD = '.proof-output, .proof button, .code-block > .copy, [data-find-skip], .headed > .paragraph:first-child thead, .md-mermaid, .md-view, .md-diagram-bar, .md-native[data-view="diagram"] > pre, .md-native[data-view="code"] > .md-native-figure';
+export const UNREAD = '.proof-output, .proof button, .code-block > .copy, [data-find-skip], .headed > .paragraph:first-child thead, .md-math, .md-mermaid, .md-view, .md-diagram-bar, .md-native[data-view="diagram"] > pre, .md-native[data-view="code"] > .md-native-figure';
 /** The elements whose words run on from those around them: any other starts a line of its own. */
 const RUNS_ON = 'a, abbr, b, bdi, code, del, em, i, kbd, mark, s, small, span, strong, sub, sup, u, .incident-link';
 

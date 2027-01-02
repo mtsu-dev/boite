@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
+import { AWAY_MAX } from '../lib/find-whole.svelte';
 import type { Store } from '../lib/store.svelte';
 import FindBar from './FindBar.svelte';
 
@@ -121,6 +122,29 @@ test('a window that lets go of its oldest messages keeps their matches', async (
   flushSync();
   await vi.waitFor(() => expect(count()).toBe('3 of 3'));
   expect(call).toHaveBeenCalled();
+});
+
+test('a message a rewind took away is no match any more, nor once another stands at its place', async () => {
+  const { view, call, count, type } = part(THREAD.slice(2));
+  call.mockImplementation(async () => ({ messages: THREAD.slice(2), offsets: [2, 3, 4], before: null }));
+  type('parser');
+  await vi.waitFor(() => expect(call).toHaveBeenCalled());
+  await vi.waitFor(() => expect(count()).toBe('3 of 3'));
+  view.messages = THREAD.slice(2, 4);
+  flushSync();
+  expect(count()).toBe('2 of 2');
+});
+
+test('a letter said everywhere stops the reading, and the count says there may be more', async () => {
+  const { call, count, type } = part();
+  const many = (index: number) => ({ ...message(index, 'e '.repeat(AWAY_MAX / 2)), id: `m-far-${index}` });
+  let page = 3;
+  call.mockImplementation(async () => { page -= 1; return { messages: [many(page)], offsets: [page], before: `m-far-${page}` }; });
+  type('e');
+  await vi.waitFor(() => expect(count()).toMatch(/^\d+ of \d+\+$/));
+  expect(call).toHaveBeenCalledTimes(2);
+  type('befivabe');
+  expect(count()).toBe('Searching');
 });
 
 test('a conversation held whole, or an older core, is searched here alone', async () => {
