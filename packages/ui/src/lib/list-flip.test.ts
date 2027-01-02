@@ -72,3 +72,34 @@ test('a row new to the list fades in; reduced motion moves nothing', () => {
   expect(slides.size).toBe(0);
   delete document.documentElement.dataset['motion'];
 });
+
+test('a list that changes faster than a slide lasts still brings its rows home', () => {
+  const { root } = list();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const durations: number[] = [];
+  const row = at('[data-window-key=a1]');
+  // The browser, as a busy page leaves it: a slide asked for holds its first frame until it is cancelled.
+  let held = 0;
+  Element.prototype.animate = function (this: Element, frames: Keyframe[], timing: KeyframeAnimationOptions) {
+    if (this !== row) return { cancel() {}, onfinish: null } as unknown as Animation;
+    durations.push(timing.duration as number);
+    held = parseFloat(String(frames[0]!.transform).slice('translateY('.length));
+    return { cancel() { held = 0; }, onfinish: null } as unknown as Animation;
+  };
+  let home = 0;
+  Object.defineProperty(row, 'getBoundingClientRect', { value: () => ({ top: home + held }) });
+  const flip = new ListFlip();
+  // A row comes in above it every 90 ms.
+  const seen: number[] = [];
+  for (let step = 0; step < 5; step++) {
+    clock.mockReturnValue(step * 90);
+    flip.measure(root);
+    home += 30;
+    flip.play(root);
+    seen.push(home + held);
+  }
+  // Caught twice, it keeps the 200 ms it began with; then it stands one change behind, never where it first was.
+  expect(durations).toEqual([200, 110, 20, 200, 110]);
+  expect(seen).toEqual([0, 0, 0, 90, 90]);
+  clock.mockRestore();
+});

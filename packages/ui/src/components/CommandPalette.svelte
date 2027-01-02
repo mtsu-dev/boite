@@ -38,6 +38,9 @@
   let { store, onopen, listShown = false }: { store: Store; onopen?: () => void; listShown?: boolean } = $props();
 
   const overlay = new Closing();
+  const uid = $props.id();
+  /** A row's own id, so a result that takes another's place is read out: the field names the selected one to a screen reader. */
+  const rowId = (item: PaletteItem) => `${uid}-${encodeURIComponent(item.id)}`;
   let query = $state('');
   let scope = $state.raw<{ id: string; query: string; label: string; place: Place } | null>(null);
   let selection = $state<string | null>(null);
@@ -497,6 +500,11 @@
           maxlength={MESSAGE_SEARCH_QUERY_LIMIT}
           placeholder={scope ? strings.palette.destination.thread : phoneWidth.current ? strings.palette.searchAll : strings.palette.placeholder}
           aria-label={strings.palette.placeholder}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={rows.length > 0}
+          aria-controls="{uid}-list"
+          aria-activedescendant={rows[selected] ? rowId(rows[selected]!) : undefined}
           autocomplete="off"
           spellcheck="false"
           data-testid="palette-input"
@@ -506,10 +514,10 @@
           <button type="button" class="icon-button" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
         {/if}
       </div>
-      <div class="list" role="listbox" bind:this={list} data-testid="palette-list" {@attach moreBelow}>
+      <div class="list" role="listbox" id="{uid}-list" aria-label={strings.palette.placeholder} bind:this={list} data-testid="palette-list" {@attach moreBelow}>
         {#each sections as section, at (section.id)}
           {@const first = offset(at)}
-          <div class="section" data-testid="palette-section" data-section={section.id}>
+          <div class="section" role="group" aria-label={headingOf(section)} data-testid="palette-section" data-section={section.id}>
             <div class="section-label"><span data-testid="palette-heading">{headingOf(section)}</span>{#if section.more}<span class="more" data-testid="palette-more" title={strings.palette.moreHint}>{section.more === 1 ? strings.palette.moreOne : fill(strings.palette.more, { count: String(section.more) })}</span>{/if}
               {#if query.trim() && section.kind !== 'project'}<span class="destination">{destination(section.items[0]!)}</span>{/if}
             </div>
@@ -526,6 +534,7 @@
                 class:sub={!!place?.parent}
                 class:two-lines={!!mention || !!item.matchHint || !!item.matchedText || !!ask}
                 role="option"
+                id={rowId(item)}
                 tabindex="-1"
                 aria-selected={index === selected}
                 data-index={index}

@@ -13,6 +13,19 @@ pub fn text(field: &str, text: &str, longest: usize, needed: bool) -> Result<Str
     Ok(text.into())
 }
 
+/// Whether it shows nothing: spaces, and the characters that Unicode draws as nothing, such as U+200B.
+pub fn is_blank(text: &str) -> bool {
+    let is_unseen = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}')
+            || matches!(c, '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}')
+            || matches!(c, '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    text.chars().all(is_unseen)
+}
+
 /// Its words on one line, a space between each.
 pub fn line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -97,5 +110,16 @@ pub fn and(names: &[&str]) -> String {
     match names {
         [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
         names => names.concat(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_blank;
+
+    #[test]
+    fn a_text_of_characters_drawn_as_nothing_is_blank() {
+        assert!(["", " \n", "\u{200b}\u{200b}", "\u{feff} \u{2060}", "\u{3164}"].into_iter().all(is_blank));
+        assert!(!["a\u{200b}", "\u{1f468}\u{200d}\u{1f4bb}", "."].into_iter().any(is_blank));
     }
 }

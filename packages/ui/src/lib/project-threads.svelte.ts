@@ -48,6 +48,12 @@ export function toggleProject(entry: ProjectEntry, lists: Record<keyof ThreadLis
   }
 }
 
+/** Every conversation the project has open is hidden until later: no list shows one, yet it is no empty project. */
+export function allSnoozed(entry: ProjectEntry): boolean {
+  const store = entry.machine.store, id = entry.project.id;
+  return store.glancesOf(id).length === 0 && store.glancesOf(id, true).length > 0;
+}
+
 /** A conversation or draft keeps its project visible, including folded working rows. The open draft counts before it has text, though it lists no row yet. */
 export function activeProject(entry: ProjectEntry): boolean {
   const store = entry.machine.store;
@@ -65,7 +71,8 @@ function draftWaits(store: Store, projectId: ProjectId): boolean {
  * Working: every conversation it holds is at work and nothing there holds the user's input (a pin, unsent text in a
  * conversation, a new draft open or holding text), so a folded section never hides what waits on the user.
  * Paused: conversations, every one at rest (nothing runs, no news, question or failure, no pin, no unsent text), no new draft and none of them on screen, so folding it
- * hides nothing either, and a card never leaves the reader for Inactive when the turn they watch ends.
+ * hides nothing either, and a card never leaves the reader for Inactive when the turn they watch ends. So is a project
+ * whose every conversation is hidden until later.
  * Open: any other conversation or draft. Idle: no conversation at all; archived and done ones live in its row's history.
  */
 function projectSection(entry: ProjectEntry): ProjectSection {
@@ -73,9 +80,10 @@ function projectSection(entry: ProjectEntry): ProjectSection {
   const threads = store.glancesOf(entry.project.id);
   const drafting = store.draft?.projectId === entry.project.id || store.draftEntries.some(draft => draft.projectId === entry.project.id);
   if (threads.length > 0 && !drafting && threads.every(thread => groupWorkingThread(store, thread))) return 'working';
-  if (threads.length > 0 && !drafting && store.openThread?.projectId !== entry.project.id && threads.every(thread => !thread.pinned && thread.listed === null)
+  const later = allSnoozed(entry);
+  if ((threads.length > 0 || later) && !drafting && store.openThread?.projectId !== entry.project.id && threads.every(thread => !thread.pinned && thread.listed === null)
     && !draftWaits(store, entry.project.id)) return 'paused';
-  return activeProject(entry) ? 'open' : 'idle';
+  return later || activeProject(entry) ? 'open' : 'idle';
 }
 
 /**
