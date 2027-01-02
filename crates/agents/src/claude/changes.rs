@@ -49,6 +49,7 @@ impl Claude {
         let limit = |session: &Session| session.limit().filter(|_| is_free);
         let fixed = |session: &Session| Session {
             compaction: None,
+            window: None,
             model: None,
             effort: None,
             speed: None,
@@ -87,6 +88,7 @@ impl Claude {
         }
         self.ultrathink = to.effort.as_deref() == Some(ULTRATHINK);
         self.asked = to.asked_model().map(String::from);
+        self.most = to.window;
         self.focus = to.focus().map(String::from);
         self.has_copies = to.has_copies();
         self.mode = to.permission_mode;

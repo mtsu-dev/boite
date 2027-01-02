@@ -5,12 +5,15 @@ use crate::{
     accounts,
     core::{Core, Folder, script, sh, soon},
     providers::describe,
+    stage::Stage,
     team,
     turns::turns,
 };
 use api::{
     ThreadId,
     activity::SuggestionChanged,
+    gateway::Configure,
+    providers::Probe,
     team::Get,
     threads::{Compact, CompactParams},
     turns::{Turn, TurnStatus},
@@ -50,6 +53,11 @@ done"#;
 
 /// A conversation with one that says this, turn by turn, in the same process unless something has it start again.
 async fn played(says: &[&[Value]]) -> (Folder, Core, ThreadId) {
+    played_with(says, None).await
+}
+
+/// The same with a gateway, which stands for the whole web.
+async fn played_with(says: &[&[Value]], gateway: Option<&Stage>) -> (Folder, Core, ThreadId) {
     let folder = Folder::new();
     let here = folder.path().join("here");
     fs::create_dir(&here).unwrap();
@@ -63,11 +71,12 @@ async fn played(says: &[&[Value]]) -> (Folder, Core, ThreadId) {
         fs::write(here.join((number + 1).to_string()), lines.iter().map(line).collect::<String>()).unwrap();
     }
     let program = script(&folder.path().join("played"), &PLAYED.replace("HERE", &sh(&here)));
-    let models = ["one", "two"].map(|id| json!({ "id": id, "name": id }));
+    let models = ["one", "two", "claude-small"].map(|id| json!({ "id": id, "name": id }));
     let more = json!({ "protocol": "claude-sdk", "models": models });
     describe(&folder, "played", json!([{ "kind": "file", "value": program }]), more);
     let own = folder.path().join("claude").to_string_lossy().into_owned();
-    let core = Core::start_with(&folder, [("CLAUDE_CONFIG_DIR", own)]).await;
+    let web = gateway.map(|gateway| ("BOITE_WEB", gateway.url.trim_start_matches("http://").into()));
+    let core = Core::start_with(&folder, [("CLAUDE_CONFIG_DIR", own)].into_iter().chain(web)).await;
     core.keep_agents().await;
     core.set(json!({ "autoCompact": null })).await;
     let thread = core.thread_with(&folder, "played").await.id;
@@ -304,6 +313,42 @@ async fn what_a_guess_took_is_of_the_turn_before_it() {
         (usage.input_tokens, usage.cache_write_tokens, usage.cost_usd_equivalent) == (50, 400, Some(1.0))
     })
     .await;
+    core.stop().await;
+}
+
+/// Claude Code says the largest window of a model that it does not know, and the gateway knows better.
+#[tokio::test]
+async fn the_window_of_a_model_is_the_one_its_gateway_says() {
+    let end = |name: &str| {
+        let mut end = ends(None);
+        end["modelUsage"] = json!({ name: { "contextWindow": 1_000_000 } });
+        end
+    };
+    let asks = |tokens: u64| {
+        let mut asks = asks(None, json!({ "input_tokens": tokens }));
+        asks["event"]["message"]["model"] = "claude-small".into();
+        asks
+    };
+    let (small, large) = (end("claude-small"), end("claude-small[1m]"));
+    let gateway = Stage::open([]).await;
+    let says: [&[Value]; 2] = [&[asks(10), small], &[asks(20), large]];
+    let (folder, mut core, thread) = played_with(&says, Some(&gateway)).await;
+    // The list of the gateway waits for the one of the agent.
+    let listed = json!({ "models": [{ "value": "claude-small", "displayName": "Small", "description": "" }] });
+    fs::write(folder.path().join("here/begins"), listed.to_string()).unwrap();
+    let row = json!({ "id": "claude-small", "supported_endpoint_types": ["anthropic"], "context_length": 8000 });
+    gateway.give("/v1/models", 200, json!({ "data": [row] }));
+    let url = &gateway.url;
+    let proxy = json!({ "enabled": true, "kind": "cliproxyapi", "baseUrl": format!("{url}/v1"), "dashboardUrl": url });
+    core.ask::<Configure>(json!({ "subscriptionProxy": proxy, "key": "key-one" })).await;
+    let its = core.row(thread).await;
+    let params = json!({ "providerId": its.provider_id, "accountId": its.account_id, "refresh": true });
+    core.ask::<Probe>(params).await;
+    core.change(thread, json!({ "model": "claude-small" })).await;
+    for (window, why) in [(8000, "what the gateway has of it"), (1_000_000, "one that it knows by its larger window")] {
+        is_done(&core.turn(thread, "hello").await);
+        assert_eq!(meter(&core, thread).await.1, Some(window), "{why}");
+    }
     core.stop().await;
 }
 

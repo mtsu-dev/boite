@@ -69,6 +69,8 @@ pub struct Claude {
     /// How full the window was at the last request, and how large it is.
     tokens: u64,
     window: Option<u64>,
+    /// How large it is at most, as the gateway that serves the model says.
+    most: Option<u64>,
     turn: Option<Turn>,
     message: message::Message,
     asks: BTreeMap<String, asks::Asked>,
@@ -197,6 +199,7 @@ impl Claude {
             running_mode: mode(session.permission_mode).into(),
             ultrathink: session.effort.as_deref() == Some(ULTRATHINK),
             asked: session.asked_model().map(String::from),
+            most: session.window,
             is_cut: session.resume_at.is_some(),
             focus: session.focus().map(String::from),
             has_copies: session.has_copies(),

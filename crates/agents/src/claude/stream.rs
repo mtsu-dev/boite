@@ -284,15 +284,18 @@ impl Claude {
         self.end(outcome, out);
     }
 
-    /// How large the window of the model is. An answer can come from several: the others worked for this one.
+    /// How large the window of the model is. An answer can come from several: the others worked for this one. The program
+    /// gives a model it does not know the largest window, and only says `[1m]` of one it knows.
     fn window_in(&self, used: &Value) -> Option<u64> {
         let used = used.as_object()?;
         let own = self.model.as_deref().and_then(|model| {
             let is_own = |name: &str| name == model || name.strip_prefix(model).is_some_and(|end| end.starts_with('-'));
             used.iter().find(|(name, _)| is_own(name.trim_end_matches(LARGE)))
         });
-        let (_, own) = own.or_else(|| used.iter().next().filter(|_| used.len() == 1))?;
-        own["contextWindow"].as_u64().filter(|window| *window > 0)
+        let (name, own) = own.or_else(|| used.iter().next().filter(|_| used.len() == 1))?;
+        let most = self.most.filter(|_| !self.is_elsewhere && !name.ends_with(LARGE));
+        let window = own["contextWindow"].as_u64().filter(|window| *window > 0)?;
+        Some(most.map_or(window, |most| window.min(most)))
     }
 }
 
