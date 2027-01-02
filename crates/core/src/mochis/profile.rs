@@ -31,6 +31,7 @@ use std::collections::HashSet;
 pub const INTRODUCE: &str = "You were just created. Introduce yourself to the user in two sentences. Read your instructions and create the routines they call for (for example \"check every day\" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a \"check\"). For projects named in your instructions, brain or the user's request only, review the last four weeks of work: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. End with what you will do and when.";
 const INSTRUCTIONS_CHANGED: &str = "The user changed your instructions. Check that your routines still match them (`boite mochi routines`, `boite mochi schedule`, `boite mochi unschedule`) and tell the user in one or two lines what changes for them.";
 
+const NAME: usize = 100;
 const ROUTES: usize = 32;
 const GRANTS: usize = 200;
 /// The lines of a list of rights.
@@ -42,7 +43,7 @@ const LEAST: f64 = 0.01;
 pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Profile> {
     let Some(id) = asked.id else {
         let draft = read(json!({ "status": "active", "rights": first_rights() }), asked.value)?;
-        refuse_taken(tx, &draft.name, None)?;
+        refuse_taken(tx, &draft.name, &[])?;
         return Ok(born(tx, draft, None)?.profile);
     };
     let before = tx.get::<Mochi>(id)?;
@@ -62,7 +63,7 @@ pub fn change(tx: &mut Tx, before: Mochi, seen: u64, given: Map<String, Value>) 
     let comes_back = own.status == Standing::Archived && draft.status != Standing::Archived;
     let is_renamed = own.name.to_lowercase() != draft.name.to_lowercase() && draft.status != Standing::Archived;
     if comes_back || is_renamed {
-        refuse_taken(tx, &draft.name, Some(before.profile.id))?;
+        refuse_taken(tx, &draft.name, &[before.profile.id])?;
     }
     if let Some(config) = &before.config
         && draft.selection != before.profile.own.selection
@@ -83,17 +84,18 @@ pub fn archive(tx: &mut Tx, id: MochiId, seen: Option<u64>) -> Result<Profile> {
     rewrite(tx, mochi, own, config)
 }
 
-/// The mochi that has this name, in whatever capitals, but for this one and those that were put away.
-pub fn named(db: &Db, name: &str, but: Option<MochiId>) -> Result<Option<Mochi>> {
+/// The mochi that has this name, in whatever capitals, but for these and those that were put away.
+pub fn named(db: &Db, name: &str, but: &[MochiId]) -> Result<Option<Mochi>> {
     let name = name.trim().to_lowercase();
     let is_it = |mochi: &Mochi| {
         let Profile { id, own, .. } = &mochi.profile;
-        Some(*id) != but && own.status != Standing::Archived && own.name.to_lowercase() == name
+        !but.contains(id) && own.status != Standing::Archived && own.name.to_lowercase() == name
     };
     Ok(super::all(db)?.into_iter().find(is_it))
 }
 
-fn refuse_taken(db: &Db, name: &str, but: Option<MochiId>) -> Result<()> {
+/// The same for one that comes back.
+pub fn refuse_taken(db: &Db, name: &str, but: &[MochiId]) -> Result<()> {
     if let Some(other) = named(db, name, but)? {
         let name = other.name();
         refuse!(
@@ -102,6 +104,17 @@ fn refuse_taken(db: &Db, name: &str, but: Option<MochiId>) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The name of one that comes without a person to choose another: with a number after it where it is taken.
+pub fn free_name(db: &Db, name: &str, id: Option<MochiId>) -> Result<String> {
+    let (mut free, start) = (name.to_string(), name.chars().take(NAME - 4).collect::<String>());
+    let mut number = 1;
+    while named(db, &free, id.as_slice())?.is_some() {
+        number += 1;
+        free = format!("{} {number}", start.trim_end());
+    }
+    Ok(free)
 }
 
 fn refuse_older(mochi: &Mochi, seen: u64) -> Result<()> {
@@ -159,7 +172,7 @@ pub fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
         refuse!("watchMinutes: expected 5 to 1440 minutes, or null");
     }
     Ok(Draft {
-        name: text("name", &draft.name, 100, true)?,
+        name: text("name", &draft.name, NAME, true)?,
         domain: text("domain", &draft.domain, 500, false)?,
         instructions: text("instructions", &draft.instructions, 32_000, false)?,
         avatar,

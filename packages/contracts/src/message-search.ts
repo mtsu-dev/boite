@@ -30,9 +30,14 @@ function bareLetter(letter: string): string {
   return found;
 }
 
+/** Whether each letter of a folded text stands where it does in the original. A ligature adds the place that a mark leaves. */
+export function foldsInPlace(text: string, folded: string): boolean {
+  return text.length === folded.length && !/[œæ]/iu.test(text);
+}
+
 /** Convert offsets in folded text back to the original string for display. */
 export function originalSearchRange(text: string, folded: string, start: number, end: number): SearchRange {
-  if (text.length === folded.length) return { start, end };
+  if (foldsInPlace(text, folded)) return { start, end };
   let consumed = 0;
   let offset = 0;
   let originalStart = 0;

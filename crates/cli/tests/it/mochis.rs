@@ -9,14 +9,14 @@ use api::{
     messages::{Prompts, Role},
     mochis::{
         Approve, Brain, Changed, Configure, Create, CreateAnswer, Get, GetBrain, GetConfig, GetParams, MochiParams,
-        NewSession, PutOnDesk, Root, Save, SaveBrain, SetLimits, SetRoot, Snapshot, Tell, WatchState, Who,
+        NewSession, PutOnDesk, Root, Save, SaveBrain, SetLimits, SetRoot, Snapshot, Standing, Tell, WatchState, Who,
     },
     notebooks::{AddItem, CloseItem, ListItems, Note, Recall, Write},
     projects::AddCategory,
     routines::{self, Outcome, Routine},
     settings::SettingAsk,
     talk,
-    threads::{Thread, ThreadParams},
+    threads::{Archive, Thread, ThreadParams},
     turns::{Finished, Operation, Turn},
 };
 use serde_json::{Value, json};
@@ -260,7 +260,7 @@ async fn a_check_that_changes_while_it_runs_is_looked_at_anew() {
 async fn two_mochis_never_have_one_name() {
     let folder = Folder::new();
     let mut core = alone(&folder).await;
-    let (pixel, _) = born(&mut core, &folder, "Pixel").await;
+    let (pixel, own) = born(&mut core, &folder, "Pixel").await;
     let (ink, _) = born(&mut core, &folder, "Ink").await;
     let of = async |id: MochiId| snapshot(&core).await.profiles.into_iter().find(|one| one.id == id).unwrap();
     let change = async |id: MochiId, value: Value| json!({ "id": id, "expectedRevision": of(id).await.revision, "value": value });
@@ -277,6 +277,10 @@ async fn two_mochis_never_have_one_name() {
     core.ask::<Save>(change(ink, json!({ "name": "Pixel" })).await).await;
     let back = core.refused::<Save>(change(pixel, json!({ "status": "active" })).await).await;
     assert_eq!(back.data.unwrap()["says"], "mochi-name");
+    // Nor does it come back with its conversation.
+    let back = core.refused::<Archive>(json!({ "threadId": own, "archived": false })).await;
+    assert_eq!(back.data.unwrap()["says"], "mochi-name");
+    assert_eq!(of(pixel).await.own.status, Standing::Archived);
     core.stop().await;
 }
 

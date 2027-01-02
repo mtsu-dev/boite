@@ -77,6 +77,10 @@ pub fn undo(tx: &mut Tx, UndoParams { agent_id: id, request_id }: UndoParams) ->
     owners.extend(record.entrusted.iter().map(|(thread, old)| (thread.to_string(), *old)));
     facts_back(tx, id, &record, &owners)?;
     stand(tx, id, Standing::Archived)?;
+    let ids: Vec<_> = record.from.iter().map(|old| old.id).collect();
+    for old in record.from.iter().filter(|old| old.standing != Standing::Archived) {
+        profile::refuse_taken(tx, tx.get::<Mochi>(old.id)?.name(), &ids)?;
+    }
     for old in &record.from {
         stand(tx, old.id, old.standing)?;
         wakes::consider(tx, old.id)?;

@@ -14,8 +14,8 @@ use api::{
     threads::{Thread, ThreadParams},
     turns::Usage,
     workflows::{
-        Accepted, CheckParams, Checked, EditParams, ExtendParams, GetParams, Instance, LaunchedBy, OutputParams, Plan,
-        Run, RunStatus, StartParams, Step,
+        Accepted, CheckParams, Checked, EditParams, ExtendParams, GetParams, LaunchedBy, OutputParams, Plan, Run,
+        RunStatus, StartParams, Step,
     },
 };
 use serde_json::json;
@@ -97,10 +97,10 @@ fn with_usage(db: &Db, mut run: Run) -> Result<Run> {
             // Only the last round is kept: what the ones before it used is told from it by when it began.
             let since = before.started_at.filter(|_| node.round > Some(2));
             before.usage = in_round(db, &of, &before.key, since, before.finished_at)?;
-            let goes_on = |one: &&mut Instance| one.key == before.key && one.machine.is_none();
-            if let Some(now) = node.instances.iter_mut().find(goes_on) {
-                now.usage = in_round(db, &of, &now.key, before.finished_at, None)?;
-            }
+        }
+        // What ran in no round but this one is told the same way: the last round may have left it out.
+        for now in node.instances.iter_mut().filter(|one| node.round > Some(1) && one.machine.is_none()) {
+            now.usage = in_round(db, &of, &now.key, node.started_at, None)?;
         }
         if node.round.is_some() {
             let own = |used: &&team::Used| used.by.split('#').next() == Some(&node.id);

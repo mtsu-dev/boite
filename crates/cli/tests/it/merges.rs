@@ -261,7 +261,7 @@ async fn a_merge_is_whole_or_never_was_and_one_brought_back_keeps_it() {
     fs::create_dir_all(&begun).unwrap();
     write(&begun, "MEMORY.md", "half a map");
     // The core stops in the middle of one.
-    let core = {
+    let mut core = {
         core.crash().await;
         let row = rusqlite::params![format!("merging/{half}"), json!(begun).to_string()];
         folder.journal().execute("INSERT INTO documents (id, data) VALUES (?1, ?2)", row).unwrap();
@@ -270,7 +270,16 @@ async fn a_merge_is_whole_or_never_was_and_one_brought_back_keeps_it() {
     assert!(!begun.exists(), "what it wrote is gone");
     assert_eq!(count(&folder, "SELECT count(*) FROM documents WHERE id LIKE 'merging/%'"), 0);
 
+    // Not under the name of another one. Both it is made of leave theirs, which one that comes since may take.
+    let (cy, _) = at_rest(&mut core, &folder, "Cy").await;
+    let taken = json!({ "agentIds": [ada, bob], "into": ada, "name": "cy" });
+    assert_eq!(core.refused::<Merge>(taken).await.data.unwrap()["says"], "mochi-name");
     let merged = merge(&core, &[ada, bob], "Duo").await;
+    change(&core, cy, json!({ "name": "Bob" })).await;
+    rested(&mut core, merged.agent_id).await;
+    let back = core.refused::<Undo>(json!({ "agentId": merged.agent_id })).await;
+    assert_eq!(back.data.unwrap()["says"], "mochi-name");
+    change(&core, cy, json!({ "name": "Cy" })).await;
     core.crash().await;
     let core = Core::start(&folder).await;
     let undo = async |core: &Core| {

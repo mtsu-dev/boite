@@ -190,7 +190,7 @@ impl State {
 
     fn free_name(&self, db: &Db, name: String) -> Result<String> {
         let name = name.trim();
-        if let Some(Mochi { profile: other, .. }) = profile::named(db, name, Some(self.mochi.profile.id))? {
+        if let Some(Mochi { profile: other, .. }) = profile::named(db, name, &[self.mochi.profile.id])? {
             refuse!("name: another mochi is named {:?} ({})", other.own.name, other.id);
         }
         Ok(name.into())

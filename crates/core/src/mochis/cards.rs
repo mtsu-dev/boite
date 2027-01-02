@@ -67,7 +67,7 @@ fn called(view: &View, Selection { provider_id, account_id, model, .. }: &Select
 }
 
 fn refuse_taken(tx: &Tx, name: &str) -> Result<()> {
-    if let Some(Mochi { profile, .. }) = profile::named(tx, name, None)? {
+    if let Some(Mochi { profile, .. }) = profile::named(tx, name, &[])? {
         let (id, name) = (profile.id, json!(profile.own.name));
         refuse!(
             { "field": "name" },

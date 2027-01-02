@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { foldSearch, originalSearchRange } from '@boite/contracts';
 import { paletteSections, rankItems, scoreFields, scoreMatch, threadGroup, type PaletteItem } from './palette';
 import { SearchText } from './palette-search';
 
@@ -6,6 +7,10 @@ describe('scoreMatch', () => {
   test('a ligature is typed as two letters', () => {
     expect(scoreMatch('oeuvre', 'ŒUVRE du matin')).toBe(scoreMatch('œuvre', 'Oeuvre du matin'));
     expect(scoreMatch('coeur', 'Un cœur')).not.toBeNull();
+    // An accent apart from its letter takes the place that the ligature adds: both texts are as long as their letters.
+    const apart = 'e\u0301 cœur';
+    expect(originalSearchRange(apart, foldSearch(apart), 2, 7)).toEqual({ start: 3, end: 7 });
+    expect(scoreMatch('coeur', apart)).toBe(scoreMatch('coeur', 'é cœur'));
   });
 
   test('a prefix beats a word start, which beats a substring, which beats scattered letters', () => {

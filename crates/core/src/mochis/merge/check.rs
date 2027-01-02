@@ -4,7 +4,7 @@ use super::MOST;
 use crate::{
     asks,
     error::{Error, Result},
-    mochis::{Mochi, pass, words::text},
+    mochis::{Mochi, pass, profile, words::text},
     moves, order,
     store::Db,
     threads,
@@ -87,6 +87,7 @@ pub fn check(db: &Db, asked: &MergeParams) -> Result<Vec<MochiId>> {
             return Err(about(format!("{name} cannot be merged now: {why}"), Some(block)));
         }
     }
+    profile::refuse_taken(db, &asked.name, &ids)?;
     Ok(ids)
 }
 

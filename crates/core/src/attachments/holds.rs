@@ -49,7 +49,7 @@ pub fn hold(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result
 }
 
 /// What has this name holds these files from here on, by their ids, and no other. It lets one go when its prompt is sent,
-/// which may name the file a moment later.
+/// which may name the file a moment later. One that was given back before waits no longer for it.
 pub fn hold_all(tx: &mut Tx, name: &str, files: &HashSet<&str>) -> Result<()> {
     let before = all_held(tx, "name = ?1", [name])?;
     for id in files.iter().filter(|id| !before.iter().any(|held| held == *id)) {
@@ -58,7 +58,9 @@ pub fn hold_all(tx: &mut Tx, name: &str, files: &HashSet<&str>) -> Result<()> {
     }
     for id in before.iter().filter(|id| !files.contains(&***id)) {
         tx.execute("DELETE FROM holds WHERE name = ?1 AND file = ?2", (name, id))?;
-        await_prompt(tx, id)?;
+        if tx.one::<i64>("SELECT 1 FROM files WHERE id = ?1 AND until IS NOT NULL", [id])?.is_none() {
+            await_prompt(tx, id)?;
+        }
     }
     Ok(())
 }
@@ -109,11 +111,14 @@ pub(super) fn await_prompt(tx: &mut Tx, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The prompt that these were sent for will not name them. Those that nobody holds leave soon, not a day later.
+/// The prompt that these were sent for will not name them. Those that nobody holds leave soon, not a day later. The record
+/// of that prompt may say so a moment after: until then it holds them.
 pub(super) fn give_back(tx: &mut Tx, ids: &[String]) -> Result<()> {
     let until = tx.now + GIVEN_BACK;
     for id in ids {
-        if tx.execute("UPDATE files SET until = ?2 WHERE id = ?1 AND until > ?2", (id, until))? > 0 {
+        let unsaid = "UPDATE files SET until = ?2 WHERE id = ?1 AND (until > ?2 OR until IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM holds WHERE file = ?1 AND message IS NOT NULL))";
+        if tx.execute(unsaid, (id, until))? > 0 {
             timers::hasten(tx, &Timer::Files, until)?;
         }
     }

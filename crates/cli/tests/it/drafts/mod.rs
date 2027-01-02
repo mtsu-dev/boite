@@ -14,7 +14,9 @@ use crate::{
     threads::{hasten, purged},
 };
 use api::{
-    Json, ThreadId, code,
+    Json, ThreadId,
+    attachments::Release,
+    code,
     composer::{self, Asset, AssetPutParams, Key, Named, PageParams, PutAnswer, Record, Section, Standing, Updated},
     messages::{Attachment, Kind},
     threads::{self, Thread, ThreadParams},
@@ -236,6 +238,29 @@ async fn a_file_stays_for_as_long_as_what_is_written_names_it() {
     let left = || fs::read_dir(folder.data().join("files")).unwrap().count();
     // Nobody is told when a file leaves the disk.
     soon("the files leave", async || left() == 0).await;
+    core.stop().await;
+}
+
+/// The box says that it has a file no more a moment after the file was given back. One that was sent may be named later.
+#[tokio::test]
+async fn a_file_taken_out_of_the_box_leaves_soon() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    let input = key(Section::Inputs, core.thread(&folder).await.id);
+    for (seen, (words, is_back)) in [("Taken out", true), ("Sent", false)].into_iter().enumerate() {
+        let (file, seen) = (keep(&core, note(words)).await, 2 * seen as u64);
+        let id = file["assetId"].as_str().unwrap().to_string();
+        let mut value = written("Look.", json!([]));
+        value["input"]["attachments"] = json!([file]);
+        put(&core.client, &input, seen, value).await;
+        if is_back {
+            core.ask::<Release>(json!({ "ids": [id] })).await;
+        }
+        put(&core.client, &input, seen + 1, written("Look.", json!([]))).await;
+        let left = "SELECT until / 60000 - CAST(strftime('%s') AS INTEGER) / 60 FROM files WHERE id = ?1";
+        let minutes: i64 = folder.journal().query_row(left, [&id], |row| row.get(0)).unwrap();
+        assert!(if is_back { minutes <= 11 } else { minutes > 23 * 60 }, "{words}: {minutes} minutes");
+    }
     core.stop().await;
 }
 

@@ -149,7 +149,14 @@ impl Reach {
 
 /// Asks the index for what begins with these letters, or is one of the `others`.
 fn begins(letters: &str, others: &[String]) -> String {
-    let begins = either(&spellings(letters), "*");
+    let mut starts = spellings(letters);
+    // The letter that is not typed yet may make one of both: `co` begins `c\u{153}ur`.
+    for (one, two) in LIGATURES {
+        if let Some(before) = two.get(..1).and_then(|first| letters.strip_suffix(first)) {
+            starts.push(format!("{before}{one}"));
+        }
+    }
+    let begins = either(&starts, "*");
     if others.is_empty() { begins } else { format!("({begins} OR {})", either(others, "")) }
 }
 
