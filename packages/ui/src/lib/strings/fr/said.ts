@@ -52,6 +52,9 @@ export const fr: Translation = {
     'files-large': "Une version de {name} dépassait la limite de {max} Mio et n'a pas de copie.",
     'files-filtered': "{name} est converti par un filtre de git et n'a pas de copie.",
     'disk-full': 'Le disque de cette machine est plein. Faites de la place, puis réessayez.',
+    'git-broken':
+      'Ce dépôt Git est endommagé : une partie de son historique manque ou est illisible. Les fichiers du dossier sont toujours là. Lancez git fsck dans un terminal pour voir ce qui manque, ou reprenez le dépôt depuis une autre copie.',
+    'git-failed': 'git {subcommand} a échoué : {why}',
     'git-none': "Git n'a pas démarré ({why}) : installez-le, ou ajoutez-le au PATH.",
     'git-none-mac': "Ce Mac n'a pas Git. Lancez xcode-select --install dans un terminal, ou installez Git autrement.",
     'git-where': "Git n'a pas pu dire où en est ce dossier.",

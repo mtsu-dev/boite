@@ -379,6 +379,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #files-large	{name} had a version over the {max} MiB checkpoint limit, which has no copy.	Une version de {name} dépassait la limite de {max} Mio et n'a pas de copie.
 #files-filtered	{name} is converted by a filter of git, and has no copy.	{name} est converti par un filtre de git et n'a pas de copie.
 #disk-full	The disk of this machine is full. Make some room, then try again.	Le disque de cette machine est plein. Faites de la place, puis réessayez.
+#git-broken	This Git repository is damaged: part of what it recorded is missing or cannot be read. The files in the folder are still there. Run git fsck in a terminal to see what is missing, or take the repository back from another copy.	Ce dépôt Git est endommagé : une partie de son historique manque ou est illisible. Les fichiers du dossier sont toujours là. Lancez git fsck dans un terminal pour voir ce qui manque, ou reprenez le dépôt depuis une autre copie.
+#git-failed	git {subcommand} failed: {why}	git {subcommand} a échoué : {why}
 #git-none	Git did not start ({why}): install it, or put it on PATH.	Git n'a pas démarré ({why}) : installez-le, ou ajoutez-le au PATH.
 #git-none-mac	This Mac has no Git. Run xcode-select --install in a terminal, or install Git another way.	Ce Mac n'a pas Git. Lancez xcode-select --install dans un terminal, ou installez Git autrement.
 #git-where	Git could not say where this folder stands.	Git n'a pas pu dire où en est ce dossier.

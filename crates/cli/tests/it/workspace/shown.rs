@@ -1,12 +1,56 @@
 //! What a person is told of a file that cannot be shown or saved, and the address of one that is not text.
 
-use super::{fetch, head};
-use crate::core::{Core, Folder, repository, write};
-use api::files::{self, Content, FileContent};
+use super::{add_project, converse, fetch, head};
+use crate::core::{Core, Folder, git, repository, write};
+use api::{
+    Problem, ThreadId,
+    files::{self, Content, FileContent},
+    git::{Diff, GitChange, GitChangeStatus, GitDiff, Status},
+};
 use serde_json::json;
-use std::fs;
 #[cfg(unix)]
 use std::time::Duration;
+use std::{fs, path::Path};
+
+/// A conversation in a folder of a repository.
+async fn talk_in(core: &Core, path: &Path) -> ThreadId {
+    converse(core, &add_project(core, path).await, json!({})).await.unwrap().id
+}
+
+async fn changes(core: &Core, id: ThreadId) -> Vec<GitChange> {
+    core.ask::<Status>(json!({ "threadId": id })).await.changes
+}
+
+fn paths(changes: &[GitChange]) -> Vec<&str> {
+    changes.iter().map(|change| &*change.path).collect()
+}
+
+/// As the page asks for it, with the origin that its list gave.
+async fn diff(core: &Core, id: ThreadId, path: &str) -> Result<GitDiff, Problem> {
+    core.attempt::<Diff>(json!({ "threadId": id, "path": path, "oldPath": null })).await
+}
+
+fn sides(diff: &GitDiff) -> (Option<&str>, Option<&str>) {
+    (diff.old_text.as_deref(), diff.new_text.as_deref())
+}
+
+/// What a page says in the language of the person.
+fn says(refused: Result<GitDiff, Problem>) -> String {
+    refused.unwrap_err().data.unwrap()["says"].as_str().unwrap().into()
+}
+
+#[tokio::test]
+async fn a_repository_that_lost_its_objects_is_said_to_be_damaged() {
+    let folder = Folder::new();
+    let path = repository(&folder);
+    let core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    fs::remove_dir_all(path.join(".git/objects")).unwrap();
+    fs::create_dir(path.join(".git/objects")).unwrap();
+    let refused = core.refused::<Status>(json!({ "threadId": id })).await;
+    assert_eq!(refused.data.unwrap()["says"], "git-broken", "{}", refused.message);
+    core.stop().await;
+}
 
 #[tokio::test]
 async fn a_file_that_cannot_be_shown_says_why() {

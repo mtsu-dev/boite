@@ -316,7 +316,11 @@ impl Git {
         let code = output.status.code().unwrap_or(-1);
         let why = line.map_or_else(|| format!("exit {code}"), Into::into);
         let of = self.thread.map_or_else(String::new, |thread| format!(" on thread {thread}"));
-        let mut data = json!({ "subcommand": what, "code": code });
+        let mut data = if is_broken(&said) {
+            json!({ "says": "git-broken", "subcommand": what, "code": code })
+        } else {
+            json!({ "says": "git-failed", "subcommand": what, "code": code, "why": why })
+        };
         if let Some(thread) = self.thread {
             data["threadId"] = json!(thread);
         }
@@ -364,6 +368,14 @@ fn is_outside(said: &str) -> bool {
     said.to_lowercase().contains("not a git repository")
 }
 
+/// Whether it misses what the repository itself should hold.
+fn is_broken(said: &str) -> bool {
+    let said = said.to_lowercase();
+    let lost = ["bad object head", "bad tree object", "unable to read tree", "unable to read sha1 file"];
+    let odd = ["object file", "loose object", "packfile", "index file corrupt", "index file smaller"];
+    lost.iter().chain(&odd).any(|why| said.contains(why))
+}
+
 /// The filter a setting is about: `filter.lfs` for `filter.lfs.clean`.
 fn filter_of(name: &str) -> Option<&str> {
     let (filter, what) = name.rsplit_once('.')?;
@@ -400,6 +412,18 @@ mod tests {
         let git = Git::at(std::env::temp_dir()).within(Duration::from_secs(1));
         let refused = git.run(["-c", "alias.wait=!sleep 60", "wait"]).await.unwrap_err();
         assert_eq!(refused.problem().message, "git wait did not answer within 1 s");
+    }
+
+    #[test]
+    fn a_repository_that_lost_something_is_told_from_a_refusal() {
+        for said in
+            ["fatal: bad object HEAD", "error: object file .git/objects/ab/c is empty", "fatal: index file corrupt"]
+        {
+            assert!(is_broken(said), "{said}");
+        }
+        for said in ["fatal: bad object 1234567", "error: failed to push some refs", "fatal: not a git repository"] {
+            assert!(!is_broken(said), "{said}");
+        }
     }
 
     #[test]

@@ -51,6 +51,9 @@ export const strings = {
     'files-large': '{name} had a version over the {max} MiB checkpoint limit, which has no copy.',
     'files-filtered': '{name} is converted by a filter of git, and has no copy.',
     'disk-full': 'The disk of this machine is full. Make some room, then try again.',
+    'git-broken':
+      'This Git repository is damaged: part of what it recorded is missing or cannot be read. The files in the folder are still there. Run git fsck in a terminal to see what is missing, or take the repository back from another copy.',
+    'git-failed': 'git {subcommand} failed: {why}',
     'git-none': 'Git did not start ({why}): install it, or put it on PATH.',
     'git-none-mac': 'This Mac has no Git. Run xcode-select --install in a terminal, or install Git another way.',
     'git-where': 'Git could not say where this folder stands.',
