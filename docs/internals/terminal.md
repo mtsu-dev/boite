@@ -52,8 +52,11 @@ startup. In the TypeScript core the shell is a process of the core, from Bun's
   The 256 KiB snapshot is exactly what those events carried so far.
 - What is typed waits in the host until something in the shell reads it, 32 MiB at
   most (`AHEAD` in `host/src/server.rs`, the bound of the output too). What does
-  not fit is dropped, and the terminal says so once. The input of an agent, which
-  is a pipe, never loses anything.
+  not fit is dropped with all that follows until the rest was read, since a shell
+  would run a text without its middle, and the terminal says so once. A Ctrl+C
+  goes ahead of what waits and has the system drop it (`Screen::interrupts`),
+  unless what runs there reads it as a letter. The input of an agent, which is a
+  pipe, never loses anything.
 - `terminals.open` names the shell by an optional `terminalId`, `term-2` to
   `term-16`, and refuses any other; without it, it opens the thread's first
   shell, so an older client keeps working. Its answer carries the shell's `id`

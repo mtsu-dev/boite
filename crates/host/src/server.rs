@@ -314,7 +314,11 @@ impl Host {
         let group = Arc::new(group);
 
         let (input, pending) = mpsc::unbounded_channel();
-        crate::task::spawn(feed(pipe, pending));
+        let (interrupt, told) = watch::channel(0);
+        let interrupts = screen.as_ref().and_then(|screen| screen.interrupts().ok());
+        crate::task::spawn(feed(pipe, pending, told, move || {
+            interrupts.as_ref().is_some_and(|interrupts| interrupts())
+        }));
         let room = Arc::new(Semaphore::new(AHEAD));
         let (over, is_over) = watch::channel(false);
         let output = crate::task::spawn(hear(output, self.events.clone(), room.clone(), is_over.clone(), id));
@@ -353,6 +357,8 @@ impl Host {
                 input: Some(input),
                 typed: spec.terminal.map(|_| Arc::new(Semaphore::new(AHEAD))),
                 is_deaf: false,
+                fed: 0,
+                interrupt,
                 ending,
                 unread: VecDeque::new(),
                 unread_from: 0,

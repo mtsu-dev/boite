@@ -1,6 +1,6 @@
 //! One child of the host: what it wrote that the core has not saved, and what it uses.
 
-use super::{Event, GRACE, traffic::Watched};
+use super::{AHEAD, Event, GRACE, traffic::Watched};
 use crate::{
     frame::{ChildId, Exit, Left, Load, Status, Traffic},
     os::{Group, Moved, Screen, Usage},
@@ -9,6 +9,7 @@ use crate::{
 use bytes::Bytes;
 use std::{
     collections::VecDeque,
+    future,
     pin::pin,
     sync::Arc,
     thread::available_parallelism,
@@ -33,6 +34,9 @@ pub const DEAF: &[u8] = b"\r\nBoite dropped what was typed here: nothing in this
 /// Something for the input of a child, and the room it takes until that has it.
 pub type Fed = (Bytes, Option<OwnedSemaphorePermit>);
 
+/// Ctrl+C, as a terminal sends it.
+const INTERRUPT: &[u8] = b"\x03";
+
 /// What still comes from a child that is over comes without a pause this long.
 const PAUSE: Duration = Duration::from_millis(100);
 /// No pipe holds more of what a child wrote before it ended.
@@ -56,8 +60,12 @@ pub struct Child {
     pub input: Option<mpsc::UnboundedSender<Fed>>,
     /// What may be typed ahead of a terminal. Nothing that goes to a pipe may be lost, so there is none.
     pub typed: Option<Arc<Semaphore>>,
-    /// The last of what was typed there is gone, for nothing read what came before.
+    /// Some of what was typed there is gone, and so is all that follows until what came before was read: a shell would
+    /// run the two ends of a text without its middle.
     pub is_deaf: bool,
+    /// How many pieces went to its input, and which of them was the last Ctrl+C.
+    pub fed: u64,
+    pub interrupt: watch::Sender<u64>,
     /// Whether it was told to end, and all that comes from it.
     pub ending: watch::Sender<bool>,
     /// What it wrote and the core has not acknowledged, oldest first.
@@ -131,11 +139,21 @@ impl Child {
         let new = bytes.slice(known..);
         self.status.received += new.len() as u64;
         let Some(input) = &self.input else { return };
-        let room = self.typed.as_ref().map(|typed| typed.clone().try_acquire_many_owned(new.len() as u32));
-        self.is_deaf = matches!(room, Some(Err(_)));
-        if !self.is_deaf {
-            let _ = input.send((new, room.and_then(Result::ok)));
+        let mut room = None;
+        if let Some(typed) = &self.typed {
+            if new == INTERRUPT {
+                self.interrupt.send_replace(self.fed + 1);
+            } else {
+                let is_behind = self.is_deaf && typed.available_permits() < AHEAD;
+                room = typed.clone().try_acquire_many_owned(new.len() as u32).ok().filter(|_| !is_behind);
+                self.is_deaf = room.is_none();
+                if self.is_deaf {
+                    return;
+                }
+            }
         }
+        self.fed += 1;
+        let _ = input.send((new, room));
     }
 
     /// What it wrote from `from` on, in the pieces it came in.
@@ -251,10 +269,37 @@ pub async fn ended(
     exit
 }
 
-pub async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Fed>) {
+///
+/// A Ctrl+C takes along what was typed before it and nobody has read, as the system does with what it holds itself: in
+/// a terminal whose program reads nothing it would wait behind all of that for ever. `interrupts` has the system do so,
+/// and says whether Ctrl+C is more than a letter there.
+pub async fn feed(
+    mut pipe: impl AsyncWrite + Unpin,
+    mut pending: mpsc::UnboundedReceiver<Fed>,
+    mut interrupt: watch::Receiver<u64>,
+    interrupts: impl Fn() -> bool,
+) {
+    let mut at = 0;
     while let Some((bytes, _room)) = pending.recv().await {
-        if pipe.write_all(&bytes).await.is_err() || pipe.flush().await.is_err() {
-            return;
+        at += 1;
+        if bytes == INTERRUPT && *interrupt.borrow() >= at {
+            interrupts();
+        }
+        let is_taken = async {
+            while *interrupt.borrow_and_update() <= at || !interrupts() {
+                if interrupt.changed().await.is_err() {
+                    return future::pending().await;
+                }
+            }
+        };
+        let write = async {
+            pipe.write_all(&bytes).await?;
+            pipe.flush().await
+        };
+        select! {
+            biased;
+            () = is_taken => {}
+            written = write => if written.is_err() { return },
         }
     }
 }

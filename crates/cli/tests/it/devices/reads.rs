@@ -7,7 +7,7 @@ use api::{
     devices::{Pair, PairParams, Role},
     files, git as repository,
     projects::{self, Added},
-    settings, threads,
+    settings, threads, todos,
 };
 use client::Client;
 use serde_json::{Value, json};
@@ -250,6 +250,20 @@ async fn a_device_knows_no_incognito_conversation_but_its_own() {
     core.next_end(own).await;
     assert_eq!((knows(&phone, own).await, knows(&core.client, own).await), (all.into(), all.into()));
     assert!(knows(&other, own).await.is_empty());
+    // Its cards are those of the project of the drafts, which every conversation there has.
+    let text = "Hide the present";
+    core.ask::<todos::Add>(json!({ "threadId": thread, "text": text })).await;
+    let cards = async |client: &Client| {
+        let listed = ask::<todos::List>(client, json!({ "threadId": own })).await.unwrap();
+        listed.into_iter().map(|todo| todo.text).collect::<Vec<_>>()
+    };
+    let theirs = ask::<todos::Add>(&phone, json!({ "threadId": own, "text": "Buy milk" })).await.unwrap();
+    assert_eq!((cards(&core.client).await.len(), cards(&phone).await), (2, vec!["Buy milk".into()]));
+    // What it changes of a card stays for who had it, and what it wrote goes with it.
+    core.ask::<todos::Update>(json!({ "threadId": thread, "todoId": theirs.id, "text": "Buy oats" })).await;
+    assert_eq!(cards(&phone).await, ["Buy oats"]);
+    core.ask::<threads::Remove>(json!({ "threadId": thread })).await;
+    assert_eq!(cards(&core.client).await, ["Buy oats"]);
     phone.raw("threads.get", &json!({ "threadId": own })).await.unwrap();
     other.raw("threads.get", &json!({ "threadId": own })).await.unwrap_err();
 
@@ -257,6 +271,7 @@ async fn a_device_knows_no_incognito_conversation_but_its_own() {
     let of = |thread: api::ThreadId| told.iter().filter(move |it| it.text().contains(&thread.to_string()));
     assert_eq!(of(thread).map(|it| &*it.name).collect::<Vec<_>>(), Vec::<&str>::new());
     assert!(of(own).count() > 0);
+    assert!(!told.iter().any(|it| it.text().contains(text)), "{told:?}");
     phone.raw("threads.remove", &json!({ "threadId": own })).await.unwrap();
     core.stop().await;
 }

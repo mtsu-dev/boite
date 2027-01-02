@@ -154,7 +154,14 @@ async fn a_shell_that_reads_nothing_does_not_fill_the_memory() {
         write(&core, shell.id, &typed).await;
     }
     until(&mut core, "nothing in this terminal reads it").await;
-    core.call::<terminals::Close>(TerminalParams { id: shell.id }).await;
+    // A shell would run the end of a text without its middle, and Ctrl+C gets there all the same.
+    write(&core, shell.id, "touch left\n").await;
+    write(&core, shell.id, "\x03").await;
+    until(&mut core, PROMPT).await;
+    write(&core, shell.id, &format!("{}\r", TYPED.one)).await;
+    let after = until(&mut core, "one").await;
+    assert!(!after.contains("xx"), "the shell ran what was typed to the other: {after:?}");
+    assert!(!folder.path().join("project/left").exists());
     core.stop().await;
 }
 

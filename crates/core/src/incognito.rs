@@ -3,7 +3,7 @@
 
 use crate::{
     App, Caller,
-    error::{Result, log, refuse},
+    error::{Error, Result, log, refuse},
     hub::ClientId,
     router::Ctx,
     store::{Db, Tx},
@@ -66,8 +66,9 @@ pub fn know_left(app: &App, db: &Db) -> Result<()> {
     Ok(())
 }
 
-/// The conversation a request names that its caller is not to know of, wherever the request has it.
-pub fn named(hidden: &[ThreadId], params: &str) -> Option<ThreadId> {
+/// The conversation a request names that its caller is not to know of, wherever the request has it. One that cannot be
+/// looked through is refused: what answers it may skip over what this does not read.
+pub fn named(hidden: &[ThreadId], params: &str) -> Result<Option<ThreadId>> {
     fn find(value: &Value, hidden: &[ThreadId]) -> Option<ThreadId> {
         let one = |text: &str| text.parse().ok().filter(|thread| hidden.contains(thread));
         match value {
@@ -77,7 +78,9 @@ pub fn named(hidden: &[ThreadId], params: &str) -> Option<ThreadId> {
             _ => None,
         }
     }
-    find(&serde_json::from_str(params).ok()?, hidden)
+    let params =
+        serde_json::from_str(params).map_err(|error| Error::Invalid(format!("params: expected JSON, {error}")))?;
+    Ok(find(&params, hidden))
 }
 
 /// Makes the folder of a new one, which has its name.
@@ -187,6 +190,16 @@ pub fn erase_all(app: &App) -> Task<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever reads the same request skips over what is not for it.
+    #[test]
+    fn a_request_that_cannot_be_looked_through_names_nobody_quietly() {
+        let (hidden, other) = ([ThreadId::new()], ThreadId::new());
+        let asked = |thread: ThreadId, more: &str| named(&hidden, &format!(r#"{{"threadId":"{thread}"{more}}}"#));
+        assert_eq!(asked(hidden[0], "").unwrap(), Some(hidden[0]));
+        assert_eq!(asked(other, "").unwrap(), None);
+        assert!(asked(hidden[0], r#","x":1e999"#).is_err());
+    }
 
     #[test]
     fn who_works_in_a_folder_is_found_without_opening_a_conversation() {

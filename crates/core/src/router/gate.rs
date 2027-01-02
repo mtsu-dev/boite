@@ -37,7 +37,9 @@ impl App {
         }
         // To this one there is no such conversation.
         let hidden = self.hub.lock().live().hidden(caller);
-        if let Some(thread) = params.filter(|_| !hidden.is_empty()).and_then(|it| incognito::named(&hidden, it.get())) {
+        if let Some(params) = params.filter(|_| !hidden.is_empty())
+            && let Some(thread) = incognito::named(&hidden, params.get())?
+        {
             return Err(Error::missing(Thread::NAME, thread));
         }
         route.closed_by.map_or(Ok(()), policy::check)?;
