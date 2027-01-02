@@ -31,7 +31,7 @@ export class VoiceNote {
 
   async start(progress: (seconds: number) => void, ended: () => void, device: string) {
     if (this.format === 'wav') {
-      this.pcm = new SpeechRecorder();
+      this.pcm = new SpeechRecorder(true);
       return this.pcm.start((_, elapsed) => progress(elapsed), ended, device);
     }
     const context = this.context = microphoneContext();

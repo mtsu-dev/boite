@@ -840,8 +840,8 @@ the row is written every two seconds while an answer grows.
   agents are never told of it: Boite answers in the person's place.
 - What BoiteOS wants to run as root ([root requests](root-requests.md)) is heard in
   `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
-  mode and no `always` allows it: a person does, on its card. The end of the turn
-  refuses it.
+  mode and no `always` allows it: a person does, on its card or with `boite allow` in
+  a terminal. The end of the turn refuses it.
 - The card of a setting that an agent suggests is in the app
   (`crates/app/src/asks/setting.rs`). It says its name and where it is in the words
   of the pages (`names.rs` and `found.rs` in `crates/app/src/pages/`), so a setting
@@ -1621,16 +1621,19 @@ seconds is given up.
 
 The window records by itself (`app/src/voice/`): `microphone.rs` alone knows how
 a device is read, and opens none before a person asks. A test names a WAV file in
-`BOITE_MICROPHONE` to have it heard instead. `asks.rs` has the core listen: to a
-piece at a time when its model streams, else to what was said since the last cut for a
-preview and to the whole at the end, which is also what is left when a stream fails.
+`BOITE_MICROPHONE` to have it heard instead, and how many times faster than it was said
+in `BOITE_MICROPHONE_PACE`. `asks.rs` has the core listen: to a piece at a time when its
+model streams, else to what was said since the last cut for a preview and to what is left
+at the end, which is also what there is when a stream fails.
 What it understands is in the text of the box at once: `spoken.rs` knows where its words
 are there and `understood.rs` which of them can still change
 ([words in the box](voice.md#words-in-the-box)). No event says
 how far the download of a model is: the page asks once a second, while one runs.
-Nobody is recorded who does not see it: a frame without the pill (`pill.rs`), or a
-picture or a page over all of the window, closes the microphone. Where the panel covers
-the box, the pill stands in the corner of the panel and ends the recording itself. A page
+Nobody is recorded who does not see it: the pill (`pill.rs`) is at the box, or above
+what covers it, a picture and a page over all of the window included, and a window that is
+hidden or minimized closes the microphone. One shows at a time, that whose microphone is
+open first. Where something covers the box, or another conversation is
+open, the pill ends the recording itself. A page
 of the web is cut out under it on Windows, ends above it on macOS (`web/cover.rs`), and
 is drawn under it on Linux.
 

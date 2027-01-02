@@ -31,7 +31,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-/// How long it stays with nothing to do: longer than the longest dictation, which asks it for previews.
+/// How long it stays with nothing to do: longer than the two minutes of silence that a dictation goes on through.
 const IDLE: Duration = Duration::from_secs(150);
 /// How long it may read its model.
 const LOADING: Duration = Duration::from_secs(120);
@@ -285,7 +285,7 @@ pub fn threads() -> usize {
 }
 
 /// Carries what is asked and answered, and reads all else that it says, for it would stop at a full pipe. Until it has
-/// to leave, or nobody had a use for it for a while.
+/// to leave, it failed, or nobody had a use for it for a while.
 async fn follow(mut child: Child, mut uses: watch::Receiver<usize>, mut leaves: oneshot::Receiver<()>, mut desk: Desk) {
     loop {
         let rests = *uses.borrow_and_update() == 0;
@@ -293,7 +293,9 @@ async fn follow(mut child: Child, mut uses: watch::Receiver<usize>, mut leaves: 
             output = child.next() => match output {
                 Output::Wrote { at, bytes, .. } => {
                     child.ack(at + bytes.len() as u64);
-                    desk.heard(&bytes);
+                    if !desk.heard(&bytes) {
+                        break;
+                    }
                 }
                 Output::Exited(_) | Output::Lost(_) => return child.forget(),
                 Output::Started { .. } | Output::Errors(_) => {}

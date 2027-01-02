@@ -1,18 +1,22 @@
 //! What was understood of a recording before its end. Most models hear a few seconds at a time: the words before the last cut
-//! stay until the end, and the next ones follow. Others write the whole text while it is made.
+//! stay until they are heard again with what is around them, and the next ones follow. Others write the whole text while it is
+//! made.
 
 use super::asks::Of;
 use std::mem;
 
 #[derive(Default)]
 pub(super) struct Understood {
-    /// Where the words that can still change begin, as a count of samples, and the words before them.
+    /// The words that had their last hearing. Then those of each piece that still waits for it, with where the piece ends,
+    /// as a count of samples. Then those that can still change, and where they begin.
+    sure: String,
+    settled: Vec<(usize, String)>,
+    tail: String,
     pub from: usize,
-    settled: String,
     /// How far it was listened to, and how far the words in the box go.
     pub heard: usize,
     written: usize,
-    /// Where what is still to be written begins: the words before are the person's, who changed them.
+    /// Where what waits for its last hearing begins: the words before are sure, or the person's, who changed them.
     pub rest: usize,
     /// The whole text when its words were last written, and that of the words the person took.
     whole: String,
@@ -22,13 +26,46 @@ pub(super) struct Understood {
 impl Understood {
     /// All that was understood so far and is not the person's, with this hearing of the last seconds.
     pub fn so_far(&mut self, text: &str, to: usize, cut: bool) -> String {
-        let between = if self.settled.is_empty() || text.is_empty() { "" } else { " " };
-        let words = [&*self.settled, between, text].concat();
         self.heard = to;
+        self.tail = text.into();
         if cut {
-            (self.settled, self.from) = (words.clone(), to);
+            self.settled.push((to, mem::take(&mut self.tail)));
+            self.from = to;
         }
-        words
+        self.words()
+    }
+
+    /// The same once what comes before this sample had its last hearing.
+    pub fn settles(&mut self, text: &str, to: usize) -> String {
+        self.sure = self.last(text);
+        self.settled.retain(|(end, _)| *end > to);
+        if self.from < to {
+            self.from = to;
+            self.tail.clear();
+        }
+        self.heard = self.heard.max(to);
+        self.rest = to;
+        self.words()
+    }
+
+    /// All of it with this hearing of what was left.
+    pub fn last(&self, text: &str) -> String {
+        joined([&*self.sure, text].into_iter())
+    }
+
+    fn words(&self) -> String {
+        let settled = self.settled.iter().map(|(_, text)| &**text);
+        joined([&*self.sure].into_iter().chain(settled).chain([&*self.tail]))
+    }
+
+    /// Where a piece ends, and no word with it.
+    pub fn cuts(&self) -> impl Iterator<Item = usize> {
+        self.settled.iter().map(|(end, _)| *end)
+    }
+
+    /// No word of it was ever written.
+    pub const fn is_nothing(&self) -> bool {
+        self.written == 0 && self.whole.is_empty() && self.taken.is_empty()
     }
 
     /// Has these words written. Says no when the person changed those before: what follows them is still to be heard.
@@ -40,7 +77,9 @@ impl Understood {
                 return true;
             }
             (self.rest, self.from, self.heard) = (self.written, self.written, self.written);
+            self.sure.clear();
             self.settled.clear();
+            self.tail.clear();
             return false;
         }
         let (words, joined) = after(&self.taken, text);
@@ -54,6 +93,10 @@ impl Understood {
         self.whole = text.into();
         true
     }
+}
+
+fn joined<'a>(texts: impl Iterator<Item = &'a str>) -> String {
+    texts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// What a text says after the words already taken from it, from a whole word on when those have changed since. Then whether
@@ -86,6 +129,28 @@ mod tests {
         assert!(!understood.write(TAPE, "one two three", |_, _| false));
         assert_eq!((understood.rest, understood.from, understood.heard), (4, 4, 4));
         assert_eq!(understood.so_far("two", 14, false), "two");
+    }
+
+    #[test]
+    fn a_part_that_is_heard_again_takes_the_place_of_its_pieces() {
+        let mut understood = Understood::default();
+        understood.so_far("one", 10, true);
+        understood.so_far("to", 20, true);
+        understood.so_far("three", 30, true);
+        understood.so_far("for", 35, false);
+        assert_eq!(understood.cuts().collect::<Vec<_>>(), [10, 20, 30]);
+        assert_eq!(understood.settles("One, two", 20), "One, two three for");
+        assert_eq!((understood.rest, understood.from, understood.heard), (20, 30, 35));
+        assert!(understood.write(TAPE, "One, two three for", |_, _| true));
+        assert_eq!(understood.so_far("four", 38, false), "One, two three four");
+        assert_eq!(understood.last("three, four."), "One, two three, four.");
+        // The person has those, and what comes next follows.
+        assert!(!understood.write(TAPE, "One, two three four", |_, _| false));
+        assert_eq!((understood.rest, understood.from, understood.heard), (35, 35, 35));
+        assert_eq!((&*understood.last("five"), &*understood.so_far("five", 40, false)), ("five", "five"));
+        // One that ends in the middle of a piece leaves nothing of it.
+        assert_eq!(understood.settles("Five", 39), "Five");
+        assert_eq!((understood.rest, understood.from, understood.heard), (39, 39, 40));
     }
 
     #[test]

@@ -53,6 +53,12 @@ pub fn script(tx: &Tx) -> Option<SentFrom> {
     here(tx).filter(is_script)
 }
 
+/// Whether nobody can tell that a person gives this yes: a script does, or one that left meanwhile and may have been one.
+pub fn is_doubtful(tx: &Tx) -> bool {
+    let Some(client) = tx.client else { return false };
+    tx.app.hub.lock().origin(client).is_none_or(|from| from.as_ref().is_some_and(is_script))
+}
+
 /// The script that sent a message, if one did.
 pub fn script_of(db: &Db, message: i64) -> Result<Option<SentFrom>> {
     let sql = "SELECT head -> 'sentFrom' FROM parts WHERE message = ?1 AND idx = 0";

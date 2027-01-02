@@ -3,7 +3,7 @@
 //!
 //! Beside the words of a model, `loads` gets the number of the process, once for each time it reads them. A model of
 //! the word `broken` ends the process, as the real one does. At one of the word `large` the machine ends it. One of the
-//! word `slow` takes its time.
+//! word `slow` takes its time. One of the word `weary` hears one recording, and nothing after it.
 
 #![allow(clippy::missing_safety_doc, clippy::not_unsafe_ptr_arg_deref)]
 
@@ -13,7 +13,8 @@ use std::{
     io::Write,
     path::Path,
     process::{self, Command},
-    ptr::null,
+    ptr::{null, null_mut},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     thread::sleep,
     time::Duration,
 };
@@ -27,6 +28,10 @@ struct Stream {
     seen: usize,
     is_slow: bool,
 }
+
+/// It hears nothing any more.
+static IS_DONE: AtomicBool = AtomicBool::new(false);
+static IS_WEARY: AtomicBool = AtomicBool::new(false);
 
 fn read(word: Word) -> String {
     if word.is_null() { String::new() } else { unsafe { CStr::from_ptr(word) }.to_str().unwrap().into() }
@@ -54,6 +59,7 @@ unsafe fn load(settings: *const Word, encoders: &[usize], words: usize, processo
         }
         kind => {
             let is_slow = kind == "slow";
+            IS_WEARY.store(kind == "weary", Relaxed);
             sleep(Duration::from_millis(if is_slow { 600 } else { 0 }));
             Box::into_raw(Box::new(is_slow))
         }
@@ -82,6 +88,9 @@ macro_rules! streams {
     ($($create:ident $destroy:ident $option:ident $accept:ident $decode:ident $forget:ident;)*) => {$(
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $create(is_slow: *const bool) -> *mut Stream {
+            if IS_DONE.swap(IS_WEARY.load(Relaxed), Relaxed) {
+                return null_mut();
+            }
             Box::into_raw(Box::new(Stream { language: String::new(), heard: 0, seen: 0, is_slow: unsafe { *is_slow } }))
         }
 

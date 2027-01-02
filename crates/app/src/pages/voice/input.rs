@@ -73,6 +73,11 @@ impl Test {
 }
 
 impl Input {
+    /// Whether a person tries the microphone.
+    pub const fn is_tried(&self) -> bool {
+        self.test.is_some()
+    }
+
     /// Lets go of the microphone: nobody sees how loud it is any more.
     pub fn stop(&mut self) {
         self.test = None;

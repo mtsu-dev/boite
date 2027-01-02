@@ -129,7 +129,12 @@ impl Composer {
 impl Dictation {
     fn asks(&mut self) -> String {
         let id = asks::name();
-        self.asked = Some(asks::Asked { id: id.clone(), preview: false, ends_stream: false, of: asks::Of::Stream });
+        self.asked = Some(asks::Asked {
+            id: id.clone(),
+            hearing: asks::Hearing::Last,
+            ends_stream: false,
+            of: asks::Of::Stream,
+        });
         id
     }
 }

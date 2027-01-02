@@ -69,17 +69,26 @@ move, so that an arrow never starts a download.
   those written so far stay as you left them, and what you say next follows.
 - Escape or the bin (Discard recording) throws the recording away, with its
   words, and the box is as it was before.
-- A recording lasts two minutes at most.
-- When the panel is maximized over the message box, the small menu stays in its
-  corner and the recording goes on. The check there (Finish dictation) ends it,
-  and the text waits in the box. If transcription fails there, the menu says
-  why.
-- Switching conversations, leaving the page or hiding the app stops the
-  microphone. The words already written stay in the box.
-- If the words stop coming while you speak, a line under the box says why.
-  Finish dictation to have the whole recording transcribed.
-- If transcription fails, Retry transcription tries again with the same
-  audio while the message box stays open.
+- Speak for as long as you like. The microphone closes by itself after two
+  minutes without a voice, or after ten minutes that the model gave no words
+  for, and what you said is written.
+- Click anything in Boite while you speak: a picture, the settings, the panel,
+  another conversation. The recording goes on and the small menu stays in
+  view. The check there (Finish dictation) ends it.
+- In another conversation, the menu says where your words go: "Written in" and
+  the name of the conversation. Press it to go back there. To dictate in the
+  new conversation, finish the first dictation: its words are written in its own.
+- Leaving the page, or hiding or minimizing the app, closes the microphone. So
+  do turning voice off in Settings and testing the microphone there. What you
+  said until then is written. An incognito conversation is erased when you leave
+  it, and what you were saying there with it.
+- If the model gives no words, Boite starts it again and keeps listening. A
+  line under the box says so, and why. Nothing you said is lost: the words
+  come once the model works again.
+- If transcription still fails at the end, the menu says why and Retry
+  transcription tries again with the same audio.
+- If you change Local to API while you speak, the recording stops and stays on
+  your machine until you press Retry transcription.
 
 ## Dictation engines
 
