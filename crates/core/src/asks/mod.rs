@@ -12,7 +12,7 @@ pub use own::allowed;
 pub use wait::Awaited;
 
 use crate::{
-    agent, contacts,
+    Caller, agent, contacts,
     error::{Error, Result, refuse},
     hub::To,
     messages::{self, Place},
@@ -89,6 +89,18 @@ pub fn routes(routes: &mut Routes) {
         let held = tx.get::<Held<Permission>>(given.request_id)?;
         if given.always && held.is_root {
             return Err(Error::Invalid("a root command is allowed once: always is refused for it".into()));
+        }
+        if held.is_root && given.decision == Decision::Allow {
+            // One that has the token of the owner or of a device is known by its hello alone.
+            let is_plugin = matches!(tx.caller, Caller::Plugin(_))
+                || tx.client.is_some_and(|client| tx.app.hub.lock().is_of_plugin(client));
+            if is_plugin || origin::is_doubtful(tx) {
+                let who = if is_plugin { "plugin" } else { "script" };
+                refuse!(
+                    "a {who} does not allow a root command: allow it on its card in Boite, or with boite allow in a \
+                     terminal"
+                );
+            }
         }
         let rule = if given.always { Some(rule(&held.asked, given.scope)?) } else { None };
         grant(tx, &held, given.decision)?;
@@ -384,7 +396,7 @@ fn told(
     let held = tx.get::<Held<Question>>(question)?;
     let typed = given.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
     let from = origin::script(tx);
-    if let (Some(answer), Some(_)) = (&given, &from) {
+    if let Some(answer) = given.as_ref().filter(|_| origin::is_doubtful(tx)) {
         let yes = approvals(tx, &held.asked)?;
         if answer.option_ids.iter().any(|id| yes.contains(&id.as_str())) {
             refuse!(

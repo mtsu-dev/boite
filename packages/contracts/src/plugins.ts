@@ -132,11 +132,11 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   'questions.write': { methods: ['permissions.answer', 'questions.answer', 'questions.openPage', 'questions.skip'], events: [], danger: true },
   // What an agent's browser, a phone emulator or a desktop window shows.
   'screens.read': {
-    methods: ['browser.remoteFrame', 'browser.remoteStream', 'browser.remoteSelection', 'browser.remoteStatus', 'devices.list', 'devices.sessions', 'devices.frame', 'devices.screenshot', 'devices.stream', 'windows.list', 'windows.frame'],
-    events: ['browser.remoteChanged', 'devices.changed', 'windows.changed'],
+    methods: ['browser.remoteFrame', 'browser.remoteStream', 'browser.remoteSelection', 'browser.remoteStatus', 'devices.list', 'devices.sessions', 'devices.frame', 'devices.screenshot', 'devices.stream', 'windows.list', 'windows.frame', 'screens.list', 'screens.stream'],
+    events: ['browser.remoteChanged', 'devices.changed', 'windows.changed', 'screens.changed'],
   },
   // Taps, types and opens there, refuses a page's passkey request, reads the emulator's clipboard, closes what is shown.
-  'screens.write': { methods: ['browser.remoteInput', 'browser.remotePasskeyCancel', 'devices.input', 'devices.open', 'devices.close', 'devices.clipboard', 'windows.close'], events: [] },
+  'screens.write': { methods: ['browser.remoteInput', 'browser.remotePasskeyCancel', 'devices.input', 'devices.open', 'devices.close', 'devices.clipboard', 'windows.close', 'screens.take', 'screens.input', 'screens.release'], events: [] },
   // This machine's load and usage, the quota readings, the agents installed, settings and shortcuts, read only.
   'status.read': {
     methods: ['resources.usage', 'resources.machine', 'scheduler.get', 'usage.get', 'usage.history', 'quotas.list', 'subscriptionProxy.quotas', 'subscriptionProxy.logo', 'providers.list', 'settings.get', 'keybindings.get'],

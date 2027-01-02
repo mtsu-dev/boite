@@ -84,6 +84,7 @@ pub mod resources;
 pub mod routines;
 pub mod rules;
 pub mod scheduler;
+pub mod screens;
 pub mod search;
 pub mod secrets;
 pub mod settings;

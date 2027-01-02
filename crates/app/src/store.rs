@@ -22,7 +22,7 @@ use crate::{
     kept::{Reading, ahead::Ahead, copy::Copied, talks::Talked},
     mochis::{Mochi, moves::Moves},
     order::spoken,
-    panel::{Asides, Typed},
+    panel::{Asides, Played, Typed},
     popover::Talls,
     presence::Presence,
     terminal::Shells,
@@ -138,6 +138,8 @@ pub struct Store {
     pub materials: &'static [Material],
     /// The canvas of designs is on.
     pub designs: bool,
+    /// The conversations whose agent had a program on a screen of its own.
+    pub played: Played,
     /// What is written elsewhere in the panel and not sent.
     pub aside: Asides,
     /// What is left of the model in use shows at the foot of the list.

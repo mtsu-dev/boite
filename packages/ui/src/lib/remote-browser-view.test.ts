@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { dragScroll, frameMaxWidth, framePoint, frameQuality, nextPollDelay, zoomScroll } from './remote-browser-view';
+import { dragScroll, frameMaxWidth, framePoint, frameQuality, nextPollDelay, screenPoint, zoomScroll } from './remote-browser-view';
 
 test('a touch maps through the letterbox to page fractions', () => {
   // A 1000×500 page drawn in a 390×600 box: 390×195, centred with 202.5 px bands above and below.
@@ -15,6 +15,19 @@ test('a touch maps through the letterbox to page fractions', () => {
   // A 200% preview zoom only grows the box; the fractions stay the same page point.
   expect(framePoint({ left: -500, top: -200, width: 2000, height: 1000 }, page, 500, 300)).toEqual({ x: 0.5, y: 0.5 });
   expect(framePoint({ left: 0, top: 0, width: 0, height: 0 }, page, 0, 0)).toBeNull();
+});
+
+test('a pointer on a film lands on the pixel of the screen it shows, at any size, and a drag that leaves stays at the edge', () => {
+  const film = { width: 640, height: 360, screen: { width: 1280, height: 720 } };
+  for (const scale of [0.25, 1, 2.5]) {
+    // Twice as tall as the picture: a band of half its height above and below.
+    const box = { left: 30, top: 50, width: 640 * scale, height: 720 * scale }, top = 50 + 180 * scale;
+    expect(screenPoint(box, film, { clientX: 30, clientY: top }, false)).toEqual({ x: 0, y: 0 });
+    expect(screenPoint(box, film, { clientX: 30 + 320 * scale, clientY: top + 90 * scale }, false)).toEqual({ x: 640, y: 180 });
+    expect(screenPoint(box, film, { clientX: 30 + 640 * scale, clientY: top + 360 * scale }, false)).toEqual({ x: 1279, y: 719 });
+    expect(screenPoint(box, film, { clientX: 30, clientY: 50 }, false)).toBeNull();
+    expect(screenPoint(box, film, { clientX: 5000, clientY: -10 }, true)).toEqual({ x: 1279, y: 0 });
+  }
 });
 
 test('a drag scrolls the page against the finger, in page pixels, within bounds', () => {

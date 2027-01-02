@@ -1,6 +1,6 @@
 //! What is in a worktree besides its commit, and how it is emptied.
 
-use super::{CHECKOUT, removal::SAVED};
+use super::{CHECKOUT, removal::SAVED, seed};
 use crate::{
     error::{Result, refuse},
     files,
@@ -39,6 +39,7 @@ pub(super) async fn clear(git: &Git, path: &str, aside: &str, ignored: bool, beg
     let tracked = git.run(["ls-files", "-z"]).await?;
     let fuller = fuller(git, &folder, &tracked).await?;
     let tracked: Vec<_> = records(&tracked).map(|name| String::from_utf8_lossy(name).into_owned()).collect();
+    has_no_seed(aside).await?;
     spawn_blocking(move || {
         if let Some(found) = repository_among(&folder, &left.ignored, &staged)? {
             let found = found.strip_prefix(&folder).unwrap_or(&found).display();
@@ -97,20 +98,50 @@ async fn fuller(git: &Git, folder: &Path, tracked: &[u8]) -> Result<HashSet<Stri
     Ok(fuller)
 }
 
-/// A file that git has goes. One that was written since git looked, or is `fuller` than what git has, is set aside.
+/// A file that git has goes. One that was written since git looked, or is `fuller` than what git has, is set aside, or
+/// the worktree stays for it.
 fn drop_one(folder: &Path, name: &str, since: SystemTime, fuller: bool) -> Result<()> {
     let file = folder.join(name);
     let Ok(found) = fs::symlink_metadata(&file) else { return Ok(()) };
     if found.is_dir() {
         return Ok(());
     }
-    if fuller || written(&found) >= since { save(folder, &file) } else { Ok(fs::remove_file(&file)?) }
+    let is_late = written(&found) >= since;
+    if fuller || is_late { save(folder, &file, is_late) } else { Ok(fs::remove_file(&file)?) }
 }
 
-fn save(folder: &Path, file: &Path) -> Result<()> {
-    let to = folder.with_file_name(SAVED).join(file.strip_prefix(folder)?);
+/// Sets a file aside. It cannot leave a copy of a seed, which is a disk of its own, but for its bytes: whoever wrote in
+/// it since goes on in the old one, so that one stays, and the worktree comes back.
+fn save(folder: &Path, file: &Path, is_late: bool) -> Result<()> {
+    if holds_nothing(&fs::symlink_metadata(file)?) {
+        return Ok(fs::remove_file(file)?);
+    }
+    let own = folder.with_file_name(SAVED);
+    let to = own.join(file.strip_prefix(folder)?);
     fs::create_dir_all(to.parent().unwrap_or(&to))?;
-    Ok(fs::rename(file, to)?)
+    let saved = match fs::rename(file, &to) {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices && !is_late => {
+            fs::copy(file, &to).and_then(|_| fs::remove_file(file))
+        }
+        moved => moved,
+    };
+    if saved.is_err() {
+        // A folder with something in it stays.
+        let _ = to.ancestors().skip(1).take_while(|one| one.starts_with(&own)).try_for_each(fs::remove_dir);
+    }
+    Ok(saved?)
+}
+
+/// Whether it is there only for programs to talk through.
+#[cfg(unix)]
+fn holds_nothing(found: &Metadata) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    found.file_type().is_fifo() || found.file_type().is_socket()
+}
+
+#[cfg(not(unix))]
+fn holds_nothing(_found: &Metadata) -> bool {
+    false
 }
 
 /// Removes the folders that are empty by now. What is still in one came late.
@@ -122,7 +153,7 @@ fn sweep(folder: &Path) -> Result<()> {
                 empty(root, &entry.path())?;
                 fs::remove_dir(entry.path())?;
             } else if folder != root || entry.file_name() != ".git" {
-                save(root, &entry.path())?;
+                save(root, &entry.path(), true)?;
             }
         }
         Ok(())
@@ -174,6 +205,12 @@ pub(super) fn repository_among<'a>(
         }
     }
     Ok(None)
+}
+
+/// Takes the seed away of a worktree that was a project as well: git takes it for a repository, and nobody made it.
+pub(super) async fn has_no_seed(folder: &str) -> Result<()> {
+    let root = Path::new(folder).join(".boite/worktrees");
+    Ok(spawn_blocking(move || seed::fell(&root)).await?)
 }
 
 /// It looks at all there is, as the removal that follows does.

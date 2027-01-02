@@ -22,7 +22,7 @@ pub async fn archive(core: &Core, thread: ThreadId) {
     core.ask::<threads::Archive>(json!({ "threadId": thread })).await;
 }
 
-async fn worktrees(core: &Core, project: &Project) -> Vec<Worktree> {
+pub async fn worktrees(core: &Core, project: &Project) -> Vec<Worktree> {
     core.ask::<worktrees::List>(json!({ "projectId": project.id })).await
 }
 

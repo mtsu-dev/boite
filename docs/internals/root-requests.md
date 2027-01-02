@@ -14,7 +14,9 @@ settings and how the allowed command runs.
 The core connects to `/run/boiteos/agents.sock` (`BOITEOS_AGENTS_SOCKET`
 overrides it) and sends one line, `{"op":"root","root":{"do":"watch"}}`.
 Only the account the core runs as reaches that socket, so an agent in a
-thread cannot answer its own request.
+thread cannot answer its own request. The Rust core keeps that connection, and
+the one of the [screens](screens.md) on the same socket, in
+`crates/core/src/boiteos.rs`.
 
 - osd answers `{"watching":{"held":n}}`, then one `ask` line per request it
   holds, those already waiting first:
@@ -49,11 +51,18 @@ shell line, the argv, the folder, the time limit and the BoiteOS thread.
 
 - It is answered once. `permissions.answer` refuses `always` for it, and the
   card offers only Deny and Allow once.
-- Only its card allows it, since only the card shows the folder and its
+- In the app, only its card allows it, since only the card shows the folder and its
   warning whole. The pill above the composer offers Deny and Show, the
   Activity row turns to Review, and Enter in an empty composer leaves it
   waiting; Escape still denies it (`allowedOnItsCard` in
   `packages/ui/src/lib/permission-choice.ts`).
+- A script does not allow it: `boite allow` with nobody at a terminal is
+  refused and the card keeps waiting, while `boite deny` works
+  ([a script is not the owner](cli.md#a-script-is-not-the-owner)). The owner
+  can type `boite allow` in a terminal.
+- Nor does a plugin, `questions.write` included: it may only deny. One that
+  holds the owner token (a schema 1 desktop app) or the token of a paired device
+  is known by the name `plugin` in its `hello`.
 - No permission mode answers it, No limits included: a mode change leaves it
   waiting.
 - A council member, a pass run apart and a conversation that runs no tool

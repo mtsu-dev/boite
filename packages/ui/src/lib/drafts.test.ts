@@ -9,6 +9,7 @@ import { ATTACHMENTS_PER_TURN, RpcErrorCode } from '@boite/contracts';
 import { RpcFailure } from './rpc-error';
 import { unresolvedAssetId } from './draft-attachments';
 import { actionNotice } from './action-notice.svelte';
+import { spokenBox } from './spoken-words';
 
 // jsdom has no IndexedDB: the durable journal is a recorder here, and reads come back empty.
 vi.mock('./draft-journal', () => ({ readDraftJournal: vi.fn(async () => null), writeDraftJournal: vi.fn(async () => {}) }));
@@ -62,6 +63,27 @@ test('a saved draft does not replace an open blank private draft on reconnect', 
   expect(store.draft).toMatchObject({ id: privateDraft, incognito: true });
   expect(store.composerStates.draft?.text).toBe('');
   expect(store.draftEntries).toContainEqual(expect.objectContaining({ id: parked, text: 'Parked before reconnecting', active: false }));
+});
+
+test.each(['drafts', 'conversations'])('a machine that answers anew has lost no box before its %s are read', async last => {
+  const store = await ready('moved', true);
+  store.client?.close(); store.detach();
+  const waits: Record<string, () => void> = {}, until = (name: string) => new Promise<void>(resolve => { waits[name] = resolve; });
+  const journal = until('drafts'), list = until('conversations');
+  vi.mocked(readDraftJournal).mockImplementationOnce(() => journal.then(() => null));
+  const client = new FakeClient({ delayMs: 0 }), call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: never, params: never) => String(method).startsWith('threads.list') ? list.then(() => call(method, params)) : call(method, params)) as never);
+  store.attach(client);
+  const connected = store.connect(), gone = spokenBox({ store, key: 't-nobody', state: { text: '' } } as never).gone!;
+  await vi.waitFor(() => expect(store.connection).toBe('ready'));
+  expect(gone()).toBe(false);
+  waits[last === 'drafts' ? 'conversations' : 'drafts']!();
+  await vi.waitFor(() => last === 'drafts' ? expect(store.threads).not.toEqual([]) : expect(store.draftsReadable).toBe(true));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(gone()).toBe(false);
+  waits[last]!();
+  await connected;
+  await vi.waitFor(() => expect(gone()).toBe(true));
 });
 
 test('storage failures keep the text in memory and explain that it could not be saved', async () => {

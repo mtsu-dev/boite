@@ -6,8 +6,8 @@ use api::{
     Event, Json, ThreadId, accounts, activity, announcements, asides, brain,
     branches::{Restored, Truncated},
     browser, composer, council, devices, gateway, group, hooks, incidents, installs, keybindings, logs, mcp, messages,
-    mobiles, mochis, panel, panel_apps, permissions, policy, projects, providers, pulls, questions, secrets, settings,
-    steps, talk, team,
+    mobiles, mochis, panel, panel_apps, permissions, policy, projects, providers, pulls, questions, screens, secrets,
+    settings, steps, talk, team,
     threads::{self, Thread},
     todos, trace, trash, turns, update, windows, workflows,
 };
@@ -115,6 +115,7 @@ fn events() -> Events {
     events.panel::<browser::Changed>();
     events.panel::<windows::Changed>();
     events.panel::<mobiles::Changed>();
+    events.panel::<screens::Changed>();
     events.panel::<talk::Changed>();
     events.panel::<council::Changed>();
     events.panel::<panel_apps::Changed>();

@@ -2,7 +2,11 @@
 
 use super::{CHECKOUT, gate, listed, make::Made};
 use crate::{App, error::Result, files, git::Git, logs};
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::time::{sleep, timeout};
 
 /// Takes one away again that nobody got, with its branch. It stays when there is something in it.
@@ -56,9 +60,14 @@ pub(super) async fn unlock(git: &Git, branch: &str) -> bool {
 
 /// Whether git has yet to put files there: it locks a worktree until it has them all.
 pub fn is_part(folder: &Path) -> bool {
-    let link = fs::read_to_string(folder.join(".git")).unwrap_or_default();
-    let Some(own) = link.trim_end().strip_prefix("gitdir: ") else { return false };
-    fs::read_to_string(folder.join(own).join("locked")).is_ok_and(|why| why.trim_end() == "initializing")
+    let Some(store) = store(folder) else { return false };
+    fs::read_to_string(store.join("locked")).is_ok_and(|why| why.trim_end() == "initializing")
+}
+
+/// Where git keeps what it knows of this worktree alone.
+pub(super) fn store(folder: &Path) -> Option<PathBuf> {
+    let link = fs::read_to_string(folder.join(".git")).ok()?;
+    Some(folder.join(link.trim_end().strip_prefix("gitdir: ")?))
 }
 
 /// The same once nobody is at it: git outlives a core that crashed, and then has the rest or gives up.

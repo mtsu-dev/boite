@@ -83,6 +83,7 @@ impl Store {
             }
             Change::Incidents(project, incidents) => return self.incidents.read(project, incidents),
             Change::Incident(incident) => return self.incidents.put(*incident),
+            Change::Screens(thread, screens) => return self.played.finds(thread, &screens),
             Change::Steps(turns) => return self.did(turns),
             Change::Stepped(stepped) => return self.step(stepped),
 

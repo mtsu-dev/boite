@@ -23,6 +23,7 @@ mod letters;
 mod lost;
 mod offered;
 mod page;
+mod screens;
 mod site;
 mod strip;
 mod switcher;
@@ -41,6 +42,7 @@ pub use graph::{Goes, ink, phases};
 use layout::Tabs;
 pub use layout::{Layout, Wish};
 pub use page::{dropped, takes};
+pub use screens::{Keys, Played};
 pub use strip::front;
 use switcher::Switcher;
 pub use unsent::Asides;
@@ -86,6 +88,8 @@ pub enum Surface {
     Incidents,
     /// The phones and the emulators.
     Devices,
+    /// The program that the agent runs on a screen of its own.
+    Screen,
     /// What a mochi does, and what it is.
     Desk,
     Card,
@@ -105,6 +109,7 @@ impl Surface {
         Self::Browser,
         Self::Design,
         Self::Devices,
+        Self::Screen,
         Self::Changes,
         Self::Files,
         Self::Tasks,
@@ -132,6 +137,7 @@ impl Surface {
             Self::Incidents => (icon::SIREN, words.say(INCIDENTS), Key::I),
             Self::Trace => (icon::CPU, words.say(TRACE), Key::T),
             Self::Devices => (icon::PHONE, words.say(Text("Device", "Appareil")), Key::D),
+            Self::Screen => (icon::MONITOR, words.say(Text("Screen", "Écran")), Key::S),
             Self::Desk | Self::Card => return (icon::LAMP, words.say(Text("Desk", "Bureau")).into(), None),
             Self::App(_) => return (icon::BLOCKS, words.say(apps::APP).into(), None),
             Self::Design => return (icon::PALETTE, words.say(DESIGN).into(), None),
@@ -185,6 +191,7 @@ impl Surface {
             Self::Incidents => Box::<incidents::Incidents>::default(),
             Self::Trace => Box::<trace::Trace>::default(),
             Self::Devices => Box::<devices::Devices>::default(),
+            Self::Screen => Box::<screens::Screens>::default(),
             Self::Desk => Box::<desk::Desk>::default(),
             Self::Card => Box::<card::Card>::default(),
             Self::Site(page) => Box::new(site::Own::of(page.clone())),
@@ -194,9 +201,9 @@ impl Surface {
     }
 }
 
-/// Whether the keyboard is in a page or on a device, which has every key.
+/// Whether the keyboard is in a page, on a device or on a screen, which has every key.
 pub fn is_in_page(ctx: &Context) -> bool {
-    browser::is_in_page(ctx) || devices::is_in_screen(ctx)
+    browser::is_in_page(ctx) || devices::is_in_screen(ctx) || screens::is_on_screen(ctx)
 }
 
 /// What a surface does: it asks for its data once it is in view, and draws what came.

@@ -7,6 +7,7 @@
   import { fill, strings } from '../lib/strings';
   import { FRAME_INTERVAL, frameMaxWidth, frameQuality, nextPollDelay, type PollState } from '../lib/remote-browser-view';
   import { liveViews, machineName } from '../lib/live-view.svelte';
+  import { connectionRound } from '../lib/panel-watch';
   import { SnapshotFeed } from '../lib/snapshot-feed';
   import SurfaceHead from './SurfaceHead.svelte';
   /**
@@ -70,19 +71,24 @@
     }
   }
 
-  onMount(() => {
+  $effect(() => {
     const client = store.client;
+    if (!client || connectionRound(store) === null) return;
+    let isOver = false;
     // A change that lands while the list is out is applied after it, never under it.
     const changes = new SnapshotFeed<WindowWatch | null>(next => { watch = next; loaded = true; });
-    const off = client?.on('windows.changed', event => { if (event.threadId === threadId) changes.push(event.watch); });
-    if (client) void changes.read(() => client.call('windows.list', { threadId }), result => { watch = result.watch; loaded = true; })
-      .catch(cause => { error = errorText(cause); loaded = true; });
+    const off = client.on('windows.changed', event => { if (event.threadId === threadId) changes.push(event.watch); });
+    untrack(() => void changes.read(() => client.call('windows.list', { threadId }), result => { watch = result.watch; loaded = true; })
+      .catch(cause => { if (!isOver) { error = errorText(cause); loaded = true; } }));
+    return () => { isOver = true; changes.dispose(); off(); };
+  });
+  onMount(() => {
     const visibility = () => { if (document.hidden) stop(); else resume(); };
     const back = () => { if (!document.hidden && !pending) resume(); };
     document.addEventListener('visibilitychange', visibility);
     for (const name of ['pageshow', 'online', 'focus'] as const) window.addEventListener(name, back);
     return () => {
-      alive = false; stop(); off?.(); changes.dispose();
+      alive = false; stop();
       document.removeEventListener('visibilitychange', visibility);
       for (const name of ['pageshow', 'online', 'focus'] as const) window.removeEventListener(name, back);
     };

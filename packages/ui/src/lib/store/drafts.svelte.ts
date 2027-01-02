@@ -293,7 +293,7 @@ export class Drafts {
     const key = draftKey(s.draft);
     const input = this.ctx.composer.composerStates.draft;
     // An incognito draft is never set aside: leaving it lets its words go.
-    if ((hasContent(input) || input?.starting) && !s.draft.incognito) this.saved[key] = { draft: { ...s.draft }, choice: s.draftChoice, input: input!, parked: created() };
+    if ((hasContent(input) || input?.starting || input?.spoken) && !s.draft.incognito) this.saved[key] = { draft: { ...s.draft }, choice: s.draftChoice, input: input!, parked: created() };
     else delete this.saved[key];
   }
 
@@ -368,6 +368,17 @@ export class Drafts {
       replaceInHistory(input, placeholder, landed ?? ready);
       if (at >= 0) this.persist();
     });
+  }
+
+  /** The box of a draft, open or set aside. */
+  input(id: string): Input | undefined { return this.liveSource('drafts', id)?.input; }
+
+  /** Somebody speaks in this draft, or is done. One set aside that got no word goes then. */
+  hold(id: string, speaks: boolean): void {
+    const input = this.input(id), open = this.#openSource()?.id === id;
+    if (!input) return;
+    input.spoken = speaks || undefined;
+    if (!speaks && !open && vacant(input)) this.forget(id);
   }
 
   /** Drops one draft by its key. The open draft's composer is left to the caller. */

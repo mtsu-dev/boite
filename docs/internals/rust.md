@@ -840,8 +840,8 @@ the row is written every two seconds while an answer grows.
   agents are never told of it: Boite answers in the person's place.
 - What BoiteOS wants to run as root ([root requests](root-requests.md)) is heard in
   `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
-  mode and no `always` allows it: a person does, on its card. The end of the turn
-  refuses it.
+  mode and no `always` allows it: a person does, on its card or with `boite allow` in
+  a terminal. The end of the turn refuses it.
 - The card of a setting that an agent suggests is in the app
   (`crates/app/src/asks/setting.rs`). It says its name and where it is in the words
   of the pages (`names.rs` and `found.rs` in `crates/app/src/pages/`), so a setting
@@ -1114,6 +1114,9 @@ merges.
   A rewind that reaches such a turn first makes the same two trees of them
   (`checkpoints/old.rs`), so there is one way back. The copies go with their
   conversation.
+- On btrfs a new worktree is a copy of a seed that is kept beside the others
+  ([development](development.md#the-seed)). Whatever is unusual there, or fails,
+  is left to `git worktree add`, and nobody hears of it but the log.
 - A worktree goes only when nothing in it is missing elsewhere. What a person
   removes by force is first kept as a commit under `refs/boite/kept/`.
 
@@ -1579,10 +1582,12 @@ A conversation shows what `packages/ui` shows of it (`app/src/said/`). A turn at
   stands at the end of its turn, under what the person adds to one at work, and
   its second line holds the tools and the facts that end an answer otherwise.
 
-The panel shows the pages of the agent and the screens of phones as pictures
-(`app/src/panel/browser/`, `app/src/panel/devices/`):
+The panel shows the pages of the agent, the screens of phones and the screen of its
+program on BoiteOS as pictures (`app/src/panel/browser/`, `app/src/panel/devices/`,
+`app/src/panel/screens/`):
 
-- None comes before a person asked for it (`cover.rs`), nor while its surface is
+- None of a page or a phone comes before a person asked for it (`cover.rs`), and
+  none of any while its surface is
   behind another, the panel is folded, it is paused or nobody sees the window:
   `Pane::leave` lets go of them, and `Pane::ask` has them come again.
 - The core sends those of a page when it changes. No event says that the screen
@@ -1590,7 +1595,11 @@ The panel shows the pages of the agent and the screens of phones as pictures
   up to 1.5 s once it stays the same. The link does that (`link/again.rs`), and
   wakes the window only for a new picture.
 - The film of a phone is not drawn, since the window has no decoder of video.
-  It is only asked for when what is typed or copied needs scrcpy.
+  It is only asked for when what is typed or copied needs scrcpy. Of the screen of
+  a program the window asks for pictures, which the core makes ([screens](screens.md)).
+- While a person has that screen's keyboard, a plugin of egui (`screens/keys.rs`)
+  takes the keys out of the frame before any shortcut of the window reads them.
+  `Turn` gives control back as it is dropped, whatever the reason.
 - A video that a person makes of a tab (`browser/takes.rs`) goes on while they
   look elsewhere. It is written among the downloads as it comes, and closing its
   tab ends it first.
@@ -1618,16 +1627,19 @@ seconds is given up.
 
 The window records by itself (`app/src/voice/`): `microphone.rs` alone knows how
 a device is read, and opens none before a person asks. A test names a WAV file in
-`BOITE_MICROPHONE` to have it heard instead. `asks.rs` has the core listen: to a
-piece at a time when its model streams, else to what was said since the last cut for a
-preview and to the whole at the end, which is also what is left when a stream fails.
+`BOITE_MICROPHONE` to have it heard instead, and how many times faster than it was said
+in `BOITE_MICROPHONE_PACE`. `asks.rs` has the core listen: to a piece at a time when its
+model streams, else to what was said since the last cut for a preview and to what is left
+at the end, which is also what there is when a stream fails.
 What it understands is in the text of the box at once: `spoken.rs` knows where its words
 are there and `understood.rs` which of them can still change
 ([words in the box](voice.md#words-in-the-box)). No event says
 how far the download of a model is: the page asks once a second, while one runs.
-Nobody is recorded who does not see it: a frame without the pill (`pill.rs`), or a
-picture or a page over all of the window, closes the microphone. Where the panel covers
-the box, the pill stands in the corner of the panel and ends the recording itself. A page
+Nobody is recorded who does not see it: the pill (`pill.rs`) is at the box, or above
+what covers it, a picture and a page over all of the window included, and a window that is
+hidden or minimized closes the microphone. One shows at a time, that whose microphone is
+open first. Where something covers the box, or another conversation is
+open, the pill ends the recording itself. A page
 of the web is cut out under it on Windows, ends above it on macOS (`web/cover.rs`), and
 is drawn under it on Linux.
 
@@ -1959,8 +1971,9 @@ Android Studio and Xcode. A device paired with Boite is another thing:
 - A picture goes out once: its name comes from its bytes and its size, and whoever
   has that name is told `unchanged`. Two who look within the same moment share one.
 - The live stream (`film.rs`) is scrcpy, whose server is the file pinned in
-  `scrcpy.rs`. One film serves all who watch a device: `film/reel.rs` keeps what
-  is needed to join it, from the last whole picture on. It ends a few seconds
+  `scrcpy.rs`. One film serves all who watch a device: `core/src/reel.rs`, which the
+  [screens](screens.md) share, keeps what is needed to join it, from the last whole
+  picture on. It ends a few seconds
   after the last question, with the last panel that shows it, or with its setting.
 - An input goes through the film when there is one, and through `adb` otherwise.
   The answer says which, and a phone that did not confirm a copied text never

@@ -31,6 +31,8 @@ pub use windows::*;
 pub use addresses::Addresses;
 
 pub mod sherpa;
+#[cfg_attr(target_os = "linux", path = "linux/subvolume.rs")]
+pub mod subvolume;
 
 use crate::{
     frame::{Exit, Process},

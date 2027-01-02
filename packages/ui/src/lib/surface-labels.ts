@@ -5,6 +5,7 @@
 import { baseName, type Surface, type SurfaceKind } from './right-panel.svelte';
 import { browserProfiles } from './browser-profiles.svelte';
 import { experimentOn } from './experiments.svelte';
+import { hasScreen } from './screen-watch';
 import { fill, strings } from './strings';
 import { work, type ControlId } from './work-prefs.svelte';
 
@@ -36,9 +37,13 @@ function hiddenKind(kind: SurfaceKind): boolean {
   return CARDS.some((card) => card.kind === kind) && !work.shows(`panel.${kind}` as ControlId);
 }
 
-/** The cards this device offers: CARDS minus the ones it put away. */
-export function offeredCards(): { kind: SurfaceKind; key: string }[] {
-  return CARDS.filter((card) => (card.kind !== 'design' || experimentOn('design')) && (card.kind !== 'incidents' || experimentOn('incidents')) && !hiddenKind(card.kind));
+/** Only where the agent of the conversation has, or had, a screen: nothing anybody could open elsewhere. */
+const SCREEN: { kind: SurfaceKind; key: string } = { kind: 'screen', key: 'S' };
+
+/** The cards this device offers: CARDS minus the ones it put away, and Screen first in a conversation that has one. */
+export function offeredCards(threadKey?: string): { kind: SurfaceKind; key: string }[] {
+  const screen = threadKey !== undefined && hasScreen(threadKey) ? [SCREEN] : [];
+  return [...screen, ...CARDS.filter((card) => (card.kind !== 'design' || experimentOn('design')) && (card.kind !== 'incidents' || experimentOn('incidents')) && !hiddenKind(card.kind))];
 }
 
 /** The name of a kind, which a card, a tab and the new-surface menu all read. */
@@ -51,6 +56,7 @@ export function kindName(kind: SurfaceKind): string {
   if (kind === 'files') return strings.rightPanel.files;
   if (kind === 'design') return strings.rightPanel.design;
   if (kind === 'device') return strings.rightPanel.device;
+  if (kind === 'screen') return strings.rightPanel.screen;
   if (kind === 'window') return strings.rightPanel.window;
   if (kind === 'file') return strings.rightPanel.file;
   if (kind === 'tasks') return strings.rightPanel.tasks;
@@ -63,15 +69,15 @@ export function kindName(kind: SurfaceKind): string {
 
 /**
  * A page needs a webview. Paired devices follow subagents and mail, read
- * changes and files read-only and watch the agent's browser, the Device and
- * the Window panels (`DEVICE_METHODS`), and follow a debate's salon; tasks and
+ * changes and files read-only and watch the agent's browser, the Device, the
+ * Screen and the Window panels (`DEVICE_METHODS`), and follow a debate's salon; tasks and
  * the trace read what only the owner may ask for.
  */
 export function available(kind: SurfaceKind, inShell: boolean, owner: boolean): boolean {
   if (kind === 'design') return experimentOn('design');
   // Owner and paired devices alike (`DEVICE_METHODS` lists the incidents methods).
   if (kind === 'incidents') return experimentOn('incidents');
-  if (kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
+  if (kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'screen' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
   return kind === 'browser' ? inShell : owner;
 }
 

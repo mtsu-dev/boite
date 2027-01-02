@@ -306,6 +306,9 @@ impl App {
                 self.composer.aside = Some(Aside::ask(&self.link, thread, question));
             }
             Order::Voice(wish) => {
+                if matches!(wish, voice::Wish::Start) {
+                    self.rest_beside();
+                }
                 let microphone = &self.sidebar.kept.voice.microphone;
                 self.composer.speak(ctx, &self.link, (microphone, self.words), (self.shown, wish));
             }

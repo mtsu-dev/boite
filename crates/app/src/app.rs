@@ -64,7 +64,7 @@ use crate::{
     mochis::{Here, Sheet, afresh::Afresh, merge::Merging},
     notices::{self, Looks, Notices},
     pages::{Page, Pages},
-    panel::{Asides, Panel, Surface, Typed},
+    panel::{self, Asides, Panel, Surface, Typed},
     pictures::Viewer,
     search::Search,
     shown::{Player, Which, sound},
@@ -256,6 +256,8 @@ impl App {
 
     /// The same with what this window has of its computer.
     pub fn on(ctx: &Context, desk: Desk, words: &'static Words) -> anyhow::Result<Self> {
+        // First of all: what a person types on the screen of an agent is for no shortcut of the window.
+        panel::Keys::install(ctx);
         // Before the wheel, which would turn the page with what changes the size.
         Zoom::install(ctx);
         Theme::install(ctx);
@@ -411,7 +413,6 @@ impl App {
         let left = std::mem::replace(&mut self.shown, to);
         self.left = Some(self.is_private(left) || self.left == Some(true));
         self.forget(left);
-        self.composer.part(&self.link, Some(to));
         self.pages.voice.leave(&self.link);
         self.composer.aside.take().into_iter().for_each(|aside| aside.leave(&self.link));
         self.composer.leave();
@@ -438,6 +439,7 @@ impl App {
             return;
         }
         self.composer.drafts.forget(left);
+        self.composer.forget(&self.link, left);
         let root = |shown: Shown| shown.thread().map(|thread| self.store.root(thread));
         // One of its subagents may be in view, and it is still there then.
         #[cfg(target_os = "android")]

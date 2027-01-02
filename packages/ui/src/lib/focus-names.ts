@@ -12,8 +12,9 @@ import { isTab } from './focus';
 
 const HIDDEN = '.visually-hidden, .sr-only, svg, [hidden], [aria-hidden=true]';
 
-/** True when the button draws no words: its glyph alone says what it does. */
+/** True when the button draws no words: its glyph alone says what it does. A live screen is no glyph. */
 function iconOnly(button: HTMLElement): boolean {
+  if (button.querySelector('canvas')) return false;
   const walker = button.ownerDocument.createTreeWalker(button, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const parent = node.parentElement;

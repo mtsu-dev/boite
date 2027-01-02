@@ -7,8 +7,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import { opensFromLink, readStoredEndpoint, shellStarting, takeNotificationTarget } from './lib/endpoint';
   import { agentBrowserActivity } from './lib/agent-browser-watch.svelte';
-  import { watchDevices } from './lib/device-watch';
-  import { watchWindows } from './lib/window-watch';
+  import { watchPanel } from './lib/panel-watch';
   import { browserProfiles } from './lib/browser-profiles.svelte';
   import Toasts from './components/Toasts.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
@@ -56,6 +55,7 @@
   import { keepChoicesFile } from './lib/choices-file';
   import { rightPanel } from './lib/right-panel.svelte';
   import { workspace } from './lib/workspace.svelte';
+  import DictationElsewhere from './components/DictationElsewhere.svelte';
   import { listGone as listGoneOf } from './lib/list-absent';
   import { visibleSidebarWidth } from './lib/prefs';
   import { hostLocalAgentBrowser } from './lib/agent-browser-host.svelte';
@@ -111,12 +111,10 @@
   if (voice.current.enabled) void parts.Dictation.load().catch(() => undefined);
   // The id alone: the full conversation replacing the row a click drew must not start the watchers again.
   const watchedThreadId = $derived(store.openThread?.id);
-  // A simulator or emulator the agent opens shows up in the panel, here and on a phone (docs/internals/devices.md); so does a desktop window it watches.
   $effect(() => {
     const threadId = watchedThreadId;
     void store.connection;
-    const stops = threadId && store.client?.state === 'ready' ? [watchDevices(store, threadId), watchWindows(store, threadId)] : [];
-    return () => stops.forEach((stop) => stop());
+    return threadId && store.client?.state === 'ready' ? watchPanel(store, threadId) : undefined;
   });
   const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const desktopStartup = !MOBILE_BUILD && (inShell || !narrow.current);
@@ -708,6 +706,7 @@
     </div>
   {/if}
   <Toasts onerror={(error) => (store.error = errorText(error))} />
+  <DictationElsewhere covered={chatCovered || panelCovers || (store.page === 'agents' && !agentsChat.shown)} onopen={() => { mobileScreen = 'chat'; if (panelCovers && narrow.current) store.panel.hide(); else if (panelCovers) rightPanel.maximized = false; }} />
   {#if (store.page === 'chat' || store.memoryStop) && appViews.MemoryCorner.current}{@const MemoryCorner = appViews.MemoryCorner.current}<MemoryCorner {store} chat={store.page === 'chat'} />{/if}
   {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}<WhipOverlay {store} onerror={(error) => (store.error = errorText(error))} />{/if}
 </div>

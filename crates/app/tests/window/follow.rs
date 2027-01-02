@@ -30,11 +30,9 @@ fn the_work_of_a_conversation_opens_from_its_row() {
     window.see("1/2 tasks");
     window.see("Turn total ");
     window.see("Oil the chains");
-    let steps = |window: &super::Window| window.harness.query_all_by_label_contains("fake_tool").count();
-    let few = steps(&window);
+    let few = window.harness.query_all_by_label_contains("fake_tool").count();
     window.click("Show earlier steps");
-    window.gone("Show earlier steps");
-    assert!(steps(&window) > few, "{few} steps at first");
+    window.until("the steps before those", |window| window.query_all_by_label_contains("fake_tool").count() > few);
     window.key(Modifiers::NONE, Key::Escape);
     window.until("the end of the card", |window| window.query_all_by_label_contains("Steps and logs").next().is_none());
     // The same card is under the title.

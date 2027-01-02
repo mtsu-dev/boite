@@ -331,5 +331,6 @@ export const strings = {
     claudeUnstarted: 'Claude Code did not start',
     hostGone: 'the host has ended',
     unspawned: 'could not run {program}',
+    boiteosSilent: 'BoiteOS does not answer',
   }
 } as const;

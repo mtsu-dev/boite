@@ -10,24 +10,22 @@ use crate::{
 use anyhow::{Context, bail, ensure};
 use api::mobiles::{Platform, Size};
 use host::task::Task;
-use scrcpy::{opening, piece, said};
+use scrcpy::{Piece, opening, piece, said};
 use sdk::{LIMIT, Ran, run};
 use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering::Relaxed},
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncWriteExt as _, BufReader},
     net::{TcpListener, TcpStream},
     sync::mpsc,
-    time::{sleep, timeout},
+    time::timeout,
 };
 
-/// How long a film goes on after somebody last asked for more, so that a page that loads again finds it.
-const HELD: Duration = Duration::from_secs(3);
 /// How long the device has to connect, and to take what it is sent.
 const CONNECTED: Duration = Duration::from_secs(15);
 const PUSHED: Duration = Duration::from_secs(60);
@@ -56,23 +54,12 @@ struct Left {
 }
 
 impl Film {
-    /// Nobody watches any more.
-    async fn forgotten(&self) {
-        loop {
-            let idle = self.asked.lock().elapsed();
-            if idle >= HELD {
-                return;
-            }
-            sleep(HELD - idle).await;
-        }
-    }
-
     /// Makes the film, until somebody ends it or nobody watches.
     pub async fn keep(self: Arc<Self>, app: &'static App, serial: String, told: mpsc::UnboundedReceiver<Vec<u8>>) {
-        let (mut left, mut reel) = (Left::default(), self.reel.subscribe());
+        let (mut left, mut reel) = (Left::default(), self.roll.reel.subscribe());
         let why = tokio::select! {
             () = async { drop(reel.wait_for(|reel| reel.end.is_some()).await) } => None,
-            () = self.forgotten() => None,
+            () = self.roll.asked.forgotten() => None,
             ended = self.make(app, &serial, told, &mut left) => {
                 let why = ended.unwrap_or_else(|error| format!("{error:#}"));
                 log!("the live stream of {} failed: {why}", self.name);
@@ -98,13 +85,13 @@ impl Film {
         self.prepare(app, &adb, &id).await?;
         let (film, control, server) = self.connect(&adb, &id, left).await?;
         log!(Info, "the live stream of {} connected in {:?}", self.name, started.elapsed());
-        self.reel.send_modify(|reel| reel.is_connected = true);
+        self.is_connected.store(true, Relaxed);
         let lost = tokio::select! {
             lost = self.watch(film) => lost,
             lost = self.talk(control, told) => lost,
             ran = &mut *server => return Ok(ended(&ran?)),
         };
-        self.reel.send_modify(|reel| reel.is_connected = false);
+        self.is_connected.store(false, Relaxed);
         // The connection of a device that was unplugged ends before `adb` says so.
         if let Ok(ran) = timeout(A_MOMENT, server).await {
             return Ok(ended(&ran?));
@@ -126,7 +113,7 @@ impl Film {
         let size = adb.ask(&["shell", "wm", "size"], LIMIT).await;
         let why = || format!("adb shell wm size gave no screen size: {}", words::start(&size.why, 200));
         let screen = screen(&size.text()).with_context(why)?;
-        self.reel.send_modify(|reel| reel.screen = Some(screen));
+        self.roll.reel.send_modify(|reel| reel.screen = Some(screen));
         Ok(())
     }
 
@@ -168,9 +155,21 @@ impl Film {
     async fn watch(&self, film: TcpStream) -> anyhow::Result<()> {
         let mut film = BufReader::new(film);
         opening(&mut film).await?;
+        let mut setup = vec![];
         loop {
-            let piece = piece(&mut film).await?;
-            self.reel.send_modify(|reel| reel.take(piece));
+            match piece(&mut film).await? {
+                Piece::Begin(size) => self.roll.reel.send_modify(|reel| {
+                    reel.screen = reel.screen.map(|screen| held(screen, size));
+                    reel.begin(size, None);
+                }),
+                Piece::Setup(bytes) => setup = bytes,
+                // A player may begin with any whole picture.
+                Piece::Picture { is_whole: true, at, bytes } => {
+                    let bytes = [&setup[..], &bytes].concat();
+                    self.roll.reel.send_modify(|reel| reel.add(true, at, &bytes));
+                }
+                Piece::Picture { at, bytes, .. } => self.roll.reel.send_modify(|reel| reel.add(false, at, &bytes)),
+            }
         }
     }
 
@@ -233,6 +232,12 @@ fn jar(place: &Path, id: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// The screen the way the device is held, which its film shows.
+fn held(screen: Size, film: Size) -> Size {
+    let is_wide = |size: Size| size.width > size.height;
+    if is_wide(screen) == is_wide(film) { screen } else { Size { width: screen.height, height: screen.width } }
+}
+
 /// What `wm size` says. A size that somebody chose is the one the screen has.
 fn screen(said: &str) -> Option<Size> {
     let size = |kind: &str| {
@@ -245,7 +250,14 @@ fn screen(said: &str) -> Option<Size> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Size, screen};
+    use super::{Size, held, screen};
+
+    #[test]
+    fn a_film_shows_the_screen_the_way_it_is_held() {
+        let (tall, wide) = (Size { width: 1080, height: 2400 }, Size { width: 2400, height: 1080 });
+        let film = Size { width: 1280, height: 576 };
+        assert_eq!((held(tall, film), held(wide, film)), (wide, wide));
+    }
 
     #[test]
     fn a_size_that_was_chosen_is_the_one_of_the_screen() {

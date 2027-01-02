@@ -43,6 +43,7 @@ use api::{
     providers::{Model, Provider},
     pulls::{Badge, LinkedPullRequest},
     questions::Question,
+    screens::Screen,
     settings::Settings,
     steps::{Stepped, Work},
     team::Team,
@@ -276,6 +277,8 @@ pub enum Change {
     Answered(Which),
     /// The pull request of a conversation, if it has one.
     Pull(ThreadId, Option<Badge>),
+    /// The programs that the agent of this conversation has on a screen of its own.
+    Screens(ThreadId, Vec<Screen>),
     /// What the turn of each of these conversations did so far, then each step as it begins and ends.
     Steps(Vec<Work>),
     Stepped(Stepped),

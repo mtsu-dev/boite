@@ -76,6 +76,8 @@ pub struct Git {
     settings: Vec<String>,
     /// Runs with the hooks and the monitor of the person, for what that person would have done by hand.
     as_person: bool,
+    /// Leaves the processor to all others.
+    is_behind: bool,
     /// The conversation that asks: what git complains of is said of it.
     thread: Option<ThreadId>,
     limit: Duration,
@@ -90,6 +92,7 @@ impl Git {
             objects: None,
             settings: vec![],
             as_person: false,
+            is_behind: false,
             thread: None,
             limit: LIMIT,
         }
@@ -146,13 +149,17 @@ impl Git {
         Self { as_person: true, ..self }
     }
 
+    pub fn behind(self) -> Self {
+        Self { is_behind: true, ..self }
+    }
+
     pub fn within(self, limit: Duration) -> Self {
         Self { limit, ..self }
     }
 
     /// Runs it, whatever it says.
     pub async fn finish<A: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = A>, input: &[u8]) -> Result<Output> {
-        let mut command = Command::new(host::git());
+        let mut command = if self.is_behind { behind(host::git()) } else { Command::new(host::git()) };
         command.current_dir(&self.cwd).args(["--no-optional-locks", "--literal-pathspecs"]);
         // Git reads this name on every system. Long paths are a matter of Windows only.
         let apart = ["core.hooksPath=/dev/null", "core.fsmonitor="].into_iter().filter(|_| !self.as_person);
@@ -315,6 +322,13 @@ impl Git {
         }
         Error::Because(format!("git {what} failed{of}: {why}"), data)
     }
+}
+
+/// A program that leaves the processor to all others. Only for the systems that have `nice`.
+fn behind(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new("nice");
+    command.args(["-n", "19"]).arg(program);
+    command
 }
 
 /// The empty tree of a repository that names what it has like this.

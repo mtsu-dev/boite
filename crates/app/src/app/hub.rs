@@ -22,6 +22,7 @@ use crate::{
     panel::Panel,
     store::{News, Store},
     terminal::Drawer,
+    voice::Dictation,
     words::Words,
 };
 use api::{
@@ -324,6 +325,32 @@ impl App {
             if !news.is_empty() {
                 self.at(seat, |app| news.into_iter().for_each(|news| app.hear(ctx, news)));
             }
+        }
+    }
+
+    /// Closes the microphones of the others. What was said is written all the same.
+    pub(super) fn rest_beside(&mut self) {
+        self.hub.sides.iter_mut().for_each(|side| side.has.composer.cover(&side.link));
+    }
+
+    /// Has the frame show what is being said to another machine. One dictation shows at a time: that whose microphone is
+    /// open, then that of the machine in front.
+    pub(super) fn lend_voice(&mut self) {
+        let is_open = |voice: &Option<Dictation>| voice.as_ref().is_some_and(Dictation::is_open);
+        let voices = self.hub.sides.iter_mut().map(|side| (side.seat, &mut side.has.composer.voice));
+        let out = voices.filter(|(_, voice)| voice.as_ref().is_some_and(Dictation::is_out));
+        let Some((seat, voice)) = out.max_by_key(|(_, voice)| is_open(voice)) else { return };
+        let shown = self.shown;
+        if is_open(voice) || !self.composer.voice.as_ref().is_some_and(|own| own.is_out() || own.is_of(shown)) {
+            self.composer.guest = voice.take().map(|voice| (seat, voice));
+        }
+    }
+
+    /// Gives it back once the frame is drawn.
+    pub(super) fn return_voice(&mut self) {
+        let Some((seat, voice)) = self.composer.guest.take() else { return };
+        if let Some(side) = self.hub.sides.iter_mut().find(|side| side.seat == seat) {
+            side.has.composer.voice = Some(voice);
         }
     }
 

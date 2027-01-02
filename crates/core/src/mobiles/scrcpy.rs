@@ -214,13 +214,6 @@ async fn take(from: &mut (impl AsyncRead + Unpin), length: usize) -> Result<Vec<
     Ok(bytes)
 }
 
-/// What a browser calls the film, from what comes before its first picture: its profile, its limits and its level.
-pub fn codec(setup: &[u8]) -> Option<String> {
-    let at = setup.windows(4).position(|bytes| bytes[..3] == [0, 0, 1] && bytes[3] & 0x1f == 7)?;
-    let kind: String = setup.get(at + 4..at + 7)?.iter().map(|byte| format!("{byte:02x}")).collect();
-    Some(format!("avc1.{kind}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,8 +264,5 @@ mod tests {
             assert!(opening(&mut &codec[..]).await.unwrap_err().to_string().contains(why));
         }
         assert!(piece(&mut &[0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0][..]).await.is_err(), "larger than any picture");
-        let setup = [0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0xda, 0, 0, 0, 1, 0x68];
-        assert_eq!(codec(&setup).as_deref(), Some("avc1.42c01f"));
-        assert_eq!(codec(&[0, 0, 0, 1, 0x68, 1, 2, 3, 4]), None);
     }
 }

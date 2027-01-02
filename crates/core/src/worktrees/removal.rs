@@ -237,6 +237,8 @@ pub(super) async fn resume(app: &'static App, project: &Project, all: &[Listed])
             clear(&at, &path, &one.path, true, true).await?;
             finish(&git, &path, one.head.as_deref(), own, &one.path).await?;
         } else if fs::symlink_metadata(&path).is_err() {
+            // That core may have begun to empty it.
+            let _ = at.ask(["checkout-index", "--all", "--quiet"]).await;
             git.run(["worktree", "move", &one.path, &path]).await?;
             let _ = fs::remove_dir(own);
         }

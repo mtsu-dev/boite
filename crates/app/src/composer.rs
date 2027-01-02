@@ -23,7 +23,7 @@ pub use field::{caret, field, put_caret};
 pub use mention::{DROP, offer, takes};
 
 use crate::{
-    app::{Order, Shown, View},
+    app::{Order, Seat, Shown, View},
     aside::Aside,
     asks::{self, answers},
     chip, choices,
@@ -69,8 +69,12 @@ pub struct Composer {
     pub secret: secret::Card,
     /// What the person says instead of typing it.
     pub voice: Option<Dictation>,
+    /// That of a machine that is not in front, while a frame is drawn: the person still speaks to it.
+    pub guest: Option<(Seat, Dictation)>,
     /// Whether the model of the box in view hears.
     pub ear: voice::Ear,
+    /// Something takes all of the window, and the box is under it.
+    pub is_under: bool,
     /// Those of other boxes that nothing understood yet.
     pub recordings: Vec<Dictation>,
     /// A message that waits to know whether the conversation is made short first.
@@ -372,14 +376,40 @@ impl Composer {
         }
         self.asks(ui, view, orders);
         self.seen.take_if(|seen| !seen.show(ui, view));
-        let voice = self.voice.as_mut().filter(|voice| voice.is_of(shown));
-        voice.into_iter().for_each(|voice| voice.show(ui, view, (rect, self.top), orders));
+        let top = self.top;
+        if let Some((seat, voice)) = self.pill(view) {
+            view.on(seat, orders, |view, orders| voice.show(ui, view, (rect, top), orders));
+        }
     }
 
-    /// What still shows of it where something covers it: a person sees that they are heard.
+    /// The dictation whose pill shows here, unless it is over all of the window, and the machine it is of: one that was
+    /// begun in another box or on another machine too.
+    fn pill(&mut self, view: &View) -> Option<(Seat, &mut Dictation)> {
+        if self.is_under {
+            return None;
+        }
+        self.out(view.seat, |voice| voice.is_of(view.shown))
+    }
+
+    /// The one that goes where the person goes, or that this is true of. What another machine lends comes first.
+    fn out(&mut self, here: Seat, or: impl FnOnce(&Dictation) -> bool) -> Option<(Seat, &mut Dictation)> {
+        let guest = self.guest.as_mut().map(|(seat, voice)| (*seat, voice));
+        let own = self.voice.as_mut().filter(|voice| voice.is_out() || or(voice)).map(|voice| (here, voice));
+        guest.or(own)
+    }
+
+    /// What still shows of it where something covers the box: a person sees that they are heard.
     pub fn covered(&mut self, ui: &Ui, view: &View, cover: Rect, orders: &mut Vec<Order>) {
-        let voice = self.voice.as_mut().filter(|voice| voice.is_of(view.shown));
-        voice.into_iter().for_each(|voice| voice.over(ui, view, cover, orders));
+        if let Some((seat, voice)) = self.pill(view) {
+            view.on(seat, orders, |view, orders| voice.over(ui, view, cover, orders));
+        }
+    }
+
+    /// The same where there is no box, or where it is under what takes all of the window.
+    pub fn aloft(&mut self, ui: &Ui, view: &View, orders: &mut Vec<Order>) {
+        if let Some((seat, voice)) = self.out(view.seat, |_| false).filter(|(_, voice)| !voice.is_drawn(ui.ctx())) {
+            view.on(seat, orders, |view, orders| voice.aloft(ui, view, orders));
+        }
     }
 
     /// Has the box keep the keyboard of a phone in the frame that sends. Whatever looks at the box after a click elsewhere

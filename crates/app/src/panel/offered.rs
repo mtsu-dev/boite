@@ -13,12 +13,15 @@ impl Surface {
         self.control().is_none_or(|control| store.shows(control))
     }
 
-    /// All that a conversation can have. The incidents and the canvas are only for who turned them on.
+    /// All that the conversation on screen can have. The incidents and the canvas are only for who turned them on, and the
+    /// screen of an agent is there once it ran a program on one.
     pub(super) fn there(store: &Store) -> impl Iterator<Item = &'static Self> {
         let (incidents, designs) = (is_on(store), store.designs);
+        let plays = store.open.as_ref().is_some_and(|open| store.played.has(open.thread));
         Self::OFFERED.iter().filter(move |one| match one {
             Self::Incidents => incidents,
             Self::Design => designs,
+            Self::Screen => plays,
             _ => true,
         })
     }
@@ -50,9 +53,14 @@ impl Surface {
             Self::Council => Control::Council,
             Self::Incidents => Control::Incidents,
             Self::Design => Control::Design,
-            Self::File(_) | Self::Window | Self::Devices | Self::Desk | Self::Card | Self::Site(_) | Self::App(_) => {
-                return None;
-            }
+            Self::File(_)
+            | Self::Window
+            | Self::Devices
+            | Self::Screen
+            | Self::Desk
+            | Self::Card
+            | Self::Site(_)
+            | Self::App(_) => return None,
         })
     }
 }

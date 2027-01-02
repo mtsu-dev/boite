@@ -91,6 +91,7 @@ import { designMethods } from './fake-client/design';
 import { checkSurface, workdirMethods } from './fake-client/workdir';
 import { browserMethods } from './fake-client/browser';
 import { devicesMethods } from './fake-client/devices';
+import { FakeScreens, type FakePlay } from './fake-client/screens';
 import { seedWindowsDemo, windowsMethods } from './fake-client/windows';
 import { presenceMethods } from './fake-client/presence';
 import { whipMethods } from './fake-client/whips';
@@ -132,6 +133,7 @@ function reportSlices(result: unknown, onProgress: (received: number, total: num
  */
 export class FakeClient implements ObservableClient {
   readonly #ctx: FakeContext;
+  readonly #screens: FakeScreens;
   readonly #methods: FakeMethods;
   readonly #missing: ReadonlySet<string>;
   readonly #agentSettings: ReturnType<typeof agentSettingMethods>;
@@ -145,6 +147,7 @@ export class FakeClient implements ObservableClient {
   constructor(options: FakeClientOptions = {}) {
     const ctx = new FakeContext(options);
     this.#ctx = ctx;
+    this.#screens = new FakeScreens(ctx);
     this.#methods = this.#answer(ctx);
     this.#missing = new Set(options.missing ?? []);
     ctx.core.features = { ...ctx.core.features, composerPersistence: !this.#missing.has('composer.list'), composerPages: !this.#missing.has('composer.listPage') && !this.#missing.has('composer.get'), listChanges: !this.#missing.has('threads.listChanges'), messageSearch: !this.#missing.has('threads.search'), streamChannels: true, browserStream: !this.#missing.has('browser.remoteStream') };
@@ -576,6 +579,11 @@ export class FakeClient implements ObservableClient {
     this.#ctx.emitToThread(record.threadId, record.exitedAt === null ? 'process.started' : 'process.exited', structuredClone(record));
   }
 
+  /** The agent of `threadId` starts a program on a screen of its own, as the system announces it. */
+  play(threadId: ThreadId, title: string): FakePlay {
+    return this.#screens.play(threadId, title);
+  }
+
   /**
    * A command still running in `threadId` redrawn with `output`, the way a
    * driver repaints a long command's card: the first call opens a streaming
@@ -766,6 +774,7 @@ export class FakeClient implements ObservableClient {
       ...workdirMethods(ctx, () => methods),
       ...browserMethods(ctx),
       ...devicesMethods(ctx),
+      ...this.#screens.methods(),
       ...windowsMethods(ctx),
       ...presenceMethods(ctx),
       ...whipMethods(ctx),

@@ -1,6 +1,9 @@
 import { closeDraftUndo, type EditingHost } from './composer-editing';
 import { checkpoint, foldInto, lastStep, settled, type ComposerSnapshot } from './composer-history';
+import { DRAFT_STASH_KEY } from './prefs';
 import { noteTyping } from './question-reply.svelte';
+import type { Store } from './store.svelte';
+import { draftKey } from './store/drafts.svelte';
 
 /**
  * Puts all the words that are not the person's yet in the box. False when
@@ -16,15 +19,28 @@ export interface SpokenBox {
   selection(): { start: number; end: number };
   /** Writes the whole text. `step` makes what was there one to undo back to; the writes after it, and what is typed between them, are undone with it. */
   write(text: string, selection: { start: number; end: number }, step: boolean): void;
+  /** Its conversation is gone, and its words with it. A machine that answers anew on another address has none of its boxes for a moment. */
+  gone?(): boolean;
+  /** Somebody speaks here, or is done: a draft they leave stays meanwhile, though it holds no word yet. */
+  hold?(speaks: boolean): void;
+}
+
+/** What names the box of a composer: all drafts share one key, and only the open one has it. */
+export function boxName(store: Store, key: string): string {
+  return key === DRAFT_STASH_KEY && store.draft ? draftKey(store.draft) : key;
 }
 
 /** The box this dictation began in: another one on screen since is never written to. */
 export function spokenBox(host: EditingHost): SpokenBox {
-  const { store, key } = host;
-  const state = () => store.composerStates[key] ?? host.state;
+  const { store, key } = host, name = boxName(store, key), draft = name === key ? null : name;
+  const open = () => draft === null || boxName(store, key) === draft;
+  const kept = () => open() ? store.composerStates[key] : store.draftInput(draft!);
+  const state = () => kept() ?? host.state;
   let first: ComposerSnapshot | undefined;
-  const box = () => (host.box?.isConnected && (host.shown?.() ?? key) === key ? host.box : undefined);
+  const box = () => (host.box?.isConnected && (host.shown?.() ?? key) === key && open() ? host.box : undefined);
   return {
+    gone: () => store.whole && !kept() && (draft !== null || !store.rowOf(key)),
+    hold(speaks) { if (draft !== null) store.holdDraft(draft, speaks); },
     text: () => state().text,
     selection() {
       const at = box();
@@ -33,12 +49,12 @@ export function spokenBox(host: EditingHost): SpokenBox {
       return state().selection ?? { start: end, end };
     },
     write(text, selection, step) {
-      const draft = state(), at = box();
-      noteTyping(store, key);
-      if (step) { closeDraftUndo(key); checkpoint(draft); first = lastStep(draft); } else if (first) foldInto(draft, first);
-      store.editComposerText(key, text);
-      draft.selection = selection;
-      settled(draft);
+      const input = state(), at = box();
+      if (open()) noteTyping(store, key);
+      if (step) { if (open()) closeDraftUndo(key); checkpoint(input); first = lastStep(input); } else if (first) foldInto(input, first);
+      if (open()) store.editComposerText(key, text); else input.text = text;
+      input.selection = selection;
+      settled(input);
       if (!at) return;
       at.value = text;
       at.setSelectionRange(selection.start, selection.end);

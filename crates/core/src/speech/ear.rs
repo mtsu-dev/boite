@@ -97,7 +97,9 @@ impl Desk {
         frame(&Ask { id: self.last, what }, &sound).await.ok()
     }
 
-    pub fn heard(&mut self, bytes: &[u8]) {
+    /// Hands its answers out. Says no once it failed: it may have lost what it works with, and the next one gets another.
+    pub fn heard(&mut self, bytes: &[u8]) -> bool {
+        let mut is_well = true;
         self.begun.extend_from_slice(bytes);
         while let Some(end) = self.begun.iter().position(|byte| *byte == b'\n') {
             let line: Vec<_> = self.begun.drain(..=end).collect();
@@ -106,11 +108,13 @@ impl Desk {
                 Ok(Answer::Failed { id }) => (id, None),
                 Ok(Answer::Ready) | Err(_) => continue,
             };
+            is_well &= text.is_some();
             // One that nobody waits for was given up as it was written.
             for (_, answer) in self.waiting.extract_if(.., |(asked, _)| *asked == id) {
                 let _ = answer.send(text.clone());
             }
         }
+        is_well
     }
 }
 

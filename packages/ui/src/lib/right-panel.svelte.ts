@@ -25,13 +25,14 @@ import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from
 /**
  * `browser` is a page in this desktop's own webview, the user's browser.
  * `agent-browser` watches the headless browser the conversation's agent drives
- * on the machine that runs it, from any client. `desk` is a persistent
+ * on the machine that runs it, from any client. `screen` is the program the
+ * agent runs on a screen of its own, live. `desk` is a persistent
  * agent's desk, beside its own thread: what it does now, its work, routines,
  * memory and day. `council` is the salon of a council the thread started
  * (`docs/internals/council.md`), opened from its card. `plugin` is a tab a plugin's
  * interface script draws (`lib/plugin-ui.svelte.ts`), one per plugin tab.
  */
-export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin' | 'incidents' | 'app';
+export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'screen' | 'window' | 'council' | 'plugin' | 'incidents' | 'app';
 
 /** Every kind a stored layout may name, and what `parse` checks a blob against. */
 const SURFACE_KINDS: readonly SurfaceKind[] = [
@@ -47,6 +48,7 @@ const SURFACE_KINDS: readonly SurfaceKind[] = [
   'file',
   'tasks',
   'device',
+  'screen',
   'window',
   'council',
   'plugin',
@@ -58,7 +60,7 @@ const SURFACE_KINDS: readonly SurfaceKind[] = [
  * The kinds that get one tab and no more: asking for them again brings the tab
  * that exists forward. Pages, files, plugin tabs and apps can multiply.
  */
-const SINGLETON_KINDS: readonly SurfaceKind[] = ['design', 'desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council', 'incidents'];
+const SINGLETON_KINDS: readonly SurfaceKind[] = ['design', 'desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'screen', 'window', 'council', 'incidents'];
 
 export interface Surface {
   id: string;
