@@ -499,6 +499,12 @@ impl Written {
         self.files.iter().any(File::is_flying)
     }
 
+    /// Whether a file that a person gave is still being read here. Once the window goes, or while the core is away, the
+    /// disk says where it is, or has it as it was copied.
+    pub(super) fn has_unread(&self) -> bool {
+        self.files.iter().any(File::is_unread)
+    }
+
     /// Whether a file is still being read here: nothing else knows of it.
     pub(super) fn is_reading(&self) -> bool {
         self.files.iter().any(|file| file.named().is_none() && !file.is_kept() && !file.is_flying())
@@ -810,7 +816,7 @@ impl Written {
 
     /// The same, with a file that the core has yet to take to say that there is something.
     pub(super) fn value_here(&self, shown: Shown) -> Option<Value> {
-        (!self.is_bare() || self.has_flight()).then(|| self.valued(shown))
+        (!self.is_bare() || self.has_flight() || self.has_unread()).then(|| self.valued(shown))
     }
 
     fn valued(&self, shown: Shown) -> Value {
