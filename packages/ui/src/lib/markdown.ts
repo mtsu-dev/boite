@@ -48,8 +48,8 @@ export function headingAt(text: string, id: string): number {
   for (let start = 0; start < text.length;) {
     const end = text.indexOf('\n', start);
     // A quoted heading is rendered with its anchor too (`readQuote`): its marks come off first.
-    let line = text.slice(start, end < 0 ? undefined : end);
-    for (let quoted = QUOTE.exec(line); quoted; quoted = QUOTE.exec(line)) line = quoted[1] ?? '';
+    const written = text.slice(start, end < 0 ? undefined : end);
+    const line = QUOTES.exec(written)?.[1] ?? written;
     if (!fences.line(line) && !fences.inside) {
       const heading = HEADING.exec(line);
       if (heading && headingId(headingTitle(heading)) === id) return start;
@@ -59,6 +59,22 @@ export function headingAt(text: string, id: string): number {
   }
   return -1;
 }
+
+/** The quotes drawn one inside another: each takes 24 px of the line, and eight leave room for words on a phone. */
+const QUOTE_DEPTH = 8;
+/** Every quote mark a line starts with, and its text. */
+const QUOTES = /^(?:\s*>)+\s?(.*)/;
+
+/**
+ * The text of a quoted line with one mark off, null when it is not quoted.
+ * `depth` is how many quotes hold the line already: the deepest one drawn takes
+ * every mark left, so thousands of `>` in a row are neither thousands of nested
+ * documents nor an overflowed stack.
+ */
+export function quotedText(line: string, depth: number): string | null {
+  return (depth + 1 < QUOTE_DEPTH ? QUOTE : QUOTES).exec(line)?.[1] ?? null;
+}
+
 const TASK = /^\[([ xX])\]\s+(.*)$/;
 
 export interface ListMarker {
@@ -278,9 +294,10 @@ export function knownBlock(source: string, rich = false, copyLabel?: string): bo
   return rendered.has(blockPrefix(rich, copyLabel) + source);
 }
 
-export function renderMarkdown(source: string, rich = false, copyLabel?: string): string {
+/** `depth` is how many quotes hold `source` (`quotedText`). */
+export function renderMarkdown(source: string, rich = false, copyLabel?: string, depth = 0): string {
   const html: string[] = [];
-  walkMarkdown(source, rich, html, null, copyLabel);
+  walkMarkdown(source, rich, html, null, copyLabel, depth);
   return html.join('');
 }
 
@@ -294,7 +311,7 @@ export function trailingOrderedList(source: string, previous: ListMarker | null)
   return walkMarkdown(source, false, null, previous);
 }
 
-function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null, copyLabel?: string): OrderedListTail | null {
+function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null, copyLabel?: string, depth = 0): OrderedListTail | null {
   const lines = source.replaceAll('\r\n', '\n').split('\n');
   const readMath = displayMathReader(lines);
   let paragraph: string[] = [];
@@ -370,7 +387,7 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
       continue;
     }
 
-    const quote = readQuote(lines, index, rich, copyLabel);
+    const quote = readQuote(lines, index, rich, copyLabel, depth);
     if (quote) {
       flushAll();
       html?.push(quote.html());
@@ -451,16 +468,16 @@ function renderFence(lines: string[], start: number, end: number, fence: Fence, 
 /** The blocks `lib/native-blocks.ts` draws from plain lines; without rich rendering they stay code. */
 const NATIVE = new Set(['steps', 'options', 'bars', 'stats', 'decisions']);
 
-function readQuote(lines: string[], start: number, rich: boolean, copyLabel?: string): Block | null {
+function readQuote(lines: string[], start: number, rich: boolean, copyLabel: string | undefined, depth: number): Block | null {
   const quoted: string[] = [];
   let cursor = start;
   while (cursor < lines.length) {
-    const match = QUOTE.exec(lines[cursor] ?? '');
-    if (!match) break;
-    quoted.push(match[1] ?? '');
+    const text = quotedText(lines[cursor] ?? '', depth);
+    if (text === null) break;
+    quoted.push(text);
     cursor++;
   }
-  return quoted.length ? { html: () => `<blockquote>${renderMarkdown(quoted.join('\n'), rich, copyLabel)}</blockquote>`, end: cursor - 1 } : null;
+  return quoted.length ? { html: () => `<blockquote>${renderMarkdown(quoted.join('\n'), rich, copyLabel, depth + 1)}</blockquote>`, end: cursor - 1 } : null;
 }
 
 function readTable(lines: string[], start: number, rich: boolean): Block | null {

@@ -162,6 +162,16 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('***')).toBe('<hr>');
   });
 
+  test('thousands of quote marks on a line draw a few nested quotes, every word kept', () => {
+    // One document per mark overflowed the stack: the answer stayed in plain text.
+    const html = renderMarkdown(`Start.\n\n${'>'.repeat(20_000)} deep **word**\n\nEnd.`, true);
+    expect(html).toContain('<p>deep <strong>word</strong></p></blockquote>');
+    expect(html).toContain('<p>End.</p>');
+    expect(html.match(/<blockquote>/g)).toHaveLength(8);
+    expect(renderMarkdown('> a\n> > b\n> > > c')).toBe('<blockquote><p>a</p><blockquote><p>b</p><blockquote><p>c</p></blockquote></blockquote></blockquote>');
+    expect(headingAt(`Start.\n\n${'>'.repeat(20_000)} ## Deep`, 'deep')).toBe(8);
+  });
+
   test('a pipe table takes a header, alignments and rows, with escaped pipes kept', () => {
     const source = ['| Name | Count | Note |', '|:-----|------:|:----:|', '| a | 1 | x |', '| b \\| c | 22 |'].join('\n');
     expect(renderMarkdown(source)).toBe(
