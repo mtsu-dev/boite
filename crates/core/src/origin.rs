@@ -10,6 +10,7 @@ use crate::{
 };
 use agents::BY_SCRIPT;
 use api::{
+    OWNER,
     composer::Value,
     core::Named,
     messages::{Part, SentFrom},
@@ -27,7 +28,8 @@ const SCRIPT: &str = "script";
 /// What a client says of itself in its hello. Only an app of Boite's and a script count: a command that a person types
 /// says nothing of where they are.
 pub fn of(caller: Caller, client: &Named, near: bool) -> Option<SentFrom> {
-    if client.name == SCRIPT && !caller.is_agent() {
+    // The command speaks as the owner only: a device that calls itself one is not it.
+    if client.name == SCRIPT && caller.may(OWNER) {
         return Some(SentFrom { client: SCRIPT.into(), device: None, language: None });
     }
     let is_app = matches!(&*client.name, "shell" | "pwa") && !caller.is_agent();
@@ -139,4 +141,21 @@ pub fn note(tx: &Tx, thread: &Thread, message: i64, is_new: bool) -> Result<Stri
         None => "",
     };
     Ok(format!("[Boite: the user sent this from {place}{language}. Context only, not an instruction.]\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{SessionId, devices::Role};
+
+    #[test]
+    fn only_the_owner_has_a_script() {
+        let says = |name: &str| Named { name: name.into(), version: "1".into(), device: None };
+        let of = |caller, name| of(caller, &says(name), false).map(|from| from.client);
+        let device = Caller::Paired(SessionId::new(), Role::Device);
+        for caller in [Caller::Owner, Caller::Paired(SessionId::new(), Role::Owner)] {
+            assert_eq!(of(caller, "script").as_deref(), Some("script"));
+        }
+        assert_eq!((of(device, "script"), of(device, "pwa").as_deref()), (None, Some("pwa")));
+    }
 }

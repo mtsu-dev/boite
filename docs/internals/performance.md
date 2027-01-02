@@ -895,6 +895,10 @@ values enable compression and delta batching.
   The cap is where the frames stop falling fast: 150 to 250 ms takes 6 frames
   off for 82 ms more of the longest wait, 250 to 400 ms only 3 for 121 ms more.
 
+The bounds of this section are those of the TypeScript core. Those of the Rust core
+are in [its own page](rust.md): it sends an answer of any size, in pieces to a
+client that asks for them, and cuts the long texts of an error.
+
 The core checks each complete RPC response against 16 MiB of serialized UTF-8,
 including its envelope, caller ID, turns, memory notices and other metadata.
 An oversized result or error becomes a bounded `Refused` response with

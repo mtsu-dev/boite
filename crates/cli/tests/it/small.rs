@@ -29,6 +29,14 @@ async fn keys_follow_their_file_whoever_writes_it() {
     assert_eq!(wrong.code, code::INVALID_PARAMS);
     assert!(wrong.message.starts_with(r#"chord: "k" has no modifier"#), "{}", wrong.message);
 
+    // Each of these letters is written in seven.
+    for long in [1_000_000, 1000] {
+        let unknown = json!({ "command": "\u{301}".repeat(long) });
+        let wrong = core.attempt::<keybindings::Reset>(unknown).await.unwrap_err();
+        assert!(wrong.message.starts_with("command: ") && wrong.message.len() < 1000, "{}", wrong.message.len());
+        assert_eq!((wrong.code, wrong.data), (code::INVALID_PARAMS, Some(json!({ "field": "command" }))));
+    }
+
     // By hand, with a word that means nothing.
     fs::write(&file, r#"{ "palette": null, "nope": "mod+j", "find": ["mod+f", "alt+f"] }"#).unwrap();
     if cfg!(not(target_os = "macos")) {

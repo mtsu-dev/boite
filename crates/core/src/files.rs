@@ -5,7 +5,7 @@ mod kinds;
 pub mod place;
 mod sides;
 
-pub use guest::{Reader, folder_for, refuse_project};
+pub use guest::{Names, Reader, folder_for, refuse_project};
 pub use kinds::mime;
 pub use place::{Asked, a_file, a_folder, existing, folder, gone, inside, landing, plain, real, written};
 pub use sides::{COMPARED, Side, compare, side};

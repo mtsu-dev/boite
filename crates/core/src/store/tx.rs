@@ -4,7 +4,7 @@ use super::{Db, Row};
 use crate::{
     App, Caller, contacts,
     error::{Result, log},
-    hub::{ClientId, Frame, Live, Piece, To},
+    hub::{ClientId, Frame, Live, Piece, State, To},
     mochis::{self, afar},
     projects,
     team::{self, far},
@@ -30,6 +30,7 @@ const LONG: Duration = Duration::from_millis(10);
 enum Told {
     Frame(To, Frame),
     Piece(Piece),
+    Apart(Box<dyn FnOnce(&mut State) + Send>),
 }
 
 type Effect = Box<dyn FnOnce(&'static App) + Send>;
@@ -216,6 +217,11 @@ impl Tx<'_> {
         self.told.push(Told::Frame(To::hearers(event), Frame::event(event)));
     }
 
+    /// The same, [without](State::emit_without) the conversations that are hidden from a device.
+    pub fn emit_without<E: Event + Send + 'static>(&mut self, event: E, without: fn(&E, &[ThreadId]) -> E) {
+        self.told.push(Told::Apart(Box::new(move |hub| hub.emit_without(&event, without))));
+    }
+
     /// The same of a message that is being written.
     pub fn stream(&mut self, piece: Piece) {
         self.told.push(Told::Piece(piece));
@@ -314,6 +320,7 @@ impl Tx<'_> {
             match told {
                 Told::Frame(to, frame) => hub.send(to, frame),
                 Told::Piece(piece) => hub.stream(&piece),
+                Told::Apart(tell) => tell(&mut hub),
             }
         }
         for (id, json) in take(&mut self.threads) {
@@ -321,7 +328,7 @@ impl Tx<'_> {
             hub.emit(&updated);
         }
         if let Some(schedule) = schedule {
-            hub.emit(&schedule);
+            hub.emit_without(&schedule, turns::without);
         }
         if take(&mut self.mochis) {
             hub.emit(&mochis::changed(self.now));

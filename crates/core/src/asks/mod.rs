@@ -80,8 +80,16 @@ impl Row for Held<Question> {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<permissions::List>(|view, asked| permissions(view, asked.thread_id));
-    routes.read::<questions::List>(|view, asked| questions(view, asked.thread_id));
+    routes.read::<permissions::List>(|view, asked| {
+        let mut all = permissions(view, asked.thread_id)?;
+        all.retain(|asked| !view.hides(asked.thread_id));
+        Ok(all)
+    });
+    routes.read::<questions::List>(|view, asked| {
+        let mut all = questions(view, asked.thread_id)?;
+        all.retain(|asked| !view.hides(asked.thread_id));
+        Ok(all)
+    });
     routes.write::<permissions::Answer>(|tx, given| {
         if given.always && given.decision == Decision::Deny {
             refuse!("always goes with allow: a deny is never remembered");

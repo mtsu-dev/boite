@@ -494,9 +494,9 @@ export class WsClient implements ObservableClient {
         const wasReady = this.#state === 'ready';
         const incompatible = event?.code === RpcCloseCode.ProtocolMismatch;
         if (incompatible) this.#manuallyClosed = true;
-        const reason = event?.code === MESSAGE_TOO_BIG
-          ? `the core refused a frame over ${megabytes(RPC_MAX_FRAME_BYTES)} MB and closed the connection`
-          : 'connection closed';
+        // The core says which of its limits it was. A proxy on the way says nothing.
+        const tooBig = event?.reason ? `the core closed the connection: ${event.reason}` : `the core refused a frame over ${megabytes(RPC_MAX_FRAME_BYTES)} MB and closed the connection`;
+        const reason = event?.code === MESSAGE_TOO_BIG ? tooBig : 'connection closed';
         this.#dropPending(reason, !incompatible && event?.code !== MESSAGE_TOO_BIG);
         this.#stopLiveness();
         this.#socket = null;

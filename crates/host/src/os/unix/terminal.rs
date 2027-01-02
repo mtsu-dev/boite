@@ -13,7 +13,7 @@ use rustix::{
     io::{FdFlags, fcntl_setfd, ioctl_fionbio},
     process::{Signal, ioctl_tiocsctty},
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-    termios::{Winsize, tcsetwinsize},
+    termios::{LocalModes, QueueSelector, SpecialCodeIndex, Winsize, tcflush, tcgetattr, tcsetwinsize},
 };
 use std::{
     env,
@@ -62,6 +62,24 @@ pub struct Screen(OwnedFd);
 impl Screen {
     pub fn resize(&self, Size { cols, rows }: Size) -> io::Result<()> {
         Ok(tcsetwinsize(&self.0, Winsize { ws_col: cols, ws_row: rows, ws_xpixel: 0, ws_ypixel: 0 })?)
+    }
+
+    /// Has the system drop what was typed here and nobody has read, and says whether it did. Ctrl+C does as much by
+    /// itself where it is more than a letter to what runs there, but waits for its turn behind what fills the terminal.
+    pub fn interrupts(&self) -> io::Result<impl Fn() -> bool + Send + Sync + use<>> {
+        let screen = self.0.try_clone()?;
+        let drops = move || -> rustix::io::Result<bool> {
+            let name = ptsname(&screen, vec![])?;
+            let inside = rustix::fs::open(&*name, OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())?;
+            let takes = tcgetattr(&inside)?;
+            let is_more =
+                takes.local_modes.contains(LocalModes::ISIG) && takes.special_codes[SpecialCodeIndex::VINTR] == 3;
+            if is_more {
+                tcflush(&inside, QueueSelector::IFlush)?;
+            }
+            Ok(is_more)
+        };
+        Ok(move || drops().unwrap_or_default())
     }
 }
 

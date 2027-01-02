@@ -200,8 +200,9 @@ fn variable(app: &App, account: &Account, name: &str) -> Result<Option<String>> 
 
 async fn list(ctx: Ctx, asked: QuotasParams) -> Result<Vec<Quota>> {
     if asked.request_id.as_ref().is_some_and(|id| !(1..=128).contains(&id.len())) {
-        let what = "quotas.list requestId must be a non-empty string of at most 128 characters";
-        return Err(Error::Invalid(what.into()));
+        let expected = "a non-empty string of at most 128 characters";
+        let data = json!({ "field": "requestId", "expected": expected });
+        return Err(Error::Wrong(format!("quotas.list requestId must be {expected}"), data));
     }
     let haste = Haste::of(ctx.caller, Quotas::NAME, asked.refresh)?;
     look(ctx.app, haste, asked.request_id.map(|id| (ctx.client, id))).await?;

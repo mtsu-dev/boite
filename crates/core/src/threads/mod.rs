@@ -30,7 +30,7 @@ use crate::{
     agent, contacts,
     error::{Error, Result, refuse},
     hub::Running,
-    messages, mochis, moves,
+    incognito, messages, mochis, moves,
     router::Routes,
     snooze,
     store::{Db, Document, Kept, Row, Tx, View},
@@ -74,6 +74,7 @@ impl Row for Thread {
     }
 
     fn written(&self, json: String, tx: &mut Tx) {
+        incognito::note(tx, self);
         tx.thread_changed(self.id, json);
         mochis::thread_changed(self, tx);
         contacts::thread_changed(tx, self);
@@ -135,9 +136,11 @@ pub fn updated(row: &str, running: Option<&Running>) -> Updated {
 
 fn rows(view: &View, filter: &str, params: impl Params) -> Result<Json<Vec<Thread>>> {
     let found = view.all(&format!("SELECT id, data FROM threads {filter}"), params, |row| {
-        Ok(shown(row.get_ref(1)?.as_str()?, view.live.get(row.get(0)?)))
+        let id = row.get(0)?;
+        let text = row.get_ref(1)?.as_str()?;
+        Ok((!view.hides(id)).then(|| shown(text, view.live.get(id))))
     })?;
-    Ok(Json::list(found))
+    Ok(Json::list(found.into_iter().flatten()))
 }
 
 const OF_ALL: &str = "ORDER BY updated DESC, rowid DESC";

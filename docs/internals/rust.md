@@ -69,7 +69,17 @@ have no place among the events: whatever else is said goes between their pieces,
 two of them take turns (`hub/outbox.rs`). A client that says when it has a piece
 (`answer.paced`) has as many on the way as its road holds and no more
 (`server/pieces.rs`): they never wait in line there, and an event or another answer
-overtakes them. A long request comes the same way, two at a time.
+overtakes them. A long request comes the same way, two at a time and 32 MB of them
+in all: a client that sends more is closed with 1009, which says so.
+
+A client for which 32 MiB pile up is closed with 1013 (`BEHIND`). One frame counts
+for 8 MiB of that at most, for a long answer is what its client asked for: a
+published file of any size comes whole, and four that nobody takes end the
+connection.
+
+An error repeats at most 16,000 characters of each text in it (`Error::told`), so
+an id of 8 MB does not come back whole. The first message of a connection is a
+text like all the others: a hello in a binary frame is refused with 4001.
 
 Who may call a method stands beside its name: the owner always, a paired device
 (`DEVICE`), an agent (`AGENT`). An agent speaks for its own conversation: the

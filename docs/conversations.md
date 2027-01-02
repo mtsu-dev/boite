@@ -370,9 +370,10 @@ Turn on Incognito at the right of the draft's header before the first send.
 The conversation and its folder are erased as soon as you leave it: open
 another conversation, start a new draft, archive it or delete it. It never shows in
 the sidebar, the command palette or the phone's lists, and its usage leaves
-the Usage page with it. You cannot fork it or move it to a project. Files the
+the Usage page with it, as do the todo cards it wrote. You cannot fork it or move it to a project. Files the
 agent's own CLI writes elsewhere, such as its session transcripts in your home
-folder, stay.
+folder, stay. A paired phone knows only of those it started itself, and gets no
+notification of the others.
 
 ## Worktrees
 

@@ -92,8 +92,9 @@ pub fn add(
     let folder = folder(&path, may_have)?;
     let name = name.unwrap_or_default();
     let name = name.trim();
-    if name.encode_utf16().count() > LONGEST_NAME {
-        let expected = format!("a string of up to {LONGEST_NAME} characters after trimming");
+    if name.encode_utf16().count() > LONGEST_NAME || name.contains(char::is_control) {
+        let expected =
+            format!("a string of up to {LONGEST_NAME} characters after trimming, without control characters");
         refuse!({ "field": "name", "expected": expected }, "projects.add.name must be {expected}");
     }
     let kind = kind(&folder.to_string_lossy());

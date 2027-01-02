@@ -139,7 +139,10 @@ impl Telemetry {
             let kept = self.kept()?;
             kept.consent.install_id.clone().filter(|_| kept.mode() == Mode::Enhanced)
         };
-        let Some(id) = id else { return Err(Error::Invalid("telemetry export: expected enhanced mode".into())) };
+        let Some(id) = id else {
+            let data = json!({ "field": "mode", "expected": "enhanced" });
+            return Err(Error::Wrong("telemetry export: expected enhanced mode".into(), data));
+        };
         let _ = self.send().await;
         let answer = self.post("export", &json!({ "install_id": id })).await?;
         Ok(serde_json::from_slice(&answer).context("telemetry export: invalid relay response")?)
