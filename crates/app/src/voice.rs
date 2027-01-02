@@ -39,6 +39,10 @@ use spoken::Spoken;
 use tape::{PART, PAUSED, Tape, Turning};
 use understood::Understood;
 
+/// How long a microphone that gives no sound keeps a screen lit, in seconds: nobody answers the question about it, or the
+/// system took it without a word.
+const MUTE: f64 = 60.0;
+
 /// What a person does about it.
 #[derive(Clone, Copy, Debug)]
 pub enum Wish {
@@ -67,6 +71,8 @@ pub struct Dictation {
     tape: Tape,
     /// Open while the person speaks.
     microphone: Option<Microphone>,
+    /// How many samples it had given, and when the last of them came, or when it was asked for.
+    heard: (usize, f64),
     /// How the core listens, once it said so, and whether it was asked that again.
     core: Option<Box<Status>>,
     greets: bool,
@@ -150,6 +156,7 @@ impl Dictation {
             stage: Stage::Opening,
             tape,
             microphone: None,
+            heard: (0, ctx.input(|input| input.time)),
             core: None,
             greets: !note,
             asked: None,
@@ -184,6 +191,10 @@ impl Dictation {
 
     /// Goes on from where the microphone and the core are. Says whether it is at another stage.
     fn tend(&mut self, now: f64, link: &Link) -> bool {
+        let end = self.tape.end();
+        if end != self.heard.0 {
+            self.heard = (end, now);
+        }
         match (&self.stage, self.tape.turning()) {
             (Stage::Opening | Stage::Speaking, Turning::Broken(trouble)) if !self.tape.has_voice() => {
                 self.fail(Why::Microphone(trouble));

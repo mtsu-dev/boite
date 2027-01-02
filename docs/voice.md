@@ -78,6 +78,8 @@ move, so that an arrow never starts a download.
 - In another conversation, the menu says where your words go: "Written in" and
   the name of the conversation. Press it to go back there. To dictate in the
   new conversation, finish the first dictation: its words are written in its own.
+- In the native window on a phone, the screen stays on until the recording ends,
+  whether Keep the screen on is turned on or not.
 - Leaving the page, or hiding or minimizing the app, closes the microphone. So
   do turning voice off in Settings and testing the microphone there. What you
   said until then is written. An incognito conversation is erased when you leave

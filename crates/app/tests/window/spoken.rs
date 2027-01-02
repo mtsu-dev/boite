@@ -50,6 +50,11 @@ impl Window<'_> {
         self.until("no box", |window| window.query_by_role(Role::MultilineTextInput).is_none());
         self.harness.run_steps(3);
     }
+
+    /// Whether the microphone is open, for which a phone keeps its screen lit.
+    fn records(&self) -> bool {
+        self.harness.state().records(&self.harness.ctx)
+    }
 }
 
 #[test]
@@ -64,12 +69,15 @@ fn it_goes_on_wherever_the_person_goes() {
     listener.says("What I said");
     let mut window = core.window();
     window.ready();
+    assert!(!window.records());
     window.dictate();
+    assert!(window.records());
     // Another conversation has its own box, where nothing of it is written.
     window.click("The shed");
     window.see("Worked for");
     window.see("Finish dictation");
     window.see("Written in The bikes");
+    assert!(window.records());
     // Nobody gives it up by a key that means something else there.
     window.key(Modifiers::NONE, Key::Escape);
     listener.says("What I said there");
@@ -77,6 +85,7 @@ fn it_goes_on_wherever_the_person_goes() {
     window.page("Voice");
     window.see("Written in The bikes");
     window.see("Finish dictation");
+    assert!(window.records());
     window.click("Written in The bikes");
     window.see("Worked for");
     window.has_written("What I said there");
@@ -98,6 +107,8 @@ fn it_goes_on_wherever_the_person_goes() {
     window.see("Written in The bikes");
     listener.fails();
     window.click("Finish dictation");
+    // What is still to be written needs nobody to speak.
+    assert!(!window.records());
     window.see("Retry transcription");
     listener.says("And then more");
     window.click("Retry transcription");
@@ -437,6 +448,7 @@ fn it_goes_on_while_the_person_is_on_another_machine() {
     window.click("There");
     window.see("Hello from there");
     window.see("Written in Here");
+    assert!(window.records());
     listener.says("What I said from there");
     // What goes with the page that is open there does nothing to it.
     window.page("Voice");
@@ -449,6 +461,7 @@ fn it_goes_on_while_the_person_is_on_another_machine() {
     listener.says("All that I said");
     window.press("Finish dictation");
     window.gone("Written in Here");
+    assert!(!window.records());
     assert_eq!(window.text(), "");
     window.click("Here");
     window.has_written("All that I said");

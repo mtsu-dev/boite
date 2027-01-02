@@ -333,6 +333,13 @@ impl App {
         self.hub.sides.iter_mut().for_each(|side| side.has.composer.cover(&side.link));
     }
 
+    /// Whether somebody is recorded for a box, of any machine and wherever they look.
+    pub fn records(&self, ctx: &Context) -> bool {
+        let now = ctx.input(|input| input.time);
+        let boxes = self.hub.sides.iter().map(|side| &side.has.composer).chain([&self.composer]);
+        boxes.filter_map(|one| one.voice.as_ref()).any(|voice| voice.records(now))
+    }
+
     /// Has the frame show what is being said to another machine. One dictation shows at a time: that whose microphone is
     /// open, then that of the machine in front.
     pub(super) fn lend_voice(&mut self) {

@@ -724,6 +724,8 @@
         },
         // The microphone in pieces of a tenth of a second at most, until `stop`. Safari starts the clock in a press alone.
         hear(name, takes, fails) {
+          // Safari refuses a lock that comes of no press, as that of a page that opens on work, and this is one.
+          if (lamp.wanted && lamp.state === 'refused') relight();
           let context, stream, isOver = false;
           const stop = () => {
             isOver = true;

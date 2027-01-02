@@ -1,7 +1,7 @@
 //! What shows of a dictation beside its words: its button next to the one that sends, a pill at the corner of the box with
 //! how it sounds, and what went wrong under what is written. The pill goes where the person goes while they speak.
 
-use super::{Dictation, Ear, Stage, Why, Wish, spectrum::Moves};
+use super::{Dictation, Ear, MUTE, Stage, Why, Wish, spectrum::Moves};
 use crate::{
     app::{Order, View},
     menu,
@@ -197,6 +197,11 @@ impl Dictation {
     /// Whether the microphone is open.
     pub const fn is_open(&self) -> bool {
         self.microphone.is_some()
+    }
+
+    /// Whether somebody is recorded, or has just asked to be.
+    pub fn records(&self, now: f64) -> bool {
+        self.is_open() && now < self.heard.1 + MUTE
     }
 
     /// Whether the pill goes where the person goes: while it lasts, and when it failed far from its box.

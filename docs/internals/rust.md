@@ -1637,11 +1637,13 @@ are there and `understood.rs` which of them can still change
 how far the download of a model is: the page asks once a second, while one runs.
 Nobody is recorded who does not see it: the pill (`pill.rs`) is at the box, or above
 what covers it, a picture and a page over all of the window included, and a window that is
-hidden or minimized closes the microphone. One shows at a time, that whose microphone is
-open first. Where something covers the box, or another conversation is
-open, the pill ends the recording itself. A page
-of the web is cut out under it on Windows, ends above it on macOS (`web/cover.rs`), and
-is drawn under it on Linux.
+hidden or minimized closes the microphone. A phone that goes dark hides its page, so
+`browser/screen.rs` keeps its screen lit while a microphone is open for any machine
+(`App::records`), whatever the person chose for the conversation at work, until that
+microphone has given no sound for a minute. One shows at a time, that whose microphone
+is open first. Where something covers the box, or another conversation is open, the pill
+ends the recording itself. A page of the web is cut out under it on Windows, ends above
+it on macOS (`web/cover.rs`), and is drawn under it on Linux.
 
 ## What it cost and what went wrong
 
