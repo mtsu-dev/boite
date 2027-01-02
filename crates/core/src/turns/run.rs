@@ -404,11 +404,16 @@ impl Run {
                 log!("{thread_id}: {why}");
                 Ok(())
             }
-            (Event::Late(usage), _) => match self.last {
-                // It may have been taken out of the conversation since.
-                Some(turn) if tx.find::<Turn>(turn)?.is_some() => count(tx, turn, Some(usage)).map(drop),
-                _ => Ok(()),
-            },
+            (Event::Late(usage), _) => {
+                // A rewind may have taken that turn out of the conversation since: what is left of it is no turn.
+                let here = "SELECT 1 FROM turns WHERE id = ?1 AND thread = ?2";
+                match self.last {
+                    Some(turn) if tx.one::<i64>(here, (turn, thread_id))?.is_some() => {
+                        count(tx, turn, Some(usage)).map(drop)
+                    }
+                    _ => Ok(()),
+                }
+            }
             (Event::Context { tokens, window, breakdown }, _) => self.measured(tx, tokens, window, breakdown),
             (Event::Billed(sum), _) => self.billed(tx, sum),
             (Event::SumsUpEarly(why), _) => {
