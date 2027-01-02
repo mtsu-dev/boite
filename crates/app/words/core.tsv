@@ -655,6 +655,7 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #worktree-add	Git could not make the worktree in {project}: {why}	Git n'a pas pu créer le worktree dans {project} : {why}
 #branch-taken	The branch {branch} already exists. Choose another name.	La branche {branch} existe déjà. Choisissez un autre nom.
 #branch-folder	{folder} already exists. Choose another branch name.	{folder} existe déjà. Choisissez un autre nom de branche.
+#branch-elsewhere	The branch {branch} of this conversation is open in {folder}. Switch that folder to another branch, then try again.	La branche {branch} de cette conversation est ouverte dans {folder}. Passez ce dossier sur une autre branche, puis réessayez.
 #branch-spaces	"{branch}" is not a branch name: no spaces, not empty.	« {branch} » n'est pas un nom de branche : ni vide, ni avec des espaces.
 #branch-odd	Git does not take "{branch}" as a branch name.	Git ne prend pas « {branch} » comme nom de branche.
 #run-not-running	This workflow is not running.	Ce workflow n'est pas en cours.
@@ -706,6 +707,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #worktree-gone	{path} is no longer a worktree of this project.	{path} n'est plus un worktree de ce projet.
 #worktree-main	{path} is the folder of the project itself, not a worktree to remove.	{path} est le dossier du projet lui-même, pas un worktree à supprimer.
 #worktree-nested	{path} contains another worktree or repository ({nested}). Remove or move it first.	{path} contient un autre worktree ou dépôt ({nested}). Supprimez-le ou déplacez-le d'abord.
+#worktree-hidden	{file} in {path} was changed, and Git was told to ignore its changes. Move it out of that folder, then try again.	{file} a été modifié dans {path}, et Git a pour consigne d'ignorer ses modifications. Sortez-le de ce dossier, puis réessayez.
+#worktree-uncopied	Boite cannot keep a copy of {file} in {path}: it is over {max} MB, or a Git filter converts it. Commit it or move it out of that folder, then try again.	Boite ne peut pas garder de copie de {file} dans {path} : il dépasse {max} Mo, ou un filtre Git le convertit. Committez-le ou sortez-le de ce dossier, puis réessayez.
 #compact-empty	There is nothing to compact yet. Say something in this conversation first.	Il n'y a encore rien à compacter. Écrivez d'abord dans cette conversation.
 #resume-late	This conversation went on since. There is nothing left to resume.	Cette conversation a continué depuis. Il n'y a plus rien à reprendre.
 #choice-changed	The account or the model of this conversation has just changed. Check them, then choose again.	Le compte ou le modèle de cette conversation vient de changer. Vérifiez-les, puis choisissez à nouveau.
