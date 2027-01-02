@@ -549,9 +549,11 @@ and:
   decision, a change of model (`once`, `allow`) and what the Contacts mochi
   asks its owner (`accept`, `yes`). The card keeps waiting, and a script may
   still say no;
-- `boite allow` and `boite deny` work, and the permission is kept with
-  `byScript`: the conversation says "Allowed by a script" where it says
-  "Allowed" for the user. The agent is not told, for an answer to a permission
+- a root command that BoiteOS holds refuses it too: `boite allow` leaves its
+  card waiting, and `boite deny` works ([root requests](root-requests.md));
+- for any other tool, `boite allow` and `boite deny` work, and the permission
+  is kept with `byScript`: the conversation says "Allowed by a script" where it
+  says "Allowed" for the user. The agent is not told, for an answer to a permission
   carries no words;
 - the bubble says "Sent by a script"; `threads read`, an export, the search in
   a conversation, a side question, a handover to another agent and the memory

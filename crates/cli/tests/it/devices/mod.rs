@@ -29,7 +29,7 @@ use api::{
     turns::{self, TurnStatus},
 };
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
-use client::Client;
+use client::{Client, Events};
 use host::task::spawn_blocking;
 
 use ring::{
@@ -170,8 +170,16 @@ fn nobody() -> Hello {
 
 /// A phone that came in with a link.
 pub async fn paired(core: &Core) -> Client {
+    paired_as(core, "phone").await.0
+}
+
+/// A program that came in with a link, under that name.
+pub async fn paired_as(core: &Core, name: &str) -> (Client, Events) {
     let link = core.call::<Pair>(PairParams::default()).await;
-    Client::open(&core.url, &Phone::new().offer(&link.grant)).await.unwrap().0
+    let mut hello = Phone::new().offer(&link.grant);
+    hello.client.name = name.into();
+    let (client, _, events) = Client::open(&core.url, &hello).await.unwrap();
+    (client, events)
 }
 
 pub fn hex(bytes: &[u8]) -> String {

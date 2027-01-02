@@ -840,8 +840,8 @@ the row is written every two seconds while an answer grows.
   agents are never told of it: Boite answers in the person's place.
 - What BoiteOS wants to run as root ([root requests](root-requests.md)) is heard in
   `root.rs` and shown by `asks/root.rs`. It is a permission like the others, but no
-  mode and no `always` allows it: a person does, on its card. The end of the turn
-  refuses it.
+  mode and no `always` allows it: a person does, on its card or with `boite allow` in
+  a terminal. The end of the turn refuses it.
 - The card of a setting that an agent suggests is in the app
   (`crates/app/src/asks/setting.rs`). It says its name and where it is in the words
   of the pages (`names.rs` and `found.rs` in `crates/app/src/pages/`), so a setting
