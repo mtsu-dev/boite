@@ -555,7 +555,7 @@
     color: var(--color-muted-foreground);
   }
   .search:focus-within {
-    border-color: var(--color-edge);
+    border-color: var(--color-accent);
   }
   .search input {
     flex: 1;
