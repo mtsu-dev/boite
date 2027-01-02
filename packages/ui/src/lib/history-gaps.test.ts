@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { Message } from '@boite/contracts';
-import { RangeAsk, gapHeight, heldNear, loadKeepingReader, rowOnScreen, wantedRange, withGaps } from './history-gaps';
+import { RangeAsk, gapHeight, heldNear, keepsPlace, loadKeepingReader, rowOnScreen, wantedRange, withGaps } from './history-gaps';
+import type { Store } from './store.svelte';
 import { TimelineRows } from './timeline-rows';
 import { ESTIMATE } from './message-window';
 
@@ -141,6 +142,25 @@ describe('history gaps', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('a reader whose page a search took the place of has it read again, once that search has ended', async () => {
+    const messages = (...ids: number[]) => ids.map(id => ({ id: `m-${id}` })) as Message[];
+    const open = { id: 't', messages: messages(20, 21, 22) };
+    const loadRange = vi.fn(async (from: number) => { open.messages = [...messages(from), ...open.messages]; return 1; });
+    const store = { openThread: open, loadRange, rangeSettled: async () => {}, messagePlacement: () => ({ first: 20, gaps: new Map([['m-20', { from: 0, count: 20 }]]) }) } as unknown as Store;
+    const held = keepsPlace(store, 't', open.messages, 'm-21');
+    expect(await held()).toBe(false);
+    expect(loadRange).not.toHaveBeenCalled();
+
+    // The last page is still on its way as the search closes.
+    const landing = Promise.resolve().then(() => { open.messages = messages(90, 91); });
+    expect(await held(landing)).toBe(true);
+    expect(loadRange).toHaveBeenCalledExactlyOnceWith(21, expect.any(Number));
+    // Another conversation is open since: nothing of this one is read into it.
+    open.messages = messages(90);
+    open.id = 'other';
+    expect(await held()).toBe(false);
   });
 
   test('two stretches around a message that draws no row keep a row each', () => {

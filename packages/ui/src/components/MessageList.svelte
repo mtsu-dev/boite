@@ -50,7 +50,7 @@
   import { promptAtRow } from '../lib/message-outline';
   import { readingRevision, type ReadingPosition } from '../lib/store/reading-pages.svelte';
   import { READING_CACHE_MESSAGES } from '../lib/reading-cache';
-  import { GapRows, NO_GAPS, READ_AHEAD, RangeAsk, gapHeight, heldNear, loadKeepingReader, wantedRange } from '../lib/history-gaps';
+  import { GapRows, NO_GAPS, READ_AHEAD, RangeAsk, gapHeight, heldNear, keepsPlace, loadKeepingReader, wantedRange } from '../lib/history-gaps';
   import TimelineGap from './TimelineGap.svelte';
   import { latest, UnreadMessages } from '../lib/latest.svelte';
   import { glides } from '../lib/motion';
@@ -220,11 +220,13 @@
   function readingPoint() {
     if (pinned) return jump;
     const target = navigationTarget, anchor = navigationAnchor;
-    const restore = anchors.bookmark(viewport, id => totals(rows)[slots.indexOf(rows, id)]);
-    return () => {
+    const { message, restore } = anchors.bookmark(viewport, id => totals(rows)[slots.indexOf(rows, id)]), held = keepsPlace(store, threadId, messages, message);
+    const land = () => { if (viewport) { scrollTop = restore(viewport); void tick().then(() => restoreAnchor()); } };
+    return (reading?: Promise<void>) => {
       if (target && jumpToMessage(target, undefined, undefined, anchor ?? undefined)) return;
-      releaseNavigation();
-      if (viewport) { scrollTop = restore(viewport); void tick().then(() => restoreAnchor()); }
+      releaseNavigation(); land();
+      // Their message came back among rows never measured: it is kept in view while they take their height.
+      void held(reading).then(async readAgain => { if (!readAgain) return; await tick(); land(); anchors.restoring = true; });
     };
   }
   // The refreshed page can replace the preview with a different prefix.
@@ -708,7 +710,7 @@
 <div class="timeline-wrap" data-region="conversation">
   {#if store.findOpen && FindBar}
     <FindBar {messages} {store} {threadId} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)} found={() => { if (navigationTarget) releaseNavigation(); }}
-      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}` } : row ?? { id, folded: true }; }} reading={() => { const refold = foldsAsNow(), back = readingPoint(); return () => { refold(); back(); }; }} onclose={() => (store.findOpen = false)} />
+      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}` } : row ?? { id, folded: true }; }} reading={() => { const refold = foldsAsNow(), back = readingPoint(); return read => { refold(); back(read); }; }} onclose={() => (store.findOpen = false)} />
   {/if}
   {#if !narrow.current}<MessageOutline {messages} active={activePrompt} jump={id => void jumpToMessage(id)}
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}

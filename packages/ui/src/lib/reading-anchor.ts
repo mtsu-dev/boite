@@ -98,11 +98,11 @@ export class ReadingAnchor {
   bookmark(viewport: HTMLElement | undefined, topOf: (id: string) => number | undefined) {
     const row = viewport && rowOnScreen(viewport);
     const top = viewport?.scrollTop ?? 0;
-    const message = row ? this.nodes.get(row.id)?.dataset['message'] : undefined;
-    return (view: HTMLElement): number => {
+    const message = row ? this.nodes.get(row.id)?.dataset['message'] ?? row.id : undefined;
+    const restore = (view: HTMLElement): number => {
       const start = row && topOf(row.id);
       if (row && start != null) {
-        this.hold({ ...row, message: message ?? row.id });
+        this.hold({ ...row, message: message! });
         const drift = this.drift(view, row);
         view.scrollTop = drift === null ? start - row.offset : view.scrollTop + drift;
       } else {
@@ -111,6 +111,7 @@ export class ReadingAnchor {
       }
       return view.scrollTop;
     };
+    return { message, restore };
   }
 
   /** Whether an answer of turn `turnId` is on screen. */

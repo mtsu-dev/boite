@@ -70,7 +70,8 @@ fn words(query: &str) -> Vec<String> {
     pieces.map(bare).filter(|word| !word.is_empty()).collect()
 }
 
-/// A text without its accents and capitals, its joined letters apart, and without the marks that may cut a word in two.
+/// A text without its accents and capitals, its joined letters apart, a final sigma as any other, and without the marks
+/// that may cut a word in two.
 fn bare(text: &str) -> String {
     let mut bare = String::with_capacity(text.len());
     for letter in plain(text) {
@@ -78,6 +79,7 @@ fn bare(text: &str) -> String {
             '*' | '_' | '~' | '`' | '\\' => {}
             'œ' => bare.push_str("oe"),
             'æ' => bare.push_str("ae"),
+            'ς' => bare.push('σ'),
             letter => bare.push(letter),
         }
     }
@@ -142,6 +144,7 @@ mod tests {
     fn marks_accents_and_joined_letters_hide_no_word() {
         assert_eq!(bare("**Al**pha ŒUVRE e\u{301}te\u{301}"), "alpha oeuvre ete");
         assert_eq!(words("l'Été, snake_case ->"), ["l", "ete", "snake", "case"]);
+        assert_eq!(bare("Οδός"), bare("ΟΔΌΣ"));
         assert!(words("->").is_empty());
     }
 }

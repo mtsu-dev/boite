@@ -296,6 +296,12 @@ test('a paragraph of thousands of lines is cut at its line breaks, and draws as 
   expect(cut.length).toBeGreaterThan(5);
   expect(cut.map(row => row.html.replace(/^<p>|<\/p>$/g, '')).join('\n')).toBe(renderMarkdown(marked).replace(/^<p>|<\/p>$/g, ''));
 
+  // A log whose every line opens a mark or ends like a hard break has no good place to be cut: it still is.
+  for (const line of ['\x1b[32m200\x1b[0m GET /index in [0, 10)', 'C:\\logs\\day\\', '\x1b[1m* _step']) {
+    const log = Array.from({ length: 20_000 }, (_, i) => `${i} ${line}`).join('\n');
+    expect.soft(Math.max(...drawn(log).map(row => (row.text!.end ?? log.length) - row.text!.start)), line).toBeLessThan(2 * PARAGRAPH_CHARS + 200);
+  }
+
   // A streamed paragraph keeps the cuts it has; a shorter one, and a list, stay whole.
   expect(textCuts(flood.slice(0, 50_000))).toEqual(textCuts(flood).slice(0, textCuts(flood.slice(0, 50_000)).length));
   expect(textCuts(flood.slice(0, PARAGRAPH_CHARS))).toEqual([]);

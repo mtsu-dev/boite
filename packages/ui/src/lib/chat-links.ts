@@ -309,8 +309,8 @@ class RelativePaths {
     let dot = stop - 2;
     while (dot > start && !(text[dot] === '.' && text[dot + 1] !== '@')) dot -= 1;
     if (dot <= start) return;
-    const at = text.indexOf('@', dot);
-    let end = at < 0 || at > stop ? stop : at;
+    const at = text.slice(dot, stop).indexOf('@');
+    let end = at < 0 ? stop : dot + at;
     if (end === stop && text[end] === ':') {
       let line = end + 1;
       while (text.charCodeAt(line) >= 48 && text.charCodeAt(line) <= 57) line += 1;

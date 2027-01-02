@@ -115,14 +115,20 @@ export function findHits(messages: readonly Message[], query: string): FindHit[]
   return messages.flatMap((message) => matches(message, needle).map(({ part, at }, nth) => ({ messageId: message.id, nth, part, at })));
 }
 
+export interface Excerpt { lead: string; match: string; tail: string }
+
 /**
- * The words around one occurrence, for the find bar's list: a few words
- * before it, the match as drawn, a line's worth after it, on one line, cut
- * at word ends with an ellipsis where the text goes on.
+ * The words around each occurrence in a message, for the find bar's list: a
+ * few words before it, the match as drawn, a line's worth after it, on one
+ * line, cut at word ends with an ellipsis where the text goes on. The message
+ * is searched once for all of them.
  */
-export function findExcerpt(message: Message, hit: Pick<FindHit, 'nth'>, query: string, before = 28, after = 72): { lead: string; match: string; tail: string } {
-  const found = matches(message, needleOf(query))[hit.nth];
-  if (!found) return { lead: '', match: '', tail: '' };
+export function findExcerpts(message: Message, query: string): (hit: Pick<FindHit, 'nth'>) => Excerpt {
+  const found = matches(message, needleOf(query));
+  return ({ nth }) => found[nth] ? excerpt(found[nth]) : { lead: '', match: '', tail: '' };
+}
+
+function excerpt(found: Match, before = 28, after = 72): Excerpt {
   const { text, start: from, end: to } = found;
   const flat = (value: string) => value.replace(/[\s\0]+/g, ' ');
   let start = Math.max(0, from - before);

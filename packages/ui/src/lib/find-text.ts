@@ -6,8 +6,8 @@ export interface Span { start: number; end: number }
 const JOINED = /[\u0152\u0153\u00c6\u00e6]/g;
 const apart = (pair: string): string => (pair.toLowerCase() === '\u0153' ? 'oe' : 'ae');
 
-/** Without case, without accents, a joined letter as its two: how a search compares letters. */
-export const bareText = (text: string): string => foldSearch(text.replace(JOINED, apart));
+/** Without case, without accents, a joined letter as its two, a final sigma as any other: how a search compares letters. */
+export const bareText = (text: string): string => foldSearch(text.replace(JOINED, apart)).replace(/\u03c2/g, '\u03c3');
 
 /**
  * The same text as `bareText`, each run of white space as one space, with where
@@ -47,8 +47,11 @@ export function occurrences(text: string, needle: string): Span[] {
   return found;
 }
 
-/** What the page draws that a search leaves out: what a click opens, the controls in the text, and a table's header drawn again where a long table is cut. */
-export const UNREAD = '.proof-output, .proof button, .code-block > .copy, [data-find-skip], .headed > .paragraph:first-child thead';
+/**
+ * What the page draws that a search leaves out: what a click opens, the controls in the text, a table's header drawn
+ * again where a long table is cut, a diagram or a page, and the one of a block's drawing and its source that is hidden.
+ */
+export const UNREAD = '.proof-output, .proof button, .code-block > .copy, [data-find-skip], .headed > .paragraph:first-child thead, .md-mermaid, .md-view, .md-diagram-bar, .md-native[data-view="diagram"] > pre, .md-native[data-view="code"] > .md-native-figure';
 /** The elements whose words run on from those around them: any other starts a line of its own. */
 const RUNS_ON = 'a, abbr, b, bdi, code, del, em, i, kbd, mark, s, small, span, strong, sub, sup, u, .incident-link';
 

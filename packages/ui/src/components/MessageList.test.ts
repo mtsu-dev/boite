@@ -2123,6 +2123,57 @@ test('Ctrl+F opens the row of a long message that holds the match, not its first
   expect(document.querySelector('[data-testid=find-count]')!.textContent?.trim()).toBe('1 of 1');
 });
 
+test('Escape brings a reader back to the page a search took the place of', async ({ ready }) => {
+  window.localStorage.clear();
+  const ranged = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 200, 60, 20);
+  const { store: live, client } = await ready({ delayMs: 0, long: true });
+  live.readingPositions.set('t-long', { top: 0, pinned: false, heights: new Map(), anchor: { id: 'm-long-100', offset: 0 } });
+  await live.open('t-long');
+  expect(live.messagesAfter).toBe('m-long-119');
+  stubLayout(400 * ESTIMATE);
+  // The page as it is laid out: each row under the ones above it, at the height a paragraph is worth.
+  const tall = (node: Element) => node instanceof HTMLElement ? Number.parseFloat(node.style.height) || (node.dataset['mid'] ? 100 : 0) : 0;
+  const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (!(this instanceof HTMLElement) || !this.dataset['mid']) return new DOMRect(0, 0, 800, VIEW_HEIGHT);
+    let above = 0;
+    for (let one = this.previousElementSibling; one; one = one.previousElementSibling) above += tall(one);
+    return new DOMRect(0, above - document.querySelector('[data-testid=timeline]')!.scrollTop, 800, tall(this));
+  });
+  onTestFinished(() => { rects.mockRestore(); Range.prototype.getBoundingClientRect = ranged; live.findOpen = false; });
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', get messages() { return live.openThread!.messages; } } });
+  await settle();
+  const held = (id: string) => live.openThread!.messages.some(message => message.id === id);
+  const place = () => document.querySelector('[data-mid="m-long-100"]')?.getBoundingClientRect().top;
+  expect(place()).toBe(0);
+
+  live.findOpen = true;
+  const input = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLInputElement>('[data-testid=find-input]');
+    if (!found) throw new Error('the find bar is not drawn yet');
+    return found;
+  }, { timeout: 8_000 });
+  const { messages: [last] } = await client.call('messages.list', { threadId: 't-long', from: 399, limit: 1 });
+  const said = { ...last!, parts: [{ type: 'text' as const, text: 'xylophone' }] };
+  const call = client.call.bind(client);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'messages.find') return { messages: [said], offsets: [399], before: null };
+    if (method === 'messages.list') await gate;
+    return call(method as never, params);
+  }) as never);
+  input.value = 'xylophone';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await vi.waitFor(() => expect(held('m-long-399')).toBe(true));
+  expect(held('m-long-100')).toBe(false);
+
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await settle();
+  release();
+  await vi.waitFor(() => { expect(held('m-long-1')).toBe(true); expect(Math.abs(place()!)).toBeLessThan(ESTIMATE); }, { timeout: 5_000 });
+});
+
 test('a match screens below the top of its row stays in view when the rows are measured after the jump', async () => {
   const messages = thread(200);
   const wanted = messages[10]!;

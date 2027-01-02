@@ -1,10 +1,13 @@
 import { expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
-import { findExcerpt, findHits, findRanges } from './find';
+import { findExcerpts, findHits, findRanges, type FindHit } from './find';
 import { renderBlock } from './markdown';
 import { paragraphBlocks } from './message-display';
 import { strings } from './strings';
+import { drawNativeBlock } from './rich-markdown-draw';
 import { TABLE_ROWS, textCuts, textSlices } from './timeline-rows';
+
+const findExcerpt = (message: Message, hit: FindHit, query: string) => findExcerpts(message, query)(hit);
 
 const message = (id: string, role: Message['role'], parts: Message['parts']) =>
   ({ id, threadId: 't-1', turnId: 'u-1', role, parts, createdAt: 0 }) as Message;
@@ -94,7 +97,7 @@ test('the header a cut table draws again is not a match of its own', () => {
 });
 
 test('accents, joined letters and no-break spaces hide no word, and its range covers it as written', () => {
-  const text = 'Le CAFE\u0301 de l\u2019\u00e9t\u00e9 : gar\u00e7on na\u00efve, \u0152UVRE d\u00e9j\u00e0 z\u00e9bulon, vingt\u00a0francs';
+  const text = 'Le CAFE\u0301 de l\u2019\u00e9t\u00e9 : gar\u00e7on na\u00efve, \u0152UVRE d\u00e9j\u00e0 z\u00e9bulon, vingt\u00a0francs, \u039f\u03b4\u03cc\u03c2';
   const entry = message('m-1', 'user', [{ type: 'text', text }]);
   const root = document.createElement('p');
   root.textContent = text;
@@ -111,6 +114,7 @@ test('accents, joined letters and no-break spaces hide no word, and its range co
   expect.soft(written('oeuvre')).toEqual(['\u0152UVRE|\u0152UVRE']);
   expect.soft(written('\u0153uvre')).toEqual(['\u0152UVRE|\u0152UVRE']);
   expect.soft(written('deja zebulon')).toEqual(['d\u00e9j\u00e0|d\u00e9j\u00e0 z\u00e9bulon']);
+  expect.soft(written('\u039f\u0394\u039f\u03a3')).toEqual(['\u039f\u03b4\u03cc\u03c2|\u039f\u03b4\u03cc\u03c2']);
   expect.soft(written('vingt francs')).toEqual(['vingt\u00a0francs|vingt\u00a0francs']);
   // One letter of a joined pair is the whole sign: half of it cannot be painted.
   expect.soft(written('vre')).toEqual(['VRE|VRE']);
@@ -146,6 +150,18 @@ test('an answer is searched as the page draws it: across bold and links, without
   const prompt = message('m-2', 'user', [{ type: 'text', text: 'alpha **fort** beta' }]);
   expect.soft(findHits([prompt], '**')).toHaveLength(2);
   expect.soft(findHits([prompt], 'alpha fort')).toEqual([]);
+});
+
+test('a block drawn from its lines is read once, as its drawing or as its source, and a diagram never', () => {
+  const text = 'word before\n\n```steps\nword one\nword two\n```\n\n```mermaid\ngraph TD; word --> other\n```\n\nword after';
+  const root = drawn(text), steps = root.querySelector<HTMLElement>('.md-native')!;
+  drawNativeBlock(steps);
+  const counted = findHits([message('m-1', 'assistant', [{ type: 'text', text }])], 'word').length;
+  const painted = () => findRanges(root, 'word').map(range => range.startContainer.parentElement!.closest('pre, .md-native-figure, p')!.className || range.startContainer.parentElement!.localName);
+  expect(counted).toBe(4);
+  expect(painted()).toEqual(['p', 'md-native-figure', 'md-native-figure', 'p']);
+  steps.querySelector<HTMLElement>('[data-testid=diagram-toggle]')!.click();
+  expect(painted()).toEqual(['p', 'code', 'code', 'p']);
 });
 
 test('a match of a long answer opens the slice that draws it, links above it or not', () => {

@@ -30,6 +30,7 @@ export class MessagePositions {
   version = $state(0);
   /** True while a page read by position is in flight. */
   loading = $state(false);
+  #flight: Promise<number> = Promise.resolve(0);
   #threads = new Map<ThreadId, Map<MessageId, number>>();
   #generation = 0;
   #failures = new PageFailures();
@@ -102,6 +103,15 @@ export class MessagePositions {
     const client = this.ctx.client;
     const open = this.ctx.threads.openThread;
     if (client?.state !== 'ready' || !open || this.loading) return 0;
+    return this.#flight = this.#read(client, open, from, limit, landing, below);
+  }
+
+  /** Waits for the page in flight, which would turn away another one. */
+  async settled(): Promise<void> {
+    while (this.loading) await this.#flight;
+  }
+
+  async #read(client: NonNullable<StoreContext['client']>, open: Thread, from: number, limit: number, landing?: () => void, below?: MessageId): Promise<number> {
     // A window replaced meanwhile (the latest page, a reload) is not the one this page was read for.
     const window = open.messages;
     const generation = ++this.#generation;

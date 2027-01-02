@@ -1,11 +1,12 @@
-import type { Message, MessageId } from '@boite/contracts';
+import { MESSAGE_SEARCH_QUERY_LIMIT, type Message, type MessageId } from '@boite/contracts';
 import { findHits, type FindHit } from './find';
+import { AROUND, positionsOf } from './history-gaps';
 import type { Store } from './store.svelte';
 
 /** Typing goes on for about this long between two letters: a query is asked once it rests. */
 const REST_MS = 150;
-/** How many messages are read where a match stands, from it on. */
-const AROUND = 40;
+/** How often the page of a match is asked before a person has to ask again. */
+const TRIES = 2;
 
 /**
  * The matches of a conversation in the messages its window does not hold: a
@@ -18,14 +19,18 @@ const AROUND = 40;
 export class WholeFind {
   /** The core still reads the conversation: no match yet is not no match. */
   searching = $state(false);
-  #found = $state.raw<{ message: Message; at: number }[]>([]);
-  #query = $state('');
+  /** The window lacks a part of the conversation: its matches are asked of the core. */
+  readonly partial = $derived.by(() => { const store = this.store(); return !!store && !holdsAll(store, this.threadId(), this.messages()); });
+  /** The page a match is being read with. */
+  reading: Promise<void> | undefined;
+  /** Each message with its matches, counted once as its page lands. */
+  #found = $state.raw<{ message: Message; at: number; hits: FindHit[] }[]>([]);
   #run = 0;
-  #tried: MessageId | undefined;
+  #tried: { id: MessageId; times: number } | undefined;
   #positions = $derived.by(() => positionsOf(this.store(), this.threadId(), this.messages()));
   /** What the window lacks. A message it reads meanwhile is counted there. */
   #away = $derived(this.#found.filter(({ message }) => !this.#positions.has(message.id)));
-  #awayHits = $derived(findHits(this.#away.map(({ message }) => message), this.#query));
+  #awayHits = $derived(this.#away.flatMap(({ hits }) => hits));
   #awayById = $derived(new Map(this.#away.map(({ message, at }) => [message.id, { message, at }])));
 
   constructor(private readonly store: () => Store | undefined, private readonly threadId: () => string, private readonly messages: () => readonly Message[]) {}
@@ -35,9 +40,9 @@ export class WholeFind {
     const run = ++this.#run;
     const stop = () => { if (run === this.#run) { this.#run++; this.searching = false; } };
     this.#found = [];
-    this.#query = query;
+    this.#tried = undefined;
     const store = this.store(), threadId = this.threadId();
-    this.searching = !!query.trim() && store?.connection === 'ready' && store.core?.features?.messageFind === true && !holdsAll(store, threadId, this.messages());
+    this.searching = !!query.trim() && store?.connection === 'ready' && store.core?.features?.messageFind === true && this.partial;
     if (!this.searching) return stop;
     const timer = setTimeout(() => void this.#read(store!, threadId, query, () => run === this.#run), REST_MS);
     return () => { clearTimeout(timer); stop(); };
@@ -45,12 +50,14 @@ export class WholeFind {
 
   async #read(store: Store, threadId: string, query: string, current: () => boolean): Promise<void> {
     const client = store.client;
+    // The core finds the messages that hold the words: the start of a pasted page finds those that hold all of it.
+    const words = query.trim().slice(0, MESSAGE_SEARCH_QUERY_LIMIT);
     try {
       let before: MessageId | undefined;
       do {
-        const page = await client!.call('messages.find', { threadId, query, ...(before === undefined ? {} : { before }) });
+        const page = await client!.call('messages.find', { threadId, query: words, ...(before === undefined ? {} : { before }) });
         if (!current()) return;
-        this.#found = [...page.messages.map((message, index) => ({ message, at: page.offsets[index]! })), ...this.#found];
+        this.#found = [...page.messages.map((message, index) => ({ message, at: page.offsets[index]!, hits: findHits([message], query) })), ...this.#found];
         before = page.before ?? undefined;
       } while (before !== undefined);
     } catch (error) {
@@ -71,28 +78,35 @@ export class WholeFind {
   message(id: MessageId): Message | undefined { return this.#awayById.get(id)?.message; }
 
   /**
-   * Brings the message of a match into the window, once: a page that failed is
-   * asked again by the next match, not in a loop. One page is read at a time,
-   * so the caller comes back when `loadingRange` ends.
+   * Brings the message of a match into the window: a page that failed is asked
+   * once more, then by the next match or `again`, not in a loop. One page is
+   * read at a time, so the caller comes back when it ends.
    */
-  async reach(id: MessageId): Promise<void> {
+  reach(id: MessageId): void {
     const store = this.store(), at = this.#awayById.get(id)?.at;
-    if (!store || at === undefined || store.loadingRange || store.loadingNewer || this.#tried === id) return;
-    this.#tried = id;
+    if (!store || at === undefined || store.loadingRange || store.loadingNewer) return;
+    if (this.#tried?.id !== id) this.#tried = { id, times: 0 };
+    if (this.#tried.times === TRIES) return;
+    this.#tried.times += 1;
+    this.reading = this.#bring(store, id, at);
+  }
+
+  async #bring(store: Store, id: MessageId, at: number): Promise<void> {
+    const run = this.#run;
     // Pages are laid in above the last message held: below a window cut short, the last page comes first.
-    if (at > Math.max(...this.#positions.values())) await store.loadLatest();
-    await store.loadRange(at, AROUND);
+    if (at > Math.max(...this.#positions.values())) { await store.loadLatest(); await store.rangeSettled(); }
+    // Closed or asked something else meanwhile, or that page had it.
+    if (run === this.#run && this.#awayById.has(id)) await store.loadRange(at, AROUND);
+  }
+
+  /** The same match asked for by hand: its page is read again. */
+  again(id: MessageId): void {
+    this.#tried = undefined;
+    this.reach(id);
   }
 
   /** A match of the window is the current one: the next outside it may be asked. */
   arrived(): void { this.#tried = undefined; }
-}
-
-/** Where each held message sits in its conversation. */
-function positionsOf(store: Store | undefined, threadId: string, messages: readonly Message[]): Map<MessageId, number> {
-  const gaps = store?.messagePlacement(threadId, messages).gaps;
-  let at = -1;
-  return new Map(messages.map((message) => [message.id, at += 1 + (gaps?.get(message.id)?.count ?? 0)]));
 }
 
 function holdsAll(store: Store, threadId: string, messages: readonly Message[]): boolean {

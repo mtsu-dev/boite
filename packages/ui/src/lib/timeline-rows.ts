@@ -187,7 +187,9 @@ class TextCutScan {
           this.#marks = new OpenMarks();
         } else if (!plain) this.#paragraph = -1;
         if (this.#paragraph >= 0) {
-          if (start - Math.max(this.#paragraph, this.#rowStart) >= PARAGRAPH_CHARS && !this.#previousLine.endsWith('\\') && !this.#marks.openAt(start)) {
+          const held = start - Math.max(this.#paragraph, this.#rowStart);
+          // Twice as long without a good place to cut: the marks at every line are characters, as in a log with its colours.
+          if (held >= PARAGRAPH_CHARS && (held >= 2 * PARAGRAPH_CHARS || !this.#previousLine.endsWith('\\') && !this.#marks.openAt(start))) {
             if (slices === this.#slices) slices = slices.slice();
             slices.push({ ...slices.pop() ?? { start: 0 }, end: start }, { start, line: true });
             this.#rowStart = start;
@@ -222,7 +224,7 @@ class OpenMarks {
   }
 
   read(line: string, offset: number): void {
-    const text = line.replace(/\\.|(`+)[^`]+\1(?!`)/g, 'x');
+    const text = line.replace(/\\.|(`{1,16})[^`]+\1(?!`)/g, 'x');
     for (const found of text.matchAll(/`+|\*+|_+|~~|\$\$|[[\]]/g)) {
       const mark = found[0], name = mark === ']' ? '[' : mark[0]!, depth = this.#depth.get(name) ?? 0;
       const before = text[found.index - 1] ?? ' ', after = text[found.index + mark.length] ?? ' ';

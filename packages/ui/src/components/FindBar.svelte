@@ -2,7 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronUp, X } from '@lucide/svelte';
   import type { Message } from '@boite/contracts';
-  import { clearFind, findExcerpt, findHits, findRanges, paintFind, unfold, type FindHit } from '../lib/find';
+  import { clearFind, findExcerpts, findHits, findRanges, paintFind, unfold, type FindHit } from '../lib/find';
   import { WholeFind } from '../lib/find-whole.svelte';
   import type { Store } from '../lib/store.svelte';
   import { dayLabel } from '../lib/day-breaks';
@@ -47,13 +47,13 @@
     rowOf: (messageId: string, part: number, offset: number) => { id: string; folded?: boolean };
     /** The match is drawn and the bar brings it into view: the list stops holding the top of the row it jumped to, which can be screens above the match. */
     found?: () => void;
-    /** Called once as the bar opens: reads where the reader is and returns what puts them back there. */
-    reading?: () => () => void;
+    /** Called once as the bar opens: reads where the reader is and returns what puts them back there, once the page being read for a match has landed. */
+    reading?: () => (read?: Promise<void>) => void;
     onclose: () => void;
   } = $props();
 
   /** Where the reader was when the bar opened; dropped once they pick a match from the list, the passage they chose. */
-  let back: (() => void) | null = untrack(() => reading?.() ?? null);
+  let back: ((read?: Promise<void>) => void) | null = untrack(() => reading?.() ?? null);
   /** The list of every match, opened from the count. */
   let listOpen = $state(false);
   let list = $state<HTMLElement>();
@@ -64,13 +64,16 @@
   const entries = $derived.by(() => {
     if (!listOpen) return [];
     let day = '';
+    const quotes = new Map<Message, ReturnType<typeof findExcerpts>>();
     return hits.slice(0, LIST_CAP).flatMap((hit, at) => {
       const message = byId.get(hit.messageId) ?? whole.message(hit.messageId);
       if (!message) return [];
       const label = dayLabel(message.createdAt);
       const opens = label !== day;
       day = label;
-      return [{ hit, at, message, day: opens ? label : null }];
+      let quote = quotes.get(message);
+      if (!quote) quotes.set(message, quote = findExcerpts(message, query));
+      return [{ hit, at, message, words: quote(hit), day: opens ? label : null }];
     });
   });
 
@@ -88,9 +91,9 @@
 
   /** Escape or the cross: the search is given up, the reader goes back where they were. */
   function cancel() {
-    const restore = back;
+    const restore = back, { reading: read } = whole;
     onclose();
-    restore?.();
+    restore?.(read);
   }
 
   async function openList() {
@@ -113,10 +116,6 @@
       event.preventDefault();
       moveMenuFocus(event, menuRows(list));
     }
-  }
-
-  function excerpt(message: Message, hit: FindHit) {
-    return findExcerpt(message, hit, query);
   }
 
   let input = $state<HTMLInputElement>();
@@ -156,10 +155,10 @@
     void query;
     chosen = null;
   });
-  // Back from an outage, the rest of the conversation is read again.
+  // Back from an outage, or once the window lets go of a part it held, the rest of the conversation is read again.
   $effect(() => {
     const asked = query;
-    void store?.connection;
+    void [store?.connection, whole.partial];
     return untrack(() => whole.ask(asked));
   });
   $effect(() => {
@@ -176,8 +175,8 @@
     }
     if (whole.message(hit.messageId)) {
       // Read where it stands: its message in the window brings this back.
-      void store?.loadingRange;
-      untrack(() => { clearFind(); void whole.reach(hit.messageId); });
+      void [store?.loadingRange, store?.loadingNewer];
+      untrack(() => { clearFind(); whole.reach(hit.messageId); });
       return;
     }
     untrack(() => whole.arrived());
@@ -232,7 +231,9 @@
 
   function step(by: number) {
     if (hits.length === 0) return;
-    chosen = hits[(index + by + hits.length) % hits.length]!;
+    const next = hits[(index + by + hits.length) % hits.length]!;
+    if (next === current) whole.again(next.messageId);
+    chosen = next;
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -287,11 +288,10 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div class="results" id="find-results" role="group" aria-label={strings.chat.findListLabel} bind:this={list} onkeydown={onlistkey} data-testid="find-results">
       {#each entries as entry (entry.at)}
-        {@const words = excerpt(entry.message, entry.hit)}
         {#if entry.day}<p class="day ui-label" data-testid="find-result-day">{entry.day}</p>{/if}
         <button type="button" class="result" data-row aria-current={current === entry.hit ? 'true' : undefined} data-testid="find-result" onclick={() => pick(entry.at)}>
           <span class="meta"><time datetime={new Date(entry.message.createdAt).toISOString()} title={fullTime(entry.message.createdAt)}>{dayClock(entry.message.createdAt)}</time><span class="who" data-testid="find-result-author">{author(entry.message)}</span></span>
-          <span class="words" data-testid="find-result-words">{words.lead}<mark>{words.match}</mark>{words.tail}</span>
+          <span class="words" data-testid="find-result-words">{entry.words.lead}<mark>{entry.words.match}</mark>{entry.words.tail}</span>
         </button>
       {/each}
       {#if hits.length > LIST_CAP}<p class="more ui-label" data-testid="find-results-more">{fill(strings.chat.findListMore, { count: String(hits.length - LIST_CAP) })}</p>{/if}
