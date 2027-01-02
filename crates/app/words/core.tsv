@@ -472,9 +472,9 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #plugin-large	{id} download is {size} bytes, past the 64 MB a plugin may take.	Le téléchargement de {id} pèse {size} octets, au-delà des 64 Mo permis à une extension.
 #plugin-stalled	{id} download stalled: no data for {seconds} seconds after {size} bytes.	Le téléchargement de {id} s'est figé : aucune donnée pendant {seconds} secondes après {size} octets.
 #plugin-broke	{id} download broke after {size} bytes: {error}.	Le téléchargement de {id} s'est coupé après {size} octets : {error}.
-#plugin-larger	{id} download exceeds the 64 MB a plugin may take.	Le téléchargement de {id} dépasse les 64 Mo permis à une extension.
-#plugin-busy-before	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les extensions.
-#plugin-busy	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les extensions.
+#plugin-larger	{id} download exceeds the 64 MB a plugin may take.	Le téléchargement de {id} dépasse les 64 Mo permis à un plugin.
+#plugin-busy-before	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
+#plugin-busy	Wait for the current plugin operation to finish.	Attendez la fin de l'opération en cours sur les plugins.
 #plugin-manifest	{id} has no manifest to reinstall from. Remove it, then add it again from its URL.	{id} n'a plus de manifeste d'où le réinstaller. Retirez-le, puis ajoutez-le à nouveau par son URL.
 #plugin-install-first	Install {id} first: only an installed plugin turns off and on.	Installez d'abord {id} : seule une extension installée s'active et se désactive.
 #plugin-settings-first	Install {id} first: its settings come from its manifest.	Installez d'abord {id} : ses réglages viennent de son manifeste.
@@ -542,8 +542,8 @@ could not run {program}	could not run {program}	{program} n'a pas pu être lanc�
 #move-back	This move was taken back.	Ce déplacement a été annulé.
 #mochi-moved	This mochi has moved.	Ce mochi a été déplacé.
 #mochi-archived	{name} is archived.	{name} est archivé.
-#remote-mochi	A remote access stays with its mochi. Make another one.	Un accès à distance reste avec son mochi. Créez-en un autre.
-#remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès à distance, le maximum pour un mochi.
+#remote-mochi	A remote access stays with its mochi. Make another one.	Un accès distant reste avec son mochi. Créez-en un autre.
+#remote-full	{name} has {max} remote accesses, the most a mochi can have.	{name} a déjà {max} accès distants, le maximum pour un mochi.
 #remote-notify	Set a notify URL before testing it.	Donnez une URL de notification avant de l'essayer.
 #mail-sign-in	The sign-in of {name} could not begin.	La connexion de {name} n'a pas pu commencer.
 #setting-folder	{folder} is not the path of a folder on this machine.	{folder} n'est pas le chemin d'un dossier de cette machine.
