@@ -1,9 +1,10 @@
 //! Finding a file of a project by some letters of its name.
 
 use crate::{
-    App,
     error::Result,
+    files::Names as Told,
     git::{Git, records},
+    router::Ctx,
 };
 use api::projects::Files;
 use host::task::spawn_blocking;
@@ -35,16 +36,17 @@ pub struct Names {
 /// How long an answer does before the first letter of a name.
 const RECENT: Duration = Duration::from_secs(60);
 
-/// What a project answered last before the first letter of a name and when, by the folder and how many were asked for.
-pub type Openings = Mutex<HashMap<(PathBuf, usize), (Instant, Files)>>;
+/// What a project answered last before the first letter of a name and when, by the folder, how many were asked for and
+/// whether a device did, which is told less.
+pub type Openings = Mutex<HashMap<(PathBuf, usize, bool), (Instant, Files)>>;
 
 /// The files of a project that answer a query, the best first. Git takes its time in a large project: before the first
 /// letter a [recent](RECENT) answer does, and the next one is made meanwhile, with the list the letters are looked for in.
-pub async fn files(app: &'static App, root: PathBuf, query: String, limit: usize) -> Result<Files> {
+pub async fn files(ctx: Ctx, root: PathBuf, query: String, limit: usize) -> Result<Files> {
     if !query.trim().is_empty() {
-        return ranked(app, root, query, limit).await;
+        return ranked(ctx, root, query, limit).await;
     }
-    let opening = (root, limit);
+    let (app, opening) = (ctx.app, (root, limit, ctx.caller.is_guest()));
     let is_there = tokio::fs::metadata(&opening.0).await.is_ok();
     let last = {
         let mut openings = app.openings.lock();
@@ -52,7 +54,7 @@ pub async fn files(app: &'static App, root: PathBuf, query: String, limit: usize
         openings.get(&opening).filter(|_| is_there).map(|(_, files)| files.clone())
     };
     let next = async move {
-        let files = ranked(app, opening.0.clone(), query, limit).await?;
+        let files = ranked(ctx, opening.0.clone(), query, limit).await?;
         app.openings.lock().insert(opening, (Instant::now(), files.clone()));
         Ok(files)
     };
@@ -61,22 +63,25 @@ pub async fn files(app: &'static App, root: PathBuf, query: String, limit: usize
     Ok(last)
 }
 
-async fn ranked(app: &'static App, root: PathBuf, query: String, limit: usize) -> Result<Files> {
-    let names = app.names.keep(root.clone(), KEPT, async { Ok(Arc::new(names(root, LISTED).await?)) }).await?;
+async fn ranked(ctx: Ctx, root: PathBuf, query: String, limit: usize) -> Result<Files> {
+    let folder = root.clone();
+    let names = ctx.app.names.keep(root.clone(), KEPT, async { Ok(Arc::new(names(folder, LISTED).await?)) }).await?;
     let rank = move || {
+        let told = Told::of(ctx, &root)?;
+        let mut is_told = told.filter();
         let words: Vec<_> = query.to_lowercase().split_whitespace().map(String::from).collect();
         let mut found: Vec<_> = names
             .files
             .iter()
             .map(|path| (Reverse(score(&words, path)), path.len(), path))
-            .filter(|(score, ..)| score.0 > 0)
+            .filter(|(score, _, path)| score.0 > 0 && is_told(path))
             .collect();
         found.sort_unstable();
         let total = found.len();
         let files = found.into_iter().take(limit).map(|(.., path)| path.clone()).collect();
-        Files { files, total, capped: names.capped }
+        Ok(Files { files, total, capped: names.capped })
     };
-    Ok(spawn_blocking(rank).await?)
+    spawn_blocking(rank).await?
 }
 
 /// As many as there is room for.

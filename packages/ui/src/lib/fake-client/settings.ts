@@ -60,7 +60,7 @@ export function settingsMethods(ctx: FakeContext) {
       return { ...ctx.telemetry };
     },
     'telemetry.export': async () => {
-      if (ctx.telemetry.mode !== 'enhanced') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'telemetry export: expected enhanced mode' });
+      if (ctx.telemetry.mode !== 'enhanced') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'telemetry export: expected enhanced mode', data: { field: 'mode', expected: 'enhanced' } });
       return { events: [], truncated: false };
     },
     'settings.get': async (params) => {

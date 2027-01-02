@@ -295,7 +295,7 @@
   .by-plugin { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .text-omitted { margin: 4px 0 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
 
-  .command { color: var(--color-accent); font-weight: 600; }
+  .command { color: var(--color-accent-text); font-weight: 600; }
 
   .bubble {
     max-width: min(85%, var(--prose));
@@ -447,7 +447,7 @@
     padding: 0 5px;
     border-radius: var(--radius-full);
     background: var(--color-accent-soft);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     font-size: var(--text-xs);
     font-weight: 700;
     line-height: 1;

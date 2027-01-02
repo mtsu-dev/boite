@@ -3,6 +3,7 @@ import { flushSync } from 'svelte';
 import { appViews } from '../lib/app-views';
 import { store } from '../lib/store.svelte';
 import { work } from '../lib/work-prefs.svelte';
+import { closeTabs } from '../lib/panel-close';
 import { rightPanel } from '../lib/right-panel.svelte';
 import { mountOnFake, query, test, type, waitFor } from '../test/app';
 
@@ -242,4 +243,34 @@ test('what the agent asks for through panel.open opens on the thread it named', 
   expect(store.panel.active?.line).toBe(42);
   // Showing, its tab carries the path.
   expect(query('[data-testid=panel-tab][data-kind=file]').getAttribute('title')).toBe('src/lib/store.svelte.ts');
+});
+
+test('the panel shut by its key or by its last tab closing gives the keyboard back to the button that opens it', async ({ app: _app }) => {
+  await waitFor(() => document.querySelector('[data-thread-id="t-trace"]') !== null);
+  query<HTMLButtonElement>('[data-thread-id="t-trace"]').click();
+  await waitFor(() => store.openThread?.id === 't-trace');
+  const back = () => document.activeElement?.getAttribute('data-testid') === 'panel-toggle' && !document.activeElement.closest('[data-testid=right-panel]');
+  store.panel.closeAll();
+  store.panel.openTasks();
+  await waitFor(() => document.querySelector('[data-testid=panel-add]') !== null);
+  query('[data-testid=panel-add]').focus();
+  store.togglePanel();
+  await waitFor(() => !store.panelOpen);
+  await waitFor(back);
+
+  store.togglePanel();
+  await waitFor(() => document.querySelector('[data-testid=panel-tab]') !== null);
+  query('[data-testid=panel-tab]').focus();
+  await closeTabs(store.panel, 'close', store.panel.activeSurfaceId);
+  await waitFor(() => !store.panelOpen);
+  await waitFor(back);
+
+  // Shut from elsewhere, it leaves the keyboard where it is.
+  store.togglePanel();
+  await waitFor(() => document.querySelector('[data-testid=panel-add]') !== null);
+  const composer = query('[data-testid=composer-input]');
+  composer.focus();
+  store.togglePanel();
+  await waitFor(() => !store.panelOpen);
+  expect(document.activeElement).toBe(composer);
 });

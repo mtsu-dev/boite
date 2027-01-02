@@ -29,6 +29,14 @@ async fn keys_follow_their_file_whoever_writes_it() {
     assert_eq!(wrong.code, code::INVALID_PARAMS);
     assert!(wrong.message.starts_with(r#"chord: "k" has no modifier"#), "{}", wrong.message);
 
+    // Each of these letters is written in seven.
+    for long in [1_000_000, 1000] {
+        let unknown = json!({ "command": "\u{301}".repeat(long) });
+        let wrong = core.attempt::<keybindings::Reset>(unknown).await.unwrap_err();
+        assert!(wrong.message.starts_with("command: ") && wrong.message.len() < 1000, "{}", wrong.message.len());
+        assert_eq!((wrong.code, wrong.data), (code::INVALID_PARAMS, Some(json!({ "field": "command" }))));
+    }
+
     // By hand, with a word that means nothing.
     fs::write(&file, r#"{ "palette": null, "nope": "mod+j", "find": ["mod+f", "alt+f"] }"#).unwrap();
     if cfg!(not(target_os = "macos")) {
@@ -189,6 +197,13 @@ async fn an_agent_is_told_where_a_prompt_comes_from() {
         "the person reads theirs"
     );
     assert_eq!(ask(&mut core, "Two").await, "Two", "it knows");
+
+    // Only the last messages are read for it: a long conversation may have nobody's place in any.
+    let fill = "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+        INSERT INTO messages (data) SELECT json_set(data, '$.id', printf('msg_%020d', i)) FROM n, messages
+            WHERE messages.id = ?1";
+    folder.journal().execute(fill, [said[1].head.id.to_string()]).unwrap();
+    assert!(ask(&mut core, "Three").await.ends_with(&format!("{note}Three")), "that was long ago");
 
     // Nobody who wants no guide is told.
     let config = brain::Config { boite_guide: Some(false), ..brain::Config::default() };

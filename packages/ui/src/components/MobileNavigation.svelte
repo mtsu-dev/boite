@@ -51,7 +51,7 @@
   import ThreadListNotice from './ThreadListNotice.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
-  import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
+  import { activeProject, allSnoozed, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
   import { entryKey, listEntries, listEntry, rankedEntries, type ListEntry } from '../lib/list-entry';
   import type { Glance } from '../lib/store/glances.svelte';
@@ -593,7 +593,7 @@
             {#if archivedOpen}<GroupLabel kind="archived" count={archiveCount(group.project, 'archived')} />{/if}
             <RecentDone kind="archived" entries={[group]} {scrollRoot} {now} open={archivedOpen && !folded} header={false} cap={10} onopen={() => show('chat')} />
           </div>
-          {#if groupRows.length === 0 && !group.project.archivedThreads && drafts.length === 0}<p class="empty">{strings.sidebar.noThreads}</p>{/if}
+          {#if groupRows.length === 0 && (!group.project.archivedThreads || allSnoozed(group)) && drafts.length === 0}<p class="empty">{allSnoozed(group) ? strings.sidebar.allSnoozed : strings.sidebar.noThreads}</p>{/if}
           </div></div>
         </section>
       {/each}
@@ -850,7 +850,7 @@
     .feed-head { display: flex; align-items: center; min-width: 0; min-height: var(--control-sm); margin: 8px 6px 4px 0; }
     .feed-head > :is(.feed-section, .all-done) { margin-block: 0; min-width: 0; }
     /* The section's count, the tab badge's number: amber marks it, the word stays grey. */
-    .feed-count { margin-left: 6px; color: var(--color-live); font-variant-numeric: tabular-nums; }
+    .feed-count { margin-left: 6px; color: var(--color-live-text); font-variant-numeric: tabular-nums; }
     .feed-section[data-testid=activity-needs] { display: flex; align-items: center; }
     .feed-dot { width: 8px; height: 8px; margin-right: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
     /* Every Activity entry, in Needs you and in Updates, is one card: a tile 4 px from the next, the ground a step up

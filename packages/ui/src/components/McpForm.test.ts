@@ -30,3 +30,25 @@ test('with no folder dialog here, the root field has its example and no Browse',
   expect(root().placeholder).toBe('C:\\Users\\you\\Projects');
   expect(document.querySelector('[data-testid=mcp-root-browse]')).toBeNull();
 });
+
+test('Connection settings and a removed line leave the keyboard in the form, so Escape still cancels it', async () => {
+  const oncancel = vi.fn();
+  mounted = mount(McpForm, { target: document.body, props: { preset: filesystem, projects: [], os: 'linux', onsave: vi.fn(async () => {}), oncancel } });
+  await settle();
+  const press = (words: string) => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>('form button')].find(one => `${one.textContent} ${one.ariaLabel ?? one.getAttribute('aria-label') ?? ''}`.includes(words))!;
+    button.focus();
+    button.click();
+  };
+  const form = document.querySelector('form')!;
+  press('Connection settings');
+  await settle();
+  expect(form.contains(document.activeElement)).toBe(true);
+  press('Add variable');
+  await settle();
+  press('Remove');
+  await settle();
+  expect(form.contains(document.activeElement)).toBe(true);
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(oncancel).toHaveBeenCalledTimes(1);
+});

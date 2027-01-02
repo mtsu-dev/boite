@@ -32,9 +32,10 @@ export class FakeBus {
    * project and which project todos that agent reads: what the core's
    * broadcast narrows an agent socket's events to. `partType` names the part a
    * delta lands on, which a socket's stream channels sort it by. `familyOf`
-   * says who else watches what a thread asks.
+   * says who else watches what a thread asks, and `hides` which conversation
+   * a paired device is not to know of.
    */
-  constructor(public principal: Principal, private readonly agent: { threadId(): ThreadId | null; projectOf(threadId: ThreadId): string | null; partType?(threadId: ThreadId, messageId: string, partIndex: number): MessagePart['type'] | undefined; familyOf?(threadId: ThreadId): { parentThreadId: ThreadId | null; mochi: boolean } } = { threadId: () => null, projectOf: () => null }) {}
+  constructor(public principal: Principal, private readonly agent: { threadId(): ThreadId | null; projectOf(threadId: ThreadId): string | null; partType?(threadId: ThreadId, messageId: string, partIndex: number): MessagePart['type'] | undefined; familyOf?(threadId: ThreadId): { parentThreadId: ThreadId | null; mochi: boolean }; hides?(threadId: ThreadId): boolean } = { threadId: () => null, projectOf: () => null }) {}
 
   onState(handler: (state: ClientState) => void): () => void {
     this.stateHandlers.add(handler);
@@ -101,6 +102,8 @@ export class FakeBus {
     if (!mayHearEvent(event, this.principal)) return;
     const agentThreadId = this.agent.threadId();
     if (this.principal === 'agent' && !agentHearsEvent(event, payload, agentThreadId, this.agent.projectOf)) return;
+    const about = event === 'thread.created' || event === 'thread.updated' ? (payload as RpcEvents['thread.updated']).id : eventThreadId(payload);
+    if (this.agent.hides?.(about ?? '')) return;
     const templateChange = event === 'workflows.changed' && (payload as RpcEvents['workflows.changed']).templatesProjectId !== undefined;
     if (SUBSCRIBED_EVENTS.has(event) && !templateChange && !this.subscribed.has(eventThreadId(payload) ?? '')) return;
     if (REQUEST_EVENTS.has(event) && !this.watchesRequestsOf(eventThreadId(payload) ?? '', event)) return;

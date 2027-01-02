@@ -58,8 +58,9 @@ fn is_incognito(tx: &Tx, thread: &str) -> Result<bool> {
 /// The records a client may read, the private ones of others left out, after the one of this name.
 pub fn records(tx: &Tx, from: &str) -> Result<Vec<String>> {
     let all = "SELECT data FROM (SELECT id, data FROM drafts UNION ALL SELECT id, data FROM private WHERE client = ?2)
-               WHERE id > ?1 ORDER BY id";
-    tx.all(all, (from, tx.client.map(|client| client as i64)), |row| row.get(0))
+               WHERE id > ?1 AND replace(id, 'inputs/', '') NOT IN (SELECT value FROM json_each(?3)) ORDER BY id";
+    let hidden = serde_json::to_string(&tx.app.hub.lock().live().hidden(tx.caller))?;
+    tx.all(all, (from, tx.client.map(|client| client as i64), hidden), |row| row.get(0))
 }
 
 /// Writes a record in memory, for the client that has it already or the one that asks.

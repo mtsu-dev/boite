@@ -248,7 +248,8 @@ function place(rows: Ranked[], row: Ranked, most: number, compare: (a: Ranked, b
 
 /**
  * The palette's list: threads at work, then finished, done and archived ones, then the projects, the bots and the
- * commands. A thread group runs most recent first until a query orders its threads by match quality.
+ * commands. A thread group runs most recent first until a query orders its threads by match quality; a group that
+ * only holds near misses, a letter away, comes after the groups that hold the words typed.
  */
 export function paletteSections(query: string, items: readonly PaletteItem[], projectScope = false): PaletteSection[] {
   const typed = query.trim().length > 0;
@@ -266,6 +267,7 @@ export function paletteSections(query: string, items: readonly PaletteItem[], pr
     place(section.rows, { item, score, order, fields }, projectScope ? PALETTE_LIMIT : caps[id] ?? PALETTE_LIMIT, section.kind === 'thread' ? threadsFirst : bestFirst);
   });
   const out: PaletteSection[] = [];
+  const guessed = new Set<PaletteSection>();
   for (const id of [...SECTION_ORDER, ...[...sections.keys()].filter((key) => !SECTION_ORDER.includes(key))]) {
     const section = sections.get(id);
     if (!section || section.rows.length === 0) continue;
@@ -273,7 +275,15 @@ export function paletteSections(query: string, items: readonly PaletteItem[], pr
       if (matcher && fields) return { ...item, ...matcher.match(fields) };
       return typed && (item.kind === 'command' || item.kind === 'project') ? showMatch(query, item) : item;
     });
-    out.push({ id, kind: section.kind, items: rows, ...(section.total > rows.length ? { more: section.total - rows.length } : {}) });
+    const drawn = { id, kind: section.kind, items: rows, ...(section.total > rows.length ? { more: section.total - rows.length } : {}) };
+    out.push(drawn);
+    if (matcher && section.rows.every(({ fields }) => fields && matcher.guessed(fields))) guessed.add(drawn);
+  }
+  const last = out.findLast((section) => section.kind === 'thread' && !guessed.has(section));
+  if (last) {
+    const late = out.slice(0, out.indexOf(last)).filter((section) => guessed.has(section));
+    for (const section of late) out.splice(out.indexOf(section), 1);
+    out.splice(out.indexOf(last) + 1, 0, ...late);
   }
   // A query that is a row's whole name, such as a command's label typed out, puts that row first: Enter runs it.
   const exact = typed ? fold(query.trim()) : '';

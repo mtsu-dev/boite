@@ -27,6 +27,8 @@ export const strings = {
     gateway: '{provider} runs only through Douane. Turn Douane on in Providers, then come back.',
     gatewayOpen: 'Set up Douane',
     checkAgain: 'Check again',
+    stillMissing: 'Boite still does not find {provider} on this machine.',
+    stillSignedOut: 'Boite still finds no signed-in account for {provider}.',
     gatewayPending: 'Boite hasn\'t found an account for {name} yet. Check again to refresh the account list.',
     ready: '{provider} is connected.',
     readyFree: '{provider} is ready on its free models. No account needed.',

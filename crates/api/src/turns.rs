@@ -8,7 +8,7 @@ pub use request::*;
 
 use crate::{
     AccountId,
-    Audience::Everyone,
+    Audience::About,
     Cancelled, DEVICE, Stopped, ThreadId, Time, TurnId,
     branches::Checkpoint,
     call::{events, methods},
@@ -386,11 +386,11 @@ pub struct ResumeParams {
 }
 
 events! {
-    Started = "turn.started", |_| Everyone, DEVICE;
-    Switched = "turn.switched", |_| Everyone, DEVICE;
-    Finished = "turn.finished", |_| Everyone, DEVICE;
+    Started = "turn.started", |event| About(event.0.thread_id), DEVICE;
+    Switched = "turn.switched", |event| About(event.thread_id), DEVICE;
+    Finished = "turn.finished", |event| About(event.0.thread_id), DEVICE;
     /// What waits for it can advance in a conversation that nobody looks at.
-    ToolCompleted = "turn.toolCompleted", |_| Everyone, DEVICE;
+    ToolCompleted = "turn.toolCompleted", |event| About(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

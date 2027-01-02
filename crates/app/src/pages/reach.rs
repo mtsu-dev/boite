@@ -159,7 +159,10 @@ fn served(form: &mut Form, tailnet: &Tailnet) {
             let to = tailnet.served_target.as_deref().unwrap_or_default();
             words.fill(TAKEN, url).replace("{to}", to)
         }
-        TailnetState::Error => words.say(NO_SENSE).into(),
+        // Why, when that is known: a line under it would say the same thing twice.
+        TailnetState::Error => {
+            words.say(tailnet.detail.filter(|why| *why != TailnetProblem::Unknown).map_or(NO_SENSE, why)).into()
+        }
     };
     let is_locked = is_locked(&form.view, Rule::NetworkTailscaleServe);
     let mut all = Vec::new();
@@ -181,7 +184,7 @@ fn served(form: &mut Form, tailnet: &Tailnet) {
 
 /// Why Tailscale did not do what was asked.
 fn refused(form: &mut Form, tailnet: &Tailnet) {
-    if let Some(problem) = tailnet.detail {
+    if let Some(problem) = tailnet.detail.filter(|_| tailnet.state != TailnetState::Error) {
         form.note(form.view.set.words.say(why(problem)), form.view.set.theme.danger);
     }
 }

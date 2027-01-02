@@ -268,3 +268,14 @@ test('the filters wait for the mouse to leave the requests they would push down'
   await settle();
   expect(filters()).not.toBeNull();
 });
+
+test('hundreds of failures draw the rows around the screen, the head still counting them all', async () => {
+  await seeded();
+  const failed = store.threads.find(thread => thread.id === 't-trace')!;
+  store.threads = [...store.threads, ...Array.from({ length: 300 }, (_, n) => ({ ...failed, id: `t-many-${n}` }))];
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  expect(listed().length).toBeGreaterThan(3);
+  expect(listed().length).toBeLessThan(40);
+  expect(document.querySelector<HTMLElement>('[data-testid=activity-needs]')!.dataset.count).toBe('303');
+});

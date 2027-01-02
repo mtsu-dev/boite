@@ -48,7 +48,42 @@ fn misread(text: &str, error: &Error, again: fn(&str) -> Option<Error>) -> Misre
             wrong = path(&open[..open.len().saturating_sub(is_of_outer.into())]);
         }
     });
+    if wrong.is_empty() {
+        wrong = shared(text, &reason, again).unwrap_or_default();
+    }
     Misread { path: wrong, reason }
+}
+
+/// How many fields may be the wrong one.
+const MOST: usize = 8;
+
+/// The field that is wrong when only the end of the whole told: what several objects have in common is a struct of its
+/// own there, which is read once all fields are known. What its reader says has the value, so that is looked for. One
+/// that is read as it comes was right.
+fn shared(text: &str, reason: &str, again: fn(&str) -> Option<Error>) -> Option<String> {
+    let mut fields: Vec<(&str, usize, usize)> = vec![];
+    walk(text, &mut |at, open, is_name| match open {
+        [Open { item: None, name }] if is_name => fields.push((name, at, at)),
+        [Open { item: None, .. }] => fields.iter_mut().last().into_iter().for_each(|field| field.2 = at),
+        _ => {}
+    });
+    let is_said = |value: &str| {
+        let value = value.trim_start_matches(|c: char| c == ':' || c.is_ascii_whitespace());
+        let id = || serde_json::from_str::<String>(value).is_ok_and(|id| reason.ends_with(&format!(", got {id:?}")));
+        // `invalid type: integer `5`, expected a string`, in which nothing but the end is of its reader.
+        let kind =
+            serde_json::from_str::<()>(value).map_or_else(|error| error.to_string(), |()| "invalid type: null,".into());
+        kind.split_once(" expected unit").is_some_and(|(kind, _)| reason.starts_with(kind))
+            || reason.starts_with("invalid type: null,") && value == "null"
+            || id()
+    };
+    let is_last = |at: usize, name_end: usize| {
+        let cut = format!("{}:[[[]]]", &text[..name_end]);
+        at > name_end && again(&cut).is_none_or(|error| error.is_eof())
+    };
+    let mut said = fields.into_iter().filter(|(_, from, to)| is_said(&text[*from..*to])).take(MOST);
+    let (name, ..) = said.find(|(_, from, to)| is_last(*to, *from))?;
+    serde_json::from_str(name).ok()
 }
 
 /// An object or a list that is open, and which value of it this is about.
@@ -183,6 +218,40 @@ mod tests {
 
         fn try_from(id: String) -> Result<Self, String> {
             if id.starts_with("ord_") { Ok(Self(id)) } else { Err(format!("no id: {id}")) }
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Shared {
+        count: u32,
+        #[serde(flatten)]
+        who: Who,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Who {
+        #[serde(default)]
+        thread_id: Option<api::ThreadId>,
+        #[serde(default)]
+        price: Option<f64>,
+    }
+
+    #[test]
+    fn a_field_that_objects_share_is_named() {
+        for (text, path) in [
+            (r#"{"count":1,"threadId":5}"#, "threadId"),
+            (r#"{"threadId":"zzz","count":1}"#, "threadId"),
+            (r#"{"count":1,"threadId":1}"#, "threadId"),
+            (r#"{"count":1, "price" : {"threadId":5}}"#, "price"),
+            (r#"{"count":1,"price":"a \" b"}"#, "price"),
+            (r#"{"price":1,"count":"1"}"#, "count"),
+            (r#"{"price":1}"#, ""),
+            ("5", ""),
+        ] {
+            let wrong = read::<Shared>(text).expect_err(text);
+            assert_eq!(wrong.path, path, "{text}: {}", wrong.reason);
         }
     }
 

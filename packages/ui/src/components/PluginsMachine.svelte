@@ -766,7 +766,8 @@
   .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
   /* The settings search's field (SettingsShell.svelte): an edge that brightens on focus, the caret the one lit point. */
   .search { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); height: var(--input); padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-hover); color: var(--color-subtle); transition: border-color var(--dur-2); }
-  .search:focus-within { border-color: var(--color-composer-focus); }
+  .search:focus-within { border-color: var(--color-accent); }
+  @media (pointer: coarse) { .search:focus-within { border-color: var(--color-composer-focus); } }
   .search :global(svg) { flex: none; }
   .search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; outline: none; box-shadow: none; font-size: var(--text-sm); color: var(--color-foreground); }
   .search input::-webkit-search-cancel-button { display: none; }

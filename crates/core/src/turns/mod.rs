@@ -51,7 +51,7 @@ pub use limited::{forget_limits, freed, moved};
 pub use live::chosen;
 pub use now::{
     active, has_running, is_free, is_quiet, is_upkeep, last, last_begun, last_call, last_own, last_work, left_running,
-    moving, programs, running, schedule, shown_last, working,
+    moving, programs, running, schedule, shown_last, without, working,
 };
 pub use pause::{Update, paused, unpause};
 pub use requests::{
@@ -109,7 +109,7 @@ impl Row for Turn {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<scheduler::Get>(|view, _| schedule(view));
+    routes.read::<scheduler::Get>(|view, _| Ok(without(&schedule(view)?, &view.live.hidden(view.caller))));
     let added = |app: &'static App, asked: &mut SteerParams| {
         refuse_named(app, asked.thread_id, &asked.attachments)?;
         settle(app, &mut asked.attachments, &[])?;

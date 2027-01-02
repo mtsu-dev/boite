@@ -189,7 +189,10 @@ cache is warm can cost less input, depending on the provider and model.
 Once the cache lapses the clock reads cache cold: the next message pays its
 full input again. Point at the meter, or tap it on a phone, to read this in
 its title and details, where Cache lifetime gives how long the provider keeps
-it.
+it. Read last turn is what the last turn took from the cache. When it is 0
+after the first message of a conversation, a line says that the turn paid its
+full input: if this repeats, the provider or the gateway does not reuse the
+cache.
 
 | Agent | Timer |
 | --- | --- |

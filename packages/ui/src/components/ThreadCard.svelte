@@ -98,6 +98,9 @@
   const pullRequest = $derived(pr.value);
   // A move asked for while the turn runs, until the turn ends and applies it.
   let pending = $derived(pendingLine(thread));
+  // Asked as the row leaves, when its own state no longer reads.
+  let gone = () => false;
+  $effect.pre(() => { const from = owner, { id } = thread; gone = () => from.rowOf(id) === undefined; });
   let doneAllowed = $derived(canMarkDone(owner, thread));
   const meta = $derived(classic && (!!bot || !!where || pullRequest !== null || snoozed !== null));
   const showPlace = $derived(!classic && (!!bot || !!where || chip || snoozed !== null || (detail !== undefined && at !== undefined)));
@@ -291,6 +294,7 @@
   <input
     class="rename"
     data-testid="thread-rename"
+    aria-label={strings.thread.renamePlaceholder}
     value={renaming.text}
     oninput={(event) => { if (renaming) renaming.text = event.currentTarget.value; }}
     use:focusOnMount
@@ -303,7 +307,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    out:collapseRow|global={() => owner.rowOf(thread.id) === undefined}
+    out:collapseRow|global={() => gone()}
     class="thread"
     class:open
     class:unread={thread.unread}
@@ -519,7 +523,7 @@
     gap: 4px;
     min-width: 0;
     font-size: var(--text-xs);
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
   .pending span {
     overflow: hidden;

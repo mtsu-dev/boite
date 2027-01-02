@@ -25,7 +25,7 @@ use crate::{
     telemetry::Fact,
     workflows, worktrees,
 };
-use agents::{Command, Prompt};
+use agents::{Command, Prompt, Protocol};
 use api::{
     ThreadId, TurnId,
     threads::{Phase, Thread, ThreadStatus},
@@ -245,7 +245,11 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
         // Not every agent says that its session is shorter now.
         mochis::forget(tx, turn.thread_id)?;
-        guide::compacted(tx, turn.thread_id)?;
+        // One that keeps what it began with does, and has all of it until then.
+        let agent = tx.app.providers.get(&turn.execution.provider_id)?;
+        if !agent.protocol.is_some_and(Protocol::keeps_instructions) {
+            guide::compacted(tx, turn.thread_id)?;
+        }
         return Ok(Command::Compact);
     }
     if is_ping(turn) {
@@ -257,7 +261,12 @@ pub fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     let received = "SELECT data ->> 'received' FROM runs WHERE id = ?1";
     let received = tx.one::<Option<TurnId>>(received, [turn.thread_id])?.flatten();
     let (said, attachments) = messages::prompt(tx, turn.id, received)?;
-    let text = if messages::is_command(&said) { said } else { guide::before(tx, turn, &said)? };
+    let text = if messages::is_command(&said) {
+        guide::unsaid(tx, turn.thread_id)?;
+        said
+    } else {
+        guide::before(tx, turn, &said)?
+    };
     let (typed, files) = messages::prompt_of(tx, turn.id)?;
     let (wordless, earlier) = (typed.trim().is_empty(), attachments.len() - files.len());
     let attachments = for_agent(tx.app, tx, attachments)?;

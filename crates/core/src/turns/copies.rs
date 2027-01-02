@@ -115,6 +115,8 @@ struct Made {
     file: Option<PathBuf>,
     tokens: Option<u64>,
     window: Option<u64>,
+    /// What its agent was told of Boite as it started, which the copy keeps.
+    words: String,
 }
 
 /// A turn is over. Near its limit, a conversation has a copy of it compacted from here on.
@@ -391,7 +393,7 @@ fn swap(
         thread.updated_at = now;
     })?;
     mochis::compacted(tx, id)?;
-    guide::compacted(tx, id)?;
+    guide::begun(tx, id, Some(&made.words))?;
     let (role, state) = (Role::System, MessageState::Complete);
     let head = Head { id: MessageId::new(), thread_id: id, turn_id: turn, role, state, created_at: now };
     let (pre_tokens, post_tokens) = (Some(full), made.tokens);

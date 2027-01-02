@@ -20,7 +20,7 @@
   onkeydown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onopen(attachment); } }}>{part.text}</span>{:else}<span aria-hidden="true">{part.text}</span>{/if}{/each}{:else}<span class={segment.kind === 'command' ? 'command-token' : `keyword-${segment.kind}`} data-testid={segment.kind === 'command' ? 'command-highlight' : 'keyword-highlight'} aria-hidden="true">{segment.text}</span>{/if}{/each}
 
 <style>
-  .image-reference { color: var(--color-accent); cursor: pointer; border-radius: var(--radius-sm); pointer-events: auto; }
+  .image-reference { color: var(--color-accent-text); cursor: pointer; border-radius: var(--radius-sm); pointer-events: auto; }
   .image-reference:hover, .image-reference:focus-visible { background: var(--color-accent-soft); outline: 1px solid var(--color-accent); }
-  .command-token { color: var(--color-accent); }
+  .command-token { color: var(--color-accent-text); }
 </style>

@@ -454,6 +454,9 @@ or **retires** it (folder only, the branch keeps every commit and
   thread there is open but idle or errored, none ran a process there, and
   neither the threads' `updatedAt` nor git's last write to the worktree is
   newer than that many days. Such a worktree is only ever retired.
+  A `storageCleanup` in the journal that this version cannot read counts as 0
+  days, `any-local-files` and no scratch folder, and stays there as it is until
+  the person chooses again (`in_force` in `crates/core/src/settings/mod.rs`).
 - HEAD is on a branch. A detached HEAD stays: once its folder goes, the
   commit would hang on a witness ref that can move during the removal.
 - With no thread standing there, the branch starts with `boite/`, no draft

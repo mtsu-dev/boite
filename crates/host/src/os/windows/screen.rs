@@ -48,6 +48,12 @@ impl Screen {
         }
     }
 
+    /// Its console takes what is typed as it comes: nothing waits before a Ctrl+C.
+    #[expect(clippy::unused_self, reason = "a terminal of the other systems has to be asked")]
+    pub fn interrupts(&self) -> io::Result<impl Fn() -> bool + Send + Sync + use<>> {
+        Ok(|| false)
+    }
+
     /// The output ends only once this is done. On a thread of its own: some versions of Windows wait there until all
     /// of the output was read.
     fn close(&self) {

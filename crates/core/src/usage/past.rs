@@ -73,6 +73,9 @@ impl Spending<'_> {
             }
             let model = models.number(turn);
             let place = places.get_mut(turn.thread).unwrap_or(&mut nowhere);
+            if self.hides(place) {
+                return;
+            }
             add(&mut place.sums, model, turn.used);
             if is_asked(place) {
                 add(&mut days[day], model, turn.used);

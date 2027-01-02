@@ -76,7 +76,7 @@
 
 <style>
   .proof { width: auto; }
-  .result { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--color-accent); margin-bottom: 4px; }
+  .result { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--color-accent-text); margin-bottom: 4px; }
   .result code { color: var(--color-foreground); overflow-wrap: anywhere; white-space: pre-wrap; }
   .command { margin-top: 10px; background: var(--color-surface); border-radius: var(--radius-sm); border: 1px solid var(--color-border); }
   .command button { display: flex; margin: 2px 2px 0 auto; }

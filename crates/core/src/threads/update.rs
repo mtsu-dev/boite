@@ -9,7 +9,7 @@ use crate::{
     moves,
     providers::{Provider, models},
     store::{Db, Document, Tx},
-    turns,
+    turns, words,
 };
 use api::{
     Json,
@@ -42,7 +42,7 @@ pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
         );
     }
     let mut thread = before.clone();
-    if let Some(title) = asked.title.as_ref().filter(|title| !title.is_empty()) {
+    if let Some(title) = asked.title.as_ref().filter(|title| !words::is_blank(title)) {
         thread.title.clone_from(title);
         thread.title_source = TitleSource::User;
         let version = thread.title_state.map_or(0, |state| state.version) + 1;

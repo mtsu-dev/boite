@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ExternalLink, Folder, Plus, TriangleAlert, X } from '@lucide/svelte';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { MCP_PRESETS, mcpEnvKey, mcpHttpOriginChanged, type ClientLink, type McpOAuthConfig, type McpPreset, type McpPresetField, type McpScope, type McpServer, type McpServerInput, type McpTransport, type Os, type Project } from '@boite/contracts';
   import { errorText } from '../lib/errors';
   import { projectName } from '../lib/format';
@@ -126,6 +126,14 @@
   function customize(): void {
     args = [...argumentsOf, ...fields.filter(field => field.target === 'arg').map(field => presetArgs[field.key] ?? '')].join('\n');
     customized = true;
+    void keepKeyboard('input:not([type=radio]), textarea');
+  }
+
+  let form = $state<HTMLFormElement>();
+  /** The button pressed is gone: the keyboard goes on in the form, where Escape cancels it, not on the page, which it would leave. */
+  async function keepKeyboard(next: string): Promise<void> {
+    await tick();
+    if (!form?.contains(document.activeElement)) form?.querySelector<HTMLElement>(next)?.focus({ preventScroll: true });
   }
 
   function addEntry(): void {
@@ -136,6 +144,7 @@
   function removeEntry(id: number): void {
     if (transport === 'stdio') env = env.filter(entry => entry.id !== id);
     else headers = headers.filter(entry => entry.id !== id);
+    void keepKeyboard('[data-add-entry]');
   }
 
   function values(rows: Entry[], savedKeys: string[], normalize: (key: string) => string) {
@@ -217,7 +226,7 @@
 <SettingsSection title={server ? fill(t.editServer, { name: server.name }) : preset ? fill(t.addPreset, { name: defaultName ?? preset.name }) : t.addCustom} testid="mcp-form">
   <!-- A field being fixed clears the line that asked for it. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions: Escape from any of its fields closes the form. -->
-  <form novalidate onsubmit={save} oninput={() => error = ''} onkeydown={keydown}>
+  <form bind:this={form} novalidate onsubmit={save} oninput={() => error = ''} onkeydown={keydown}>
     {#if needs}<p class="needs" data-testid="mcp-form-needs">{needs}</p>{/if}
     {#if preset && !customized}
       {#each fields as field (field.key)}
@@ -274,7 +283,7 @@
             <button type="button" class="icon-button small" aria-label={fill(t.removeEntry, { key: entry.key || t.key })} title={fill(t.removeEntry, { key: entry.key || t.key })} onclick={() => removeEntry(entry.id)}><X size={15} /></button>
           </div>
         {/each}
-        <button type="button" class="ghost" onclick={addEntry}><Plus size={15} />{transport === 'stdio' ? t.addVariable : t.addHeader}</button>
+        <button type="button" class="ghost" data-add-entry onclick={addEntry}><Plus size={15} />{transport === 'stdio' ? t.addVariable : t.addHeader}</button>
       </fieldset>
     {/if}
     {#if transport === 'http'}<McpOAuthOption bind:oauth locked={!!preset && !customized} />{/if}

@@ -72,6 +72,9 @@
      choice, a count. A palette may set its own. */
   --color-accent-soft: color-mix(in oklch, var(--color-accent) 18%, transparent);
   --color-accent-ink: #15111f;
+  /* The accent as the colour of words, never of a fill or a glyph: the accent itself in dark, where it reads,
+     and a deeper step of its hue in light, where it read at 1.5 to 2.3:1 (lib/contrast.test.ts). */
+  --color-accent-text: var(--color-accent);
   --color-reasoning: var(--color-accent);
   /* What the agent looking after a project sends: the accent turned away round the wheel (orange at the default violet), so its letters never read as the user's own. */
   --color-resident: oklch(66% 0.15 calc(var(--accent-hue) + 115));
@@ -83,6 +86,8 @@
   --color-reasoning-on: #ffffff;
   /* Needs you: the one warm colour, and its soft fill behind a count. */
   --color-live: #f5b84a;
+  /* The same amber as the colour of words, deeper in light for the same reason. */
+  --color-live-text: var(--color-live);
   --color-on-live: var(--color-on-foreground);
   --color-live-soft: rgba(245, 184, 74, 0.12);
   /* How near its end a subscription limit is (`quotaTone`): the bar in the plain colour, its figure in the one that

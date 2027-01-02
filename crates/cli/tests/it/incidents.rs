@@ -166,3 +166,18 @@ async fn a_project_numbers_its_own_incidents_and_finds_them_again() {
     assert!(error.message.contains("reaches only its own project"), "{}", error.message);
     core.stop().await;
 }
+
+/// Every phone reads what was reported, and none knows of an incognito conversation.
+#[tokio::test]
+async fn what_an_incognito_conversation_reports_does_not_say_whose_it_is() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    allow(&core).await;
+    let thread = core.incognito("echo").await;
+    core.change(thread.id, json!({ "title": "A surprise" })).await;
+    let (said, changes) = run(&mut core, &thread, "report It broke").await;
+    let [told] = &changes[..] else { panic!("one change: {changes:?}, {said}") };
+    let told = json!(told.incident).to_string();
+    assert!(!told.contains(&thread.id.to_string()) && !told.contains("A surprise"), "{told}");
+    core.stop().await;
+}

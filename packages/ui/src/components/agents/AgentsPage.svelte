@@ -11,6 +11,7 @@
   import { mobileChrome } from '../../lib/mobile-chrome.svelte';
   import { agentsChat } from '../../lib/keep-screen-on.svelte';
   import { titleSlot } from '../../lib/title-slot.svelte';
+  import { rightPanel } from '../../lib/right-panel.svelte';
   import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
   import { keptText } from '../../lib/kept-words';
@@ -297,7 +298,7 @@
   <CoordinationDialog {store} threadId={coordinationRequest.threadId} onclose={closeCoordination} />
 {/if}
 
-<main class="agents-main" class:open={detail} data-testid="agents-page">
+<main class="agents-main" class:open={detail} inert={rightPanel.maximized && !rightPanel.floating && store.panelOpen && !narrow.current} data-testid="agents-page">
   <div class="agents-card framed" class:chat={!focus && !!(thread || pendingAgent)}>
     {#if view.error || view.loadError}
       <div class="agent-error"><Notice icon={CircleAlert} tone="danger" role="alert" detail={view.error || view.loadError}>

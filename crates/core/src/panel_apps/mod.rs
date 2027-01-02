@@ -108,10 +108,11 @@ async fn at_work<T>(ctx: Ctx, thread: ThreadId, work: impl FnOnce(&mut Desk) -> 
         if !is_at_work(tx, &thread)? {
             refuse!("threadId: expected an active conversation");
         }
-        let mut shown = all(tx)?;
+        let (mut shown, hidden) = (all(tx)?, tx.app.hub.lock().live().hidden(ctx.caller));
         shown.retain(|app| {
+            let is_lent = || !is_agent && app.pinned && !hidden.contains(&app.thread_id);
             app.project_id == thread.project_id
-                && (app.thread_id == thread.id || !is_agent && app.pinned && is_there(tx, app).unwrap_or(false))
+                && (app.thread_id == thread.id || is_lent() && is_there(tx, app).unwrap_or(false))
         });
         work(&mut Desk { tx, thread, shown })
     })?;

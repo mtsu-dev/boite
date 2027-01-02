@@ -64,7 +64,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    color: var(--color-accent);
+    color: var(--color-accent-text);
     font-size: var(--text-xs);
     font-weight: 600;
   }

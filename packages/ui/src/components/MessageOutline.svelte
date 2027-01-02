@@ -173,8 +173,8 @@
   .outline:has(.strip:focus-visible) .hot { outline: var(--focus-ring); outline-offset: 3px; }
   /* The user bubble of the timeline, laid on the page colour so the tint matches, its short corner toward the mark. */
   .preview { position: fixed; z-index: 30; display: flex; align-items: baseline; gap: 10px; width: max-content; max-width: min(360px, calc(100vw - 70px)); padding: 10px 14px; border: 1px solid oklch(from var(--color-accent) l c h / 0.35); border-radius: var(--radius-lg); border-top-left-radius: var(--radius-sm); background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-background); box-shadow: var(--shadow-e2), 0 0 28px -10px oklch(from var(--color-accent) l c h / 0.60); pointer-events: none; transform-origin: 0 21px; animation: pop var(--dur-2) var(--ease-out-quint) var(--motion-lead); transition: top var(--dur-2) var(--ease-out-quint); }
-  .number { flex: none; color: var(--color-accent); font-family: var(--font-mono); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  .command { color: var(--color-accent); font-weight: 600; }
+  .number { flex: none; color: var(--color-accent-text); font-family: var(--font-mono); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .command { color: var(--color-accent-text); font-weight: 600; }
   p { margin: 0; line-height: 1.5; color: var(--color-foreground); overflow-wrap: anywhere; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   /* A finger's width, flush with the screen edge; the timeline keeps its text clear of it. */
   @media (pointer: coarse) {

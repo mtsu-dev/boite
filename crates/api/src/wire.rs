@@ -82,6 +82,8 @@ pub mod code {
 pub mod close {
     /// The core ends. Another one may take its place.
     pub const ENDING: u16 = 1001;
+    /// The client sent more at once than it may: sending the same again ends the same way.
+    pub const TOO_MUCH: u16 = 1009;
     pub const OVERLOADED: u16 = 1013;
     pub const UNAUTHORIZED: u16 = 4001;
     pub const BAD_ORIGIN: u16 = 4003;

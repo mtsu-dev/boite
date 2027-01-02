@@ -539,11 +539,11 @@
   }
 
   .state.live {
-    color: var(--color-accent);
+    color: var(--color-accent-text);
   }
 
   .state.blocked {
-    color: var(--color-live);
+    color: var(--color-live-text);
     background: color-mix(in srgb, var(--color-live) 16%, transparent);
     font-weight: 600;
   }
@@ -576,7 +576,7 @@
     display: block;
     margin-top: 3px;
     font-size: var(--text-xs);
-    color: var(--color-live);
+    color: var(--color-live-text);
     white-space: nowrap;
   }
 

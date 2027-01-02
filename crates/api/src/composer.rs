@@ -5,7 +5,7 @@
 
 use crate::{
     AccountId,
-    Audience::Everyone,
+    Audience::{self, About, Everyone},
     DEVICE, Done, Empty, Json, OWNER, ProjectId, ThreadId, Time, TurnId,
     call::{events, methods},
     messages::{Attachment, Kind},
@@ -38,10 +38,10 @@ methods! {
 }
 
 events! {
-    Updated = "composer.updated", |_| Everyone, DEVICE;
+    Updated = "composer.updated", |event| event.0.key.audience(), DEVICE;
     /// A long one changed, for a client that [asks](crate::core::Hello::accepts) for no more than that: it reads the
     /// record when a person looks at it.
-    Revised = "composer.revision", |_| Everyone, DEVICE;
+    Revised = "composer.revision", |event| event.key.audience(), DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,6 +70,17 @@ pub enum Section {
 pub struct Key {
     pub section: Section,
     pub id: String,
+}
+
+impl Key {
+    /// The conversation whose box it is.
+    pub fn thread(&self) -> Option<ThreadId> {
+        (self.section == Section::Inputs).then(|| self.id.parse().ok()).flatten()
+    }
+
+    pub fn audience(&self) -> Audience {
+        self.thread().map_or(Everyone, About)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

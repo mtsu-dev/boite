@@ -108,15 +108,15 @@
        filled badge. 11 px, the smallest a count may read at. */
     .badge {
       position: absolute; top: -3px; left: calc(50% + 5px); min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
-      border-radius: var(--radius-full); background: var(--color-background); color: var(--color-live);
+      border-radius: var(--radius-full); background: var(--color-background); color: var(--color-live-text);
       font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
       /* Two digits and "99+" on one line, at the tab's own spacing: it grows to the right, never wraps. */
       white-space: nowrap; letter-spacing: 0; font-variant-numeric: tabular-nums;
     }
     /* The threads at work: the same count in the accent the working rows' arc wears. */
-    .badge.work { color: var(--color-accent); }
+    .badge.work { color: var(--color-accent-text); }
     /* Their subagents at work: a second number in the same count, the accent lightened, as on the rail. */
-    .badge .helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
+    .badge .helpers { color: color-mix(in oklch, var(--color-accent-text) 60%, var(--color-foreground)); }
     .badge.pair { display: flex; gap: 4px; }
     /* Bots: a dot, the count is Activity's alone (the number stays in the tab's name). Amber once one asks, grey while they work. */
     .dot {

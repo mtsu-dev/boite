@@ -35,8 +35,8 @@ export function folderToAdd(value: unknown, method: string): { path: string; nam
   }
   if (raw.name === undefined) return { path };
   const name = typeof raw.name === 'string' ? raw.name.trim() : null;
-  if (name === null || name.length > PROJECT_NAME_MAX) {
-    const expected = `a string of up to ${PROJECT_NAME_MAX} characters after trimming`;
+  if (name === null || name.length > PROJECT_NAME_MAX || /\p{Cc}/u.test(name)) {
+    const expected = `a string of up to ${PROJECT_NAME_MAX} characters after trimming, without control characters`;
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${method}.name must be ${expected}`, data: { field: 'name', expected } });
   }
   return name === '' ? { path } : { path, name };
@@ -134,8 +134,8 @@ export function projectMethods(ctx: FakeContext) {
       const project = ctx.projects.find(p => p.id === params.projectId);
       if (!project) throw ctx.notFound('project', params.projectId);
       const name = typeof params.name === 'string' ? params.name.trim() : '';
-      if (!name || name.length > PROJECT_NAME_MAX) {
-        const expected = `a string of 1 to ${PROJECT_NAME_MAX} characters after trimming`;
+      if (!name || name.length > PROJECT_NAME_MAX || /\p{Cc}/u.test(name)) {
+        const expected = `a string of 1 to ${PROJECT_NAME_MAX} characters after trimming, without control characters`;
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: `projects.rename.name must be ${expected}`, data: { field: 'name', expected } });
       }
       if (project.kind === 'drafts') {

@@ -135,10 +135,12 @@
       <dl>
         <div><dt>{strings.thread.cacheLifetime}</dt><dd class="num">{cache.maxSeconds !== undefined ? strings.thread.cacheRange(lifetime(cache.ttlSeconds), lifetime(cache.maxSeconds))
           : `${lifetime(cache.ttlSeconds)} · ${cache.source === 'reported' ? strings.thread.cacheSourceReported : strings.thread.cacheSourceDocumented}`}</dd></div>
-        {#if cache.readTokens > 0}<div><dt>{strings.thread.cacheReadLast}</dt><dd class="num">{exact(cache.readTokens)}</dd></div>{/if}
+        <div data-testid="prompt-cache-read"><dt>{strings.thread.cacheReadLast}</dt><dd class="num">{exact(cache.readTokens)}</dd></div>
       </dl>
       <!-- "cold" alone reads like a fault: it says what it means for the next message. -->
-      {#if cacheNow.kind === 'cold'}<p class="note" data-testid="prompt-cache-cold">{cacheNow.switched ? strings.thread.cacheSwitched : strings.thread.cacheColdNote}</p>{/if}
+      {#if cacheNow.kind === 'cold'}<p class="note" data-testid="prompt-cache-cold">{cacheNow.switched ? strings.thread.cacheSwitched : strings.thread.cacheColdNote}</p>
+      <!-- The clock is an estimate: a turn that read nothing says so. The first one of a conversation has nothing to read. -->
+      {:else if cache.readTokens === 0 && stats && stats.prompts > 1}<p class="note" data-testid="prompt-cache-missed">{strings.thread.cacheMissed}</p>{/if}
     </div>
   {/if}
 </div>

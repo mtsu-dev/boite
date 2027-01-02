@@ -1,5 +1,7 @@
 <script lang="ts">
   import SettingsSection from './SettingsSection.svelte';
+  import { scrollerOf } from '../lib/fold-reveal';
+  import WindowList from './WindowList.svelte';
   import { errorText } from '../lib/errors';
   import { DEFAULT_THREAD_DELETION_RETENTION_DAYS, transcriptPolicy, type DeletedThreadSummary, type ThreadId, type ThreadSummary } from '@boite/contracts';
   import { exactTime, projectName } from '../lib/format';
@@ -72,11 +74,29 @@
     } finally { if (current()) restoring = null; }
   }
 
+  /** The list, and the page that scrolls it: a long one draws the rows in view. */
+  let list = $state<HTMLElement>();
+  const scrollRoot = $derived(list && (scrollerOf(list) ?? document.documentElement));
+
   function projectOf(thread: ThreadSummary): string {
     const project = store.projects.find(p => p.id === thread.projectId);
     return project ? projectName(project) : '';
   }
 </script>
+
+{#snippet row(thread: DeletedThreadSummary)}
+  {@const until = leaves(thread)}
+  <li role="listitem" data-thread-id={thread.id} aria-busy={restoring === thread.id}>
+    <div class="conversation">
+      <span class="title" title={thread.title}>{thread.title}</span>
+      {#if until !== null}<span class="subtle expiry">{until}</span>{/if}
+    </div>
+    <span class="subtle meta">{projectOf(thread)}</span>
+    <button type="button" class="small" data-testid="deleted-restore" disabled={restoring !== null || store.connection !== 'ready'} onclick={() => void restore(thread.id)}>
+      <span class="ui-label">{restoring === thread.id ? strings.app.loading : strings.sidebar.undo}</span>
+    </button>
+  </li>
+{/snippet}
 
 {#if store.owner}
   <SettingsSection id="settings-thread-retention" testid="deleted-threads" title={strings.settings.deleted.heading}>
@@ -87,27 +107,16 @@
     {:else if threads.length === 0}
       <p class="muted" data-testid="deleted-empty">{strings.settings.deleted.empty}</p>
     {:else}
-      <ul data-testid="deleted-list">
-        {#each threads as thread (thread.id)}
-          {@const until = leaves(thread)}
-          <li data-thread-id={thread.id} aria-busy={restoring === thread.id}>
-            <div class="conversation">
-              <span class="title" title={thread.title}>{thread.title}</span>
-              {#if until !== null}<span class="subtle expiry">{until}</span>{/if}
-            </div>
-            <span class="subtle meta">{projectOf(thread)}</span>
-            <button type="button" class="small" data-testid="deleted-restore" disabled={restoring !== null || store.connection !== 'ready'} onclick={() => void restore(thread.id)}>
-              <span class="ui-label">{restoring === thread.id ? strings.app.loading : strings.sidebar.undo}</span>
-            </button>
-          </li>
-        {/each}
+      <ul role="list" data-testid="deleted-list" bind:this={list}>
+        <WindowList items={threads} keyOf={(thread) => thread.id} {scrollRoot} whole estimate={52} {row} />
       </ul>
     {/if}
   </SettingsSection>
 {/if}
 
 <style>
-  ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  ul :global([data-window-key]:not(:first-child)) { padding-top: 2px; }
   :global(#settings-thread-retention) > :is(button, p, ul) { margin-block: var(--space-3); }
   li { display: flex; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 4px 4px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
   .conversation { flex: 1; min-width: 0; }

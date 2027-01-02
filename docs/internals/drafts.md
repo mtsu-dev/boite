@@ -94,6 +94,16 @@ it behind.
   Documents. It is refused on any other project, and with `cwd` or `worktree`.
   A paired phone may start one too: it can call `threads.remove`, so leaving
   erases it there as well.
+- A paired device knows of no incognito conversation but those it started
+  itself, and of no conversation below another one's. The core keeps who
+  started each in memory (`crates/core/src/incognito.rs`), leaves it out of
+  every list, count, event and notification of any other device, and answers a
+  request that names it with `unknown thread`, as for one that never was. A
+  request it cannot look through is refused. The cards it wrote for its project
+  are hidden with it and go with it, and an incident it reports says neither its
+  name nor its id. The owner sees and changes them all. A machine of the group
+  that runs an agent for one does not know which device started it, and hides it
+  from every device.
 - The thread carries `incognito: true`. The sidebar, the command palette and
   the phone's lists leave it out, and the device's unsent-text journal keeps
   nothing typed into it or into its draft.

@@ -131,7 +131,7 @@
   /* A flex line: the elapsed time is a block label (controls.css), and would drop below the dot. */
   .live-time { flex: none; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
   /* What it asks, in the waiting colour; a failure in the danger one. At rest the line steps back. */
-  .live[data-tone='waiting'] { color: var(--color-live); }
+  .live[data-tone='waiting'] { color: var(--color-live-text); }
   .live[data-tone='failed'] { color: var(--color-danger); }
   .live[data-tone='rest'] { color: var(--color-subtle); }
   .unread {

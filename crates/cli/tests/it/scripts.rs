@@ -3,6 +3,7 @@
 use crate::{
     commands::boite,
     core::{Core, Folder},
+    devices::paired_as,
     mochis::born,
 };
 use api::{
@@ -70,6 +71,16 @@ async fn an_agent_is_told_of_each_prompt_that_a_script_sends() {
     let turn = terminal.call::<turns::Start>(&asked).await.unwrap();
     core.finished(turn.id).await;
     assert!(!core.last_words(thread).await.contains(MARK));
+
+    // Nor does a device that calls itself so: the command speaks as the owner, and this is none.
+    let (phone, _) = paired_as(&core, "script").await;
+    let asked = serde_json::from_value(json!({ "threadId": thread, "prompt": "From afar" })).unwrap();
+    let turn = phone.call::<turns::Start>(&asked).await.unwrap();
+    core.finished(turn.id).await;
+    assert!(!core.last_words(thread).await.contains(MARK));
+    let messages = core.messages(thread).await;
+    let said = messages.iter().rfind(|said| said.head.role == Role::User).unwrap();
+    assert_eq!(from(&said.parts[0].read().unwrap()), Value::Null);
 
     // Another agent that takes over reads who said what.
     let account = core.account("other").await.unwrap().id;

@@ -32,6 +32,8 @@ pub trait Event: Serialize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Audience {
     Everyone,
+    /// The same, of what is about this conversation: a device that may not know of it hears nothing.
+    About(ThreadId),
     /// Every person, and the agents of this project only.
     Members(crate::ProjectId),
     /// The clients that have this conversation open.

@@ -79,6 +79,10 @@ each prompt; nothing is written into your own files.
 - A right click copies the selection, or pastes when nothing is selected.
   Shift and right click shows the browser's menu. Alt and click moves the
   cursor to the pointer.
+- What you type or paste while a program reads nothing waits for it, up to 32 MB.
+  Past that Boite drops it, and all you type after it, and says so in the
+  terminal: press `Ctrl+C` to end the program, then paste again. As in any
+  terminal, `Ctrl+C` also drops what the program had not read.
 - Links in the output open in your browser on a click.
 - The `boite` command is on the shell's PATH, as it is for the conversation's
   agent, and works on this conversation: `boite help` lists what it does, such

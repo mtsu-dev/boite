@@ -85,6 +85,7 @@ pub enum To {
     /// Everybody who may hear of it, but one who knows already, and only those that do or do not
     /// [accept](api::core::Hello::accepts) this event.
     Others {
+        audience: Audience,
         but: Option<ClientId>,
         accepts: Option<(&'static str, bool)>,
         hearers: Callers,
@@ -102,10 +103,17 @@ impl To {
 
 impl Client {
     /// Whether it hears of an event that is for `audience`, among those who may.
-    fn hears(&self, event: &str, audience: Audience, hearers: Callers) -> bool {
+    fn hears(&self, live: &Live, event: &str, audience: Audience, hearers: Callers) -> bool {
+        let about = match audience {
+            Audience::About(thread) | Audience::Watchers(thread) | Audience::Family(thread, _) => Some(thread),
+            Audience::Everyone | Audience::Members(_) | Audience::Terminal(_) => None,
+        };
+        if about.is_some_and(|thread| live.hides(thread, self.caller)) {
+            return false;
+        }
         // What everybody hears is not about the conversation of an agent.
-        let open =
-            matches!(audience, Audience::Everyone | Audience::Members(_)) && !matches!(self.caller, Caller::Agent(_));
+        let open = matches!(audience, Audience::Everyone | Audience::About(_) | Audience::Members(_))
+            && !matches!(self.caller, Caller::Agent(_));
         let watches = |audience| self.watched.contains(&audience);
         let is_open = match audience {
             Audience::Family(child, parent) => [child, parent].map(Audience::Watchers).into_iter().any(watches),
@@ -137,11 +145,11 @@ impl State {
     pub fn send(&mut self, to: To, frame: Frame) {
         self.clients.retain(|id, client| {
             let hears = match to {
-                To::Audience(audience, hearers, event) => client.hears(event, audience, hearers),
+                To::Audience(audience, hearers, event) => client.hears(&self.live, event, audience, hearers),
                 To::Client(one) => one == *id,
-                To::Others { but, accepts, hearers, event } => {
+                To::Others { audience, but, accepts, hearers, event } => {
                     let fits = |(newer, does)| client.accepts.iter().any(|name| name == newer) == does;
-                    but != Some(*id) && client.hears(event, Audience::Everyone, hearers) && accepts.is_none_or(fits)
+                    but != Some(*id) && client.hears(&self.live, event, audience, hearers) && accepts.is_none_or(fits)
                 }
                 To::Plugin(one) => matches!(client.caller, Caller::Plugin(plugin) if plugin.id == one),
             };
@@ -149,11 +157,24 @@ impl State {
         });
     }
 
+    /// Tells each device of an event without the conversations [hidden](Live::hidden) from it, and all others the whole.
+    pub fn emit_without<E: Event>(&mut self, event: &E, without: impl Fn(&E, &[ThreadId]) -> E) {
+        let (live, whole) = (self.live.clone(), Frame::event(event));
+        self.clients.retain(|_, client| {
+            if !client.hears(&live, E::NAME, event.audience(), E::HEARERS) {
+                return true;
+            }
+            let hidden = live.hidden(client.caller);
+            let frame = if hidden.is_empty() { whole.clone() } else { Frame::event(&without(event, &hidden)) };
+            client.outbox.push(frame)
+        });
+    }
+
     /// Tells of a message that is being written, each client in its own way.
     pub fn stream(&mut self, piece: &Piece) {
         let mut told: Vec<(Look, Frame)> = vec![];
         self.clients.retain(|_, client| {
-            if !client.hears(piece.event(), Audience::Watchers(piece.thread()), DEVICE) {
+            if !client.hears(&self.live, piece.event(), Audience::Watchers(piece.thread()), DEVICE) {
                 return true;
             }
             let Some(look) = client.ear.look(piece) else { return true };
@@ -222,6 +243,11 @@ impl State {
         self.clients.get(&client).is_some_and(|client| client.is_plugin || client.says_plugin)
     }
 
+    /// Whoever asks there.
+    pub fn caller(&self, client: ClientId) -> Option<Caller> {
+        Some(self.clients.get(&client)?.caller)
+    }
+
     pub fn has_clients(&self) -> bool {
         !self.clients.is_empty()
     }
@@ -273,6 +299,13 @@ impl State {
     /// Ends the connections made with a token that is worth nothing any more.
     pub fn dismiss(&mut self, key: &str, code: u16, reason: &'static str) {
         for (_, client) in self.clients.extract_if(|_, client| client.key == key) {
+            client.outbox.end(code, reason);
+        }
+    }
+
+    /// The last thing a client hears: why its connection ends.
+    pub fn end(&self, client: ClientId, code: u16, reason: &'static str) {
+        if let Some(client) = self.clients.get(&client) {
             client.outbox.end(code, reason);
         }
     }

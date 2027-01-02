@@ -352,6 +352,22 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   await waitFor(() => document.querySelector('[data-testid=settings]') === null);
 });
 
+test('the search finds a setting by the everyday word for it, in the words of its choices too', async ({ app: _app }) => {
+  query<HTMLButtonElement>('[data-testid=nav-settings]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);
+  const field = query<HTMLInputElement>('[data-testid=settings-search]');
+  const found = async (words: string) => {
+    field.value = words;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(() => document.querySelector('[data-testid=settings-search-results], [data-testid=settings-search-empty]') !== null);
+    return [...document.querySelectorAll('[data-testid=settings-search-result] .label')].map((label) => label.textContent);
+  };
+  for (const [words, setting] of [
+    ['dark', 'Theme'], ['night', 'Theme'], ['microphone', 'Microphone'], ['dictation', 'Voice notes and dictation'],
+    ['proxy', 'Subscription proxy'], ['telemetry', 'Privacy and analytics']
+  ] as const) expect(await found(words), words).toContain(setting);
+});
+
 test('the search lists the window material only where the Appearance page shows its row', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=nav-settings]').click();
   await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);

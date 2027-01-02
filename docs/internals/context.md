@@ -35,6 +35,10 @@ compaction still waits for a selected moment, as described below.
   the next turn starts from. It is not the turn's total usage: a turn of ten
   tool calls makes ten requests, and only the last one is the reading.
 - `window` is the model's context window when the agent names it, else null.
+  Claude Code gives a model it does not know a window of 1,000,000, so behind
+  the subscription gateway the `context_length` of its catalogue stands when it
+  is the smaller one (`Session::window`, set in `gateway/lead.rs`). A model
+  that Claude Code reports with its `[1m]` name keeps its own figure.
   The UI treats nonpositive windows as unknown. The ring and detail panel use
   the lower of the window and the configured compaction threshold. Without a
   window, a threshold still supplies the limit; with neither, the ring stays
@@ -53,7 +57,9 @@ compaction still waits for a selected moment, as described below.
 The core writes the meter at the end of every turn that reports one, through
 `thread.updated`, and keeps it in the journal (`threads.context`, schema 7),
 so a restart shows the last reading. A driver that hands a number that is not
-finite or below zero writes nothing.
+finite, below zero or above 100 million tokens (`agents::MOST`) writes nothing.
+A gateway can send such counts for one request of Claude: the codec then keeps
+no usage for that turn either, since the CLI's sums contain them, and logs it.
 
 ## After a compaction
 
@@ -1165,11 +1171,11 @@ that turn's fold row when the turn folded. Manual, running and failed
 compaction turns keep their row.
 
 The context popup counts what the loaded pages cannot: `threads.stats` returns
-the thread's compactions and the prompts the user sent. The core counts the
-part's opening, `{"type":"compaction","trigger":"`, in the stored JSON
-(`journal/thread-stats.ts`): about 130 ms on a 42 MB thread of 2,751 messages,
-where parsing each part took 1.1 s. A quote inside a JSON string is escaped, so
-tool output cannot match; a tool input object nesting that exact opening would.
+the thread's compactions and the prompts the user sent. Both are counted along
+indexes that hold the user's messages, and the few parts that are compactions or
+repeat a goal or a loop (`store/counted.sql`), so nothing that was said is
+read: on a thread of 62,000 messages and 180 MB out of the file cache, 0.3 s
+where reading each part took 3 to 5 s.
 The popup reads it again after each turn while open. A paired phone may call
 it; an agent may not. A core without the method leaves the two lines out.
 

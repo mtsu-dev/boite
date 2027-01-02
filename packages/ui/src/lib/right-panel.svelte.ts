@@ -271,7 +271,7 @@ export class RightPanelStore {
   hold = $state<number | null>(null);
   /** The width the handle's last double click replaced with the default: the next double click brings it back. */
   #replaced: number | null = null;
-  /** The chat column at zero width. Deliberately not persisted, like T3's. */
+  /** The panel over the whole chat column. Deliberately not persisted, like T3's. */
   maximized = $state(false);
   /** A movable panel inside the app, never a separate operating-system window. */
   floating = $state(false);
