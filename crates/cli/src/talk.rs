@@ -4,7 +4,7 @@ mod asks;
 pub mod told;
 
 use crate::{
-    boite::{Boite, Said, word},
+    boite::{Boite, Said, refused, word},
     usage,
 };
 use anyhow::{Result, bail};
@@ -24,6 +24,8 @@ use told::{INACTIVE, clock, contact, dashed, is_inactive, letter, recipient, she
 const PATIENCE: (f64, f64) = (90.0, 300.0);
 /// What a page of a conversation holds at most, in characters.
 const PAGE: usize = 16_384;
+/// The longest address that the core looks for, in characters.
+const ADDRESS: usize = 300;
 /// Past this, whoever writes is told that a short letter is read best.
 const COMPACT: usize = 600;
 pub const NOBODY: &str = "no other thread is reachable; the user can turn communication on in the thread's \
@@ -58,11 +60,7 @@ pub async fn own(boite: &Boite) -> Result<Talk> {
 /// one names exactly one of those within reach.
 pub fn resolve(typed: &str, around: &Around) -> Result<Address> {
     let (own, target) = (&around.own.core_id, bare(typed));
-    let (machine, id) = match target.split('/').collect::<Vec<_>>()[..] {
-        [id] if !id.is_empty() => (None, id),
-        [machine, id] if !machine.is_empty() && !id.is_empty() => (Some(machine), id),
-        _ => usage!("thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>, got {target}"),
-    };
+    let (machine, id) = parts(typed)?;
     let nobody = || {
         // It may well be at one of those.
         let silent = match around.silent.join(", ") {
@@ -92,6 +90,18 @@ pub fn resolve(typed: &str, around: &Around) -> Result<Address> {
     }
 }
 
+/// The machine that an address names, if it does, and the conversation. The core is asked only for what is one.
+fn parts(typed: &str) -> Result<(Option<&str>, &str)> {
+    let is_some = |part: &str| !part.trim().is_empty();
+    match bare(typed).split('/').collect::<Vec<_>>()[..] {
+        _ if typed.chars().count() > ADDRESS => {}
+        [id] if is_some(id) => return Ok((None, id)),
+        [machine, id] if is_some(machine) && is_some(id) => return Ok((Some(machine), id)),
+        _ => {}
+    }
+    usage!("thread: expected <thread-id>, <machine>/<thread-id> or <core-id>/<thread-id>, got {typed:?}")
+}
+
 /// Whether a conversation is at the machine that has this name, or whose id starts like this.
 pub fn is_at(one: &Contact, machine: &str, own: &str) -> bool {
     let is_id = machine.len() >= 6 && machine.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
@@ -112,6 +122,7 @@ pub async fn within_reach(boite: &Boite, address: Option<String>) -> Result<Dire
 
 /// What is around the conversation, as far as an address needs it: a whole one, or `@thr_x`, is asked of nobody.
 pub async fn around(boite: &Boite, typed: &str) -> Result<Around> {
+    parts(typed)?;
     let target = bare(typed);
     let is_alone = target.split_once('/').map_or(typed != target, |(core, _)| core.len() == 64);
     let own = own(boite).await?.own;
@@ -178,7 +189,7 @@ pub async fn read(boite: &Boite) -> Result<Said> {
         }
     }
     let (thread_id, own) = (boite.thread()?, own(boite).await?.own);
-    let limit = args.value("--last")?;
+    let limit = args.within("--last", 1, 100)?;
     let page = Page {
         limit,
         before: args.value("--before")?.map(Time),
@@ -229,16 +240,38 @@ pub async fn read(boite: &Boite) -> Result<Said> {
 
 pub async fn log(boite: Boite) -> Result<Said> {
     let typed = boite.word(0, "a thread from boite threads")?;
-    let to = resolve(typed, &around(&boite, typed).await?)?;
+    let around = around(&boite, typed).await?;
+    let to = resolve(typed, &around)?;
     let Talk { own, messages, .. } = own(&boite).await?;
-    let is_theirs = |Seen { letter: it, .. }: &&Seen| {
-        it.to == to || (&it.from.core_id, &it.from.thread_id) == (&to.core_id, &to.thread_id)
-    };
-    let letters = messages.iter().filter(is_theirs).collect::<Vec<_>>();
+    let letters = messages.iter().filter(|seen| is_with(seen, &to)).collect::<Vec<_>>();
     if letters.is_empty() {
+        exists(&boite, &around, &to).await?;
         return Said::new([format!("no message exchanged with {typed} yet")], &letters);
     }
     Said::new(letters.iter().map(|seen| letter(seen, &own)), &letters)
+}
+
+fn is_with(Seen { letter, .. }: &Seen, other: &Address) -> bool {
+    letter.to == *other || (&letter.from.core_id, &letter.from.thread_id) == (&other.core_id, &other.thread_id)
+}
+
+/// Refuses an address that no conversation has: [`around`] asks nobody for a whole one, and silence would pass for an
+/// answer that is still to come. One that may not be read is there all the same, and so may be one whose machine sleeps.
+async fn exists(boite: &Boite, around: &Around, other: &Address) -> Result<()> {
+    if around.find(other).is_some() {
+        return Ok(());
+    }
+    let page = Page { limit: Some(1), ..Page::default() };
+    let params = ReadParams { thread_id: boite.thread()?, target: other.clone(), page };
+    let Err(problem) = boite.ask::<Read>(&params).await else { return Ok(()) };
+    let is_there = if other.core_id == around.own.core_id {
+        problem.message != NOT_HERE
+    } else {
+        let address = format!("{}/{}", other.core_id, other.thread_id);
+        let Directory { agents: found, unavailable: silent } = within_reach(boite, Some(address)).await?;
+        !silent.is_empty() || found.iter().any(|one| one.core_id == other.core_id && one.thread_id == other.thread_id)
+    };
+    if is_there { Ok(()) } else { Err(refused(problem)) }
 }
 
 pub async fn inbox(boite: Boite) -> Result<Said> {
@@ -255,16 +288,27 @@ pub async fn inbox(boite: Boite) -> Result<Said> {
 }
 
 pub async fn wait(boite: Boite) -> Result<Said> {
-    let typed = boite.args.words.first();
-    let around = around(&boite, typed.map_or("@", |typed| typed)).await?;
-    let from = typed.map(|typed| resolve(typed, &around)).transpose()?;
-    let (lines, letters) = answers(&boite, from, &around.own).await?;
+    let Talk { own, messages, .. } = own(&boite).await?;
+    let mut from = None;
+    if let Some(typed) = boite.args.words.first() {
+        let around = around(&boite, typed).await?;
+        let to = resolve(typed, &around)?;
+        if !messages.iter().any(|seen| is_with(seen, &to)) {
+            exists(&boite, &around, &to).await?;
+        }
+        from = Some(to);
+    }
+    let (lines, letters) = answers(&boite, from, &own, patience(&boite)?).await?;
     Said::new(lines, &letters)
 }
 
 /// The letters that come before the command has waited enough, and how they are told.
-async fn answers(boite: &Boite, from: Option<Address>, own: &Address) -> Result<(Vec<String>, Vec<Seen>)> {
-    let seconds = patience(boite)?;
+async fn answers(
+    boite: &Boite,
+    from: Option<Address>,
+    own: &Address,
+    seconds: f64,
+) -> Result<(Vec<String>, Vec<Seen>)> {
     let params = WaitParams { thread_id: boite.thread()?, from, timeout_ms: (seconds * 1000.0).round() as u64 };
     let letters = boite.call::<Wait>(params).await?.letters;
     if letters.is_empty() {
@@ -289,6 +333,7 @@ pub async fn send(boite: Boite) -> Result<Said> {
 
 /// To a conversation by its address.
 pub async fn write(boite: &Boite, typed: &str, text: String) -> Result<Said> {
+    parts(typed)?;
     // The core is asked for `@thr_x` too: what it says of it comes before the letter.
     let around = around(boite, bare(typed)).await?;
     let to = resolve(typed, &around)?;
@@ -304,7 +349,7 @@ pub async fn reply(boite: Boite) -> Result<Said> {
 pub async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
     let Talk { own, messages, .. } = own(boite).await?;
     let Some(Seen { letter, .. }) = messages.iter().find(|seen| seen.letter.id == id && seen.letter.to == own) else {
-        usage!("reply needs an incoming message id from threads inbox");
+        usage!("threads reply needs an incoming message id from threads inbox");
     };
     let to = Address { core_id: letter.from.core_id.clone(), thread_id: letter.from.thread_id.clone() };
     let address = format!("{}/{}", to.core_id, to.thread_id);
@@ -315,6 +360,8 @@ pub async fn answer(boite: &Boite, id: &str, text: String) -> Result<Said> {
 async fn deliver(boite: &Boite, around: &Around, to: Address, text: String, reply_to: Option<String>) -> Result<Said> {
     let known = around.find(&to).map(|one| recipient(one, &around.own.core_id));
     let (length, from) = (text.encode_utf16().count(), to.clone());
+    // A delay that cannot be is refused before the letter leaves.
+    let seconds = if boite.args.has("--wait") { Some(patience(boite)?) } else { None };
     let params = SendParams { thread_id: boite.thread()?, to, text, reply_to, request_id: boite.request_id() };
     let sent = boite.call::<Send>(params).await?;
     let mut lines = vec![known.unwrap_or_else(|| UNKNOWN.into())];
@@ -326,8 +373,8 @@ async fn deliver(boite: &Boite, around: &Around, to: Address, text: String, repl
              already sees your thread, project and task."
         ));
     }
-    if boite.args.has("--wait") && sent.status != LetterStatus::Rejected {
-        lines.extend(answers(boite, Some(from), &around.own).await?.0);
+    if let Some(seconds) = seconds.filter(|_| sent.status != LetterStatus::Rejected) {
+        lines.extend(answers(boite, Some(from), &around.own, seconds).await?.0);
     } else {
         lines.push("Delivery is not consent. Wait for an explicit reply before a disruptive action.".into());
     }

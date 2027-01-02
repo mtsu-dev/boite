@@ -154,9 +154,25 @@ async fn a_list_is_kept_by_the_agent_and_by_its_tools() {
         assert!(refused.message.contains(said), "{}", refused.message);
     }
 
+    // Each look at the list gives all of it again.
+    let long =
+        json!({ "threadId": thread.id, "tasks": [{ "id": "a", "text": "é".repeat(2001), "status": "pending" }] });
+    let refused = core.refused::<TasksSet>(long).await.message;
+    assert_eq!(refused, "a task is at most 2000 characters, task a has 2001");
+    let add = |length| json!({ "threadId": thread.id, "action": "add", "text": "é".repeat(length) });
+    let refused = core.refused::<TasksChange>(add(2001)).await;
+    assert_eq!(refused.message, "A task is at most 2000 characters, this one is 2001.");
+    assert_eq!(refused.data.unwrap()["says"], "task-long");
+    assert_eq!(core.ask::<TasksChange>(add(2000)).await.tasks.len(), 3);
+    core.call::<TasksChange>(change(Change::Remove { id: "4".into() })).await;
+
     core.turn(thread.id, "something else").await;
     assert_eq!(core.open(thread.id).await["activity"]["tasksDismissed"], true);
     assert_eq!(core.call::<TasksGet>(ThreadParams { thread_id: thread.id }).await.len(), 2);
+    // What its agent lists by itself is cut, since nobody is there to write it again.
+    core.turn(thread.id, &format!("/tasks {}", "é".repeat(2001))).await;
+    let kept = core.call::<TasksGet>(ThreadParams { thread_id: thread.id }).await;
+    assert_eq!(kept.iter().map(|task| task.text.chars().count()).collect::<Vec<_>>(), [2000]);
     core.stop().await;
 }
 

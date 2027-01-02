@@ -5,7 +5,7 @@ use crate::{
     reach::boiteos,
     usage, view,
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use api::{
     MessageId,
     artifacts::{Prove, ProveParams, Publish},
@@ -13,7 +13,7 @@ use api::{
     messages::Part,
     panel::{Open, OpenParams, Shown, Surface},
 };
-use std::path;
+use std::path::{self, Path};
 
 /// A path as the core reads it: the terminal may have moved since the conversation began.
 pub fn from_here(path: &str) -> Result<String> {
@@ -33,16 +33,30 @@ pub async fn panel(boite: &Boite, surface: Surface) -> Result<Said> {
 
 pub async fn file(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
-    let (path, line) = at_line(boite.word(0, "a file")?);
+    let (path, line) = placed(boite.word(0, "a file")?)?;
     panel(&boite, Surface::File { path: from_here(path)?, line }).await
 }
 
 /// `src/main.rs:12` is a line of a file.
-pub fn at_line(word: &str) -> (&str, Option<u32>) {
-    match word.rsplit_once(':').and_then(|(path, line)| Some((path, line.parse().ok()?))) {
+fn at_line(word: &str) -> (&str, Option<u32>) {
+    let read = |line: &str| line.parse().ok().filter(|_| !line.starts_with('+'));
+    match word.rsplit_once(':').and_then(|(path, line)| Some((path, read(line)?))) {
         Some((path, line)) if !path.is_empty() => (path, Some(line)),
         _ => (word, None),
     }
+}
+
+/// The file that was typed, and its line. What follows the name of a file that is there and is no line is refused:
+/// the whole would be looked for as a file.
+pub fn placed(word: &str) -> Result<(&str, Option<u32>)> {
+    let (path, line) = at_line(word);
+    let mut names = path.match_indices(':').map(|(at, _)| &path[..at]);
+    if !Path::new(path).exists()
+        && let Some(file) = names.rfind(|name| Path::new(name).is_file())
+    {
+        bail!("{word} names no line of {file}: expected <file>:<line>, with a whole number from 1");
+    }
+    Ok((path, line))
 }
 
 pub async fn diff(boite: Boite) -> Result<Said> {
@@ -167,5 +181,6 @@ mod tests {
         assert_eq!(at_line("src/main.rs:12"), ("src/main.rs", Some(12)));
         assert_eq!(at_line(r"C:\a.rs"), (r"C:\a.rs", None));
         assert_eq!(at_line(":12"), (":12", None));
+        assert_eq!(at_line("a.rs:+1"), ("a.rs:+1", None));
     }
 }

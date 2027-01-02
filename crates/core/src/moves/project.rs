@@ -90,7 +90,7 @@ fn named(db: &Db, typed: &str) -> Result<Project> {
         (None, []) => {
             let expected = "the id, name or absolute folder of a project added to Boite";
             Err(Error::Gone(
-                format!("no project {typed} in Boite"),
+                format!("no project {typed} in Boite; boite projects lists them"),
                 json!({ "field": "project", "expected": expected }),
             ))
         }

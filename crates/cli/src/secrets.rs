@@ -62,8 +62,9 @@ pub async fn revoke(boite: Boite) -> Result<Said> {
 pub async fn ask(boite: Boite) -> Result<Said> {
     let [name] = &boite.args.words[..] else { usage!("boite secret ask needs one NAME, e.g. OPENAI_API_KEY") };
     let Some(reason) = boite.args.text("--why") else { usage!("boite secret ask needs --why \"<reason>\"") };
-    let minutes = boite.args.text("--timeout").map(str::parse).transpose();
-    let Ok(timeout_minutes) = minutes else { usage!("--timeout takes whole minutes") };
+    let minutes = |text: &str| text.parse::<u32>().ok().filter(|minutes| (1..=60).contains(minutes));
+    let timeout_minutes =
+        boite.args.read_as("--timeout", minutes, |_| "--timeout takes 1 to 60 whole minutes".into())?;
     let asked = AskParams {
         thread_id: boite.thread()?,
         name: name.clone(),

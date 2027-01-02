@@ -319,6 +319,13 @@ impl Args {
         self.read_as(option, |text| text.parse().ok(), |text| format!("{option} cannot be {text:?}"))
     }
 
+    /// A whole number that the core takes only between two others.
+    pub fn within<T: FromStr + PartialOrd + fmt::Display>(&self, option: &str, least: T, most: T) -> Result<Option<T>> {
+        let told = format!("{option} needs an integer from {least} to {most}");
+        let read = |text: &str| text.parse().ok().filter(|value| (&least..=&most).contains(&value));
+        self.read_as(option, read, |_| told.clone())
+    }
+
     /// The same, for an option with words of its own for what it takes.
     pub fn read_as<T>(
         &self,

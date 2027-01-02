@@ -3,7 +3,7 @@
 use crate::{
     args::Args,
     boite::{Boite, Said},
-    show::{at_line, from_here},
+    show::{from_here, placed},
     talk::patience,
     usage,
 };
@@ -100,7 +100,7 @@ fn reviewed(what: &str) -> Result<Surface> {
         Some(("diff", path)) => Surface::Diff { path: Some(from_here(path)?) },
         Some(("http" | "https", _)) => Surface::Browser { url: what.into(), artifact: None },
         _ => {
-            let (path, line) = at_line(what);
+            let (path, line) = placed(what)?;
             Surface::File { path: from_here(path)?, line }
         }
     })

@@ -11,7 +11,7 @@ use api::{
     builds::{List, Ran, Runs},
     group::{MachineParams, Remove},
     policy,
-    threads::Subscribe,
+    threads::{AboutParams, Subscribe},
 };
 use serde_json::{Value, json};
 use std::{
@@ -101,7 +101,7 @@ impl Pair {
 
     async fn lends(&self, is_lent: bool) {
         soon("the other machine hears of it", async || {
-            self.near.call::<List>(Empty {}).await.machines.iter().any(|machine| machine.lends == is_lent)
+            self.near.call::<List>(AboutParams::default()).await.machines.iter().any(|machine| machine.lends == is_lent)
         })
         .await;
     }
@@ -167,7 +167,7 @@ impl Link {
 async fn a_machine_that_lends_itself_is_reached_and_no_other() {
     let pair = Pair::new().await;
     pair.near.set(json!({ "groupBuilds": true })).await;
-    let listed = pair.near.call::<List>(Empty {}).await;
+    let listed = pair.near.call::<List>(AboutParams::default()).await;
     assert!(listed.fleet && listed.lends && listed.machines.iter().all(|machine| !machine.lends));
     let (code, why) = pair.link().over().await;
     assert_eq!(code, Some(255));
@@ -226,7 +226,7 @@ async fn the_builds_of_a_machine_that_takes_no_part_stay_there() {
         assert!(why.starts_with("Builds between machines is off on "), "{why}");
     }
     soon("the list goes", async || pair.list().is_none()).await;
-    let listed = pair.near.call::<List>(Empty {}).await;
+    let listed = pair.near.call::<List>(AboutParams::default()).await;
     assert!(!listed.lends && listed.machines[0].lends, "the other one still lends itself");
     pair.near.set(json!({ "groupBuilds": true })).await;
     soon("the list is back", async || pair.list().is_some()).await;
@@ -257,7 +257,8 @@ async fn a_machine_hears_of_the_switch_when_it_is_back() {
     let Pair { near, far, folders, .. } = Pair::new().await;
     let port = port(&near);
     let hears = async |near: &Core| {
-        soon("it hears of the switch", async || near.call::<List>(Empty {}).await.machines[0].lends).await;
+        soon("it hears of the switch", async || near.call::<List>(AboutParams::default()).await.machines[0].lends)
+            .await;
     };
     near.stop().await;
     far.set(json!({ "groupBuilds": true })).await;

@@ -183,10 +183,15 @@ function updateLoopClock(activity: ThreadActivity, params: ActivityControl): voi
   if (params.kind === 'loop' && params.action === 'resume' && activity.loop) activity.loop.nextRunAt = Date.now();
 }
 
+/** `LONG` in `crates/core/src/tasks.rs`. */
+const MAX_TASK_LENGTH = 2000;
+
 export function activityMethods(ctx: FakeContext) {
   function setTasks(thread: Thread, tasks: AgentTask[]): ThreadActivity {
     const problem = agentTaskLimitProblem(tasks.length);
     if (problem) throw refusal(problem, { count: tasks.length });
+    const long = tasks.find(task => [...task.text].length > MAX_TASK_LENGTH);
+    if (long) throw refusal(`a task is at most ${MAX_TASK_LENGTH} characters, task ${long.id} has ${[...long.text].length}`, { id: long.id });
     const activity: ThreadActivity = structuredClone(thread.activity ?? { goal: null, loop: null, tasks: [] });
     activity.tasks = tasks.map(({ id, text, status }) => ({ id, text, status }));
     // A fresh list is something new to look at, so a dismissal does not hold.
@@ -232,9 +237,14 @@ export function activityMethods(ctx: FakeContext) {
     'threads.tasks.set': async ({ threadId, tasks }) => setTasks(ctx.thread(threadId), tasks),
     'threads.tasks.change': async (params) => {
       const thread = ctx.thread(params.threadId);
+      const change = params.action === 'add' ? { ...params, text: params.text.trim() } : params;
+      const count = change.action === 'add' ? [...change.text].length : 0;
+      if (count > MAX_TASK_LENGTH) {
+        throw refusal(`A task is at most ${MAX_TASK_LENGTH} characters, this one is ${count}.`, { says: 'task-long', max: MAX_TASK_LENGTH, count });
+      }
       let tasks: AgentTask[];
       try {
-        tasks = applyAgentTaskChange(thread.activity?.tasks ?? [], params);
+        tasks = applyAgentTaskChange(thread.activity?.tasks ?? [], change);
       } catch (error) {
         throw refusal(errorText(error));
       }
