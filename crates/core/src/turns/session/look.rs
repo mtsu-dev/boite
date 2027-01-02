@@ -1,10 +1,10 @@
 //! Reads what Antigravity writes down of its conversations, for its codec, which [wants to know](Look) what the protocol
-//! does not say.
+//! does not say. Of the files of Claude Code it reads the [last costs](bill).
 //!
 //! The layout is that of agy 1.5.11. A file that is a link, too large, or not what it should be proves nothing.
 
-use crate::accounts::share::usual;
-use agents::{Look, Seen, Step};
+use crate::{accounts::share::usual, outside::claude_file};
+use agents::{Look, Seen, Session, Step};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value};
 use std::{
@@ -202,14 +202,30 @@ fn owes(home: &Path, conversation: &str, letters: &[(String, Map<String, Value>)
     })
 }
 
-fn last_line(home: &Path, inside: &str) -> Option<Value> {
-    let (path, about) = real(home, inside).filter(|(_, about)| about.is_file())?;
-    let start = about.len().saturating_sub(TAIL);
+/// What Claude Code wrote last of all that a conversation cost it, which it does as its process ends.
+pub fn bill(session: &Session, conversation: &str) -> Option<Value> {
+    let home = session.home.as_ref().map(PathBuf::from).or_else(|| usual("CLAUDE_CONFIG_DIR"))?;
+    let file = claude_file(&home, Path::new(&session.cwd), conversation)?;
+    let (end, _) = end_of(&file, fs::metadata(&file).ok()?.len())?;
+    end.lines()
+        .rev()
+        .filter(|line| line.contains(r#""cost-state""#))
+        .find_map(|line| serde_json::from_str::<Value>(line).ok().filter(|record| record["type"] == "cost-state"))
+}
+
+/// The end of a file this long, and where it starts.
+fn end_of(path: &Path, length: u64) -> Option<(String, u64)> {
+    let start = length.saturating_sub(TAIL);
     let mut file = File::open(path).ok()?;
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut end = vec![];
     file.take(TAIL).read_to_end(&mut end).ok()?;
-    let end = String::from_utf8_lossy(&end);
+    Some((String::from_utf8_lossy(&end).into_owned(), start))
+}
+
+fn last_line(home: &Path, inside: &str) -> Option<Value> {
+    let (path, about) = real(home, inside).filter(|(_, about)| about.is_file())?;
+    let (end, start) = end_of(&path, about.len())?;
     let mut lines = end.lines().map(str::trim).filter(|line| !line.is_empty()).rev();
     let last = lines.next()?;
     // The first one read may be the end of a longer one.

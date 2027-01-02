@@ -5,12 +5,15 @@ use crate::{
     accounts,
     core::{Core, Folder, script, sh, soon},
     providers::describe,
+    stage::Stage,
     team,
     turns::turns,
 };
 use api::{
     ThreadId,
     activity::SuggestionChanged,
+    gateway::Configure,
+    providers::Probe,
     team::Get,
     threads::{Compact, CompactParams},
     turns::{Turn, TurnStatus},
@@ -33,6 +36,7 @@ while read -r line; do
             said=$(cat "HERE/begins");;
         *'"type":"user"'*)
             echo turn >> "HERE/turns"
+            printf '%s\n' "$line" >> "HERE/prompts"
             uuid=${line##*'"uuid":"'}
             echo '{"type":"system","subtype":"init","session_id":"s1","model":"one","permissionMode":"default"}'
             printf '{"type":"command_lifecycle","command_uuid":"%s","state":"started"}\n' "${uuid%%'"'*}"
@@ -50,6 +54,11 @@ done"#;
 
 /// A conversation with one that says this, turn by turn, in the same process unless something has it start again.
 async fn played(says: &[&[Value]]) -> (Folder, Core, ThreadId) {
+    played_with(says, None).await
+}
+
+/// The same with a gateway, which stands for the whole web.
+async fn played_with(says: &[&[Value]], gateway: Option<&Stage>) -> (Folder, Core, ThreadId) {
     let folder = Folder::new();
     let here = folder.path().join("here");
     fs::create_dir(&here).unwrap();
@@ -63,10 +72,12 @@ async fn played(says: &[&[Value]]) -> (Folder, Core, ThreadId) {
         fs::write(here.join((number + 1).to_string()), lines.iter().map(line).collect::<String>()).unwrap();
     }
     let program = script(&folder.path().join("played"), &PLAYED.replace("HERE", &sh(&here)));
-    let models = ["one", "two"].map(|id| json!({ "id": id, "name": id }));
+    let models = ["one", "two", "claude-small"].map(|id| json!({ "id": id, "name": id }));
     let more = json!({ "protocol": "claude-sdk", "models": models });
     describe(&folder, "played", json!([{ "kind": "file", "value": program }]), more);
-    let core = Core::start(&folder).await;
+    let own = folder.path().join("claude").to_string_lossy().into_owned();
+    let web = gateway.map(|gateway| ("BOITE_WEB", gateway.url.trim_start_matches("http://").into()));
+    let core = Core::start_with(&folder, [("CLAUDE_CONFIG_DIR", own)].into_iter().chain(web)).await;
     core.keep_agents().await;
     core.set(json!({ "autoCompact": null })).await;
     let thread = core.thread_with(&folder, "played").await.id;
@@ -277,5 +288,102 @@ async fn what_could_be_asked_next_is_guessed_for_a_person_who_wants_it() {
     is_done(&core.turn(thread, "again").await);
     let asked = fs::read_to_string(folder.path().join("here/guesses")).unwrap();
     assert_eq!(asked.lines().collect::<Vec<_>>(), ["yes", "no", "no"], "for the child, and once it is turned off");
+    core.stop().await;
+}
+
+/// Its process ends with its turn, and only its own file says what the guess that it was still at took.
+#[tokio::test]
+async fn what_a_guess_took_is_of_the_turn_before_it() {
+    let used = |input: u64, wrote: u64, cost: f64| {
+        json!({ "one": { "inputTokens": input, "outputTokens": 5, "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": wrote, "cacheCreationEphemeral1hInputTokens": wrote, "costUSD": cost } })
+    };
+    let mut end = ends(None);
+    (end["modelUsage"], end["model_usage_since_last_result"]) = (used(20, 100, 0.25), used(20, 100, 0.25));
+    let (folder, mut core, thread) = played(&[&[end]]).await;
+    core.set(json!({ "warmProcessMinutes": 0 })).await;
+    let name = core.row(thread).await.cwd.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+    let projects = folder.path().join("claude/projects").join(name);
+    fs::create_dir_all(&projects).unwrap();
+    let tally = |used| json!({ "type": "cost-state", "sessionId": "s1", "modelUsage": used }).to_string();
+    let lines = [tally(used(20, 100, 0.25)), tally(used(50, 400, 1.0)), json!({ "type": "last-prompt" }).to_string()];
+    fs::write(projects.join("s1.jsonl"), lines.join("\n")).unwrap();
+    is_done(&core.turn(thread, "hello").await);
+    soon("the guess is counted", async || {
+        let usage = turns(&core, thread).await[0].usage.unwrap();
+        (usage.input_tokens, usage.cache_write_tokens, usage.cost_usd_equivalent) == (50, 400, Some(1.0))
+    })
+    .await;
+    core.stop().await;
+}
+
+/// Claude Code says the largest window of a model that it does not know, and the gateway knows better.
+#[tokio::test]
+async fn the_window_of_a_model_is_the_one_its_gateway_says() {
+    let end = |name: &str| {
+        let mut end = ends(None);
+        end["modelUsage"] = json!({ name: { "contextWindow": 1_000_000 } });
+        end
+    };
+    let asks = |tokens: u64| {
+        let mut asks = asks(None, json!({ "input_tokens": tokens }));
+        asks["event"]["message"]["model"] = "claude-small".into();
+        asks
+    };
+    let (small, large) = (end("claude-small"), end("claude-small[1m]"));
+    let gateway = Stage::open([]).await;
+    let says: [&[Value]; 2] = [&[asks(10), small], &[asks(20), large]];
+    let (folder, mut core, thread) = played_with(&says, Some(&gateway)).await;
+    // The list of the gateway waits for the one of the agent.
+    let listed = json!({ "models": [{ "value": "claude-small", "displayName": "Small", "description": "" }] });
+    fs::write(folder.path().join("here/begins"), listed.to_string()).unwrap();
+    let row = json!({ "id": "claude-small", "supported_endpoint_types": ["anthropic"], "context_length": 8000 });
+    gateway.give("/v1/models", 200, json!({ "data": [row] }));
+    let url = &gateway.url;
+    let proxy = json!({ "enabled": true, "kind": "cliproxyapi", "baseUrl": format!("{url}/v1"), "dashboardUrl": url });
+    core.ask::<Configure>(json!({ "subscriptionProxy": proxy, "key": "key-one" })).await;
+    let its = core.row(thread).await;
+    let params = json!({ "providerId": its.provider_id, "accountId": its.account_id, "refresh": true });
+    core.ask::<Probe>(params).await;
+    core.change(thread, json!({ "model": "claude-small" })).await;
+    for (window, why) in [(8000, "what the gateway has of it"), (1_000_000, "one that it knows by its larger window")] {
+        is_done(&core.turn(thread, "hello").await);
+        assert_eq!(meter(&core, thread).await.1, Some(window), "{why}");
+    }
+    core.stop().await;
+}
+
+/// The session of Claude Code keeps what it began with, whatever its next process is started with.
+#[tokio::test]
+async fn what_changed_of_its_guide_comes_with_the_next_prompt() {
+    let end = [ends(None)];
+    let (folder, mut core, thread) = played(&[&end, &end, &end, &[sums_up(Some(10)), ends(None)], &end, &end]).await;
+    let guide = |words: &str| json!({ "boiteInstructions": { "coordination.guide": words } });
+    let told = [None, Some("Speak up."), None, Some("Whisper."), None, Some("Sing.")];
+    for (number, words) in told.into_iter().enumerate() {
+        if let Some(words) = words {
+            core.set(guide(words)).await;
+        }
+        is_done(&core.turn(thread, "hello").await);
+        let prompts = fs::read_to_string(folder.path().join("here/prompts")).unwrap();
+        let prompt = prompts.lines().nth(number).unwrap();
+        for known in ["Speak up.", "Whisper.", "Sing."] {
+            assert_eq!(prompt.contains(known), words == Some(known), "{number}: {prompt}");
+        }
+        assert_eq!(prompt.contains("Boite coordination"), words.is_some(), "{number}: {prompt}");
+    }
+    core.stop().await;
+}
+
+/// Whatever its agent is, and whoever counted for it.
+#[tokio::test]
+async fn a_size_that_no_window_has_is_not_written() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    for prompt in ["/context 5000", "/context 999999999"] {
+        is_done(&core.turn(thread, prompt).await);
+        assert_eq!(meter(&core, thread).await.0, 5000, "{prompt}");
+    }
     core.stop().await;
 }

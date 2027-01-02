@@ -120,3 +120,17 @@ fn what_is_counted_after_the_end_is_of_that_turn() {
     let usage = json!({ "threadId": "t", "turnId": "v", "tokenUsage": { "last": last } });
     assert_eq!(sizes(&talk.hear([notice("thread/tokenUsage/updated", usage)]).0), [9]);
 }
+
+/// Codex says it again as it goes on with a conversation, and not always of which turn it was.
+#[test]
+fn a_count_that_names_no_turn_is_of_none() {
+    let counts = |input: u64| json!({ "inputTokens": input, "cachedInputTokens": 0, "outputTokens": 0 });
+    let used = |turn: Value, total: u64, last: u64| {
+        let usage = json!({ "total": counts(total), "last": counts(last) });
+        notice("thread/tokenUsage/updated", json!({ "threadId": "t", "turnId": turn, "tokenUsage": usage }))
+    };
+    let mut talk = Talk::running(Session::default());
+    let (events, _) = talk.hear([used(Value::Null, 900, 900), used(json!("u"), 980, 80)]);
+    let usage = |event: &Event| if let Event::Usage(usage) = event { Some(usage.input_tokens) } else { None };
+    assert_eq!(events.iter().filter_map(usage).collect::<Vec<_>>(), [80]);
+}

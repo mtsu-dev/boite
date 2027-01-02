@@ -99,8 +99,10 @@ The core reads the setting each time it composes a prompt.
   in the system prompt of a driver that takes one): new conversations get the
   edit, open ones at their next fresh session.
 - The `delegation` and `coordination` guides are sent again when their text
-  changes (`threads/coordination-context.ts` compares a hash), so an open
-  conversation gets the edit on its next turn.
+  changes (`threads/coordination-context.ts` compares a hash, as
+  `crates/core/src/guide/told.rs` does), so an open conversation gets the edit
+  on its next turn. Claude too, which keeps the system prompt its session began
+  with: the changed guide goes ahead of the next prompt.
 - The Boite guide switch and a context mode without guides still turn the
   `agent` blocks off as a whole.
 
