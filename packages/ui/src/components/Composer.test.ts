@@ -483,6 +483,31 @@ test('a click on Send while typed keys are still landing sends the whole message
   await waitFor(() => input().value === '');
 });
 
+test('a click on Send is not lost when another conversation opens before the typed keys settled', async ({ app: _app }) => {
+  // A new conversation left for another by a click, then a thread left by the app's own shortcut.
+  for (const leave of ['click', 'shortcut']) {
+    if (leave === 'click') {
+      query<HTMLButtonElement>('[data-testid=new-thread]').click();
+      await waitFor(() => store.draft !== null);
+    } else await openIdle('t-trace');
+    const draft = store.draft?.id;
+    const create = vi.spyOn(store, 'createThread'), send = vi.spyOn(store, 'send');
+    await type(`left by ${leave}`);
+    await waitFor(() => !query<HTMLButtonElement>('[data-testid=composer-send]').disabled);
+    query<HTMLButtonElement>('[data-testid=composer-send]').click();
+    if (leave === 'click') {
+      query('[data-testid=new-thread]').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      query<HTMLButtonElement>('[data-testid=new-thread]').click();
+    } else press('n', { ctrlKey: true });
+    await waitFor(() => store.draft !== null && store.draft.id !== draft);
+    await waitFor(() => send.mock.calls.length === 1);
+    expect(send.mock.calls[0]![0]).toBe(`left by ${leave}`);
+    expect(create).toHaveBeenCalledTimes(leave === 'click' ? 1 : 0);
+    expect(input().value).toBe('');
+    create.mockRestore(); send.mockRestore();
+  }
+});
+
 test('on a touch keyboard Enter writes a new line and only the button sends', async ({ app: _app }) => {
   touchKeyboard();
   await openIdle('t-trace');

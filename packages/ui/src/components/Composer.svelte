@@ -298,8 +298,8 @@
   $effect(() => { void slashItems; slashAt = 0; });
 
   let grown = ''; // Last value measured.
-  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing.
-  $effect(() => { void key; return () => keys.cancel(); }); // Another box, or none: a click waiting for this one's keys sends nothing.
+  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing, or goes at once when a press outside the card or an app shortcut may leave this box.
+  $effect(() => { void key; void store.draft?.id; return () => keys.cancel(); }); // Another box, or none: a click still waiting for this one's keys never sends that one.
   let pointedAt = Number.NEGATIVE_INFINITY; // When the latest press of a pointer was made: the click on Send's own time.
   /** `added`, a literal true and not a frame's time: the edit only put text in, so a key the box still fits lays nothing out. */
   function grow(added?: unknown) {
@@ -776,7 +776,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; }} />
+<svelte:window onkeydowncapture={(event) => { viaKeys = true; if (store.commandForKey(event)) keys.hurry(); }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; if (!shell?.contains(event.target as Node)) keys.hurry(); }} />
 <PasteKeyDialog bind:this={pasteDialog} {store} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
