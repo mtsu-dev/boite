@@ -3,9 +3,10 @@ import type { MemoryEvent, Message, MessagePart } from '@boite/contracts';
 import { heavyThread } from './fake-client/heavy-thread';
 import { memoryPartRuns } from './memory-timeline';
 import { partRuns } from './tool-groups';
-import { CUT_FROM, ROW_CHARS, ROW_PARTS, SPLIT_FROM, TimelineRows, rowCuts, rowEstimate, rowIndexOf, seam, textCuts, type TimelineRow } from './timeline-rows';
+import { CUT_FROM, PARAGRAPH_CHARS, ROW_CHARS, ROW_PARTS, SPLIT_FROM, TABLE_ROWS, TimelineRows, rowCuts, rowEstimate, rowIndexOf, seam, sliceText, textCuts, type TimelineRow } from './timeline-rows';
 import { markdownAnswer } from './fake-client/markdown-thread';
 import { findHits } from './find';
+import { renderMarkdown } from './markdown';
 import { appendText } from './text-revisions';
 
 const tool = (id: string): MessagePart => ({ type: 'tool', toolId: id, name: 'Bash', input: { command: `echo ${id}` }, output: 'ok', status: 'done' });
@@ -249,6 +250,56 @@ test('a long answer is cut into rows at its top-level blocks, ids kept through i
   expect(done.map(row => row.id)).toEqual(rows.map(row => row.id));
   expect([...seen.keys()]).toEqual(rows.map(row => row.id));
   expect(done.map(row => row.text?.start ?? 0)).toEqual(rows.map(row => seen.get(row.id)));
+});
+
+test('a code block under a list bullet, or holding an indented run of backticks, is never cut', () => {
+  const code = Array.from({ length: 200 }, (_, i) => `const line${i} = ${i}; // some code to fill the block`).join('\n');
+  const words = 'Some words of a paragraph. '.repeat(20).trim();
+  for (const [open, inner, close] of [['- ```js', '', '  ```'], ['```markdown', '    ```', '```']]) {
+    const block = [open, code, inner, '', code, '', 'const last = 1;', close].join('\n');
+    const answer = `${words}\n\n${block}\n\n${words}\n\n${Array.from({ length: 12 }, () => words).join('\n\n')}`;
+    const from = answer.indexOf(open!), to = from + block.length;
+    const cuts = textCuts(answer);
+    expect(cuts.length).toBeGreaterThan(0);
+    expect(cuts.filter(at => at > from && at < to)).toEqual([]);
+  }
+});
+
+test('a table of thousands of rows is cut every TABLE_ROWS, each slice under its header', () => {
+  const head = '| A | B |\n|---|---|\n';
+  const body = Array.from({ length: 5000 }, (_, i) => `| r${i} | **b${i}** |`);
+  const table = `Before.\n\n${head}${body.join('\n')}\n\nAfter.`;
+  const rows = new TimelineRows().build([message('m-table', [text(table)])]);
+  expect(rows).toHaveLength(5000 / TABLE_ROWS);
+  expect(rows.map(row => table.slice(row.text!.start, row.text!.end)).join('')).toBe(table);
+  const drawn = rows.map(row => renderMarkdown(sliceText(table, row.text!)));
+  for (const html of drawn) expect([html.match(/<table>/g)?.length, html.match(/<tr>/g)?.length]).toEqual([1, TABLE_ROWS + 1]);
+  expect(drawn.join('').match(/<strong>b\d+<\/strong>/g)).toEqual(body.map((_, i) => `<strong>b${i}</strong>`));
+  expect(drawn.at(-1)).toContain('<p>After.</p>');
+  // A streamed table keeps the cuts it has, and one a screen or a few long stays whole.
+  expect(textCuts(table.slice(0, 60_000))).toEqual(textCuts(table).slice(0, textCuts(table.slice(0, 60_000)).length));
+  expect(textCuts(`${head}${body.slice(0, TABLE_ROWS).map(row => `${row} ${'long cell '.repeat(10)}|`).join('\n')}\n`)).toEqual([]);
+});
+
+test('a paragraph of thousands of lines is cut at its line breaks, and draws as it does whole', () => {
+  const drawn = (whole: string) => new TimelineRows().build([message('m-lines', [text(whole)])]).map(row => ({ text: row.text, html: renderMarkdown(sliceText(whole, row.text ?? { start: 0 })) }));
+  const flood = Array.from({ length: 9_400 }, (_, i) => `flood ${String(i).padStart(10, '0')} ${'.'.repeat(46)}`).join('\n');
+  const rows = drawn(flood);
+  expect(rows.length).toBeGreaterThan(60);
+  expect(Math.max(...rows.map(row => row.html.length))).toBeLessThan(PARAGRAPH_CHARS + 200);
+  expect(rows.slice(1).every(row => row.text?.line)).toBe(true);
+
+  // Spans over several lines, and marks that are characters: no slice breaks the first, nor waits for ever on the second.
+  const odd = ['a **bold', 'over three', 'lines** here', 'snake_case and 5 * 3, [x', 'y](https://a.example)', 'a `code', 'span` and ~~gone', 'away~~', 'a stray ** mark _there', 'hard break\\', 'next ***both', 'of them***'];
+  const marked = Array.from({ length: 4_000 }, (_, i) => `${i % 400 < 99 ? odd[i % 400 % odd.length] : `plain words of line ${i}`}`).join('\n');
+  const cut = drawn(marked);
+  expect(cut.length).toBeGreaterThan(5);
+  expect(cut.map(row => row.html.replace(/^<p>|<\/p>$/g, '')).join('\n')).toBe(renderMarkdown(marked).replace(/^<p>|<\/p>$/g, ''));
+
+  // A streamed paragraph keeps the cuts it has; a shorter one, and a list, stay whole.
+  expect(textCuts(flood.slice(0, 50_000))).toEqual(textCuts(flood).slice(0, textCuts(flood.slice(0, 50_000)).length));
+  expect(textCuts(flood.slice(0, PARAGRAPH_CHARS))).toEqual([]);
+  expect(textCuts(`- item\n${flood.slice(0, 50_000)}`)).toEqual([]);
 });
 
 test('a long numbered list with one leading space stays in one row', () => {

@@ -63,7 +63,7 @@
   import { MessageRuns } from '../lib/memory-timeline';
   import { fallbackModel, lastStep, lastText, runningCall } from '../lib/part-fold.svelte';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
-  import { shownText as shownTextOf, type TextSlice } from '../lib/timeline-rows';
+  import { shownText as shownTextOf, sliceText, type TextSlice } from '../lib/timeline-rows';
   import { viewAt } from '../lib/inline-view';
   import { wholePart } from '../lib/drawn-parts';
   import { headingAt } from '../lib/markdown';
@@ -168,7 +168,7 @@
   /** Whether a page of the turn stands at a cut, on either side of it: the bubbles there do not join. */
   const placesPage = (paths: readonly string[] | undefined) => !!views?.length && !!paths?.some(path => viewAt(views, path));
   /** A slice's bubble continues the slice above and below it, unless a page stands at the cut (`TextSlice.pages`). */
-  const joins = (slice: TextSlice) => ({ above: slice.start > 0 && !placesPage(slice.pages?.above), below: slice.end !== undefined && !placesPage(slice.pages?.below) });
+  const joins = (slice: TextSlice) => ({ above: slice.start > 0 && !placesPage(slice.pages?.above), below: slice.end !== undefined && !placesPage(slice.pages?.below), line: slice.line });
   /** A `#heading` link to a heading another slice draws: that slice is brought up and the list goes to the heading. */
   const toHeading = (index: number, whole: string) => (id: string) => {
     const at = headingAt(whole, id);
@@ -279,7 +279,7 @@
     {@const part = message.parts[run.index]!}
     {@const sliced = slice && index === from ? slice : undefined}
     {@const whole = part.type === 'text' ? shownTextOf(message, part) : ''}
-    {@const shownText = sliced ? whole.slice(sliced.start, sliced.end) : whole}
+    {@const shownText = sliced ? sliceText(whole, sliced) : whole}
     {@const open = !sliced || sliced.end === undefined}
     {@const answers = part.type === 'text' && part.text === late && index !== caretAt}
     {@const narrated = part.type === 'text' && index < lastStepAt && !answers}
@@ -301,7 +301,7 @@
           {@render plan(shownText)}
         {:else}
         <Prose text={shownText} revision={textRevision(part)} live={open && index === caretAt && part.complete !== true} bubble={plain ? 'plain' : message.role === 'assistant'}
-          joined={sliced ? joins(sliced) : undefined} anchor={sliced && reveal ? toHeading(index, whole) : undefined}
+          joined={sliced ? joins(sliced) : undefined} headed={!!sliced?.head} anchor={sliced && reveal ? toHeading(index, whole) : undefined}
           typing={open && !compacting && latestInTurn && !toolRunning && message.role === 'assistant' && store.connectionShown === 'ready' && store.openThread?.status === 'running' && index === message.parts.length - 1 && index === caretAt && part.complete !== true} {store} {threadId}
           views={message.role === 'assistant' ? views : undefined} />
         {/if}

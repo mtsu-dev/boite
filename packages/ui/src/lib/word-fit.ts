@@ -41,27 +41,59 @@ function canvas(): CanvasRenderingContext2D | null {
   return pen;
 }
 
-/** How many lines `text` takes at `width`, wrapped the way the label wraps: between words, inside one only when it alone is too wide. */
-export function lineCount(text: string, width: number, measure: (text: string) => number): number {
+/** Whether `text` fits `width`. A start of it too wide settles it: a word of 22,000 characters is never measured whole. */
+function fits(text: string, width: number, measure: (text: string) => number): boolean {
+  for (let size = 256; size < text.length; size *= 2) if (measure(text.slice(0, size)) > width) return false;
+  return measure(text) <= width;
+}
+
+/** How much of a word too wide for its line stays on it: at least one unit, found by doubling then halving. */
+function lineBreak(word: string, width: number, measure: (text: string) => number): number {
+  let cut = 1;
+  let over = 2;
+  while (over < word.length && measure(word.slice(0, over)) <= width) {
+    cut = over;
+    over *= 2;
+  }
+  over = Math.min(over, word.length);
+  while (over - cut > 1) {
+    const mid = (cut + over) >>> 1;
+    if (measure(word.slice(0, mid)) <= width) cut = mid;
+    else over = mid;
+  }
+  return cut;
+}
+
+/**
+ * How many lines `text` takes at `width`, wrapped the way the label wraps: between words, inside one only when it alone
+ * is too wide. Past `most` lines it stops counting.
+ */
+export function lineCount(text: string, width: number, measure: (text: string) => number, most = Infinity): number {
   let lines = 1;
   let line = '';
   for (const token of words(text)) {
     const next = line + token;
-    if (measure(next.trimEnd()) <= width) {
+    if (fits(next.trimEnd(), width, measure)) {
       line = next;
       continue;
     }
     if (line.trim() !== '') lines += 1;
     let rest = token;
-    while (rest.length > 1 && measure(rest.trimEnd()) > width) {
-      let cut = rest.length - 1;
-      while (cut > 1 && measure(rest.slice(0, cut)) > width) cut -= 1;
-      rest = rest.slice(cut);
+    while (lines <= most && rest.length > 1 && !fits(rest.trimEnd(), width, measure)) {
+      rest = rest.slice(lineBreak(rest, width, measure));
       lines += 1;
     }
+    if (lines > most) return lines;
     line = rest;
   }
   return lines;
+}
+
+/** `text` without the spaces and punctuation that would hang before the ellipsis. */
+function trimTail(text: string): string {
+  let end = text.length;
+  while (end > 0 && /[\s,;:.(-]/.test(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
 }
 
 /**
@@ -72,19 +104,20 @@ export function lineCount(text: string, width: number, measure: (text: string) =
  * "Echo: averyl..." rather than "Echo...".
  */
 export function wordCut(text: string, width: number, lines: number, measure: (text: string) => number): string {
-  if (lineCount(text, width, measure) <= lines) return text;
+  const held = (shown: string): boolean => lineCount(shown, width, measure, lines) <= lines;
+  if (held(text)) return text;
   const parts = words(text);
-  const at = (count: number): string => parts.slice(0, count).join('').trimEnd().replace(/[\s,;:.(-]+$/, '') + ELLIPSIS;
+  const at = (count: number): string => trimTail(parts.slice(0, count).join('')) + ELLIPSIS;
   let low = 0;
   let high = parts.length - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (lineCount(at(mid), width, measure) <= lines) low = mid;
+    if (held(at(mid))) low = mid;
     else high = mid - 1;
   }
   if (low === 0) return text;
   const next = parts[low];
-  if (next === undefined || measure(next.trimEnd()) <= width) return at(low);
+  if (next === undefined || fits(next.trimEnd(), width, measure)) return at(low);
   // Characters, not UTF-16 units: an emoji is never split in half.
   const head = parts.slice(0, low).join('');
   const chars = Array.from(next.trimEnd());
@@ -92,7 +125,7 @@ export function wordCut(text: string, width: number, lines: number, measure: (te
   let most = chars.length - 1;
   while (keep < most) {
     const mid = Math.ceil((keep + most) / 2);
-    if (lineCount(head + chars.slice(0, mid).join('') + ELLIPSIS, width, measure) <= lines) keep = mid;
+    if (held(head + chars.slice(0, mid).join('') + ELLIPSIS)) keep = mid;
     else most = mid - 1;
   }
   return keep === 0 ? at(low) : head + chars.slice(0, keep).join('') + ELLIPSIS;

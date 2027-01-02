@@ -1,6 +1,7 @@
-import type { MemoryEvent, Message, MessagePart } from '@boite/contracts';
+import { HEADING, QUOTE, RULE, tableDelimiter, type MemoryEvent, type Message, type MessagePart } from '@boite/contracts';
 import { ITEM, placedPath, promptText, visibleAnswer } from './answer-text';
 import { drawnPart } from './drawn-parts';
+import { FenceScan } from './fences';
 import { failedRun, failureKind } from './failed-attempts';
 import { writtenPlan } from './plan';
 import { textSlotEstimate } from './message-window';
@@ -62,11 +63,22 @@ export interface TimelineRow {
  * cut (`above`) and its bottom cut (`below`) place (`placedPath`): where one
  * names a page of the turn, the page stands at the cut and the bubbles on its
  * two sides do not join. Unset when none does.
+ * `head` is set on a slice that starts inside a table: the table's header and
+ * delimiter lines, drawn again over the rows the slice holds (`sliceText`).
+ * `line` is set on a slice that goes on with the paragraph of the slice above,
+ * at one of its line breaks: no gap stands between the two.
  */
 export interface TextSlice {
   start: number;
   end?: number;
   pages?: { above?: string[]; below?: string[] };
+  head?: string;
+  line?: true;
+}
+
+/** The Markdown a slice of the shown text `text` draws. */
+export function sliceText(text: string, slice: TextSlice): string {
+  return (slice.head ?? '') + text.slice(slice.start, slice.end);
 }
 
 /**
@@ -79,6 +91,10 @@ export interface TextSlice {
 export const SPLIT_FROM = 8192;
 /** The characters a row of a cut text holds at least before the next top-level block may start another. */
 export const ROW_CHARS = 4096;
+/** The body rows of a table a slice holds: one of 5,000 rows drawn whole was 40,000 nodes laid out in one task. */
+export const TABLE_ROWS = 100;
+/** The characters of one paragraph a slice holds before a line break may start another: a log of 600 KB without a blank line was laid out in one task. */
+export const PARAGRAPH_CHARS = 8192;
 
 /** A line that continues a list, an indented block or a table: never the first line of a row. */
 const CONTINUES = /^(?:[ \t]{2,}|\t|\|)/;
@@ -86,8 +102,11 @@ const CONTINUES = /^(?:[ \t]{2,}|\t|\|)/;
 /**
  * Where a long text is cut into rows: the offsets of the lines that start a
  * new row, each the first line of a top-level block after a blank line, at
- * least `ROW_CHARS` after the row before it. Never inside a fence, a list, an
- * indented block or a table, and never on the line after a list. The renderer
+ * least `ROW_CHARS` after the row before it. Never inside a fence, a list or an
+ * indented block, and never on the line after a list. A table is left whole up
+ * to `TABLE_ROWS` rows, then cut every `TABLE_ROWS`, each slice under the
+ * table's header. A paragraph over `PARAGRAPH_CHARS` is cut at a line break no
+ * markup stands open at. The renderer
  * has no reference links or footnotes, so a `[label]: …` line binds nothing
  * across a cut. Only whole lines decide, so the cuts of a streamed text are the cuts of
  * its prefix, and a row's id stays the same as more text arrives and once it
@@ -103,17 +122,26 @@ class TextCutScan {
   #length = 0;
   #lineStart = 0;
   #previousLine = '';
-  #fence = '';
+  /** The renderer's own fences: a cut inside one breaks its code and swallows the text after it. */
+  #fences = new FenceScan();
+  #table: { head: string; rows: number } | null = null;
   #rowStart = 0;
-  #blank = false;
+  /** Where the lines of the paragraph being read start, -1 once one of them is something else than its text. */
+  #paragraph = -1;
+  #marks = new OpenMarks();
+  #blank = true;
   #afterList = false;
   #slices: TextSlice[] = [];
 
   slices(text: string, epoch?: object): TextSlice[] {
     if (epoch === undefined || epoch !== this.#epoch || text.length < this.#length) {
       this.#length = this.#lineStart = this.#rowStart = 0;
-      this.#previousLine = this.#fence = '';
-      this.#blank = this.#afterList = false;
+      this.#previousLine = '';
+      this.#fences.reset();
+      this.#table = null;
+      this.#blank = true;
+      this.#afterList = false;
+      this.#paragraph = -1;
       this.#slices = [];
     }
     this.#epoch = epoch;
@@ -124,8 +152,18 @@ class TextCutScan {
       const line = text.slice(start, end);
       const trimmed = line.trim();
       this.#lineStart = end + 1;
-      if (this.#fence) {
-        if (trimmed.startsWith(this.#fence) && trimmed.replaceAll(this.#fence[0]!, '') === '') this.#fence = '';
+      if (this.#table && !line.includes('|')) this.#table = null;
+      if (this.#table) {
+        // A row of the table, as `readTable` (lib/markdown.ts) takes them: every line with a pipe.
+        if (this.#table.rows > 0 && this.#table.rows % TABLE_ROWS === 0) {
+          if (slices === this.#slices) slices = slices.slice();
+          const tail = slices.pop() ?? { start: 0 };
+          slices.push({ ...tail, end: start }, { start, head: this.#table.head });
+          this.#rowStart = start;
+        }
+        this.#table.rows += 1;
+      } else if (this.#fences.inside) {
+        this.#fences.line(line);
         this.#blank = false;
       } else {
         const continues = CONTINUES.test(line) || ITEM.test(line);
@@ -137,7 +175,21 @@ class TextCutScan {
             paths ? { start, pages: { above: paths } } : { start });
           this.#rowStart = start;
         }
-        this.#fence = /^(`{3,}|~{3,})/.exec(trimmed)?.[1] ?? '';
+        const plain = trimmed !== '' && plainLine(line);
+        if (this.#blank) {
+          this.#paragraph = plain ? start : -1;
+          this.#marks = new OpenMarks();
+        } else if (!plain) this.#paragraph = -1;
+        if (this.#paragraph >= 0) {
+          if (start - Math.max(this.#paragraph, this.#rowStart) >= PARAGRAPH_CHARS && !this.#previousLine.endsWith('\\') && !this.#marks.openAt(start)) {
+            if (slices === this.#slices) slices = slices.slice();
+            slices.push({ ...slices.pop() ?? { start: 0 }, end: start }, { start, line: true });
+            this.#rowStart = start;
+          }
+          this.#marks.read(line, start);
+        }
+        this.#fences.line(line);
+        if (!this.#blank && tableDelimiter(line) && opensTable(this.#previousLine)) this.#table = { head: `${this.#previousLine}\n${line}\n`, rows: 0 };
         if (trimmed) this.#afterList = continues;
         this.#blank = trimmed === '';
       }
@@ -146,6 +198,40 @@ class TextCutScan {
     this.#length = text.length;
     return this.#slices = slices;
   }
+}
+
+/** Whether a line is the text of a paragraph, whatever stands around it: no list, heading, quote, rule, table, fence, formula or placed page. */
+function plainLine(line: string): boolean {
+  return !/^(?:\s|!\[|`{3}|~{3}|\$\$|\\\[)|\|/.test(line) && !ITEM.test(line) && !HEADING.test(line) && !QUOTE.test(line) && !RULE.test(line);
+}
+
+/** The marks a paragraph leaves open at the end of a line: cut there, what they hold would show them as text. */
+class OpenMarks {
+  #depth = new Map<string, number>();
+  #at = 0;
+
+  /** A mark nothing closed within `ROW_CHARS` is a character of the text, not the start of a span. */
+  openAt(offset: number): boolean {
+    return offset - this.#at < ROW_CHARS && [...this.#depth.values()].some(depth => depth > 0);
+  }
+
+  read(line: string, offset: number): void {
+    const text = line.replace(/\\.|(`+)[^`]+\1(?!`)/g, 'x');
+    for (const found of text.matchAll(/`+|\*+|_+|~~|\$\$|[[\]]/g)) {
+      const mark = found[0], name = mark === ']' ? '[' : mark[0]!, depth = this.#depth.get(name) ?? 0;
+      const before = text[found.index - 1] ?? ' ', after = text[found.index + mark.length] ?? ' ';
+      const opens = mark === '[' || mark !== ']' && depth === 0;
+      // A mark between two spaces, or an underscore inside a word, is a character.
+      if (/[*_~]/.test(name) && (opens ? /\s/.test(after) : /\s/.test(before)) || name === '_' && /\w/.test(before) && /\w/.test(after)) continue;
+      this.#depth.set(name, opens ? depth + 1 : Math.max(0, depth - 1));
+      if (opens) this.#at = offset;
+    }
+  }
+}
+
+/** Whether a line over a delimiter row is a table's header, as `walkMarkdown` (lib/markdown.ts) reads it. */
+function opensTable(line: string): boolean {
+  return line.includes('|') && !ITEM.test(line) && !HEADING.test(line) && !QUOTE.test(line);
 }
 
 function samePaths(a?: readonly string[], b?: readonly string[]): boolean {
@@ -350,7 +436,7 @@ export class TimelineRows {
       const before = this.#known.get(id);
       const sameFailures = before?.failures === failures || !!failures && before?.failures?.length === failures.length && failures.every((item, i) => before.failures?.[i] === item);
       // The pages at a cut decide its joins: a replaced text that keeps its cuts can name other pages there.
-      const sameText = before?.text?.start === text?.start && before?.text?.end === text?.end && samePages(before?.text?.pages, text?.pages);
+      const sameText = before?.text?.start === text?.start && before?.text?.end === text?.end && before?.text?.head === text?.head && before?.text?.line === text?.line && samePages(before?.text?.pages, text?.pages);
       const row = before && before.message === message && before.from === from && before.to === to && before.first === first && before.last === last && sameFailures && sameText
         ? before : { id, message, from, to, first, last, ...(failures ? { failures } : {}), ...(text ? { text } : {}) };
       if (rows === this.#rows && rows[length] !== row) {

@@ -36,6 +36,19 @@ test('a clamped title fills its lines before the cut', () => {
   expect(lineCount('a verylongwordthatbreaks', 10, measure)).toBe(4);
 });
 
+test('a title of one endless word is cut by measuring a line of it, not the whole word at every step', () => {
+  let read = 0;
+  const counted = (text: string): number => { read += text.length; return text.length; };
+  // A 2,000-character word measured 48 million characters, and a 22,000 one never let the page show.
+  for (const word of ['x'.repeat(22_000), `${'-'.repeat(22_000)}x`]) {
+    expect(wordCut(`Echo: ${word}`, 20, 1, counted)).toBe(`Echo: ${word.slice(0, 13)}\u2026`);
+    expect(wordCut(word, 20, 2, counted)).toBe(word);
+  }
+  expect(read).toBeLessThan(200_000);
+  // The lines of a word broken inside are still all counted.
+  expect(lineCount('x'.repeat(1005), 10, measure)).toBe(101);
+});
+
 test('wordFit.update writes new text immediately without waiting for an animation frame', () => {
   const node = document.createElement('span');
   document.body.append(node);

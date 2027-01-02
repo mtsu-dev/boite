@@ -97,6 +97,9 @@ export function findExcerpt(message: Message, hit: Pick<FindHit, 'part' | 'at'>,
   };
 }
 
+/** What the page draws and a search does not read: marks of its own, and a table's header drawn again where a long table is cut. */
+const SKIPPED = '[data-find-skip], .headed > .paragraph:first-child thead';
+
 /** The ranges of `query` in the text drawn under `root`, without case, in reading order. */
 export function findRanges(root: Node, query: string): Range[] {
   const needle = findText(query.trim());
@@ -106,7 +109,7 @@ export function findRanges(root: Node, query: string): Range[] {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = findText(node.nodeValue ?? '');
     const first = text.indexOf(needle);
-    if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command, [data-find-skip]')) continue;
+    if (first < 0 || node.parentElement?.closest(`.proof-output, .proof button, .proof .command, ${SKIPPED}`)) continue;
     for (let at = first; at >= 0; at = text.indexOf(needle, at + needle.length)) {
       const range = document.createRange();
       range.setStart(node, at);
@@ -161,7 +164,7 @@ export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[]
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const value = node.nodeValue ?? '';
-      if (!value || node.parentElement?.closest('.proof-output, .proof button, [data-find-skip]')) continue;
+      if (!value || node.parentElement?.closest(`.proof-output, .proof button, ${SKIPPED}`)) continue;
       nodes.push({ node, start: text.length, end: text.length + value.length });
       text += value;
     }
