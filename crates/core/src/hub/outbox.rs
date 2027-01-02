@@ -59,7 +59,7 @@ impl Frame {
     pub fn answer(id: &RawValue, result: Result<&dyn Written, &Error>) -> Self {
         match result {
             Ok(answer) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"result":"#), answer),
-            Err(error) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"error":"#), &error.problem()),
+            Err(error) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"error":"#), &error.told()),
         }
     }
 

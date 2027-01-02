@@ -77,8 +77,9 @@ for 8 MiB of that at most, for a long answer is what its client asked for: a
 published file of any size comes whole, and four that nobody takes end the
 connection.
 
-The first message of a connection is a text like all the others: a hello in a binary
-frame is refused with 4001.
+An error repeats at most 16,000 characters of each text in it (`Error::told`), so
+an id of 8 MB does not come back whole. The first message of a connection is a
+text like all the others: a hello in a binary frame is refused with 4001.
 
 Who may call a method stands beside its name: the owner always, a paired device
 (`DEVICE`), an agent (`AGENT`). An agent speaks for its own conversation: the
